@@ -496,14 +496,14 @@ function Connect-SccmSetting($Root) {
         $site, $server = (Get-SccmSettingField)
         if (-not $site -and -not $server) { $status.Text = Tr 'Entrez un site et son serveur pour les tester.'; return }
         $status.Text = Tr 'Test en cours…'
-        # One test at a time: a site that doesn't answer holds a search runspace up to SccmTotalSeconds
-        # (Get-SccmReadTimeout), and a few clicks would hold them all, the main window's searches then waiting. Tester comes back with the answer,
-        # whatever it is.
+        # One test at a time: a site that doesn't answer holds one of SCCM's runspaces up to SccmTotalSeconds
+        # (Get-SccmReadTimeout), and a few clicks would hold them all, Caractéristiques' and Prochain nom's reads of
+        # SCCM then waiting. Tester comes back with the answer, whatever it is.
         $button.IsEnabled = $false
         try {
             $sccm = @{ Site = $site.ToUpperInvariant(); Server = $server }
             Start-BackgroundRead -Command 'Get-SccmTest' -Arguments @(, $sccm) -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) `
-                -Timeout (Get-SccmReadTimeout) -Context @{ Sccm = $sccm; Button = $button } -OnDone {
+                -Timeout (Get-SccmReadTimeout) -Sccm -Context @{ Sccm = $sccm; Button = $button } -OnDone {
                 param($context, $test, $problem)
                 # Even with Paramètres closed meanwhile: it's only hidden, and the next opening can test again.
                 $context.Button.IsEnabled = $true

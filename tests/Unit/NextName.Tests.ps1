@@ -487,6 +487,7 @@ Describe 'A read a change made useless (#240)' {
 
     AfterAll {
         $script:searchPool.Dispose()
+        if ($script:SccmReadPool) { $script:SccmReadPool.Dispose(); $script:SccmReadPool = $null }
         $script:searchPool = $null
     }
 

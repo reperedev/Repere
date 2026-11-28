@@ -839,7 +839,7 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
         param($state)
         # Turning it on takes up to a minute: « ORD-05 : activation de WinRM… » stays in the bar at the bottom, and the
         # pointer says something runs, until the terminal or the window opens, or the failure is said.
-        Show-ActionNotice $state.Title ((Tr '{0} : activation de WinRM…') -f $state.Computer.ComputerName) (Tr "Repère active WinRM, puis attend qu'il réponde : jusqu'à une minute.") -Persist
+        Show-ActionNotice $state.Title ((Tr '{0} : activation de WinRM…') -f $state.Computer.ComputerName) (Tr "Repère active WinRM, puis attend qu'il réponde : jusqu'à une minute.") -Persist -Owner 'WinRM'
         $null = $script:WinRMEnabling.Add($state.Computer.HostName)
         $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
         $parameters = @{ HostName = $state.Computer.HostName; Hours = $state.Hours; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
@@ -881,7 +881,7 @@ function Complete-WinRMEnable($Computer) {
     # Turning WinRM on is over there: its notice goes, and the pointer once no other computer is left.
     $null = $script:WinRMEnabling.Remove($Computer.HostName)
     if ($script:WinRMEnabling.Count) { return }
-    Hide-ActionNotice
+    Hide-ActionNotice -Owner 'WinRM'
     if (-not $script:SpecsChecks.Count) { $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty) }
 }
 
@@ -960,7 +960,8 @@ $specsCheckScript = {
 
 # The computers whose Caractéristiques are being checked, so a second click doesn't check them again; the toast each
 # one shows, and which is up (Show-SpecsCheckNotice): the bar shows one at a time, so one that ends while another runs
-# puts the other's back rather than leave its own up.
+# puts the other's back rather than leave its own up. The kept toast a check's replaced comes back once none runs
+# (the main script's Restore-ReplacedNotice).
 $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $script:SpecsCheckNotices = @{}
 $script:SpecsCheckNoticeShown = @{ HostName = ''; Text = '' }
@@ -1025,44 +1026,53 @@ function Start-SpecsCheck($Computer) {
     } $Computer
 }
 
-function Show-SpecsCheckNotice([string]$HostName, [string]$Text) {
+function Show-SpecsCheckNotice([string]$HostName, [string]$Text, [switch]$Quiet) {
     # The toast of a check under way, kept up until it ends (Exit-SpecsCheck). What the bar shows is noted too: a
-    # notice shown since, by anything, isn't this one's.
-    Show-ActionNotice (Tr 'Caractéristiques') $Text -Persist
+    # notice shown since, by anything, isn't this one's. Another action's kept toast it replaces comes back after.
+    # Quiet: back in the bar, already read.
+    Show-ActionNotice (Tr 'Caractéristiques') $Text -Persist -Check -Quiet:$Quiet
     $script:SpecsCheckNotices[$HostName] = $Text
     $script:SpecsCheckNoticeShown = @{ HostName = $HostName; Text = $script:toastText.Text }
 }
 
 function Exit-SpecsCheck([string]$HostName) {
     # A check of Caractéristiques, or its read of SCCM, that ended: the computer can be clicked again, and once none
-    # runs, the pointer goes. The toast goes only while it still says a check's: another action's kept toast (gpupdate
-    # under way, Paramètres unreadable) stays. While another check runs, a toast still saying this one's gives way to
-    # the other's.
+    # runs, the pointer goes. The toast goes only while it still says a check's: another's shown since (enabling WinRM)
+    # stays; once none runs, the kept toast a check replaced comes back (Hide-ActionNotice). While another check runs, a
+    # toast still saying this one's gives way to the other's.
     $null = $script:SpecsChecks.Remove($HostName)
     $script:SpecsCheckNotices.Remove($HostName)
     $shown = $script:SpecsCheckNoticeShown
     $checkShown = $script:noticePersists -and $shown.Text -and $script:toastText.Text -ceq $shown.Text
     if (-not $script:SpecsChecks.Count) {
         $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
-        if ($checkShown) { Hide-ActionNotice }
+        if ($checkShown) { Hide-ActionNotice -Check }
         return
     }
     if ($shown.HostName -ne $HostName -or -not $checkShown) { return }
-    if (-not (Show-RunningSpecsCheckNotice)) { Hide-ActionNotice }
+    if (-not (Show-RunningSpecsCheckNotice)) { Hide-ActionNotice -Check }
 }
 
 function Show-RunningSpecsCheckNotice {
     # The toast of a check still under way, back in the bar; $false when none runs.
     $other = @($script:SpecsCheckNotices.Keys | Where-Object { $script:SpecsChecks.Contains($_) }) | Select-Object -First 1
     if (-not $other) { return $false }
-    $null = Show-SpecsCheckNotice $other $script:SpecsCheckNotices[$other]
+    $null = Show-SpecsCheckNotice $other $script:SpecsCheckNotices[$other] -Quiet
     $true
 }
 
+function Show-KeptNotice {
+    # What's still kept, back in the bar once what was over it is gone: a check under way's toast, or once none runs,
+    # the kept toast a check replaced. $false when there's none.
+    if (Show-RunningSpecsCheckNotice) { return $true }
+    if ($script:SpecsChecks.Count) { return $false }
+    Restore-ReplacedNotice
+}
+
 # A notice shown over a check's toast (how another check ended, say) fades after its few seconds: the check's comes
-# back, rather than an empty bar for the rest of the check. After the main script's tick, which hides the notice; kept
-# notices don't tick.
-$script:noticeTimer.Add_Tick({ $null = Show-RunningSpecsCheckNotice })
+# back, or the toast it replaced, rather than an empty bar. After the main script's tick, which hides the notice; kept
+# notices don't tick. (× on a kept one: the main script's Close-ActionNotice.)
+$script:noticeTimer.Add_Tick({ $null = Show-KeptNotice })
 
 function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why) {
     # Caractéristiques of a computer that's off, not in the DNS or too slow ($Notice, the toast that says it): SCCM's
@@ -1076,7 +1086,7 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
     $context = @{ Computer = $Computer; Notice = $Notice; Why = $Why; Watch = [System.Diagnostics.Stopwatch]::StartNew() }
     try {
         Start-BackgroundRead -Command 'Get-SccmSpec' -Arguments @($Sccm, $Computer.ComputerName, $Computer.Domain) `
-            -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Context $context -OnDone {
+            -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Sccm -Context $context -OnDone {
             param($context, $read, $problem)
             $computer = $context.Computer
             # First: whatever fails below, the computer isn't left blocked, nor the toast and the pointer up.

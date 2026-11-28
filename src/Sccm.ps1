@@ -13,8 +13,8 @@
 # Only WQL (Invoke-CMWmiQuery): the console's other cmdlets stop at its limit of results, 1000 by default, with only a
 # warning, which WQL doesn't (checked on a real site, 2026-11-26).
 #
-# Everything that asks SCCM runs on a search runspace (Start-BackgroundRead), given Get-SccmReadFunction and
-# Get-SccmReadVariable. Dot-sourced by the main script, after Background.ps1.
+# Everything that asks SCCM runs on SCCM's own runspaces (Start-BackgroundRead -Sccm, Get-SccmReadPool), given
+# Get-SccmReadFunction and Get-SccmReadVariable. Dot-sourced by the main script, after Background.ps1.
 
 # How long SCCM has to answer, in seconds: the first time, the module loading with it, then a query alone.
 $script:SccmTimeoutSeconds = 60
@@ -34,7 +34,7 @@ $script:SccmBatchSize = 50
 # is old once two are missed, very old after four (Get-SccmScanAge, PCSpecs.ps1).
 $script:SccmInventoryDays = 7
 
-# The runspace the reads share, the search runspaces' too (Get-SccmReadVariable): Gate lets one read at a time in; Ready
+# The runspace the reads share, from SCCM's runspaces too (Get-SccmReadVariable): Gate lets one read at a time in; Ready
 # once the module and the site's drive are there; until RestUntil, reads nobody clicked for get RestReason at once.
 # Refusals: the queries refused since the last that wasn't. OpenedAt: when the runspace was made; Renew: the next read
 # makes a new one (Paramètres › SCCM › Tester).
@@ -44,7 +44,7 @@ $script:SccmLink = [hashtable]::Synchronized(@{
 })
 # What's let go of: each a runspace to close, with the module it loaded, and for a read that ran out of time or was
 # stopped (Invoke-SccmRead) its shell and the handle of its stop. Both can take as long as SCCM does, so the read doesn't
-# wait for them, and the timer disposes of them once they're done (Clear-SccmStopping). The search runspaces add to this
+# wait for them, and the timer disposes of them once they're done (Clear-SccmStopping). SCCM's runspaces add to this
 # same queue, up to a moment after their read is given up on: the timer goes on that many ticks with nothing to do.
 $script:SccmStopping = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
 $script:SccmStopTicks = 0
@@ -121,7 +121,7 @@ $script:SccmLinkScript = {
 }
 
 function Get-SccmReadFunction {
-    # The functions a read needs on a search runspace to ask SCCM, as Start-BackgroundRead's -Functions.
+    # The functions a read needs on SCCM's runspaces to ask it, as Start-BackgroundRead's -Functions.
     'Invoke-SccmRead', 'New-SccmRunspace', 'Close-SccmRunspace', 'Get-SccmFailureReason', 'Test-SccmRefusal', 'Get-SccmDeadline', 'Get-SccmDomain', 'Test-SccmText', 'Get-ErrorKind', 'ConvertTo-SccmText', 'Get-SccmName', 'Find-SccmDevice', 'Select-SccmDevice',
     'Read-SccmBatch', 'Get-SccmInventory', 'Get-SccmSpec', 'Get-SccmSummary', 'Get-SccmTest', 'Test-SccmServer'
 }
@@ -535,51 +535,57 @@ function Get-SccmSpec($Sccm, [string]$Name, [string]$Domain, [string]$Sid) {
     # and its Reason when NotChecked), then that record's inventory (Get-SccmInventory's), when there's one. Ambiguous
     # says how many records there are (Count) and reads the latest that has an inventory: the latest can be one SCCM
     # only discovered, never inventoried. At most SccmSpecTries of them, while there's time; Latest: whether the one read
-    # (Device) is the latest, and when it isn't, LatestSkipped says why: Empty (read, nothing in it) or Unread (sections
-    # failed). NoInventory: none of those read has one, their content sections (SccmContentSections) read and empty, as
-    # SCCM keeps a computer it discovered but never had a client on; Inventory is then $null and Reason says so, and
+    # (Device) is the latest, and when it isn't, LatestSkipped says what the newer ones were: Empty (all read, nothing in
+    # them) or Unread (sections of one at least failed); HasRows: whether the one read has rows, as it may have only
+    # sections that failed. NoInventory: none of those read has one, their content sections (SccmContentSections) read
+    # and empty, as SCCM keeps a computer it discovered but never had a client on; Inventory is then $null and Reason says so, and
     # whether records were left unread. A content section that failed isn't empty: that inventory is kept, for its
     # error to be seen, unless a later record has rows; one of which nothing was read only when it's the latest, as
     # there's nothing else to show. $Domain: the DNS name of the computer's domain.
     $until = Get-SccmDeadline
     $find = Find-SccmDevice $Sccm -Name $Name -Until $until
     $answer = Select-SccmDevice $find $Name -Sid $Sid -Domain $Domain
-    $result = @{ Answer = $answer.Answer; Reason = $answer.Reason; Device = $answer.Device; Count = @($answer.Candidates).Count; Latest = $true; LatestSkipped = ''; Inventory = $null }
+    $result = @{ Answer = $answer.Answer; Reason = $answer.Reason; Device = $answer.Device; Count = @($answer.Candidates).Count; Latest = $true; LatestSkipped = ''; HasRows = $false; Inventory = $null }
     if (-not $answer.Device) { return $result }
     $failed = $null
-    $tried, $empty, $stopped, $skipped, $took = 0, 0, $false, '', 0
-    foreach ($device in @($answer.Candidates | Select-Object -First $script:SccmSpecTries)) {
+    # Stopped: why records were left, Time (no time for a whole inventory) or Unread (nothing of the last was read).
+    $tried, $empty, $stopped, $skipped, $took = 0, 0, '', '', 0
+    # At least the first, whatever SccmSpecTries says.
+    foreach ($device in @($answer.Candidates | Select-Object -First ([math]::Max(1, [int]$script:SccmSpecTries)))) {
         # The first is read whatever the time: Get-SccmInventory then says it's up. Another only with time for a whole
         # inventory, as long as the first took and never less than a query's own time: a query cut shorter would time
         # out on Repère's end, blamed on SCCM, and take the runspace and its module with it.
-        if ($tried -and ($until - [datetime]::UtcNow).TotalSeconds -lt [math]::Max($took, $script:SccmQuerySeconds)) { $stopped = $true; break }
+        if ($tried -and ($until - [datetime]::UtcNow).TotalSeconds -lt [math]::Max($took, $script:SccmQuerySeconds)) { $stopped = 'Time'; break }
         $tried++
         $start = [datetime]::UtcNow
         $inventory = Get-SccmInventory $Sccm ([int64]$device.ResourceID) -Until $until
         if ($tried -eq 1) { $took = ([datetime]::UtcNow - $start).TotalSeconds }
         $shown = @($script:SccmContentSections | ForEach-Object { $inventory[$_] } | Where-Object { $_ })
         if (@($shown | Where-Object { $_.Read -and @($_.Rows | Where-Object { $_ }).Count }).Count) {
-            $result.Device, $result.Inventory, $result.Latest, $result.LatestSkipped = $device, $inventory, ($tried -eq 1), $skipped
+            $result.Device, $result.Inventory, $result.Latest, $result.LatestSkipped, $result.HasRows = $device, $inventory, ($tried -eq 1), $skipped, $true
             return $result
         }
         $unread = @($shown | Where-Object { -not $_.Read }).Count
-        if ($tried -eq 1) { $skipped = if ($unread) { 'Unread' } else { 'Empty' } }
         # Nothing read at all: SCCM isn't answering, and wouldn't for the next record either. The latest is still shown
         # with its errors; a later one isn't, as if it had an inventory: the ones before it are said empty.
         if ($unread -and $unread -eq $shown.Count) {
             if ($tried -eq 1) { $failed = @{ Device = $device; Inventory = $inventory; Latest = $true; Skipped = '' } }
-            $stopped = $true
+            $stopped = 'Unread'
             break
         }
-        if ($unread -and -not $failed) { $failed = @{ Device = $device; Inventory = $inventory; Latest = $tried -eq 1; Skipped = $(if ($tried -gt 1) { $skipped }) } }
+        if ($unread -and -not $failed) { $failed = @{ Device = $device; Inventory = $inventory; Latest = $tried -eq 1; Skipped = $skipped } }
+        # What the ones passed over were, for the next: Unread once one wasn't read in full, Empty while all were.
+        $skipped = if ($unread -or $skipped -eq 'Unread') { 'Unread' } else { 'Empty' }
         if (-not $unread) { $empty++ }
     }
     if ($failed) {
-        $result.Device, $result.Inventory, $result.Latest, $result.LatestSkipped = $failed.Device, $failed.Inventory, $failed.Latest, "$($failed.Skipped)"
+        # Only sections that failed: no rows, whatever was said before.
+        $result.Device, $result.Inventory, $result.Latest, $result.LatestSkipped, $result.HasRows = $failed.Device, $failed.Inventory, $failed.Latest, "$($failed.Skipped)", $false
         return $result
     }
     $result.Answer = 'NoInventory'
     $result.Reason = if ($result.Count -le 1) { Tr "SCCM n'a pas d'inventaire de cet ordinateur" }
+                     elseif ($stopped -eq 'Time') { (Tr "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur ({0} sur {1}) ; il ne restait pas le temps de lire la suivante") -f $empty, $result.Count }
                      elseif ($stopped) { (Tr "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur ({0} sur {1}) ; la suivante n'a pas pu être lue") -f $empty, $result.Count }
                      elseif ($tried -eq $result.Count) { (Tr "SCCM n'a d'inventaire d'aucune des {0} fiches de cet ordinateur") -f $tried }
                      else { (Tr "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur ({0} sur {1})") -f $tried, $result.Count }

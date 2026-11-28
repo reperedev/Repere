@@ -2,7 +2,8 @@
 # LAPS passwords and BitLocker keys) run
 # on the search runspaces ($searchPool, which load the AD module), and their result comes back on the window's thread.
 # A runspace has none of the script's functions or variables: Start-BackgroundRead sends the ones a read needs, and
-# the row builder's helpers (Get-OUPath…). Dot-sourced by the main script, before the pages.
+# the row builder's helpers (Get-OUPath…). SCCM's reads run on runspaces of their own (Get-SccmReadPool). Dot-sourced
+# by the main script, before the pages.
 
 # The reads under way: each its PowerShell, the handle of its result, and what to do with it; and the timer that
 # collects those that ended, made as the script loads like the window's other timers. (Not $BackgroundTimer: the main
@@ -52,12 +53,29 @@ function Test-ReadTimedOut($Read, [datetime]$Now = [datetime]::UtcNow) {
     [bool]($Read.Timeout -gt 0 -and $Read.Handle -and -not $Read.Handle.IsCompleted -and $started -and ($Now - [datetime]$started).TotalSeconds -ge $Read.Timeout)
 }
 
+function Get-SccmReadPool {
+    # The runspaces SCCM's reads run on (Start-BackgroundRead -Sccm), opened at the first: one can wait minutes for
+    # SCCM, and two on the search runspaces would hold all of a single domain's, its searches then waiting. Two: SCCM
+    # answers one at a time anyway (Sccm.ps1's gate), and a second lets one stuck after its time limit end on its own
+    # while the next goes on. Without the AD module, which no read of SCCM uses and which would take its time to load
+    # first; with the fake AD, its module, as the search runspaces have it. One that broke is disposed of for a new one.
+    $pool = $script:SccmReadPool
+    if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de SCCM : $_" } }
+    $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+    if (Get-Variable useFakeAD -Scope Script -ValueOnly -ErrorAction Ignore) { $state.ImportPSModule($script:searchModule) }
+    $script:SccmReadPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
+    $null = $script:SccmReadPool.BeginOpen($null, $null)
+    $script:SccmReadPool
+}
+$script:SccmReadPool = $null
+
 function Start-BackgroundRead {
-    # Runs $Command with $Arguments on a search runspace, with $Functions defined there and $Variables as its
-    # script-scope variables; then, on the window's thread, & $OnDone $Context $Result $Problem $TimedOut ($Problem: the
-    # error's message, or $null). $Timeout: the most seconds it may run ($script:ReadTimeout by default, 0 for no
-    # limit). Past it, the read is stopped, and $OnDone gets no result, Get-ReadTimeoutProblem as its problem and
-    # $TimedOut $true.
+    # Runs $Command with $Arguments on a search runspace (with -Sccm, one of SCCM's reads, Get-SccmReadPool's), with
+    # $Functions defined there and $Variables as its script-scope variables; then, on the window's thread, & $OnDone
+    # $Context $Result $Problem $TimedOut ($Problem: the error's message, or $null). $Timeout: the most seconds it may
+    # run ($script:ReadTimeout by default, 0 for no limit). Past it, the read is stopped, and $OnDone gets no result,
+    # Get-ReadTimeoutProblem as its problem and $TimedOut $true.
     param(
         [Parameter(Mandatory)] [string]$Command,
         [object[]]$Arguments = @(),
@@ -65,7 +83,8 @@ function Start-BackgroundRead {
         [hashtable]$Variables = @{},
         [Parameter(Mandatory)] [scriptblock]$OnDone,
         $Context,
-        [int]$Timeout = $script:ReadTimeout
+        [int]$Timeout = $script:ReadTimeout,
+        [switch]$Sccm
     )
     # ConvertTo-FrenchError (Errors.ps1) on every one: a read says why a part of it couldn't be read.
     $Functions = @($Functions) + 'ConvertTo-FrenchError'
@@ -83,12 +102,13 @@ foreach (`$name in `$Variables.Keys) { Set-Variable -Scope Script -Name `$name -
 $($definitions -join [Environment]::NewLine)
 & '$Command' @Arguments
 "@
+    $pool = if ($Sccm) { Get-SccmReadPool } else { $script:searchPool }
     $shell = [powershell]::Create()
-    $shell.RunspacePool = $script:searchPool
+    $shell.RunspacePool = $pool
     $null = $shell.AddScript($script).AddArgument($Variables).AddArgument($Arguments).AddArgument($script:rowBuilderScript).AddArgument($clock)
     # Asked while the runspaces are still opening (right after launch): started by the timer once they have.
-    $handle = if ("$($script:searchPool.RunspacePoolStateInfo.State)" -notin 'BeforeOpen', 'Opening') { $shell.BeginInvoke() }
-    $script:BackgroundReadList.Add(@{ Shell = $shell; Handle = $handle; OnDone = $OnDone; Context = $Context; Timeout = $Timeout; Clock = $clock; Stopped = $false })
+    $handle = if ("$($pool.RunspacePoolStateInfo.State)" -notin 'BeforeOpen', 'Opening') { $shell.BeginInvoke() }
+    $script:BackgroundReadList.Add(@{ Shell = $shell; Handle = $handle; OnDone = $OnDone; Context = $Context; Timeout = $Timeout; Clock = $clock; Stopped = $false; Pool = $pool })
     $script:BackgroundReadTimer.Start()
 }
 
@@ -112,18 +132,17 @@ function Complete-BackgroundRead {
         try { & $read.OnDone $read.Context $null ([System.Management.Automation.PipelineStoppedException]::new().Message) $false }
         catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
     }
-    # Those that waited for the runspaces, which have opened or never will: the error then goes to their OnDone. Not
+    # Those that waited for their runspaces, which have opened or never will: the error then goes to their OnDone. Not
     # one an OnDone above stopped: the next tick drops it.
-    if ("$($script:searchPool.RunspacePoolStateInfo.State)" -notin 'BeforeOpen', 'Opening') {
-        foreach ($read in @($script:BackgroundReadList | Where-Object { -not $_.Handle -and -not $_.Stopped })) {
-            try { $read.Handle = $read.Shell.BeginInvoke() }
-            catch {
-                $why = $_.Exception.Message
-                $null = $script:BackgroundReadList.Remove($read)
-                $read.Shell.Dispose()
-                try { & $read.OnDone $read.Context $null $why $false }
-                catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
-            }
+    foreach ($read in @($script:BackgroundReadList | Where-Object { -not $_.Handle -and -not $_.Stopped })) {
+        if ("$($read.Pool.RunspacePoolStateInfo.State)" -in 'BeforeOpen', 'Opening') { continue }
+        try { $read.Handle = $read.Shell.BeginInvoke() }
+        catch {
+            $why = $_.Exception.Message
+            $null = $script:BackgroundReadList.Remove($read)
+            $read.Shell.Dispose()
+            try { & $read.OnDone $read.Context $null $why $false }
+            catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
         }
     }
     # The reads that ended: their result (the last object written), or their error, to their OnDone.

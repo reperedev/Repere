@@ -1337,11 +1337,13 @@ $noticeTimer.Add_Tick({
 })
 $toast.Add_MouseEnter({ $script:noticeTimer.Stop() })
 $noticePersists = $false
+# What the bar shows (Show-ActionNotice's own words and Owner), whether it's a check's toast, or a kept one put back,
+# and how many notices were shown (Show-KeptNoticeSince); the kept toasts others covered (gpupdate under way,
+# Paramètres unreadable), the last on top, back once what covers them is over and no check runs (Restore-ReplacedNotice).
+$noticeShown, $noticeIsCheck, $noticeIsRestored, $noticeCount = $null, $false, $false, 0
+$noticeReplaced = [System.Collections.Generic.List[object]]::new()
 $toast.Add_MouseLeave({ if (-not $script:noticePersists) { $script:noticeTimer.Start() } })
-$root.FindName('toast_close').Add_Click({
-    $script:noticeTimer.Stop()
-    $script:toast.Visibility = 'Collapsed'
-})
+$root.FindName('toast_close').Add_Click({ Close-ActionNotice })
 
 function Get-LastShownSelection($Grid) {
     # The selected item lowest in the grid among those whose row shows whole, or $null: what the notice bar must not
@@ -1358,11 +1360,38 @@ function Get-LastShownSelection($Grid) {
     $last
 }
 
-function Show-ActionNotice([string]$Title, [string]$Text, [string]$Details, [switch]$Persist) {
+function Set-NoticeState([string]$Title, [string]$Text, [string]$Details, [string]$Owner, [bool]$Check, [bool]$Persist) {
+    # What Show-ActionNotice notes as it shows a notice. Owner: the action it's of, its Title unless said. Another
+    # action's kept toast that a check's covers, or another kept one ($Persist: gpupdate under way over Paramètres
+    # unreadable), or one put back (Restore-ReplacedNotice) that anything covers, goes on top of those to come back.
+    # (A check's own comes back from ComputerActions.ps1's list.) A notice of an action, but a check's, is where that
+    # action went on: a copy of its kept toast is over.
+    if (-not $Owner) { $Owner = $Title }
+    if (-not $Check) { Remove-ReplacedNotice $Owner }
+    $shown = $script:noticeShown
+    if ($script:noticePersists -and $shown -and -not $script:noticeIsCheck -and ($Check -or $Persist -or $script:noticeIsRestored) -and $shown.Owner -cne $Owner) {
+        $script:noticeReplaced.Add($shown)
+    }
+    $script:noticeShown = @{ Title = $Title; Text = $Text; Details = $Details; Owner = $Owner }
+    $script:noticeIsCheck, $script:noticeIsRestored = $Check, $false
+    $script:noticeCount++
+}
+
+function Remove-ReplacedNotice([string]$Owner) {
+    # Owner's copies among the toasts checks covered: what they said is over.
+    for ($i = $script:noticeReplaced.Count - 1; $i -ge 0; $i--) {
+        if ($script:noticeReplaced[$i].Owner -ceq $Owner) { $script:noticeReplaced.RemoveAt($i) }
+    }
+}
+
+function Show-ActionNotice([string]$Title, [string]$Text, [string]$Details, [switch]$Persist, [string]$Owner, [switch]$Check, [switch]$Quiet) {
     # « Désactivé » and « ORD-10 » in the bar at the bottom of the window for a few seconds, with a green check (a red
     # mark when it says ✖, the accent for a summary such as « 2 en ligne sur 4 »); Details (each computer's line) in its
     # tooltip. AD's English errors in French. Persist: it stays until Hide-ActionNotice or the next notice, for what's still under way
-    # (« Connexion à ORD-01… »).
+    # (« Connexion à ORD-01… »). Owner: the action it's of (Set-NoticeState), its Title unless said. Check: a check of
+    # Caractéristiques' own toast (ComputerActions.ps1). Quiet: one already read, back in the bar, which Narrator doesn't
+    # read again.
+    Set-NoticeState $Title $Text $Details $Owner ([bool]$Check) ([bool]$Persist)
     $Text = ConvertTo-FrenchError $Text
     $Details = ConvertTo-FrenchError $Details
     $icon, $colors = if ($Text.StartsWith('✔')) { 'check', ('R.SuccessBg', 'R.SuccessText') }
@@ -1393,7 +1422,7 @@ function Show-ActionNotice([string]$Title, [string]$Text, [string]$Details, [swi
     $toast.Visibility = 'Visible'
     # Once shown: a collapsed text isn't in UI Automation, so its event would reach no one.
     $peer = [System.Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($script:actionNotice)
-    if ($peer) { $peer.RaiseAutomationEvent([System.Windows.Automation.Peers.AutomationEvents]::LiveRegionChanged) }
+    if ($peer -and -not $Quiet) { $peer.RaiseAutomationEvent([System.Windows.Automation.Peers.AutomationEvents]::LiveRegionChanged) }
     if ($null -ne $keep) {
         $null = $script:win.Dispatcher.BeginInvoke([Action]{ $grid.ScrollIntoView($keep) }.GetNewClosure(), [System.Windows.Threading.DispatcherPriority]::Loaded)
     }
@@ -1409,11 +1438,53 @@ function Show-ActionNotice([string]$Title, [string]$Text, [string]$Details, [swi
     if (-not $Persist) { $script:noticeTimer.Start() }
 }
 
-function Hide-ActionNotice {
-    # The toast that Persist kept, once what it said is over. A notice shown since then stays its few seconds.
+function Hide-ActionNotice([string]$Owner, [switch]$Check) {
+    # The toast that Persist kept, once what it said is over: Owner's (Show-ActionNotice's), or with Check the check's
+    # own; with neither, none. Another's up stays, as does a notice shown since, its few seconds; Owner's copy among
+    # those kept under it is dropped. Once hidden, what's still kept comes back (Show-KeptNoticeSince), after the
+    # caller: what it shows next, its outcome, would only cover it at once.
+    if ($Owner) { Remove-ReplacedNotice $Owner }
     if (-not $script:noticePersists) { return }
+    $mine = if ($Check) { $script:noticeIsCheck } else { -not $script:noticeIsCheck -and $Owner -and $script:noticeShown.Owner -ceq $Owner }
+    if (-not $mine) { return }
     $script:noticePersists = $false
     $script:toast.Visibility = 'Collapsed'
+    $null = $script:win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action[object]]{
+        param($count)
+        $null = Show-KeptNoticeSince $count
+    }, $script:noticeCount)
+}
+
+function Show-KeptNoticeSince([int]$Count) {
+    # What's still kept, back in the bar (Show-KeptNotice, ComputerActions.ps1), unless a notice was shown since $Count
+    # (noticeCount): it fades, and its tick brings it back then.
+    if ($script:noticeCount -ne $Count -or -not (Get-Command Show-KeptNotice -ErrorAction Ignore)) { return $false }
+    Show-KeptNotice
+}
+
+function Close-ActionNotice {
+    # The toast's ×: it goes at once. A kept one (Persist) is closed for good, with what's kept under it: the toasts it
+    # covered, and (ComputerActions.ps1) the running checks'. A passing one is only over sooner: what's kept comes back,
+    # as once its few seconds are over (the timer's tick).
+    $kept = $script:noticePersists
+    $script:noticeTimer.Stop()
+    $script:toast.Visibility = 'Collapsed'
+    $script:noticePersists = $false
+    if ($kept) {
+        $script:noticeReplaced.Clear()
+        $script:SpecsCheckNotices.Clear()
+    }
+    elseif (Get-Command Show-KeptNotice -ErrorAction Ignore) { $null = Show-KeptNotice }
+}
+
+function Restore-ReplacedNotice {
+    # The last kept toast a check covered, back in the bar, quietly: Narrator read it already. $false when there's none.
+    if (-not $script:noticeReplaced.Count) { return $false }
+    $replaced = $script:noticeReplaced[$script:noticeReplaced.Count - 1]
+    $script:noticeReplaced.RemoveAt($script:noticeReplaced.Count - 1)
+    Show-ActionNotice $replaced.Title $replaced.Text $replaced.Details -Owner $replaced.Owner -Persist -Quiet
+    $script:noticeIsRestored = $true
+    $true
 }
 
 # What can be done to the selected computers: the action bar, the right-click menu and the actions behind them.

@@ -418,11 +418,25 @@ function Update-SpecsSectionHeader($State, [string]$Key) {
 }
 
 function Set-SpecsBusy($State, [bool]$Busy) {
-    $State.Controls['spec_cancel'].Visibility = ConvertTo-Visibility $Busy
-    $State.Controls['spec_refresh'].IsEnabled = -not $Busy
+    # While a reading runs: Annuler, and no Actualiser, Copier or Exporter, nor each section's copy (Copy-SpecsReport
+    # does nothing meanwhile). A button that goes while it has the keyboard's focus (F5 or Entrée on Actualiser,
+    # Annuler) hands it on, rather than leave it nowhere and Tab start again from the top: to Annuler as a reading
+    # starts, to Actualiser once it's over, a section's copy to its title.
+    $cancel = $State.Controls['spec_cancel']
     $hasData = -not $Busy -and [bool]$State.Last
-    $State.Controls['spec_copy'].IsEnabled = $hasData
-    $State.Controls['spec_export'].IsEnabled = $hasData
+    $enabled = [ordered]@{ spec_refresh = -not $Busy; spec_copy = $hasData; spec_export = $hasData }
+    foreach ($section in $script:SpecsSections.Keys) { $enabled["copy_$section"] = $hasData }
+    $focus = if (-not $Busy -and $cancel.IsKeyboardFocused) { $State.Controls['spec_refresh'] }
+    foreach ($name in $enabled.Keys) {
+        $control = $State.Controls[$name]
+        if (-not $control) { continue }
+        if (-not $enabled[$name] -and $control.IsKeyboardFocused) {
+            $focus = if ($name -like 'copy_*') { $State.Controls["toggle_$($name.Substring(5))"] } else { $cancel }
+        }
+        $control.IsEnabled = $enabled[$name]
+    }
+    $cancel.Visibility = ConvertTo-Visibility $Busy
+    if ($focus) { $null = $focus.Focus() }
 }
 
 function Set-SpecsView($State, [bool]$Failed) {
@@ -597,8 +611,8 @@ function Clear-SpecsReading($State, [string]$Status) {
 }
 
 function Start-SpecsSccmReading($State, [string]$Why, [switch]$Chosen) {
-    # SCCM's inventory of the computer, which couldn't be read ($Why, how the banner says it: « ne répond pas »), on a
-    # search runspace (Get-SccmSpec). Annuler or a closed window stop it (Stop-SpecsReading) and drop its answer. No
+    # SCCM's inventory of the computer, which couldn't be read ($Why, how the banner says it: « ne répond pas »), on
+    # SCCM's runspaces (Get-SccmSpec). Annuler or a closed window stop it (Stop-SpecsReading) and drop its answer. No
     # SID: the results don't read it, and Select-SccmDevice does without. -Chosen: the user asked for it (Lire depuis
     # SCCM), which SccmChosen keeps; read by itself, only an inventory shown sets it, and Annuler puts back what it was
     # (Chosen, in the read's context).
@@ -615,7 +629,7 @@ function Start-SpecsSccmReading($State, [string]$Why, [switch]$Chosen) {
     }
     try {
         Start-BackgroundRead -Command 'Get-SccmSpec' -Arguments @($site, $State.Computer.ComputerName, $State.Computer.Domain) `
-            -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Context $context -OnDone {
+            -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Sccm -Context $context -OnDone {
             param($context, $read, $problem)
             Start-SccmStopSweep
             $state = $context.State

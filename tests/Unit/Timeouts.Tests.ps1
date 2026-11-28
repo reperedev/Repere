@@ -130,9 +130,40 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
             $script:StopTest.Done.Problem | Should -BeExactly ([System.Management.Automation.PipelineStoppedException]::new().Message)
         }
         finally {
+            # A read the test left, when it failed: not for the next test's ticks to collect.
+            foreach ($read in @($script:BackgroundReadList | Where-Object { [object]::ReferenceEquals($_.Context, $script:StopTest.First) -or [object]::ReferenceEquals($_.Context, $script:StopTest.Second) })) {
+                $null = $script:BackgroundReadList.Remove($read)
+                $read.Shell.Dispose()
+            }
             $script:BackgroundReadTimer.Stop()
             $script:searchPool.Dispose()
             $script:searchPool = $opened
+        }
+    }
+
+    It 'Runs SCCM''s reads on runspaces of their own: two that wait don''t keep a search waiting' {
+        # The search runspaces are two, as with a single domain.
+        $script:PoolTest = @{ Slow = @{ Id = 'slow' }; Done = @{} }
+        try {
+            foreach ($i in 1, 2) { Start-BackgroundRead -Command 'Wait-SlowRead' -Timeout 0 -Sccm -Context $script:PoolTest.Slow -OnDone {} }
+            # Both running, as the timer starts them once SCCM's runspaces have opened.
+            $slow = @($script:BackgroundReadList | Where-Object { [object]::ReferenceEquals($_.Context, $script:PoolTest.Slow) })
+            for ($i = 0; $i -lt 200 -and @($slow | Where-Object { -not $_.Clock.Started }).Count; $i++) { Complete-BackgroundRead; Start-Sleep -Milliseconds 50 }
+            @($slow | Where-Object { $_.Clock.Started }).Count | Should -Be 2
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { param($context, $read) $script:PoolTest.Done.Read = $read }
+            $quick = $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
+            [object]::ReferenceEquals($quick.Pool, $script:searchPool) | Should -BeTrue
+            @($script:BackgroundReadList | Where-Object { [object]::ReferenceEquals($_.Pool, $script:SccmReadPool) }).Count | Should -Be 2
+            $quick.Handle.AsyncWaitHandle.WaitOne(10000) | Should -BeTrue
+            Complete-BackgroundRead
+            $script:PoolTest.Done.Read | Should -BeExactly 'lu'
+        }
+        finally {
+            Stop-BackgroundRead $script:PoolTest.Slow
+            foreach ($read in @($script:BackgroundReadList | Where-Object { $_.Handle })) { $null = $read.Handle.AsyncWaitHandle.WaitOne(10000) }
+            Complete-BackgroundRead
+            $script:BackgroundReadTimer.Stop()
+            if ($script:SccmReadPool) { $script:SccmReadPool.Dispose(); $script:SccmReadPool = $null }
         }
     }
 

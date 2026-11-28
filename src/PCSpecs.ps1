@@ -1025,8 +1025,9 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
     # Copier and Exporter show it as a live reading: Source SCCM, ScanDate (its last hardware inventory, $null when SCCM
     # doesn't say), ScanFailure (why that date couldn't be read, '' when it was: it's no section's, so not in Errors,
     # which counts sections), Candidates (the records SCCM has that may be this computer), Latest (whether the one read
-    # is the latest of them, Get-SccmSpec's: the latest may have no inventory), LatestSkipped (why not: Empty or
-    # Unread, '' when it is or Get-SccmSpec didn't say), Doubtful
+    # is the latest of them, Get-SccmSpec's: the latest may have no inventory), LatestSkipped (what the newer ones were:
+    # Empty or Unread, '' when it is or Get-SccmSpec didn't say), HasRows (whether it has rows: it may have only
+    # sections that failed; $true when Get-SccmSpec didn't say), Doubtful
     # (the record read may not be this computer's: Select-SccmDevice's Ambiguous, even alone) and Missing, the
     # sections its inventory doesn't have: Écrans, Batterie and Station d'accueil, which it doesn't collect by default,
     # and one whose classes are all empty. A class that couldn't be read is its section's error. As of the scan: no
@@ -1039,7 +1040,7 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         Query = $Query; Timestamp = Get-Date; Reachable = $true; Errors = [ordered]@{}; Alerts = @()
         General = $null; Network = $null; Processor = $null; Memory = $null; Disk = $null; Monitor = $null; Battery = $null; Dock = $null; Software = $null
         Timings = [ordered]@{}; Protocol = $null; SoftwareVia = $null
-        Source = 'SCCM'; ScanDate = $null; ScanFailure = ''; Candidates = [int]$Read.Count; Latest = $Read['Latest'] -ne $false; LatestSkipped = "$($Read['LatestSkipped'])"; Doubtful = $Read.Answer -eq 'Ambiguous'
+        Source = 'SCCM'; ScanDate = $null; ScanFailure = ''; Candidates = [int]$Read.Count; Latest = $Read['Latest'] -ne $false; LatestSkipped = "$($Read['LatestSkipped'])"; HasRows = $Read['HasRows'] -ne $false; Doubtful = $Read.Answer -eq 'Ambiguous'
         Missing = [System.Collections.Generic.List[string]]::new()
     }
     foreach ($key in 'Monitor', 'Battery', 'Dock') { $result.Missing.Add($key) }
@@ -1123,14 +1124,18 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $cores = ($cpus | ForEach-Object { [int]"$($_.NumberOfCores)" } | Measure-Object -Sum).Sum
         $threads = ($cpus | ForEach-Object { [int]"$($_.NumberOfLogicalProcessors)" } | Measure-Object -Sum).Sum
         $clock = [int]"$($first.MaxClockSpeed)"
-        $architecture = switch ("$($first.Architecture)") { '0' { 'x86' } '5' { 'ARM' } '9' { 'x64' } '12' { 'ARM64' } default { $na } }
-        # A site's PROCESSOR class may not have Architecture (Read-SccmRow then gives $null), only AddressWidth: the
-        # computer's SystemType (« ARM64-based PC ») tells ARM apart.
         $value = { param($Row, [string]$Name) if ($Row) { $property = $Row.PSObject.Properties[$Name]; if ($property) { "$($property.Value)" } } }
+        $code = & $value $first 'Architecture'
+        $architecture = if (-not $code) { $na } else { switch ($code) { '0' { 'x86' } '5' { 'ARM' } '9' { 'x64' } '12' { 'ARM64' } default { (Tr 'Inconnue ({0})') -f $code } } }
+        # A site's PROCESSOR class may not have Architecture (Read-SccmRow then gives $null), only AddressWidth: the
+        # computer's SystemType (« ARM64-based PC », « x64-based PC ») tells ARM apart, and without it only the width
+        # is known. A code Repère doesn't know is said as a live reading says it: the width wouldn't say what it is.
         $width = & $value $first 'AddressWidth'
-        if ($architecture -eq $na -and $width -in '32', '64') {
-            $arm = (& $value $system 'SystemType') -match '^ARM'
-            $architecture = if ($width -eq '64') { if ($arm) { 'ARM64' } else { 'x64' } } elseif ($arm) { 'ARM' } else { 'x86' }
+        if (-not $code -and $width -in '32', '64') {
+            $type = & $value $system 'SystemType'
+            $architecture = if ($type -match '^ARM') { if ($width -eq '64') { 'ARM64' } else { 'ARM' } }
+                            elseif ($type) { if ($width -eq '64') { 'x64' } else { 'x86' } }
+                            else { (Tr '{0} bits') -f $width }
         }
         $model = Format-PCCpuName "$($first.Name)" ([bool]$clock)
         [pscustomobject]@{
@@ -1220,12 +1225,15 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
 
 function Get-SccmRecordNote($Specs) {
     # What the window and the report say of the record read, when it may not be this computer's: several records (the
-    # latest, or the latest with an inventory), or one Repère isn't sure of. Nothing otherwise.
+    # latest, the latest with an inventory, an older one when a newer couldn't be read, or one read only in part after
+    # newer ones without), or one Repère isn't sure of. Nothing otherwise.
     $more = { param($name) if ($Specs.PSObject.Properties[$name]) { $Specs.$name } }
     if ($Specs.Candidates -gt 1) {
         if ((& $more 'Latest') -eq $false) {
-            # The latest unread isn't known empty: it may well be the one with the inventory.
-            if ((& $more 'LatestSkipped') -eq 'Unread') { return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : la plus récente n''a pas pu être lue, voici la suivante qui a un inventaire.') -f $Specs.Candidates }
+            # Without rows, it's the first one that failed, after newer ones read and empty.
+            if ((& $more 'HasRows') -eq $false) { return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : aucune plus récente n''a d''inventaire, voici celle-ci, qui n''a pas pu être lue en entier.') -f $Specs.Candidates }
+            # A newer one not read in full isn't known empty: it may well be the one with the inventory.
+            if ((& $more 'LatestSkipped') -eq 'Unread') { return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : une plus récente n''a pas pu être lue en entier, voici une plus ancienne qui a un inventaire.') -f $Specs.Candidates }
             return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : voici la plus récente qui a un inventaire.') -f $Specs.Candidates
         }
         return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : voici la plus récente.') -f $Specs.Candidates

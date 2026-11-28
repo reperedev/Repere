@@ -2071,14 +2071,26 @@ function Test-SpecsCancel {
         if ($model -ne 'Latitude 5440' -or $battery -ne '…') { $problems.Add("during the reading, the model is '$model' and the battery '$battery'") }
         if (-not (Test-WindowEnabled)) { $problems.Add('the main window is disabled during the reading') }
         if ((Get-DialogPart $specsWindow 'spec_refresh').Current.IsEnabled) { $problems.Add('Actualiser is enabled during the reading') }
+        if ((Get-DialogPart $specsWindow 'copy_General').Current.IsEnabled) { $problems.Add("Général's copy is enabled during the reading") }
 
-        Invoke-Element (Get-DialogPart $specsWindow 'spec_cancel')
+        # Annuler from the keyboard: the focus goes on to Actualiser, not nowhere, as Annuler goes.
+        (Get-DialogPart $specsWindow 'spec_cancel').SetFocus()
+        Send-Key 0x20 $specsWindow
         Start-Sleep -Milliseconds 300
         if ($status.Current.Name -ne 'Lecture annulée.') { $problems.Add("after Annuler, status is '$($status.Current.Name)'") }
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused.Current.AutomationId -ne 'spec_refresh') { $problems.Add("after Annuler, the focus is on '$($focused.Current.AutomationId)'") }
         $battery = Get-SpecsValue $specsWindow 'spec_Battery_Capacity'
         if ($battery -ne '—') { $problems.Add("after Annuler, the battery shows '$battery'") }
         if ((Get-DialogPart $specsWindow 'spec_copy').Current.IsEnabled) { $problems.Add('Copier is enabled without a complete reading') }
         if (-not (Get-DialogPart $specsWindow 'spec_refresh').Current.IsEnabled) { $problems.Add('Actualiser is disabled after Annuler') }
+        # Actualiser from the keyboard: it goes while the reading runs, and hands the focus to Annuler.
+        Send-Key 0x20 $specsWindow
+        Start-Sleep -Milliseconds 300
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused.Current.AutomationId -ne 'spec_cancel') { $problems.Add("once Actualiser starts a reading, the focus is on '$($focused.Current.AutomationId)'") }
+        Invoke-Element (Get-DialogPart $specsWindow 'spec_cancel')
+        Start-Sleep -Milliseconds 300
 
         Send-Key 0x1B $specsWindow
         for ($i = 0; $i -lt 20 -and @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Caractéristiques — ORD-01' }).Count; $i++) { Start-Sleep -Milliseconds 250 }
@@ -6954,7 +6966,11 @@ function Test-SpecsSccmCancel {
         Close-SpecsWindow $specsWindow
         # ORD-09, which SCCM has no record of, takes one query: said within seconds, not once ORD-06's whole inventory
         # (a dozen queries) would have been read.
-        # A fixed deadline: ORD-06's read, left to run, would hold SCCM for about 24 s.
+        # The deadline: half of what ORD-06's read, left to run, would hold SCCM for (a dozen queries, each the delay, read
+        # as the fake reads it), and never less than ORD-09's ping and its one query take.
+        $delay = 0
+        $null = [int]::TryParse("$env:REPERE_FAKEAD_SCCM_DELAY", [ref]$delay)
+        $seconds = [math]::Max(10, 6 * $delay)
         Select-ResultRow 'ORD-09'
         Invoke-ResultMenuItem 'Caractéristiques…'
         $expected = 'Caractéristiques : ✖ ORD-09 : hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM) · introuvable dans SCCM (avec vos accès)'
@@ -6964,7 +6980,7 @@ function Test-SpecsSccmCancel {
             $notice = if ($shown) { $shown.Current.Name } else { '' }
             if ($notice -eq $expected) { break }
             Start-Sleep -Milliseconds 150
-        } until ($watch.Elapsed.TotalSeconds -ge 10)
+        } until ($watch.Elapsed.TotalSeconds -ge $seconds)
         if ($notice -ne $expected) { $problems.Add("after $([int]$watch.Elapsed.TotalSeconds) s, ORD-09's toast says '$notice'") }
     }
 }

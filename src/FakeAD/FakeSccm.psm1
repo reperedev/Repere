@@ -6,7 +6,8 @@
 #   computer leaves: the first last scanned long ago, the second without a client, so never; VIEUX-01, which AD never had,
 #   obsolete;
 # - DOUBLE-01, twice, both current; DOUBLE-02, twice too, the latest without a client, so without an inventory, the
-#   other with one; RENTRE-01, an obsolete record and the current one, made since with another SID;
+#   other with one; TRIPLE-01, three times: the latest without a client, the next with a BIOS alone, the oldest with
+#   a computer system and a BIOS; RENTRE-01, an obsolete record and the current one, made since with another SID;
 # - this computer, for Paramètres › SCCM › Tester.
 #
 # For the tests:
@@ -63,6 +64,9 @@ $script:Devices = @(
     New-Device 16777225 'ORD-06' 'S-1-5-21-1-2-3-9006'
     New-Device 16777226 'DOUBLE-02' ''
     New-Device 16777227 'DOUBLE-02' '' @{ Client = 0; Active = 0; ClientVersion = $null }
+    New-Device 16777231 'TRIPLE-01' ''
+    New-Device 16777232 'TRIPLE-01' ''
+    New-Device 16777233 'TRIPLE-01' '' @{ Client = 0; Active = 0; ClientVersion = $null }
     New-Device 16777230 "$env:COMPUTERNAME" '' @{ FullDomainName = $script:HereDomain }
 )
 
@@ -88,6 +92,7 @@ $script:Classes = @{
         New-Row 16777230 @{ Name = "$env:COMPUTERNAME"; Domain = 'demo.local'; DomainRole = 1; Manufacturer = 'Contoso'; Model = 'Portable 300'; UserName = $null; SystemType = 'x64-based PC' }
         New-Row 16777225 @{ Name = 'ORD-06'; Domain = 'demo.local'; DomainRole = 1; Manufacturer = 'Contoso'; Model = 'Bureau 3000'; UserName = 'DEMO\pause'; SystemType = 'x64-based PC' }
         New-Row 16777226 @{ Name = 'DOUBLE-02'; Domain = 'demo.local'; DomainRole = 1; Manufacturer = 'Contoso'; Model = 'Bureau 3000'; UserName = $null; SystemType = 'x64-based PC' }
+        New-Row 16777231 @{ Name = 'TRIPLE-01'; Domain = 'demo.local'; DomainRole = 1; Manufacturer = 'Contoso'; Model = 'Bureau 3000'; UserName = $null; SystemType = 'x64-based PC' }
     )
     SMS_G_System_PC_BIOS                       = @(
         New-Row 16777217 @{ SerialNumber = 'DEMO0001'; SMBIOSBIOSVersion = '1.14.0'; ReleaseDate = [datetime]'2025-03-01'; Manufacturer = 'Contoso' }
@@ -98,6 +103,8 @@ $script:Classes = @{
         New-Row 16777222 @{ SerialNumber = 'DEMO0021'; SMBIOSBIOSVersion = '1.2.0'; ReleaseDate = $null; Manufacturer = 'Contoso' }
         New-Row 16777225 @{ SerialNumber = 'DEMO0006'; SMBIOSBIOSVersion = '2.4.1'; ReleaseDate = [datetime]'2023-06-01'; Manufacturer = 'Contoso' }
         New-Row 16777226 @{ SerialNumber = 'DEMO0026'; SMBIOSBIOSVersion = '2.4.1'; ReleaseDate = [datetime]'2023-06-01'; Manufacturer = 'Contoso' }
+        New-Row 16777231 @{ SerialNumber = 'DEMO0031'; SMBIOSBIOSVersion = '2.4.1'; ReleaseDate = [datetime]'2023-06-01'; Manufacturer = 'Contoso' }
+        New-Row 16777232 @{ SerialNumber = 'DEMO0032'; SMBIOSBIOSVersion = '2.4.1'; ReleaseDate = [datetime]'2023-06-01'; Manufacturer = 'Contoso' }
     )
     SMS_G_System_OPERATING_SYSTEM              = @(
         New-Row 16777217 @{ Caption = 'Microsoft Windows 11 Enterprise'; Version = '10.0.26100'; BuildNumber = '26100'; OSArchitecture = '64-bit'; InstallDate = $script:Now.AddDays(-200); LastBootUpTime = $script:Now.AddDays(-9); TotalVisibleMemorySize = [uint64]16500000 }

@@ -27,6 +27,7 @@ BeforeAll {
     function Close-SearchPool {
         $script:fakeADModule = $script:SavedFakeAD
         $script:searchPool.Dispose()
+        if ($script:SccmReadPool) { $script:SccmReadPool.Dispose(); $script:SccmReadPool = $null }
         $script:searchPool = $null
     }
 
@@ -474,15 +475,66 @@ Describe 'Caractéristiques from SCCM (Get-SccmSpec)' {
         $read.Inventory | Should -BeNullOrEmpty
     }
 
-    It 'Doesn''t start another record without time for a whole inventory, and says it wasn''t read' {
+    It 'Says what the newer of three records were: <Case>' -ForEach @(
+        # TRIPLE-01: the latest empty; the next with a BIOS alone, refused here or not; the oldest with rows.
+        @{ Case = 'empty, then rows'; Refused = $null; Tries = 3; Id = 16777232; Skipped = 'Empty'; HasRows = $true }
+        @{ Case = 'empty, failed, then rows'; Refused = 'PC_BIOS.*16777232'; Tries = 3; Id = 16777231; Skipped = 'Unread'; HasRows = $true }
+        @{ Case = 'empty, then failed'; Refused = 'PC_BIOS.*16777232'; Tries = 2; Id = 16777232; Skipped = 'Empty'; HasRows = $false }
+    ) {
+        $env:REPERE_FAKEAD_SCCM_REFUSED = $Refused
+        $saved = $script:SccmSpecTries
+        $script:SccmSpecTries = $Tries
+        try { $read = Get-SccmSpec $script:Site 'TRIPLE-01' 'demo.local' }
+        finally { $script:SccmSpecTries = $saved }
+        $read.Answer | Should -BeExactly 'Ambiguous'
+        $read.Count | Should -Be 3
+        [int64]$read.Device.ResourceID | Should -Be $Id
+        $read.Latest | Should -BeFalse
+        $read.LatestSkipped | Should -BeExactly $Skipped
+        $read.HasRows | Should -Be $HasRows
+    }
+
+    It 'Reads the latest whatever SccmSpecTries says: <Tries>' -ForEach @(@{ Tries = 0 }, @{ Tries = $null }) {
+        $saved = $script:SccmSpecTries
+        $script:SccmSpecTries = $Tries
+        try { $read = Get-SccmSpec $script:Site 'ORD-01' 'demo.local' }
+        finally { $script:SccmSpecTries = $saved }
+        $read.Answer | Should -BeExactly 'Found'
+        $read.HasRows | Should -BeTrue
+    }
+
+    It 'Doesn''t start another record without time for a whole inventory, and says there was no time for it' {
         # Less time left than a query is given: the next record's queries would be cut short, and blamed on SCCM.
         $script:SccmQuerySeconds, $script:SccmTotalSeconds = 40, 30
         $env:REPERE_FAKEAD_SCCM_LOG = Join-Path $TestDrive 'specs-time.log'
         $read = Get-SccmSpec $script:Site 'DOUBLE-02' 'demo.local'
         $read.Answer | Should -BeExactly 'NoInventory'
-        $read.Reason | Should -BeExactly "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur (1 sur 2) ; la suivante n'a pas pu être lue"
+        $read.Reason | Should -BeExactly "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur (1 sur 2) ; il ne restait pas le temps de lire la suivante"
         Get-Content $env:REPERE_FAKEAD_SCCM_LOG -Raw | Should -Match 'ResourceID = 16777227'
         Get-Content $env:REPERE_FAKEAD_SCCM_LOG -Raw | Should -Not -Match 'ResourceID = 16777226'
+    }
+
+    It 'Starts another record only with as much time left as the first took: <Total> s in all' -ForEach @(
+        # The first takes 1.5 s, a query is given 0.5 s: with 3 s in all, about 1 s is left once it's read, enough
+        # for a query but not for what the first took; with 10, enough for both.
+        @{ Total = 3; Reads = 1; Reason = "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur (1 sur 2) ; il ne restait pas le temps de lire la suivante" }
+        @{ Total = 10; Reads = 2; Reason = "SCCM n'a d'inventaire d'aucune des 2 fiches de cet ordinateur" }
+    ) {
+        # The link opened first: opening it would take from the time left, and stop the loop for another reason.
+        $null = Find-SccmDevice $script:Site -Name 'DOUBLE-02'
+        $script:SccmTotalSeconds = $Total
+        Mock Get-SccmInventory {
+            # Once the records are found, at the query's own time: the rule's other side.
+            $script:SccmQuerySeconds = 0.5
+            Start-Sleep -Milliseconds 1500
+            $empty = @{}
+            foreach ($name in $script:SccmContentSections) { $empty[$name] = @{ Read = $true; Reason = ''; Rows = @() } }
+            $empty
+        }
+        $read = Get-SccmSpec $script:Site 'DOUBLE-02' 'demo.local'
+        Should -Invoke Get-SccmInventory -Times $Reads -Exactly
+        $read.Answer | Should -BeExactly 'NoInventory'
+        $read.Reason | Should -BeExactly $Reason
     }
 
     It 'Doesn''t ask for the next record when nothing of the latest could be read' {

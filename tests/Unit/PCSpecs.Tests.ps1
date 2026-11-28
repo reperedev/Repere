@@ -690,14 +690,21 @@ Describe 'Caractéristiques from SCCM''s inventory (ConvertFrom-SccmInventory)' 
         @($specs.Software.Programs.Name) | Should -Be @('Contoso Agent', 'Contoso Office')
     }
 
-    It 'Takes the architecture from AddressWidth when the site has no Architecture: <Expected>' -ForEach @(
-        @{ Width = 64; SystemType = 'x64-based PC'; Expected = 'x64' }
-        @{ Width = 64; SystemType = 'ARM64-based PC'; Expected = 'ARM64' }
-        @{ Width = 32; SystemType = $null; Expected = 'x86' }
-        @{ Width = $null; SystemType = 'x64-based PC'; Expected = 'N/D' }
+    It 'Takes the architecture from AddressWidth only when the site has no Architecture: <Code>, <Width>, <SystemType>' -ForEach @(
+        @{ Code = $null; Width = 64; SystemType = 'x64-based PC'; Expected = 'x64' }
+        @{ Code = $null; Width = 64; SystemType = 'ARM64-based PC'; Expected = 'ARM64' }
+        @{ Code = $null; Width = 32; SystemType = 'X86-based PC'; Expected = 'x86' }
+        @{ Code = $null; Width = 32; SystemType = 'ARM-based PC'; Expected = 'ARM' }
+        # Without the computer system, x64 can't be told from ARM64: only the width is said.
+        @{ Code = $null; Width = 64; SystemType = $null; Expected = '64 bits' }
+        @{ Code = $null; Width = 32; SystemType = $null; Expected = '32 bits' }
+        @{ Code = $null; Width = $null; SystemType = 'x64-based PC'; Expected = 'N/D' }
+        @{ Code = 0; Width = 64; SystemType = 'x64-based PC'; Expected = 'x86' }
+        # A code Repère doesn't know isn't replaced by a guess: said as a live reading says it.
+        @{ Code = 7; Width = 64; SystemType = 'x64-based PC'; Expected = 'Inconnue (7)' }
     ) {
         $rows = Get-FullRow
-        $rows.Processor = New-SccmRow @{ Name = 'Contoso CPU 5'; Manufacturer = 'GenuineIntel'; MaxClockSpeed = 3100; NumberOfCores = 4; NumberOfLogicalProcessors = 8; Architecture = $null; AddressWidth = $Width }
+        $rows.Processor = New-SccmRow @{ Name = 'Contoso CPU 5'; Manufacturer = 'GenuineIntel'; MaxClockSpeed = 3100; NumberOfCores = 4; NumberOfLogicalProcessors = 8; Architecture = $Code; AddressWidth = $Width }
         $rows.System | Add-Member SystemType $SystemType
         $specs = ConvertFrom-SccmInventory (New-SccmRead $rows) 'PC-7'
         $specs.Errors.Count | Should -Be 0
@@ -821,11 +828,14 @@ Describe 'Caractéristiques from SCCM''s inventory (ConvertFrom-SccmInventory)' 
         @{ Answer = 'Ambiguous'; Count = 1; Doubtful = $true; Line = "Repère n'est pas sûr que cette fiche SCCM soit celle de cet ordinateur." }
         @{ Answer = 'Ambiguous'; Count = 2; Doubtful = $true; Latest = $true; Skipped = ''; Line = 'SCCM a 2 fiches qui peuvent être cet ordinateur : voici la plus récente.' }
         @{ Answer = 'Ambiguous'; Count = 2; Doubtful = $true; Latest = $false; Skipped = 'Empty'; Line = 'SCCM a 2 fiches qui peuvent être cet ordinateur : voici la plus récente qui a un inventaire.' }
-        @{ Answer = 'Ambiguous'; Count = 2; Doubtful = $true; Latest = $false; Skipped = 'Unread'; Line = 'SCCM a 2 fiches qui peuvent être cet ordinateur : la plus récente n''a pas pu être lue, voici la suivante qui a un inventaire.' }
+        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $false; Skipped = 'Unread'; Line = 'SCCM a 3 fiches qui peuvent être cet ordinateur : une plus récente n''a pas pu être lue en entier, voici une plus ancienne qui a un inventaire.' }
+        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $true; Skipped = ''; HasRows = $false; Line = 'SCCM a 3 fiches qui peuvent être cet ordinateur : voici la plus récente.' }
+        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $false; Skipped = 'Empty'; HasRows = $false; Line = 'SCCM a 3 fiches qui peuvent être cet ordinateur : aucune plus récente n''a d''inventaire, voici celle-ci, qui n''a pas pu être lue en entier.' }
     ) {
         $read = New-SccmRead (Get-FullRow) -Count $Count -Answer $Answer
-        # Without Latest, as before Get-SccmSpec gave it: the latest.
+        # Without Latest, as before Get-SccmSpec gave it: the latest. Without HasRows: it has some.
         if ($Count -gt 1) { $read.Latest, $read.LatestSkipped = $Latest, $Skipped }
+        if ($_.ContainsKey('HasRows')) { $read.HasRows = $_.HasRows }
         $specs = ConvertFrom-SccmInventory $read 'PC-7'
         $specs.Doubtful | Should -Be $Doubtful
         $specs.Candidates | Should -Be $Count

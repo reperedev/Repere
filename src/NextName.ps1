@@ -636,8 +636,8 @@ function Update-NextNameRead {
 }
 
 function Stop-NextNameRead($State) {
-    # A change made the read under way useless: ReadId tells its OnDone so, and it's stopped, so that a slow DC or SCCM
-    # doesn't keep a search runspace, which the main window's searches wait for, until it answers.
+    # A change made the read under way useless: ReadId tells its OnDone so, and it's stopped, so that a slow DC doesn't
+    # keep a search runspace, which the main window's searches wait for, nor SCCM one of its own, until it answers.
     $State.ReadId++
     Stop-BackgroundRead $State
 }
@@ -686,7 +686,7 @@ function Start-NextNameSccmCheck($State, [string[]]$Name) {
     $context = @{ Dialog = $State; Known = $State.SccmNames; Name = $Name }
     $State.SccmCheck = $context
     Start-BackgroundRead -Command 'Get-SccmName' -Arguments @($State.Sccm, $Name) `
-        -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Context $context -OnDone {
+        -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Sccm -Context $context -OnDone {
         param($context, $read, $problem)
         # It may have run out of time, or been stopped.
         Start-SccmStopSweep
