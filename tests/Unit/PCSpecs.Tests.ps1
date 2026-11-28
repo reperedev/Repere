@@ -825,12 +825,12 @@ Describe 'Caractéristiques from SCCM''s inventory (ConvertFrom-SccmInventory)' 
 
     It 'Is Doubtful when the record may be another computer''s, even alone, and the report says so' -ForEach @(
         @{ Answer = 'Found'; Count = 1; Doubtful = $false; Line = $null }
-        @{ Answer = 'Ambiguous'; Count = 1; Doubtful = $true; Line = "Repère n'est pas sûr que cette fiche SCCM soit celle de cet ordinateur." }
-        @{ Answer = 'Ambiguous'; Count = 2; Doubtful = $true; Latest = $true; Skipped = ''; Line = 'SCCM a 2 fiches qui peuvent être cet ordinateur : voici la plus récente.' }
-        @{ Answer = 'Ambiguous'; Count = 2; Doubtful = $true; Latest = $false; Skipped = 'Empty'; Line = 'SCCM a 2 fiches qui peuvent être cet ordinateur : voici la plus récente qui a un inventaire.' }
-        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $false; Skipped = 'Unread'; Line = 'SCCM a 3 fiches qui peuvent être cet ordinateur : une plus récente n''a pas pu être lue en entier, voici une plus ancienne qui a un inventaire.' }
-        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $true; Skipped = ''; HasRows = $false; Line = 'SCCM a 3 fiches qui peuvent être cet ordinateur : voici la plus récente.' }
-        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $false; Skipped = 'Empty'; HasRows = $false; Line = 'SCCM a 3 fiches qui peuvent être cet ordinateur : aucune plus récente n''a d''inventaire, voici celle-ci, qui n''a pas pu être lue en entier.' }
+        @{ Answer = 'Ambiguous'; Count = 1; Doubtful = $true; Line = "Cette fiche SCCM n'est peut-être pas celle de cet ordinateur." }
+        @{ Answer = 'Ambiguous'; Count = 2; Doubtful = $true; Latest = $true; Skipped = ''; Line = '2 fiches SCCM à ce nom ; celle-ci est la plus récente.' }
+        @{ Answer = 'Ambiguous'; Count = 2; Doubtful = $true; Latest = $false; Skipped = 'Empty'; Line = '2 fiches SCCM à ce nom ; celle-ci est la plus récente avec un inventaire.' }
+        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $false; Skipped = 'Unread'; Line = '3 fiches SCCM à ce nom ; celle-ci est plus ancienne, car une plus récente n''a pas pu être lue.' }
+        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $true; Skipped = ''; HasRows = $false; Line = '3 fiches SCCM à ce nom ; celle-ci est la plus récente.' }
+        @{ Answer = 'Ambiguous'; Count = 3; Doubtful = $true; Latest = $false; Skipped = 'Empty'; HasRows = $false; Line = '3 fiches SCCM à ce nom ; les plus récentes sont vides, et celle-ci n''a été lue qu''en partie.' }
     ) {
         $read = New-SccmRead (Get-FullRow) -Count $Count -Answer $Answer
         # Without Latest, as before Get-SccmSpec gave it: the latest. Without HasRows: it has some.
@@ -848,7 +848,7 @@ Describe 'Caractéristiques from SCCM''s inventory (ConvertFrom-SccmInventory)' 
         $report = Format-PCSpecReport (ConvertFrom-SccmInventory (New-SccmRead (Get-FullRow) -Count 2 -Answer 'Ambiguous') 'PC-7')
         $lines = @($report -split "`r?`n")
         $lines[0] | Should -BeLike "Caractéristiques de PC-7 — inventaire SCCM du $(Format-TextDate $script:Now.AddDays(-3) -Day), lu le *"
-        $lines | Should -Contain 'SCCM a 2 fiches qui peuvent être cet ordinateur : voici la plus récente.'
+        $lines | Should -Contain '2 fiches SCCM à ce nom ; celle-ci est la plus récente.'
         $lines | Should -Contain "Pas dans l'inventaire SCCM : Écrans, Batterie, Station d'accueil."
         $lines | Should -Contain '  Dernier utilisateur : DEMO\mroy'
         $lines | Should -Not -Contain '[Écrans]'

@@ -324,7 +324,7 @@ Describe 'The inventory' {
         $inventory.Scan.Read | Should -BeTrue
         $inventory.Scan.Rows.Count | Should -Be 1
         $inventory.Program64.Read | Should -BeFalse
-        $inventory.Program64.Reason | Should -Match 'SCCM n''a pas répondu en \d+ secondes|la lecture n''avait plus le temps de le demander'
+        $inventory.Program64.Reason | Should -Match 'SCCM n''a pas répondu en \d+ secondes|le délai de lecture était écoulé'
     }
 
     It 'A query is cut short at the end of its question, even with time of its own left' {
@@ -471,7 +471,7 @@ Describe 'Caractéristiques from SCCM (Get-SccmSpec)' {
         $env:REPERE_FAKEAD_SCCM_REFUSED = 'ResourceID = 16777226'
         $read = Get-SccmSpec $script:Site 'DOUBLE-02' 'demo.local'
         $read.Answer | Should -BeExactly 'NoInventory'
-        $read.Reason | Should -BeExactly "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur (1 sur 2) ; la suivante n'a pas pu être lue"
+        $read.Reason | Should -BeExactly "la fiche SCCM la plus récente n'a pas d'inventaire ; SCCM n'a plus répondu pour les autres (2 en tout)"
         $read.Inventory | Should -BeNullOrEmpty
     }
 
@@ -509,7 +509,7 @@ Describe 'Caractéristiques from SCCM (Get-SccmSpec)' {
         $env:REPERE_FAKEAD_SCCM_LOG = Join-Path $TestDrive 'specs-time.log'
         $read = Get-SccmSpec $script:Site 'DOUBLE-02' 'demo.local'
         $read.Answer | Should -BeExactly 'NoInventory'
-        $read.Reason | Should -BeExactly "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur (1 sur 2) ; il ne restait pas le temps de lire la suivante"
+        $read.Reason | Should -BeExactly "la fiche SCCM la plus récente n'a pas d'inventaire ; SCCM était trop lent pour lire les autres (2 en tout)"
         Get-Content $env:REPERE_FAKEAD_SCCM_LOG -Raw | Should -Match 'ResourceID = 16777227'
         Get-Content $env:REPERE_FAKEAD_SCCM_LOG -Raw | Should -Not -Match 'ResourceID = 16777226'
     }
@@ -517,8 +517,8 @@ Describe 'Caractéristiques from SCCM (Get-SccmSpec)' {
     It 'Starts another record only with as much time left as the first took: <Total> s in all' -ForEach @(
         # The first takes 1.5 s, a query is given 0.5 s: with 3 s in all, about 1 s is left once it's read, enough
         # for a query but not for what the first took; with 10, enough for both.
-        @{ Total = 3; Reads = 1; Reason = "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur (1 sur 2) ; il ne restait pas le temps de lire la suivante" }
-        @{ Total = 10; Reads = 2; Reason = "SCCM n'a d'inventaire d'aucune des 2 fiches de cet ordinateur" }
+        @{ Total = 3; Reads = 1; Reason = "la fiche SCCM la plus récente n'a pas d'inventaire ; SCCM était trop lent pour lire les autres (2 en tout)" }
+        @{ Total = 10; Reads = 2; Reason = "aucune des 2 fiches SCCM n'a d'inventaire" }
     ) {
         # The link opened first: opening it would take from the time left, and stop the loop for another reason.
         $null = Find-SccmDevice $script:Site -Name 'DOUBLE-02'
@@ -537,6 +537,32 @@ Describe 'Caractéristiques from SCCM (Get-SccmSpec)' {
         $read.Reason | Should -BeExactly $Reason
     }
 
+    It 'Says how many of the latest records it read were empty, and how many there are: <Case>' -ForEach @(
+        @{ Case = 'past SccmSpecTries'; Unread = 0; Reads = 3; Reason = "les 3 fiches SCCM les plus récentes n'ont pas d'inventaire (5 en tout)" }
+        @{ Case = 'SCCM no longer answering'; Unread = 3; Reads = 3; Reason = "les 2 fiches SCCM les plus récentes n'ont pas d'inventaire ; SCCM n'a plus répondu pour les autres (5 en tout)" }
+    ) {
+        Mock Find-SccmDevice { @{ Checked = $true; Reason = ''; Devices = @(); Server = ''; Skipped = @() } }
+        Mock Select-SccmDevice {
+            $candidates = @(5..1 | ForEach-Object { [pscustomobject]@{ ResourceID = 16777220 + $_; Name = 'PC-7' } })
+            @{ Answer = 'Ambiguous'; Device = $candidates[0]; Candidates = $candidates; Reason = '' }
+        }
+        # Global: the mock runs where Get-SccmSpec is, out of this test's reach.
+        $global:SccmTestInventory = @{ Calls = 0; Unread = $Unread }
+        Mock Get-SccmInventory {
+            # Empty, or from the Unread-th on, nothing read at all.
+            $global:SccmTestInventory.Calls++
+            $failed = $global:SccmTestInventory.Unread -and $global:SccmTestInventory.Calls -ge $global:SccmTestInventory.Unread
+            $sections = @{}
+            foreach ($name in $script:SccmContentSections) { $sections[$name] = @{ Read = -not $failed; Reason = $(if ($failed) { 'refusé' } else { '' }); Rows = @() } }
+            $sections
+        }
+        try { $read = Get-SccmSpec $script:Site 'PC-7' 'demo.local' }
+        finally { Remove-Variable SccmTestInventory -Scope Global }
+        Should -Invoke Get-SccmInventory -Times $Reads -Exactly
+        $read.Answer | Should -BeExactly 'NoInventory'
+        $read.Reason | Should -BeExactly $Reason
+    }
+
     It 'Doesn''t ask for the next record when nothing of the latest could be read' {
         $env:REPERE_FAKEAD_SCCM_REFUSED = 'SMS_G_System'
         $env:REPERE_FAKEAD_SCCM_LOG = Join-Path $TestDrive 'specs-refused.log'
@@ -549,8 +575,8 @@ Describe 'Caractéristiques from SCCM (Get-SccmSpec)' {
     }
 
     It 'Says none of several records has an inventory, or none of those read: <Tries> of 2' -ForEach @(
-        @{ Tries = 3; Reason = "SCCM n'a d'inventaire d'aucune des 2 fiches de cet ordinateur" }
-        @{ Tries = 1; Reason = "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur (1 sur 2)" }
+        @{ Tries = 3; Reason = "aucune des 2 fiches SCCM n'a d'inventaire" }
+        @{ Tries = 1; Reason = "la fiche SCCM la plus récente n'a pas d'inventaire (2 en tout)" }
     ) {
         # DOUBLE-01's records only have a BIOS: as content alone, the processor, neither has one.
         $saved = $script:SccmContentSections, $script:SccmSpecTries
@@ -969,7 +995,7 @@ Describe 'Paramètres › SCCM › Tester' {
 
     It 'Says <Expected>' -ForEach @(
         @{ Variable = 'NONE'; Value = ''; Expected = 'Le site DEM répond. L''inventaire de cet ordinateur est lisible.' }
-        @{ Variable = 'MOUNTED'; Value = 'autre.demo.local'; Expected = 'Le site DEM répond, mais par autre.demo.local : la console s''y connecte d''elle-même. L''inventaire de cet ordinateur est lisible.' }
+        @{ Variable = 'MOUNTED'; Value = 'autre.demo.local'; Expected = 'Le site DEM répond, mais par autre.demo.local plutôt que le serveur indiqué. L''inventaire de cet ordinateur est lisible.' }
         @{ Variable = 'MOUNTED'; Value = 'SCCM'; Expected = 'Le site DEM répond. L''inventaire de cet ordinateur est lisible.' }
         @{ Variable = 'LIMITED'; Value = 'ORD-01'; Expected = 'Le site DEM répond. Inventaire non vérifié : cet ordinateur est introuvable dans SCCM (avec vos accès).' }
         @{ Variable = 'REFUSED'; Value = 'COMPUTER_SYSTEM'; Expected = 'Le site DEM répond. L''inventaire de cet ordinateur n''est pas lisible : Accès refusé.' }

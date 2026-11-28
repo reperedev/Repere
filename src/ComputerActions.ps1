@@ -989,7 +989,7 @@ function Start-SpecsCheck($Computer) {
         $warning = Get-SpecsCheckWarning $name $answer $failure
         $sccm = if ($warning) { Read-SccmSetting }
         if ($warning -and $warning['Notice']) {
-            if ($sccm) { Start-SpecsSccmFallback $computer $sccm $warning.Notice (Get-SpecsCheckWhy $answer $failure); return }
+            if ($sccm) { Start-SpecsSccmFallback $computer $sccm $warning.Notice (Get-SpecsCheckWhy $answer $failure) -Short $warning['Short']; return }
             Show-ActionNotice $title $warning.Notice
             return
         }
@@ -1074,16 +1074,17 @@ function Show-KeptNotice {
 # notices don't tick. (× on a kept one: the main script's Close-ActionNotice.)
 $script:noticeTimer.Add_Tick({ $null = Show-KeptNotice })
 
-function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why) {
+function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why, [string]$Short) {
     # Caractéristiques of a computer that's off, not in the DNS or too slow ($Notice, the toast that says it): SCCM's
     # inventory, read before the window opens, so that a computer SCCM has no record of only gets the toast, which
-    # then says so too. The toast says the inventory is being read, and the pointer that something runs, until then;
+    # then says so too, after $Short when it has one (« hors ligne », without the details). The toast says the inventory is being read, and the pointer that something runs, until then;
     # a second click meanwhile doesn't read it again. No SID: the results don't read it, and Select-SccmDevice does
     # without.
     $null = $script:SpecsChecks.Add($Computer.HostName)
     Show-SpecsCheckNotice $Computer.HostName ((Tr '{0} : lecture de son inventaire SCCM…') -f $Computer.ComputerName)
     $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
-    $context = @{ Computer = $Computer; Notice = $Notice; Why = $Why; Watch = [System.Diagnostics.Stopwatch]::StartNew() }
+    $lead = if ($Short) { $Short } else { $Notice }
+    $context = @{ Computer = $Computer; Notice = $Notice; Lead = $lead; Why = $Why; Watch = [System.Diagnostics.Stopwatch]::StartNew() }
     try {
         Start-BackgroundRead -Command 'Get-SccmSpec' -Arguments @($Sccm, $Computer.ComputerName, $Computer.Domain) `
             -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Sccm -Context $context -OnDone {
@@ -1105,12 +1106,12 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
                 $sccm = if ($answer -eq 'NotFound') { Tr 'introuvable dans SCCM (avec vos accès)' }
                         elseif ($answer -eq 'NoInventory') { $reason }
                         else { (Tr 'SCCM non vérifié : {0}') -f $reason }
-                Show-ActionNotice (Tr 'Caractéristiques') "$($context.Notice) · $sccm"
+                Show-ActionNotice (Tr 'Caractéristiques') "$($context.Lead) · $sccm"
             }
             catch {
                 # Said in the toast, and logged as Complete-BackgroundRead would: not thrown, so the toast stays.
                 $sccm = (Tr 'Erreur inattendue : {0}') -f $_.Exception.Message
-                Show-ActionNotice (Tr 'Caractéristiques') "$($context.Notice) · $sccm"
+                Show-ActionNotice (Tr 'Caractéristiques') "$($context.Lead) · $sccm"
                 Write-Host ((Tr '{0} : {1}') -f (Tr 'Caractéristiques'), $_)
             }
         }
@@ -1121,7 +1122,7 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
         # error in the toast's place.
         Exit-SpecsCheck $Computer.HostName
         $notChecked = (Tr 'SCCM non vérifié : {0}') -f (ConvertTo-FrenchError $_.Exception.Message)
-        Show-ActionNotice (Tr 'Caractéristiques') "$Notice · $notChecked"
+        Show-ActionNotice (Tr 'Caractéristiques') "$lead · $notChecked"
         Write-Host ((Tr '{0} : {1}') -f (Tr 'Caractéristiques'), $_)
     }
 }
@@ -1138,7 +1139,7 @@ function Get-SpecsCheckWhy($Answer, [string]$Failure) {
     }
     switch ($Answer.State) {
         'NoDns' { return Tr "n'est pas dans le DNS" }
-        'Offline' { return Tr 'ne répond pas (ni au ping, ni à WinRM, ni à DCOM)' }
+        'Offline' { return Tr 'ne répond pas' }
         'Failed' {
             $causes = $Answer.PSObject.Properties['Causes']
             $kinds = @(if ($causes) { Get-ErrorKind $causes.Value })
@@ -1164,7 +1165,8 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
         'NoDns' { return @{ Notice = (Tr "✖ {0} : introuvable (son nom n'est pas dans le DNS)") -f $Name } }
         'Offline' {
             if ($Answer.Ping) { return $null }
-            return @{ Notice = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)') }
+            # Short: before what SCCM says (Start-SpecsSccmFallback), which the details would make too long.
+            return @{ Notice = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)'); Short = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne') }
         }
         'Failed' {
             # Both messages, WinRM's first: its port closed says so.

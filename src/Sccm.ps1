@@ -194,7 +194,7 @@ function Invoke-SccmRead {
             if (-not $Seconds) { $Seconds = if ($link.Ready) { $script:SccmQuerySeconds } else { $script:SccmTimeoutSeconds } }
             $left = [int][math]::Ceiling(($Until - [datetime]::UtcNow).TotalSeconds)
             if ($left -le 0) {
-                $result.Reason = Tr 'la lecture n''avait plus le temps de le demander'
+                $result.Reason = Tr 'le délai de lecture était écoulé'
                 $result.Lost = $true
                 return $result
             }
@@ -584,11 +584,15 @@ function Get-SccmSpec($Sccm, [string]$Name, [string]$Domain, [string]$Sid) {
         return $result
     }
     $result.Answer = 'NoInventory'
+    # The latest ones, read and empty: those tried, or once stopped, those before the one that stopped it. The others,
+    # older, left: past SccmSpecTries, SCCM too slow for another (Time), or no longer answering (Unread).
+    $read = if ($stopped) { $empty } else { $tried }
+    $latest = if ($read -eq 1) { Tr "la fiche SCCM la plus récente n'a pas d'inventaire" } else { (Tr "les {0} fiches SCCM les plus récentes n'ont pas d'inventaire") -f $read }
     $result.Reason = if ($result.Count -le 1) { Tr "SCCM n'a pas d'inventaire de cet ordinateur" }
-                     elseif ($stopped -eq 'Time') { (Tr "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur ({0} sur {1}) ; il ne restait pas le temps de lire la suivante") -f $empty, $result.Count }
-                     elseif ($stopped) { (Tr "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur ({0} sur {1}) ; la suivante n'a pas pu être lue") -f $empty, $result.Count }
-                     elseif ($tried -eq $result.Count) { (Tr "SCCM n'a d'inventaire d'aucune des {0} fiches de cet ordinateur") -f $tried }
-                     else { (Tr "SCCM n'a d'inventaire d'aucune fiche lue de cet ordinateur ({0} sur {1})") -f $tried, $result.Count }
+                     elseif ($stopped -eq 'Time') { (Tr '{0} ; SCCM était trop lent pour lire les autres ({1} en tout)') -f $latest, $result.Count }
+                     elseif ($stopped) { (Tr "{0} ; SCCM n'a plus répondu pour les autres ({1} en tout)") -f $latest, $result.Count }
+                     elseif ($tried -eq $result.Count) { (Tr "aucune des {0} fiches SCCM n'a d'inventaire") -f $tried }
+                     else { (Tr '{0} ({1} en tout)') -f $latest, $result.Count }
     $result
 }
 
@@ -649,7 +653,7 @@ function Get-SccmTest($Sccm, [string]$ComputerName = $env:COMPUTERNAME, [string]
 function Format-SccmTest($Test, $Sccm) {
     # Get-SccmTest's answer, as Paramètres says it.
     if (-not $Test.Checked) { return (Tr 'Vérification SCCM impossible : {0}.') -f $Test.Reason }
-    $site = if ($Test.OtherServer) { (Tr 'Le site {0} répond, mais par {1} : la console s''y connecte d''elle-même.') -f $Sccm.Site, $Test.Server } else { (Tr 'Le site {0} répond.') -f $Sccm.Site }
+    $site = if ($Test.OtherServer) { (Tr 'Le site {0} répond, mais par {1} plutôt que le serveur indiqué.') -f $Sccm.Site, $Test.Server } else { (Tr 'Le site {0} répond.') -f $Sccm.Site }
     $inventory = switch ($Test.Inventory) {
         'Readable' { Tr 'L''inventaire de cet ordinateur est lisible.' }
         'Empty' { Tr 'Cet ordinateur y est, sans inventaire (avec vos accès).' }

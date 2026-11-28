@@ -782,7 +782,7 @@ function Show-NextNameResult {
             $unknown = @($(if ($varies) { $found.Names } else { $shown }) | Where-Object { -not $known.Taken.Contains($_) -and -not $known.Free.Contains($_) })
             $asking = $sccm -and -not $known.Reason -and @($shown | Where-Object { $_ -in $unknown }).Count -gt 0
             if ($asking -and $known.Rounds -ge $script:NextNameSccmRounds) {
-                $known.Reason = Tr 'trop de noms de suite sont déjà dans SCCM'
+                $known.Reason = Tr 'trop de noms consécutifs sont déjà pris dans SCCM'
                 $asking = $false
             }
             if ($asking) {

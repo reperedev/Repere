@@ -302,7 +302,7 @@ Describe 'Get-SpecsCheckWhy: why the computer wasn''t read, over SCCM''s invento
     }
 
     It 'Says <Why> when <Case>' -ForEach @(
-        @{ Case = 'it is off'; Answer = @{ State = 'Offline'; Ping = $false }; Failure = ''; Why = 'ne répond pas (ni au ping, ni à WinRM, ni à DCOM)' }
+        @{ Case = 'it is off'; Answer = @{ State = 'Offline'; Ping = $false }; Failure = ''; Why = 'ne répond pas' }
         @{ Case = 'it is not in the DNS'; Answer = @{ State = 'NoDns' }; Failure = ''; Why = "n'est pas dans le DNS" }
         @{ Case = 'the check ran out of time'; Answer = $null; Failure = 'pas de réponse après 30 secondes (ordinateur éteint ou injoignable ?)'; Why = "n'a pas répondu à temps" }
         @{ Case = 'the check failed otherwise'; Answer = $null; Failure = 'Boom'; Why = 'ne peut pas être lu' }
@@ -319,7 +319,7 @@ Describe 'Get-SpecsCheckWhy: why the computer wasn''t read, over SCCM''s invento
 Describe 'Get-SpecsReadWhy: why the window''s reading didn''t reach the computer, and whether it answered' {
     It 'Says <Why> when <Case>' -ForEach @(
         @{ Case = 'it is not in the DNS'; Message = "Impossible de joindre ord-03.demo.local : nom 'ord-03.demo.local' introuvable dans le DNS."; Why = "n'est pas dans le DNS"; Reached = $false }
-        @{ Case = 'it is off'; Message = "Impossible de joindre ord-06.demo.local : l'ordinateur semble hors ligne (pas de réponse au ping). WinRM : le port 5985 ne répond pas | DCOM : The RPC server is unavailable."; Why = 'ne répond pas (ni au ping, ni à WinRM, ni à DCOM)'; Reached = $false }
+        @{ Case = 'it is off'; Message = "Impossible de joindre ord-06.demo.local : l'ordinateur semble hors ligne (pas de réponse au ping). WinRM : le port 5985 ne répond pas | DCOM : The RPC server is unavailable."; Why = 'ne répond pas'; Reached = $false }
         @{ Case = 'access is denied, ping blocked'; Message = "Impossible de joindre ord-06.demo.local : l'ordinateur semble hors ligne (pas de réponse au ping). WinRM : Access is denied. | DCOM : Access is denied."; Why = 'ne peut pas être lu : accès refusé'; Reached = $true }
         @{ Case = 'access is denied, in French'; Message = "Impossible de joindre ord-06.demo.local : l'ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d'administrateur. WinRM : Accès refusé. | DCOM : Accès refusé."; Why = 'ne peut pas être lu : accès refusé'; Reached = $true }
         @{ Case = 'it answers ping only'; Message = "Impossible de joindre ord-08.demo.local : l'ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d'administrateur. WinRM : le port 5985 ne répond pas | DCOM : The RPC server is unavailable."; Why = 'ne peut pas être lu'; Reached = $true }
@@ -339,11 +339,12 @@ Describe 'Get-SpecsCheckWarning: what Caractéristiques says when a computer can
     }
 
     It 'Says in a toast that <Case>' -ForEach @(
-        @{ Case = 'it is off'; Answer = @{ State = 'Offline'; Ping = $false }; Notice = '✖ ORD-06 : hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)' }
-        @{ Case = 'it is not in the DNS'; Answer = @{ State = 'NoDns' }; Notice = "✖ ORD-06 : introuvable (son nom n'est pas dans le DNS)" }
+        @{ Case = 'it is off'; Answer = @{ State = 'Offline'; Ping = $false }; Notice = '✖ ORD-06 : hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)'; Short = '✖ ORD-06 : hors ligne' }
+        @{ Case = 'it is not in the DNS'; Answer = @{ State = 'NoDns' }; Notice = "✖ ORD-06 : introuvable (son nom n'est pas dans le DNS)"; Short = $null }
     ) {
         $warning = Get-SpecsCheckWarning 'ORD-06' ([pscustomobject]$Answer) ''
         $warning.Notice | Should -BeExactly $Notice
+        $warning['Short'] | Should -BeExactly $Short
         $warning['Heading'] | Should -BeNullOrEmpty
     }
 

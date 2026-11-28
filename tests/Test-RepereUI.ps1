@@ -6842,8 +6842,11 @@ function Test-SpecsSccm([string]$OfflineFile) {
         $status = (Get-DialogPart $specsWindow 'spec_status').Current.Name
         if ($status -notlike 'Inventaire SCCM lu en * s*') { $problems.Add("status is '$status'") }
         $source = Get-SpecsValue $specsWindow 'spec_source_text'
-        $expected = "ORD-01 ne répond pas (ni au ping, ni à WinRM, ni à DCOM). Voici son inventaire SCCM du *, il y a 2 jours : ses valeurs sont celles de ce jour-là. Actualiser (F5) essaie d'abord l'ordinateur."
+        $expected = 'ORD-01 ne répond pas. Inventaire SCCM du * (il y a 2 jours).'
         if ($source -notlike $expected) { $problems.Add("the banner says '$source'") }
+        # What explains it, out of the way: its help text (and tooltip).
+        $help = (Get-DialogPart $specsWindow 'spec_source_text').Current.HelpText
+        if ($help -ne "Ses valeurs sont celles de ce jour-là. Le site inventorie les ordinateurs tous les 7 jours. Actualiser (F5) essaie d'abord l'ordinateur.") { $problems.Add("the banner's help is '$help'") }
         $values = [ordered]@{ spec_General_Model = 'Bureau 5000'; spec_General_SerialNumber = 'DEMO0001'; spec_General_LoggedOnUser = 'DEMO\mroy'; spec_Network_IPAddress = '192.0.2.11'; vol_C = '* (57 %)' }
         foreach ($id in $values.Keys) {
             $value = Get-SpecsValue $specsWindow $id
@@ -6864,7 +6867,7 @@ function Test-SpecsSccm([string]$OfflineFile) {
         # Still off: F5 tries the computer, then goes back to SCCM's inventory by itself, saying why again.
         Wait-SpecsSccmRefresh $specsWindow $problems 'still off'
         $source = Get-SpecsValue $specsWindow 'spec_source_text'
-        if ($source -notlike 'ORD-01 ne répond pas (ni au ping, ni à WinRM, ni à DCOM). Voici son inventaire SCCM du *') { $problems.Add("still off, after F5 the banner says '$source'") }
+        if ($source -notlike 'ORD-01 ne répond pas. Inventaire SCCM du *') { $problems.Add("still off, after F5 the banner says '$source'") }
 
         # Back: F5 reads the computer itself, and the banner goes.
         Remove-Item -LiteralPath $OfflineFile
@@ -6895,7 +6898,7 @@ function Test-SpecsSccm([string]$OfflineFile) {
         $specsWindow = Wait-SpecsWindow 'ORD-06'
         if (-not $specsWindow) { throw 'No window for ORD-06.' }
         $source = Get-SpecsValue $specsWindow 'spec_source_text'
-        $expected = "ORD-06 ne peut pas être lu : accès refusé. Voici son inventaire SCCM du *, il y a 20 jours : ses valeurs sont celles de ce jour-là. Il est ancien : le site inventorie les ordinateurs tous les 7 jours. Actualiser (F5) essaie d'abord l'ordinateur."
+        $expected = 'ORD-06 ne peut pas être lu : accès refusé. Inventaire SCCM du * (il y a 20 jours, ancien).'
         if ($source -notlike $expected) { $problems.Add("the banner says '$source'") }
         $os = Get-SpecsValue $specsWindow 'spec_General_OSName'
         if ($os -ne 'Windows 10 Pro') { $problems.Add("the system is '$os'") }
@@ -6907,7 +6910,7 @@ function Test-SpecsSccm([string]$OfflineFile) {
         # Opened on SCCM's by choice: F5, still refused, goes back to it rather than to the failure.
         Wait-SpecsSccmRefresh $specsWindow $problems 'still refused'
         $source = Get-SpecsValue $specsWindow 'spec_source_text'
-        if ($source -notlike 'ORD-06 ne peut pas être lu : accès refusé. Voici son inventaire SCCM du *') { $problems.Add("still refused, after F5 the banner says '$source'") }
+        if ($source -notlike 'ORD-06 ne peut pas être lu : accès refusé. Inventaire SCCM du *') { $problems.Add("still refused, after F5 the banner says '$source'") }
         Close-SpecsWindow $specsWindow
     }
 
@@ -6933,7 +6936,7 @@ function Test-SpecsSccm([string]$OfflineFile) {
         param($problems)
         Select-ResultRow 'ORD-09'
         Invoke-ResultMenuItem 'Caractéristiques…'
-        $expected = 'Caractéristiques : ✖ ORD-09 : hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM) · introuvable dans SCCM (avec vos accès)'
+        $expected = 'Caractéristiques : ✖ ORD-09 : hors ligne · introuvable dans SCCM (avec vos accès)'
         $notice = ''
         for ($i = 0; $i -lt 10 -and $notice -ne $expected; $i++) { $notice = Wait-ActionNotice $expected }
         if ($notice -ne $expected) { $problems.Add("the toast says '$notice'") }
@@ -6973,7 +6976,7 @@ function Test-SpecsSccmCancel {
         $seconds = [math]::Max(10, 6 * $delay)
         Select-ResultRow 'ORD-09'
         Invoke-ResultMenuItem 'Caractéristiques…'
-        $expected = 'Caractéristiques : ✖ ORD-09 : hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM) · introuvable dans SCCM (avec vos accès)'
+        $expected = 'Caractéristiques : ✖ ORD-09 : hors ligne · introuvable dans SCCM (avec vos accès)'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         do {
             $shown = Find-ShownControl 'action_notice'
@@ -6994,7 +6997,7 @@ function Test-SpecsSccmDown {
         param($problems)
         Select-ResultRow 'ORD-09'
         Invoke-ResultMenuItem 'Caractéristiques…'
-        $expected = 'Caractéristiques : ✖ ORD-09 : hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM) · SCCM non vérifié : sccm.demo.local ne répond pas'
+        $expected = 'Caractéristiques : ✖ ORD-09 : hors ligne · SCCM non vérifié : sccm.demo.local ne répond pas'
         $notice = ''
         for ($i = 0; $i -lt 20 -and $notice -ne $expected; $i++) { $notice = Wait-ActionNotice $expected }
         if ($notice -ne $expected) { $problems.Add("the toast says '$notice'") }
@@ -7331,7 +7334,7 @@ function Test-SettingsSaving {
         (Get-DialogPart $settingsWindow 'nav_sccm').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Start-Sleep -Milliseconds 300
         $status = Get-DialogPartName $settingsWindow 'settings_sccm_status'
-        if ($status -ne 'SCCM désactivé : « Prochain nom… » ne vérifiera que dans l''AD, et « Caractéristiques » ne lira plus son inventaire.') { $problems.Add("emptied, it says '$status'") }
+        if ($status -ne 'SCCM désactivé : « Prochain nom… » ne vérifie que l''AD et « Caractéristiques » ne lit plus d''inventaire par SCCM.') { $problems.Add("emptied, it says '$status'") }
         # Typed again and Paramètres closed: saved as it closes.
         Set-DialogText $settingsWindow 'settings_sccm_site' 'DEM'
         Set-DialogText $settingsWindow 'settings_sccm_server' 'sccm.demo.local'

@@ -1231,14 +1231,14 @@ function Get-SccmRecordNote($Specs) {
     if ($Specs.Candidates -gt 1) {
         if ((& $more 'Latest') -eq $false) {
             # Without rows, it's the first one that failed, after newer ones read and empty.
-            if ((& $more 'HasRows') -eq $false) { return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : aucune plus récente n''a d''inventaire, voici celle-ci, qui n''a pas pu être lue en entier.') -f $Specs.Candidates }
+            if ((& $more 'HasRows') -eq $false) { return (Tr '{0} fiches SCCM à ce nom ; les plus récentes sont vides, et celle-ci n''a été lue qu''en partie.') -f $Specs.Candidates }
             # A newer one not read in full isn't known empty: it may well be the one with the inventory.
-            if ((& $more 'LatestSkipped') -eq 'Unread') { return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : une plus récente n''a pas pu être lue en entier, voici une plus ancienne qui a un inventaire.') -f $Specs.Candidates }
-            return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : voici la plus récente qui a un inventaire.') -f $Specs.Candidates
+            if ((& $more 'LatestSkipped') -eq 'Unread') { return (Tr '{0} fiches SCCM à ce nom ; celle-ci est plus ancienne, car une plus récente n''a pas pu être lue.') -f $Specs.Candidates }
+            return (Tr '{0} fiches SCCM à ce nom ; celle-ci est la plus récente avec un inventaire.') -f $Specs.Candidates
         }
-        return (Tr 'SCCM a {0} fiches qui peuvent être cet ordinateur : voici la plus récente.') -f $Specs.Candidates
+        return (Tr '{0} fiches SCCM à ce nom ; celle-ci est la plus récente.') -f $Specs.Candidates
     }
-    if (& $more 'Doubtful') { Tr "Repère n'est pas sûr que cette fiche SCCM soit celle de cet ordinateur." }
+    if (& $more 'Doubtful') { Tr "Cette fiche SCCM n'est peut-être pas celle de cet ordinateur." }
 }
 
 function Get-SccmScanAge($ScanDate, [int]$Days, [datetime]$Now = (Get-Date)) {

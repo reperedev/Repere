@@ -496,9 +496,10 @@ function Show-SpecsReading($State, $Specs) {
 }
 
 function Show-SpecsSource($State, $Specs) {
-    # The banner of a reading from SCCM: why the computer wasn't read, the inventory's date and age, in the colors of
-    # how old it is (Get-SccmScanAge, from how often the site inventories computers), and the records it may be. None
-    # for a live reading.
+    # The banner of a reading from SCCM, short: why the computer wasn't read, the inventory's date and age, in the
+    # colors of how old it is (Get-SccmScanAge, from how often the site inventories computers), and the records it may
+    # be. What explains it (the values are that day's, why there's no date, how often, F5) is its tooltip and help
+    # text. None for a live reading.
     $banner = $State.Controls['spec_source']
     if ((Get-PCSpecSource $Specs) -ne 'SCCM') { $banner.Visibility = 'Collapsed'; $State.SourceLevel = ''; return }
     $site = Read-SccmSetting
@@ -507,15 +508,19 @@ function Show-SpecsSource($State, $Specs) {
     # Read by name: a reading made before they were (an export read back) has neither.
     $more = { param($name) $property = $Specs.PSObject.Properties[$name]; if ($property) { $property.Value } }
     $scanFailure = [string](& $more 'ScanFailure')
+    $ageText = switch ($age.Level) { 'crit' { (Tr '{0}, très ancien') -f $age.Text } 'warn' { (Tr '{0}, ancien') -f $age.Text } default { $age.Text } }
     $lines = @(
         if ($State.SccmWhy) { '{0} {1}.' -f $State.Computer.ComputerName, $State.SccmWhy }
-        if ($Specs.ScanDate) { (Tr 'Voici son inventaire SCCM du {0}, {1} : ses valeurs sont celles de ce jour-là.') -f (Format-TextDate $Specs.ScanDate -Day), $age.Text }
-        elseif ($scanFailure) { (Tr "Voici son inventaire SCCM, sans date : sa date n'a pas été lue ({0}).") -f $scanFailure }
-        else { Tr "Voici son inventaire SCCM, sans date : SCCM ne dit pas quand il l'a fait." }
-        if ($Specs.ScanDate -and $age.Level -ne 'info') { (Tr 'Il est ancien : le site inventorie les ordinateurs tous les {0} jours.') -f $days }
+        if ($Specs.ScanDate) { (Tr 'Inventaire SCCM du {0} ({1}).') -f (Format-TextDate $Specs.ScanDate -Day), $ageText }
+        else { Tr 'Inventaire SCCM sans date.' }
         Get-SccmRecordNote $Specs
-        Tr "Actualiser (F5) essaie d'abord l'ordinateur."
     )
+    $help = @(
+        if ($Specs.ScanDate) { Tr 'Ses valeurs sont celles de ce jour-là.'; (Tr 'Le site inventorie les ordinateurs tous les {0} jours.') -f $days }
+        elseif ($scanFailure) { (Tr "La date de l'inventaire n'a pas été lue : {0}.") -f $scanFailure }
+        else { Tr "SCCM ne dit pas quand il l'a fait." }
+        Tr "Actualiser (F5) essaie d'abord l'ordinateur."
+    ) -join ' '
     $colors = switch ($age.Level) {
         'crit' { 'R.DangerBg', 'R.DangerBorder', 'R.DangerText' }
         'warn' { 'R.WarnBg', 'R.WarnBorder', 'R.WarnText' }
@@ -525,6 +530,8 @@ function Show-SpecsSource($State, $Specs) {
     $banner.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, $colors[1])
     $State.Controls['spec_source_text'].SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, $colors[2])
     $State.Controls['spec_source_text'].Text = $lines -join ' '
+    $State.Controls['spec_source_text'].ToolTip = $help
+    [System.Windows.Automation.AutomationProperties]::SetHelpText($State.Controls['spec_source_text'], $help)
     $State.SourceLevel = $age.Level
     $banner.Visibility = 'Visible'
 }
@@ -669,7 +676,7 @@ function Show-SpecsSccmReading($State, $Read, [string]$Problem, [double]$Seconds
     if ($answer -in 'NotFound', 'NoInventory', 'NotChecked' -or -not $Read.Inventory) {
         $reason = if ($Problem) { ConvertTo-FrenchError $Problem } elseif ($Read -and $Read.Reason) { [string]$Read.Reason } else { Tr "sa réponse n'est pas lisible" }
         $sccm = if ($answer -eq 'NotFound') { Tr 'Introuvable dans SCCM (avec vos accès).' }
-                elseif ($answer -eq 'NoInventory') { "$reason." }
+                elseif ($answer -eq 'NoInventory') { '{0}{1}.' -f $reason.Substring(0, 1).ToUpper(), $reason.Substring(1) }
                 else { (Tr 'Vérification SCCM impossible : {0}.') -f $reason }
         Show-SpecsFailure $State ((@($State.SccmFailure, $sccm) | Where-Object { $_ }) -join "`n")
         $State.Controls['spec_status'].Text = Tr 'Échec de la lecture.'
@@ -721,7 +728,7 @@ function Get-SpecsReadWhy([string]$Message) {
     $dns = @((Tr "nom '{0}' introuvable dans le DNS.") -split '\{0\}' | ForEach-Object { [regex]::Escape($_) }) -join '.*'
     if ($Message -match $dns) { return @{ Why = Tr "n'est pas dans le DNS"; Reached = $false } }
     if ($Message -match 'Acc\xe8s refus\xe9|Access is denied|0x80070005') { return @{ Why = Tr 'ne peut pas être lu : accès refusé'; Reached = $true } }
-    if ($Message.Contains((Tr "l'ordinateur semble hors ligne (pas de réponse au ping). ").Trim())) { return @{ Why = Tr 'ne répond pas (ni au ping, ni à WinRM, ni à DCOM)'; Reached = $false } }
+    if ($Message.Contains((Tr "l'ordinateur semble hors ligne (pas de réponse au ping). ").Trim())) { return @{ Why = Tr 'ne répond pas'; Reached = $false } }
     @{ Why = Tr 'ne peut pas être lu'; Reached = $true }
 }
 

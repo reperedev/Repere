@@ -235,7 +235,7 @@ function Get-SettingsWindowXaml {
         <TextBox x:Name="settings_sccm_days" Width="80" HorizontalAlignment="Left" MaxLength="2" AutomationProperties.Name="Inventaire matériel, en jours"/>
         <TextBlock x:Name="settings_sccm_days_problem" Foreground="{DynamicResource R.DangerText}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
         <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
-                   Text="Tous les combien le site inventorie le matériel des ordinateurs, 7 jours par défaut. Un inventaire est ancien après deux de manqués, très ancien après quatre."/>
+                   Text="Intervalle entre chaque inventaire matériel par SCCM. Un inventaire est classé comme ancien après deux fois cet intervalle, très ancien après quatre."/>
         <TextBlock x:Name="settings_sccm_status" Style="{StaticResource Txt.Muted}" Margin="0,12,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
         <Grid Margin="0,16,0,0">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -598,7 +598,7 @@ function Save-SccmChoice {
     Save-JsonSetting $script:SettingsPath ([ordered]@{ SccmSite = $site; SccmServer = $server; SccmInventoryDays = $days }) -Merge
     # Saved goes without saying, as in the rest of Paramètres; only a site taken away is said.
     if ($site -or -not $savedSite) { Show-SccmStatus '' }
-    else { Show-SccmStatus (Tr 'SCCM désactivé : « Prochain nom… » ne vérifiera que dans l''AD, et « Caractéristiques » ne lira plus son inventaire.') 'R.WarnText' }
+    else { Show-SccmStatus (Tr 'SCCM désactivé : « Prochain nom… » ne vérifie que l''AD et « Caractéristiques » ne lit plus d''inventaire par SCCM.') 'R.WarnText' }
     'Saved'
 }
 
