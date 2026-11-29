@@ -597,37 +597,35 @@ function Get-ResultName {
         Sort-Object)
 }
 
-function Invoke-ResultRealize {
-    # The grid's rows that UI Automation lists without their cells (not realized yet, which happened on CI's runner
-    # to rows a filter brought back): realized, through the grid's item container, so Get-ResultName finds their names.
+function Get-ResultItemName {
+    # The names of the grid's rows from its items (its ItemContainerPattern), drawn or not: what its view holds, the rows
+    # the filters keep, as the page's count counts them. Each item's name is its row as text: « @{ComputerName=ORD-06; … ».
     $grid = Find-Control 'data_grid'
     $items = $null
-    if (-not $grid -or -not $grid.TryGetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern, [ref]$items)) { return }
+    if (-not $grid -or -not $grid.TryGetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern, [ref]$items)) { return @() }
+    $names = [System.Collections.Generic.List[string]]::new()
     $item = $items.FindItemByProperty($null, $null, $null)
-    for ($i = 0; $item -and $i -lt 200; $i++) {
-        $virtual = $null
-        if ($item.TryGetCurrentPattern([System.Windows.Automation.VirtualizedItemPattern]::Pattern, [ref]$virtual)) {
-            try { $virtual.Realize() } catch { $null = $_ }
-        }
+    for ($i = 0; $item -and $i -lt 500; $i++) {
+        if ($item.Current.Name -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) }
         $item = $items.FindItemByProperty($item, $null, $null)
     }
+    @($names | Sort-Object)
 }
 
 function Wait-ResultName([string]$Expected, [int]$TimeoutMilliseconds = 10000) {
-    # The grid's names (Get-ResultName, joined), once they're $Expected or when the time is up: the grid draws the rows
-    # a filter brings back a little after the filter closes, later still on a slower computer (CI's runner), where some
-    # stayed unrealized: after a first read that doesn't match, the rows are realized (Invoke-ResultRealize). When the
-    # time is up, what the page's count says goes to the output, to tell a grid that shows other rows from rows UI
-    # Automation can't read.
+    # The grid's names, once they're $Expected or when the time is up: from the rows' cell texts (Get-ResultName) or,
+    # when those don't say it, from the grid's items (Get-ResultItemName). The grid draws the rows a filter brings back a
+    # little after the filter closes; on CI's runner some stayed without readable cells however long it waited, though
+    # the page counted them. When the time is up, both reads and the page's count go to the output.
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $realized = $false
     do {
         $names = (Get-ResultName) -join ', '
         if ($names -eq $Expected) { return $names }
-        if (-not $realized -and $watch.ElapsedMilliseconds -gt 500) { Invoke-ResultRealize; $realized = $true }
+        $itemNames = (Get-ResultItemName) -join ', '
+        if ($itemNames -eq $Expected) { return $itemNames }
         Start-Sleep -Milliseconds 150
     } while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds)
-    Write-Host "      (expected $Expected; UI Automation reads $names; the page's count says '$((Find-Control 'results_count').Current.Name)')"
+    Write-Host "      (expected $Expected; the cells read $names; the items read $itemNames; the page's count says '$((Find-Control 'results_count').Current.Name)')"
     $names
 }
 
