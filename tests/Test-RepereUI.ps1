@@ -305,7 +305,11 @@ function Wait-AppWindow {
         if ($found) { return $found }
         Start-Sleep -Milliseconds 500
     }
-    throw "The '$windowName' window didn't open within 60 seconds."
+    # What the process shows instead, if anything (a dialog that stopped it as it started), and whether it still runs.
+    $own = @(try { $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $app.Id)) } catch { $null }) |
+        Where-Object { $_ } | ForEach-Object { "« $($_.Current.Name) »" }
+    $shown = if ($own) { "its windows: $($own -join ', ')" } else { 'no window of its own' }
+    throw [System.TimeoutException]::new("The '$windowName' window didn't open within 60 seconds (Repère $(if ($app.HasExited) { 'has exited' } else { 'still runs' }), $shown).")
 }
 
 function Get-DesktopProblem {
@@ -369,8 +373,17 @@ function Start-App([string]$Arguments, [switch]$KeepSettings) {
         $script:StrictErrorFiles.Add((Join-Path ([IO.Path]::GetTempPath()) "repere-errors-$PID-$($script:StrictErrorFiles.Count).txt"))
         $errors.RedirectStandardError = $script:StrictErrorFiles[-1]
     }
-    $script:app = Start-Process $pwsh -ArgumentList "-NoProfile -File `"$appScript`" -FakeAD -Language fr $Arguments" -WindowStyle Hidden -PassThru @errors
-    $script:window = Wait-AppWindow
+    $start = { Start-Process $pwsh -ArgumentList "-NoProfile -File `"$appScript`" -FakeAD -Language fr $Arguments" -WindowStyle Hidden -PassThru @errors }
+    $script:app = & $start
+    try { $script:window = Wait-AppWindow }
+    catch [System.TimeoutException] {
+        # Once on CI's runner, a Repère started again after a check closed it showed no window within the minute. Said, and
+        # started once more: a second time fails the check that started it, rather than every check after it.
+        Write-Host "      ($($_.Exception.Message) Starting it again.)"
+        if (-not $script:app.HasExited) { Stop-Process -Id $script:app.Id -Force -ErrorAction SilentlyContinue }
+        $script:app = & $start
+        $script:window = Wait-AppWindow
+    }
 }
 
 function Stop-App {
@@ -772,8 +785,10 @@ function Add-ResultRow([string]$Name) {
 function Get-AppWindow {
     # The windows the main window owns: its dialogs, Paramètres, and the popups of its menus.
     # UI Automation lists them under the main window rather than at the top level.
+    # None when Repère's window isn't there (a check that failed as it restarted Repère).
+    if (-not $window) { return @() }
     $isWindow = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
-    @($window.FindAll([System.Windows.Automation.TreeScope]::Children, $isWindow))
+    @(try { $window.FindAll([System.Windows.Automation.TreeScope]::Children, $isWindow) } catch { Write-Verbose "Fenêtre fermée : $_" })
 }
 
 function Get-OpenMenuItem {
@@ -894,7 +909,9 @@ function Open-ActionDialog([string]$Name, [string]$MenuItem, [string]$Title, [st
 
 function Close-OpenDialog {
     # After a failed check: close the menu and any dialog, so the next checks start clean. The main window
-    # isn't in Get-AppWindow, so it can't be closed here.
+    # isn't in Get-AppWindow, so it can't be closed here. Without Repère's window (a check that failed as it
+    # restarted Repère), nothing to close: the failure is the check's, and the run goes on.
+    if (-not $script:window) { return }
     Send-Key 0x1B
     foreach ($top in Get-AppWindow) {
         try { $top.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close() } catch { Write-Verbose "Pas une fenêtre de dialogue : $_" }
