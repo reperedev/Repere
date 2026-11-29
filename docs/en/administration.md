@@ -83,5 +83,6 @@ The repository also holds what the zip doesn't:
 
 - `src\FakeAD`: a sample AD to try Repère without a domain (`-FakeAD`, from the repository only);
 - `tests`: the unit tests (Pester) and the UI tests (`Test-RepereUI.ps1`);
+- `tests\Test-Changed.ps1`: runs only the unit tests of the files changed on the branch, and names the UI sessions that go through them (`-UI` runs them too). `tests\TestMap.psd1` says which tests go with each file;
 - `tests\Capture-Docs.ps1`: takes this documentation's screenshots again, in French and in English (`-Language en`);
 - `tools\New-RepereRelease.ps1`: builds a release's zip and its notes, taken from the [changelog](../../CHANGELOG.md), in French. The version must also be in [CHANGELOG.en.md](../../CHANGELOG.en.md), which **What's new** shows in English.
