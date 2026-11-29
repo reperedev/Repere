@@ -597,15 +597,37 @@ function Get-ResultName {
         Sort-Object)
 }
 
-function Wait-ResultName([string]$Expected, [int]$TimeoutMilliseconds = 5000) {
+function Invoke-ResultRealize {
+    # The grid's rows that UI Automation lists without their cells (not realized yet, which happened on CI's runner
+    # to rows a filter brought back): realized, through the grid's item container, so Get-ResultName finds their names.
+    $grid = Find-Control 'data_grid'
+    $items = $null
+    if (-not $grid -or -not $grid.TryGetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern, [ref]$items)) { return }
+    $item = $items.FindItemByProperty($null, $null, $null)
+    for ($i = 0; $item -and $i -lt 200; $i++) {
+        $virtual = $null
+        if ($item.TryGetCurrentPattern([System.Windows.Automation.VirtualizedItemPattern]::Pattern, [ref]$virtual)) {
+            try { $virtual.Realize() } catch { $null = $_ }
+        }
+        $item = $items.FindItemByProperty($item, $null, $null)
+    }
+}
+
+function Wait-ResultName([string]$Expected, [int]$TimeoutMilliseconds = 10000) {
     # The grid's names (Get-ResultName, joined), once they're $Expected or when the time is up: the grid draws the rows
-    # a filter brings back a little after the filter closes, later still on a slower computer (CI's runner).
+    # a filter brings back a little after the filter closes, later still on a slower computer (CI's runner), where some
+    # stayed unrealized: after a first read that doesn't match, the rows are realized (Invoke-ResultRealize). When the
+    # time is up, what the page's count says goes to the output, to tell a grid that shows other rows from rows UI
+    # Automation can't read.
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $realized = $false
     do {
         $names = (Get-ResultName) -join ', '
-        if ($names -eq $Expected) { break }
+        if ($names -eq $Expected) { return $names }
+        if (-not $realized -and $watch.ElapsedMilliseconds -gt 500) { Invoke-ResultRealize; $realized = $true }
         Start-Sleep -Milliseconds 150
     } while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds)
+    Write-Host "      (expected $Expected; UI Automation reads $names; the page's count says '$((Find-Control 'results_count').Current.Name)')"
     $names
 }
 
