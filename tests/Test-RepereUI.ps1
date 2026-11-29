@@ -597,6 +597,18 @@ function Get-ResultName {
         Sort-Object)
 }
 
+function Wait-ResultName([string]$Expected, [int]$TimeoutMilliseconds = 5000) {
+    # The grid's names (Get-ResultName, joined), once they're $Expected or when the time is up: the grid draws the rows
+    # a filter brings back a little after the filter closes, later still on a slower computer (CI's runner).
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    do {
+        $names = (Get-ResultName) -join ', '
+        if ($names -eq $Expected) { break }
+        Start-Sleep -Milliseconds 150
+    } while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds)
+    $names
+}
+
 function Get-ResultRowElement {
     # The grid's rows, sorted by their position on screen. The grid only creates the rows it shows, which is
     # every row in these tests.
@@ -2524,7 +2536,7 @@ function Test-Column {
         param($problems)
         # ORD-04 is the only one in a Kiosques OU; ORD-04, ORD-05 and ORD-09 are on Windows 10.
         Set-Text 'filter' 'kiosques'
-        if (((Get-ResultName) -join ', ') -ne 'ORD-04') { $problems.Add("before hiding Emplacement, 'kiosques' finds: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-04') -ne 'ORD-04') { $problems.Add("before hiding Emplacement, 'kiosques' finds: $((Get-ResultName) -join ', ')") }
         Set-Text 'filter' ''
         Invoke-ColumnMenuItem 'column_ShortPath'
         $headers = (Get-HeaderByPosition | ForEach-Object Name) -join ', '
@@ -2533,7 +2545,7 @@ function Test-Column {
             Set-Text 'filter' 'kiosques'
             if (@(Get-ResultName).Count) { $problems.Add("with Emplacement hidden, 'kiosques' still finds: $((Get-ResultName) -join ', ')") }
             Set-Text 'filter' 'win 10'
-            if (((Get-ResultName) -join ', ') -ne 'ORD-04, ORD-05, ORD-09') { $problems.Add("'win 10' finds: $((Get-ResultName) -join ', ')") }
+            if ((Wait-ResultName 'ORD-04, ORD-05, ORD-09') -ne 'ORD-04, ORD-05, ORD-09') { $problems.Add("'win 10' finds: $((Get-ResultName) -join ', ')") }
         }
         finally { Set-Text 'filter' '' }
     }
@@ -2722,7 +2734,7 @@ function Test-ColumnFilter {
         if ($ScreenshotDirectory) { Save-Screenshot 'filtre-colonne' }
         Set-ColumnFilterTicked 'Désactivé'
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne 'ORD-05, ORD-07, ORD-09') { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-05, ORD-07, ORD-09') -ne 'ORD-05, ORD-07, ORD-09') { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
         $count = (Find-Control 'results_count').Current.Name
         if ($count -ne '9 ordinateurs · 3 affichés') { $problems.Add("the count says '$count'") }
         $button = (Find-Control 'column_filters_text').Current.Name
@@ -2736,7 +2748,7 @@ function Test-ColumnFilter {
         $listed = (Get-ColumnFilterListText) -join ', '
         if ($listed -ne '✔Inconnu (1), ✔Win 10 21H2 (1), ✔Win 10 22H2 (1)') { $problems.Add("the list holds: $listed") }
         Close-ColumnFilterList 'cancel'
-        if (((Get-ResultName) -join ', ') -ne 'ORD-05, ORD-07, ORD-09') { $problems.Add("after Annuler, rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-05, ORD-07, ORD-09') -ne 'ORD-05, ORD-07, ORD-09') { $problems.Add("after Annuler, rows shown: $((Get-ResultName) -join ', ')") }
     }
 
     Invoke-Check 'Filtres: with Filtres off, a filtered column keeps its funnel' {
@@ -2755,7 +2767,7 @@ function Test-ColumnFilter {
         param($problems)
         Set-Text 'filter' 'ventes'
         try {
-            if (((Get-ResultName) -join ', ') -ne 'ORD-09') { $problems.Add("'ventes' and Désactivé show: $((Get-ResultName) -join ', ')") }
+            if ((Wait-ResultName 'ORD-09') -ne 'ORD-09') { $problems.Add("'ventes' and Désactivé show: $((Get-ResultName) -join ', ')") }
         }
         finally { Set-Text 'filter' '' }
     }
@@ -2764,7 +2776,7 @@ function Test-ColumnFilter {
         param($problems)
         Open-ColumnFilterList 'Disabled'
         Close-ColumnFilterList 'clear'
-        if (((Get-ResultName) -join ', ') -ne $all) { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName $all) -ne $all) { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
         $button = (Find-Control 'column_filters_text').Current.Name
         if ($button -ne 'Filtres') { $problems.Add("the button says '$button'") }
     }
@@ -2779,7 +2791,7 @@ function Test-ColumnFilter {
         $hint = (Find-Control 'colfilter_hint').Current.Name
         if ($hint -ne 'OK : Emplacement contient « commun »') { $problems.Add("the hint says '$hint'") }
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne 'ORD-04, ORD-05, ORD-08') { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-04, ORD-05, ORD-08') -ne 'ORD-04, ORD-05, ORD-08') { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
         # Opened again, it shows its text; one value unticked, only the others are kept, and there's no hint.
         Open-ColumnFilterList 'ShortPath'
         $search = (Find-Control 'colfilter_search').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -2787,13 +2799,13 @@ function Test-ColumnFilter {
         Set-ColumnFilterTicked 'Postes › Communs', 'Postes › Labo-Communs'
         if (Find-ShownControl 'colfilter_hint') { $problems.Add('with a value unticked, the hint still shows') }
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne 'ORD-05, ORD-08') { $problems.Add("with one unticked, rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-05, ORD-08') -ne 'ORD-05, ORD-08') { $problems.Add("with one unticked, rows shown: $((Get-ResultName) -join ', ')") }
     }
 
     Invoke-Check 'Filtres: a new search clears them' {
         param($problems)
         Invoke-PrefixSearch 'ORD-0'
-        if (((Get-ResultName) -join ', ') -ne $all) { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName $all) -ne $all) { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
         $button = (Find-Control 'column_filters_text').Current.Name
         if ($button -ne 'Filtres') { $problems.Add("the button says '$button'") }
     }
@@ -2808,12 +2820,12 @@ function Test-ColumnFilter {
         $hint = (Find-Control 'colfilter_hint').Current.Name
         if ($hint -ne 'OK : Nom contient « -03 »') { $problems.Add("the hint says '$hint'") }
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne 'ORD-03') { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-03') -ne 'ORD-03') { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
         # Emptied, it's no longer filtered.
         Open-ColumnFilterList 'ComputerName'
         Set-Text 'colfilter_search' ''
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne $all) { $problems.Add("with no text, rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName $all) -ne $all) { $problems.Add("with no text, rows shown: $((Get-ResultName) -join ', ')") }
     }
 
     Invoke-Check 'Filtres: Dernière connexion filters by how long ago, with or without Jamais' {
@@ -2825,7 +2837,7 @@ function Test-ColumnFilter {
         if ($shown -ne 'Plus de 90 jours On') { $problems.Add("at first, it says: $shown") }
         if ($ScreenshotDirectory) { Save-Screenshot 'filtre-date' }
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne 'ORD-03, ORD-05, ORD-07, ORD-09') { $problems.Add("90 days or more, rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-03, ORD-05, ORD-07, ORD-09') -ne 'ORD-03, ORD-05, ORD-07, ORD-09') { $problems.Add("90 days or more, rows shown: $((Get-ResultName) -join ', ')") }
         # Moins de leaves Jamais out; a number that isn't one can't be applied.
         Open-ColumnFilterList 'LastLogon'
         Select-ColumnFilterButton 'less'
@@ -2837,13 +2849,13 @@ function Test-ColumnFilter {
         $shown = Get-ColumnFilterAge
         if ($shown -ne 'Moins de 1 semaines Off') { $problems.Add("with Moins de and 1 semaines, it says: $shown") }
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne 'ORD-01, ORD-02, ORD-04, ORD-06') { $problems.Add("less than 1 week, rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-01, ORD-02, ORD-04, ORD-06') -ne 'ORD-01, ORD-02, ORD-04, ORD-06') { $problems.Add("less than 1 week, rows shown: $((Get-ResultName) -join ', ')") }
         # Opened again, it shows what it filters by.
         Open-ColumnFilterList 'LastLogon'
         $shown = Get-ColumnFilterAge
         if ($shown -ne 'Moins de 1 semaines Off') { $problems.Add("opened again, it says: $shown") }
         Close-ColumnFilterList 'clear'
-        if (((Get-ResultName) -join ', ') -ne $all) { $problems.Add("cleared, rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName $all) -ne $all) { $problems.Add("cleared, rows shown: $((Get-ResultName) -join ', ')") }
     }
 
     Invoke-Check 'Filtres: hiding a filtered column clears its filter' {
@@ -2851,10 +2863,10 @@ function Test-ColumnFilter {
         Open-ColumnFilterList 'Disabled'
         Set-ColumnFilterTicked 'Activé'
         Close-ColumnFilterList
-        if (((Get-ResultName) -join ', ') -ne 'ORD-01, ORD-02, ORD-03, ORD-04, ORD-06, ORD-08') { $problems.Add("with Activé, rows shown: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-01, ORD-02, ORD-03, ORD-04, ORD-06, ORD-08') -ne 'ORD-01, ORD-02, ORD-03, ORD-04, ORD-06, ORD-08') { $problems.Add("with Activé, rows shown: $((Get-ResultName) -join ', ')") }
         Invoke-ColumnMenuItem 'column_Disabled'
         try {
-            if (((Get-ResultName) -join ', ') -ne $all) { $problems.Add("with Compte hidden, rows shown: $((Get-ResultName) -join ', ')") }
+            if ((Wait-ResultName $all) -ne $all) { $problems.Add("with Compte hidden, rows shown: $((Get-ResultName) -join ', ')") }
         }
         finally { Invoke-ColumnMenuItem 'column_reset' }
     }
@@ -3988,7 +4000,7 @@ function Test-AdvancedSearch {
         $sent = (Get-AdvancedSearchSent $queriesBefore) -join ' | '
         $expected = Format-Query @{ Command = 'Get-ADComputer'; Filter = "Name -like '*ORD*'"; SearchBase = 'OU=Kiosques,DC=demo,DC=local'; Server = 'demo.local' }
         if ($sent -ne $expected) { $problems.Add("searches sent: $sent") }
-        if (((Get-ResultName) -join ', ') -ne 'ORD-04') { $problems.Add("rows: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-04') -ne 'ORD-04') { $problems.Add("rows: $((Get-ResultName) -join ', ')") }
         $scope = (Find-Control 'results_scope').Current.Name
         if ($scope -ne 'dans demo.local, OU Kiosques') { $problems.Add("results: $scope") }
     }
@@ -4023,7 +4035,7 @@ function Test-AdvancedSearch {
         $sent = (Get-AdvancedSearchSent $queriesBefore) -join ' | '
         $expected = Format-Query @{ Command = 'Get-ADComputer'; Filter = "Name -like '*'"; SearchBase = 'OU=Postes,DC=nord,DC=demo,DC=local'; Server = 'nord.demo.local' }
         if ($sent -ne $expected) { $problems.Add("searches sent: $sent") }
-        if (((Get-ResultName) -join ', ') -ne 'NRD-01, NRD-02, ORD-01') { $problems.Add("rows: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'NRD-01, NRD-02, ORD-01') -ne 'NRD-01, NRD-02, ORD-01') { $problems.Add("rows: $((Get-ResultName) -join ', ')") }
 
         Set-AdvancedSearch
         Open-AdvancedSearch
@@ -4297,7 +4309,7 @@ function Test-SearchMemory {
         if (($sent -join ' | ') -ne "Get-ADComputer -Filter Name -like '*' -and Description -like '*accueil*' in the whole domain on nord.demo.local") { $problems.Add("searches sent: $($sent -join ' | ')") }
         $state = "$(Get-ComboText 'domain') | $(Get-ComboText 'search_type') | $((Find-Control 'advanced_text').Current.Name)"
         if ($state -ne 'nord.demo.local | Description contient | Avancée') { $problems.Add("after picking it: $state") }
-        if (((Get-ResultName) -join ', ') -ne 'ORD-01') { $problems.Add("rows: $((Get-ResultName) -join ', ')") }
+        if ((Wait-ResultName 'ORD-01') -ne 'ORD-01') { $problems.Add("rows: $((Get-ResultName) -join ', ')") }
     }
 
     Invoke-Check 'A recherche.json saved before the advanced search: its Inactifs depuis comes back as a criterion' {
@@ -4329,7 +4341,7 @@ function Test-SearchMemory {
         if (($sent -join ' | ') -ne ($expected -join ' | ')) { $problems.Add("searches sent: $($sent -join ' | ')") }
     }
 
-    Invoke-Check 'After a restart: the window at its size and place, on the page it showed, and Utilisateurs and Groupes with their search and recent searches' {
+    Invoke-Check 'After a restart: the window at its size, centered on its screen, on the page it showed, and Utilisateurs and Groupes with their search and recent searches' {
         param($problems)
         Set-WindowState 'Normal'
         $window.GetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern).Move(60, 40)
@@ -4348,9 +4360,15 @@ function Test-SearchMemory {
         Start-Sleep -Milliseconds 500
 
         $after = $window.Current.BoundingRectangle
-        foreach ($side in 'Left', 'Top', 'Width', 'Height') {
+        foreach ($side in 'Width', 'Height') {
             if ([Math]::Abs($after.$side - $before.$side) -gt 2) { $problems.Add("window $side was $($before.$side), is $($after.$side)") }
         }
+        # Not where it was closed (60, 40): since 0.15.1 it opens centered on the work area of the screen it was launched
+        # on (Get-WindowPlacement), here the one it's on.
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $area = [System.Windows.Forms.Screen]::FromPoint([System.Drawing.Point]::new([int]($after.Left + $after.Width / 2), [int]($after.Top + $after.Height / 2))).WorkingArea
+        $offCenter = [Math]::Max([Math]::Abs(($after.Left + $after.Width / 2) - ($area.Left + $area.Width / 2)), [Math]::Abs(($after.Top + $after.Height / 2) - ($area.Top + $area.Height / 2)))
+        if ($offCenter -gt 3) { $problems.Add("window at $($after.Left), $($after.Top) ($($after.Width) x $($after.Height)), not centered on its screen's work area $area") }
         if (-not (Find-ShownControl 'user_grid')) { $problems.Add("Utilisateurs isn't the page shown") }
         $restored = "$(Get-ComboText 'user_domain') | $(Get-ComboText 'user_search_type')"
         if ($restored -ne 'Tous les domaines | Verrouillés') { $problems.Add("Utilisateurs restored: $restored") }
