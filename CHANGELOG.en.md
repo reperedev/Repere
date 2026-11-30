@@ -12,6 +12,10 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Export and Copy rows follow the grid**: the columns shown, in their order, under their headers, and the distinguished name last. A hidden column is no longer exported: by default, **Email** on Users and **Managed by** on Groups.
 - **Windows errors are understood in every language**: access denied, computer unreachable, WinRM closed or SCCM site not found are recognized by their code, no longer only by their French or English text.
 - **What's new is in English** when Repère is, from this version on, as are the launcher's questions (PowerShell 7.5 missing) and the console's messages.
+- **A value from AD no longer changes a window**: a phone number, an office or a name that starts with a line break shows as it is, instead of being read as part of the window.
+- **A `\` in a name searched is found** (computer name, OU, system, group to add), instead of making the search fail.
+- **Repère.cmd starts Windows's own programs**, never those of the folder the console is open in, and Repère starts from a shared folder that can only be read. **Administration** says how to set up that folder.
+- **The link to a new version** only opens Repère's releases.
 
 ### Computers
 - **Disable** and **Move to…** again leave out a domain controller, or the computer Repère runs on, when several computers are selected: they were only spared when selected alone.
@@ -19,6 +23,16 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **A Windows release newer than Repère** shows by its number ("Windows 11 (build 26300)"), without an alert or a color: the tooltip and **Specifications** say that its end of support isn't known yet.
 - **Windows 10 22H2**: the end-of-support alert reminds you that a computer enrolled in Extended Security Updates (ESU) still gets security updates.
 - **A `*` in a description search is a star**, and no longer any text. A `\` is found too.
+- **Remote Desktop, Computer Management, Services, Event Viewer, Open C$ and Take control** refuse a computer name that isn't one, as **Remote PowerShell** already did.
+- **Properties** no longer reads the LAPS password, only when it expires; **LAPS password** names the account of a legacy LAPS password.
+- **Remote PowerShell** puts WinRM back as it was even when another task already had its task's name.
+- **Specifications › Export** works when the Documents folder has brackets in its name, and **Delete BitLocker keys** when the computer's name has braces.
+- **Next name…** leaves out a recent pattern saved wrong.
+
+### Users
+- **Searching by email finds in a real domain** (**Name, logon name or email**, the manager, **Compare groups**): it only found those whose email starts like their login.
+- **A password shown** (**New password**, **Settings › Passwords**) and copied with Ctrl+C stays out of the clipboard history and is cleared after a minute, as with **Copy**.
+- **Compare groups › Export** works when a login is "group" or "domain", or the same in two domains.
 
 ## 0.15.1 — 2026-11-23
 

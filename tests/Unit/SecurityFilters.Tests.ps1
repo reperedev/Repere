@@ -1,9 +1,9 @@
-﻿# Review (security/correctness): the LDAP filters and AD -Filter strings Repère builds. Each Describe is one finding;
-# its tests fail on the code as reviewed and pass once it's fixed. Run:
-#   pwsh -NoProfile -Command "Import-Module Pester -RequiredVersion 5.7.1; Invoke-Pester -Path tests/Review/Filters.Tests.ps1 -Output Detailed"
+﻿# The AD -Filter strings Repère builds from what's typed or saved: a backslash is escaped at every -like site as
+# Get-ADFilterText escapes it, and a format read from prochainnom.json is checked as a typed one, so no quote reaches
+# Prochain nom's -Filter.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..\Unit\LoadRepere.ps1')
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     Import-RepereFakeAD
 
     function Get-LoggedQuery([string]$Command) {
@@ -19,7 +19,7 @@ BeforeAll {
     $script:DomainSearch = $assignment.Right.Find({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true).ScriptBlock.GetScriptBlock()
 }
 
-Describe 'F1: a typed backslash in a -like clause is escaped as Get-ADFilterText escapes it, at every site' {
+Describe 'a typed backslash in a -like clause is escaped as Get-ADFilterText escapes it, at every site' {
     # Get-ADFilterText (SearchPage.ps1) and the fake AD (Test-FakeADLike) both say AD's -Filter passes a -like value's
     # backslashes to LDAP as they are: so a raw \ typed becomes an LDAP escape (\OR: not hex, an invalid filter). The
     # description search escapes it; these sites only double the quote. Asserted against Get-ADFilterText itself, so the
@@ -55,7 +55,7 @@ Describe 'F1: a typed backslash in a -like clause is escaped as Get-ADFilterText
     }
 }
 
-Describe 'F2: a format read from prochainnom.json is checked as a typed one, so no quote reaches the -Filter' {
+Describe 'a format read from prochainnom.json is checked as a typed one, so no quote reaches the -Filter' {
     # Read-NextNameSetting -> ConvertFrom-SavedNameFormat -> Get-NameFormatProblem checks only the Text blocks' text: a
     # Letters or Digits block keeps any Text, and Get-NameFormatStart puts it into Get-NextNameRead's
     # "Name -like '$Start*'" unescaped. Attacker: anyone who can write %APPDATA%\Repere\prochainnom.json.

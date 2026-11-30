@@ -265,7 +265,7 @@ function Remove-BitLockerKey($State) {
         $readAs += "`n`n$text"
         $warning = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
 <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="12,9" CornerRadius="8" BorderThickness="1" Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}">
-  <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}" Text="$([System.Security.SecurityElement]::Escape($text))"/>
+  <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}" Text="$(ConvertTo-XamlValue $text)"/>
 </Border>
 "@))
     }

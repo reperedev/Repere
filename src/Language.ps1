@@ -117,13 +117,15 @@ function ConvertTo-XamlValue([string]$Value) {
     # characters pasted from another tool, half of a surrogate pair), and {{ is written so Expand-Icon doesn't read it.
     # Line breaks are character references: an attribute's own would read as spaces. A value starting with { gets
     # XAML's escape, {} before it: XML decodes &#123; before XAML reads the attribute, which would take {Temporaire}
-    # for a markup extension and fail to build the window (#227). So the value must be a whole attribute: the
-    # escape only applies at its start, and anywhere else (after other text, or between tags) {} would show.
+    # for a markup extension and fail to build the window (#227). XAML also drops the carriage returns an attribute
+    # starts with before it looks for a {: \u00AB CR{\u2026} \u00BB would be one too, and a markup extension in AD's data (a user's
+    # own telephone number) can open a file of its choosing as the window is built. So the value must be a whole
+    # attribute: the escape only applies at its start, and anywhere else (after other text, or between tags) {} would show.
     $Value = $Value -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]', ''
     if (-not $Value) { return '' }
     $first = [char]::ConvertToUtf32($Value, 0)
     $rest = $Value.Substring($(if ($first -gt 0xFFFF) { 2 } else { 1 }))
-    $(if ($first -eq 0x7B) { '{}' }) + "&#$first;" + [System.Security.SecurityElement]::Escape($rest).Replace('{{', '&#123;&#123;').Replace("`r", '&#13;').Replace("`n", '&#10;')
+    $(if ($Value -match '^\r*\{') { '{}' }) + "&#$first;" + [System.Security.SecurityElement]::Escape($rest).Replace('{{', '&#123;&#123;').Replace("`r", '&#13;').Replace("`n", '&#10;')
 }
 
 function Test-XamlValue([string]$Raw) {

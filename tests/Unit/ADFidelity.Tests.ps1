@@ -1,9 +1,10 @@
-﻿# Review: where the fake AD (src\FakeAD\FakeAD.psm1) answers differently from a real Active Directory, in a way that
-# hides a Repère bug. Each Describe mocks the real behaviour (documented by Microsoft, cited) and runs Repère's own
-# code on it; the It that FAILS on current code is the bug. A passing "fake" It next to it shows the fake masks it.
+﻿# Where a real Active Directory answers differently from the fake AD (src\FakeAD\FakeAD.psm1), for the code that
+# depends on it: each Describe mocks the real behaviour (documented by Microsoft, cited) and runs Repère's own code on
+# it. A user's email is found although a real DC's anr leaves mail out, and a legacy LAPS password read through
+# Get-LapsADPassword names its account.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..\Unit\LoadRepere.ps1')
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     Import-RepereFakeAD
 
     # --- ANR as a real DC evaluates it ([MS-ADTS] 3.1.1.3.1.3.4, "Ambiguous Name Resolution"): (anr=v) becomes
@@ -20,6 +21,17 @@ BeforeAll {
             $starts = { param($text, $start) $text -and "$text".StartsWith($start, [System.StringComparison]::OrdinalIgnoreCase) }
             if ((& $starts $User.GivenName $first) -and (& $starts $User.Surname $second)) { return $true }
             if ((& $starts $User.GivenName $second) -and (& $starts $User.Surname $first)) { return $true }
+        }
+        $false
+    }
+
+    function Test-RealUserFilter($User, [string]$Filter) {
+        # The clauses a real DC evaluates in the page's filter that say who the text finds: (anr=…) as above, and the
+        # prefix searches (mail=…*) and (userPrincipalName=…*). Whether any of them finds $User.
+        $decode = { param($text) $text -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' }
+        if ($Filter -match '\(anr=([^)]*)\)' -and (Test-RealAnr $User (& $decode $Matches[1]))) { return $true }
+        foreach ($attribute in 'mail', 'userPrincipalName') {
+            if ($Filter -match "\($attribute=([^)*]*)\*\)" -and $User.$attribute -and "$($User.$attribute)".StartsWith((& $decode $Matches[1]), [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
         }
         $false
     }
@@ -57,8 +69,7 @@ Describe 'Users « Nom, identifiant ou courriel »: real ANR does not search mai
 
     It 'finds a user by her email on a real DC (ANR over the default set: mail is not in it)' {
         Mock Get-ADUser {
-            $value = if ($LDAPFilter -match '\(anr=([^)]*)\)') { $Matches[1] -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' }
-            if ($null -ne $value -and (Test-RealAnr $script:RealUser $value)) { $script:RealUser }
+            if (Test-RealUserFilter $script:RealUser $LDAPFilter) { $script:RealUser }
         }
         # The UI promises it: « Le début du prénom, du nom, de l'identifiant ou du courriel ».
         $result = Invoke-TestUserSearch 'julie.bertrand@demo.com'
@@ -68,8 +79,7 @@ Describe 'Users « Nom, identifiant ou courriel »: real ANR does not search mai
 
     It 'control: the real-ANR mock does find her by her login and by « first last » (passes: the harness works)' {
         Mock Get-ADUser {
-            $value = if ($LDAPFilter -match '\(anr=([^)]*)\)') { $Matches[1] -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' }
-            if ($null -ne $value -and (Test-RealAnr $script:RealUser $value)) { $script:RealUser }
+            if (Test-RealUserFilter $script:RealUser $LDAPFilter) { $script:RealUser }
         }
         @((Invoke-TestUserSearch 'jbert').Rows | ForEach-Object Login) | Should -Contain 'jbertrand'
         @((Invoke-TestUserSearch 'jul ber').Rows | ForEach-Object Login) | Should -Contain 'jbertrand'
@@ -78,8 +88,7 @@ Describe 'Users « Nom, identifiant ou courriel »: real ANR does not search mai
 
     It 'finds a user by the start of her email on a real DC' {
         Mock Get-ADUser {
-            $value = if ($LDAPFilter -match '\(anr=([^)]*)\)') { $Matches[1] -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' }
-            if ($null -ne $value -and (Test-RealAnr $script:RealUser $value)) { $script:RealUser }
+            if (Test-RealUserFilter $script:RealUser $LDAPFilter) { $script:RealUser }
         }
         @((Invoke-TestUserSearch 'julie.bert').Rows | ForEach-Object Login) | Should -Contain 'jbertrand'
     }

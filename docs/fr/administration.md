@@ -12,6 +12,8 @@ Le zip d'une release contient tout ce qu'il faut : extrayez-le dans un dossier p
 - débloque les fichiers téléchargés, pour que Windows ne refuse pas de les exécuter ;
 - lance Repère sans fenêtre de console.
 
+**Dans un dossier partagé, les techniciens ne doivent pouvoir que le lire.** Quiconque peut modifier les fichiers de Repère exécute son propre code avec les droits de chaque technicien qui l'ouvre : ses mots de passe LAPS, ses clés BitLocker, ses réinitialisations de mots de passe. Ne donnez l'accès en écriture qu'à qui publie Repère. Avant d'extraire le zip, débloquez-le (clic droit › Propriétés › Débloquer), pour que ses fichiers ne soient pas marqués comme téléchargés : Repère.cmd ne peut pas retirer cette marque dans un dossier où son utilisateur ne peut pas écrire, même si Repère démarre quand même.
+
 Chaque personne garde ses propres paramètres (voir plus bas). Repère agit avec les droits de la personne qui l'ouvre : il n'a besoin d'aucun compte de service ni d'aucune installation sur les contrôleurs de domaine.
 
 ## Options de lancement

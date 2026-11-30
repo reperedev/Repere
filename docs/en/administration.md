@@ -12,6 +12,8 @@ A release's zip holds everything needed: extract it to a shared folder or on eac
 - unblocks the downloaded files, so that Windows doesn't refuse to run them;
 - starts Repère without a console window.
 
+**In a shared folder, technicians should only be able to read it.** Anyone who can change Repère's files runs their own code with the rights of each technician who opens it: their LAPS passwords, BitLocker keys and password resets. Give write access only to whoever publishes Repère. Before extracting the zip, unblock it (right-click › Properties › Unblock), so that its files aren't marked as downloaded: Repère.cmd can't unmark them in a folder its user can't write to, though Repère still starts.
+
 Each person keeps their own settings (see below). Repère acts with the rights of whoever opens it: it needs no service account and nothing installed on the domain controllers.
 
 ## Launch options

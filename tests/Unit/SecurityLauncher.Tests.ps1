@@ -1,11 +1,11 @@
-﻿# Security review: Repère.cmd and the update check. Each test fails on the code as it is and passes once fixed.
-# The launcher runs from copies in temp folders, with Repère's main script replaced by a stub that writes a marker:
-# nothing is installed, and winget is never reachable (the PATH of the runs that could reach it has none).
+﻿# Repère.cmd and the update check: the launcher runs Windows's own programs, not those of the current directory, and
+# starts from a folder its user can't write to; the update link opens only Repère's own release pages. The launcher
+# runs from copies in temp folders, with Repère's main script replaced by a stub that writes a marker: nothing is
+# installed, and winget is never reachable (the PATH of the runs that could reach it has none).
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..\Unit\LoadRepere.ps1')
-    # $env:REVIEW_LAUNCHER: a fixed copy of Repère.cmd, to check these tests pass once it's fixed.
-    $script:LauncherSource = if ($env:REVIEW_LAUNCHER) { $env:REVIEW_LAUNCHER } else { Join-Path $script:RepereRoot 'Repère.cmd' }
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
+    $script:LauncherSource = Join-Path $script:RepereRoot 'Repère.cmd'
     $script:MainName = 'Repere - Recherche PC AD par description.ps1'
     $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) "repere-review-launcher-$PID"
     $null = New-Item -ItemType Directory -Force -Path $script:Work

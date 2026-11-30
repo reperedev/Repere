@@ -1,9 +1,10 @@
-﻿# Review (security): the secrets' lifecycle. Each Describe proves one finding: it fails on the code as it is, and
-# passes once it's fixed. The real clipboard is never written: Set-SecretClipboard is replaced by a recorder, and WPF's
-# own copy is cancelled (DataObject.Copying) before it reaches the clipboard, and counted.
+﻿# The secrets' lifecycle: a password shown in plain text copies as a secret (out of the clipboard history, cleared
+# after a minute), and Propriétés never reads a LAPS password. The real clipboard is never written: Set-SecretClipboard
+# is replaced by a recorder, and WPF's own copy is cancelled (DataObject.Copying) before it reaches the clipboard, and
+# counted.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..\Unit\LoadRepere.ps1')
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     Import-RepereFakeAD
 
     # The styles the dialogs' XAML names (StaticResource), as Initialize-Theme gives them to the application.
@@ -34,7 +35,7 @@ BeforeAll {
     }
 }
 
-Describe 'Finding 1: a reset password, shown, copies with Ctrl+C outside Set-SecretClipboard' {
+Describe 'a reset password, shown, copies with Ctrl+C outside Set-SecretClipboard' {
     BeforeEach {
         $script:Secrets.Clear()
         $script:NativeCopies.Clear()
@@ -69,7 +70,7 @@ Describe 'Finding 1: a reset password, shown, copies with Ctrl+C outside Set-Sec
     }
 }
 
-Describe 'Finding 2: Propriétés of a computer reads its LAPS password from AD without showing it' {
+Describe 'Propriétés of a computer reads its LAPS password from AD without showing it' {
     It 'Read-ComputerDetail asks AD for no LAPS password attribute (-Properties * returns the readable confidential ones)' {
         $script:Asked = [System.Collections.Generic.List[string]]::new()
         # The fake AD's own command, called as is: Pester's mock also answers its module-qualified name.
@@ -81,5 +82,23 @@ Describe 'Finding 2: Propriétés of a computer reads its LAPS password from AD 
         $secretAttributes = '*', 'ms-Mcs-AdmPwd', 'msLAPS-Password', 'msLAPS-EncryptedPassword', 'msLAPS-EncryptedDSRMPassword', 'msLAPS-EncryptedPasswordHistory'
         $asking = @($script:Asked | Where-Object { @(($_ -split '\|', 2)[1] -split ',' | Where-Object { $_ -in $secretAttributes }).Count })
         $asking | Should -HaveCount 0 -Because 'with the AD module, -Properties * returns ms-Mcs-AdmPwd and msLAPS-Password to whoever may read them: opening Propriétés then reads (and, with a SACL, audits as read) the LAPS password'
+    }
+
+    It 'Still says when a legacy LAPS password expires on a schema without Windows LAPS' {
+        # The AD module refuses a property the schema doesn't have (an ArgumentException): asked again without it.
+        $script:Asked = [System.Collections.Generic.List[string]]::new()
+        Mock Get-ADComputer {
+            $script:Asked.Add($Properties -join ',')
+            if ($Properties -contains 'msLAPS-PasswordExpirationTime') { throw [System.ArgumentException]::new('One or more properties are invalid.', 'msLAPS-PasswordExpirationTime') }
+            [pscustomobject]@{ Name = 'ORD-09'; DistinguishedName = $Identity; Enabled = $true; MemberOf = @(); PrimaryGroupID = 515; 'ms-Mcs-AdmPwdExpirationTime' = (Get-Date).AddDays(5).ToFileTime() }
+        }
+        Mock Get-ADObject { }
+        Mock Read-TokenGroup { @() }
+        Mock Get-ObjectGroup { }
+        $dn = 'CN=ORD-09,OU=Postes,DC=demo,DC=local'
+        $detail = Read-ComputerDetail ([pscustomobject]@{ Name = 'ORD-09'; Domain = 'demo.local'; DistinguishedName = $dn; Computer = $null }) 'demo.local'
+        $detail.Laps.Kind | Should -BeExactly 'LAPS hérité'
+        $detail.Laps.Expires | Should -Not -BeNullOrEmpty
+        @($script:Asked | Where-Object { $_ -split ',' -contains '*' }) | Should -HaveCount 0
     }
 }

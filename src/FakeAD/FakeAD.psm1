@@ -680,7 +680,8 @@ function Test-FakeLdapUser($User, [string]$Filter) {
     # (lockoutTime>=1), (userAccountControl:1.2.840.113556.1.4.803:=2) for disabled accounts, (description=*…*), and
     # (distinguishedName=…) for one user opened from a group's members, and an OR of logins, UPNs, emails and names
     # (Liste d'identifiants).
-    # anr matches the start of the first name, last name, display name, login or email, or of « first last ».
+    # anr matches the start of the first name, last name, display name or login, or of « first last »: not the email,
+    # which a real DC's default ANR attributes leave out (mail and userPrincipalName are searched for themselves).
     # An OR inside the AND: whether one of its clauses matches, then taken out of it.
     foreach ($inner in [regex]::Matches($Filter, '\(\|(?:\([^()]+\))+\)')) {
         if (-not @([regex]::Matches($inner.Value, '\([^()|]+\)') | Where-Object { Test-FakeLdapUser $User $_.Value }).Count) { return $false }
@@ -693,7 +694,7 @@ function Test-FakeLdapUser($User, [string]$Filter) {
             '^objectCategory=person$' { $true }
             '^objectClass=user$' { $true }
             '^anr=' {
-                $candidates = @($User.GivenName, $User.Surname, $User.DisplayName, $User.SamAccountName, $User.mail, "$($User.GivenName) $($User.Surname)", "$($User.Surname) $($User.GivenName)")
+                $candidates = @($User.GivenName, $User.Surname, $User.DisplayName, $User.SamAccountName, "$($User.GivenName) $($User.Surname)", "$($User.Surname) $($User.GivenName)")
                 [bool]@($candidates | Where-Object { $_ -and $_.StartsWith($value, [System.StringComparison]::OrdinalIgnoreCase) }).Count
             }
             '^lockoutTime>=1$' { [int64]$User.lockoutTime -ge 1 }
@@ -701,8 +702,8 @@ function Test-FakeLdapUser($User, [string]$Filter) {
             '^description=' { Test-FakeADLike $User.Description $value }
             '^distinguishedName=' { $User.DistinguishedName -eq $value }
             '^sAMAccountName=' { $User.SamAccountName -eq $value }
-            '^userPrincipalName=' { $User.UserPrincipalName -eq $value }
-            '^mail=' { $User.mail -and $User.mail -eq $value }
+            '^userPrincipalName=' { Test-FakeADLike $User.UserPrincipalName $value }
+            '^mail=' { Test-FakeADLike $User.mail $value }
             '^displayName=' { $User.DisplayName -and $User.DisplayName -eq $value }
             '^name=' { $User.Name -eq $value }
             default { throw "Error parsing query: '$Filter'" }

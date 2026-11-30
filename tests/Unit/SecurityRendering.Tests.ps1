@@ -1,9 +1,10 @@
-﻿# Security review, rendering and exports: XAML built from AD or workstation data, and files written from it. Each test
-# fails on the code as reviewed and passes once its finding is fixed. Nothing here starts a process or reaches the
-# network: the markup injection is shown with harmless objects (a Type, a local file that doesn't exist).
+﻿# Data from AD or a workstation in Repère's XAML and in the files it writes: a value never becomes markup (a markup
+# extension can open a file of its choosing as the window is built), an icon or a wildcard; an export never fails on
+# what a name holds. Nothing here starts a process or reaches the network: harmless objects (a Type, a local file that
+# doesn't exist) stand for what an attacker would use.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..\Unit\LoadRepere.ps1')
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     $script:Ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"'
 
     function Get-InnermostMessage($Exception) {

@@ -1,10 +1,10 @@
-﻿# Security review: what Repère starts locally and runs on a remote computer, with names and answers an attacker may
-# control. Each test fails on the code as reviewed and passes once its finding is fixed. Nothing is started: the fake
-# AD is on ($useFakeAD), so Start-RemoteTool only shows the command it would run, and Start-Process is mocked to throw
-# should it be reached at all.
+﻿# What Repère starts locally and runs on a remote computer, with names and answers an attacker may control: a host
+# name from AD reaches a remote tool's command line only when it's a host name, and only Repère's own SYSTEM task puts
+# WinRM back. Nothing is started: the fake AD is on ($useFakeAD), so Start-RemoteTool only shows the command it would
+# run, and Start-Process is mocked to throw should it be reached at all.
 
 BeforeAll {
-    . (Join-Path $PSScriptRoot '..\Unit\LoadRepere.ps1')
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     Import-RepereFakeAD
     $env:REPERE_FAKEAD_LOG = Join-Path ([System.IO.Path]::GetTempPath()) "repere-review-remote-$PID.log"
     $script:SavedUser = $env:USERNAME
@@ -83,7 +83,7 @@ AfterAll {
     Import-RepereFakeAD
 }
 
-Describe 'F1: the DNS name from AD reaches the remote tools'' command lines unchecked (ComputerActions.ps1 Start-RemoteTool, ShadowSession.ps1)' {
+Describe 'the DNS name from AD reaches the remote tools'' command lines unchecked (ComputerActions.ps1 Start-RemoteTool, ShadowSession.ps1)' {
     BeforeEach {
         $script:Shown.Clear()
         # Belt and braces: nothing in these tests may start a process.
@@ -130,7 +130,7 @@ Describe 'F1: the DNS name from AD reaches the remote tools'' command lines unch
     }
 }
 
-Describe 'F2: a task by the technician''s name, planted by anyone, stands in for the SYSTEM task that puts WinRM back (RemoteAccess.ps1 Enable-TemporaryWinRM)' {
+Describe 'a task by the technician''s name, planted by anyone, stands in for the SYSTEM task that puts WinRM back (RemoteAccess.ps1 Enable-TemporaryWinRM)' {
     BeforeEach { Clear-FakeADLog }
 
     It 'Still registers its own restore task as SYSTEM when a standard user created Repere-WinRM-technicien first' {
