@@ -61,3 +61,59 @@ jobs:
           # The tests of tests/Unit: no window, the fake AD. -CI fails the build on a failed test.
           Import-Module Pester -RequiredVersion 5.7.1
           Invoke-Pester -Path tests/Unit -CI
+
+  ui-tests:
+    # Test-RepereUI.ps1: Repère's window, started with the fake AD, driven through UI Automation on the runner's
+    # desktop. After the unit tests, which fail much sooner for most mistakes.
+    needs: unit-tests
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Keep CRLF line endings on checkout
+        shell: pwsh
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@v4
+
+      # Repère wants PowerShell 7.5 or later (WPF's Fluent theme, .NET 9); the runner's may be older. Installed from
+      # Windows PowerShell, so the MSI doesn't replace files of a pwsh that's running.
+      - name: Make sure PowerShell is 7.5 or later
+        shell: powershell
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $current = (& pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')
+          if ([version]($current -replace '-.*$') -ge [version]'7.5') { Write-Host "PowerShell $current"; exit 0 }
+          Write-Host "PowerShell $current is too old: installing the latest release."
+          $release = Invoke-RestMethod 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest' -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" }
+          $asset = $release.assets | Where-Object { $_.name -like 'PowerShell-*-win-x64.msi' } | Select-Object -First 1
+          $msi = Join-Path $env:RUNNER_TEMP $asset.name
+          Invoke-WebRequest $asset.browser_download_url -OutFile $msi -UseBasicParsing
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
+          if ($install.ExitCode) { throw "msiexec exited with $($install.ExitCode)." }
+          Write-Host "PowerShell $(& pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')"
+
+      # The runner's screen is 1024x768, narrower than Repère's smallest window (1122 pixels). Not fatal: some
+      # images can't change it, and the run says what it had.
+      - name: Make the screen larger
+        shell: powershell
+        continue-on-error: true
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
+
+      - name: Run the UI tests
+        shell: pwsh
+        run: |
+          # Exit code 1: checks failed. 2: the desktop couldn't be used, the run stopped (Test-RepereUI.ps1 says where).
+          pwsh -NoProfile -File tests/Test-RepereUI.ps1 -ScreenshotDirectory "$env:RUNNER_TEMP\ui-captures"
+          exit $LASTEXITCODE
+
+      - name: Keep the screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-captures
+          path: ${{ runner.temp }}/ui-captures
+          if-no-files-found: ignore

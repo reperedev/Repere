@@ -1,0 +1,160 @@
+﻿# The changes to many computers (ComputerActions.ps1's Invoke-ComputerWrite), on the fake AD, without the window: each
+# computer changed in its own domain, one failure not stopping the others, a move refused for a protected computer, a
+# DC that doesn't answer left for any DC of the domain, and each result in the change's progress. Start-ComputerWrite,
+# which runs it in the background, is tested by Test-RepereUI.ps1's Actions and Safeguards sessions.
+#   In the fake AD, ORD-07 is protected from accidental deletion, and the user may not change ORD-12 (DenyWrite).
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
+    $env:REPERE_FAKEAD_LOG = Join-Path ([System.IO.Path]::GetTempPath()) "repere-write-tests-$PID.log"
+
+    # ComputerActions.ps1 loads only with the window, and Test-SelfAccount is the main script's: the functions alone,
+    # from their source. The rest (Test-ServerDown, Add-WriteProgress, Test-GroupRefusal) loads with LoadRepere.ps1.
+    $actions = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+    $main = Get-RepereScriptAst $script:RepereMainScript
+    foreach ($function in @(
+        @{ Ast = $actions; Name = 'Invoke-ComputerWrite' }, @{ Ast = $actions; Name = 'Remove-ComputerFromAD' },
+        @{ Ast = $main; Name = 'Test-SelfAccount' }, @{ Ast = (Get-RepereScriptAst (Join-Path $script:RepereSource 'GroupsDialog.ps1')); Name = 'Get-DomainOfDN' })) {
+        $definition = $function.Ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $function.Name }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $script:ComputerNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213 }
+
+    function Get-TestComputer([string]$Name, [string]$Domain = 'demo.local') {
+        # What Start-ComputerWrite gives each computer (ConvertTo-ReadComputer): its name, domain and DN.
+        $base = ($Domain -split '\.' | ForEach-Object { "DC=$_" }) -join ','
+        $computer = Get-ADComputer -Server $Domain -Filter "Name -eq '$Name'" -SearchBase $base
+        [pscustomobject]@{ ComputerName = $Name; Domain = $Domain; DistinguishedName = [string]$computer.DistinguishedName }
+    }
+
+    function Get-Logged([string]$Command) {
+        @(Read-FakeADLog | Where-Object Command -eq $Command)
+    }
+}
+
+AfterAll {
+    Clear-FakeADLog
+    $env:REPERE_FAKEAD_LOG = $null
+    $env:REPERE_FAKEAD_UNREACHABLE = $null
+    $script:WriteProgress = $null
+}
+
+Describe 'Invoke-ComputerWrite: the change, one computer at a time' {
+    BeforeEach {
+        # Each test from the same AD: the changes are kept in the process.
+        Import-RepereFakeAD
+        Clear-FakeADLog
+        $script:Self = @{ Computer = @('POSTE-TECH'); ComputerDN = ''; ComputerDomain = 'demo.local'; User = ''; UserDomain = '' }
+    }
+
+    It 'Disables and enables computers, each in its own domain' {
+        $computers = (Get-TestComputer 'ORD-02'), (Get-TestComputer 'ORD-01' 'nord.demo.local')
+        $write = Invoke-ComputerWrite 'Disable' $computers
+        $write.Results | Should -HaveCount 2
+        $write.Results | ForEach-Object { $_.Problem | Should -BeNullOrEmpty }
+        foreach ($computer in $computers) { (Get-ADComputer -Server $computer.Domain -Identity $computer.DistinguishedName).Enabled | Should -BeFalse }
+        @(Get-Logged 'Disable-ADAccount').Server | Should -Be 'demo.local', 'nord.demo.local'
+
+        $null = Invoke-ComputerWrite 'Enable' $computers
+        foreach ($computer in $computers) { (Get-ADComputer -Server $computer.Domain -Identity $computer.DistinguishedName).Enabled | Should -BeTrue }
+    }
+
+    It 'Sets a description, and clears it when the new one is empty' {
+        $computer = Get-TestComputer 'ORD-02'
+        $null = Invoke-ComputerWrite 'Description' @($computer) 'Salle 3, poste du fond'
+        (Get-ADComputer -Server demo.local -Identity $computer.DistinguishedName -Properties Description).Description | Should -BeExactly 'Salle 3, poste du fond'
+
+        $write = Invoke-ComputerWrite 'Description' @($computer) ''
+        $write.Results[0].Problem | Should -BeNullOrEmpty
+        (Get-ADComputer -Server demo.local -Identity $computer.DistinguishedName -Properties Description).Description | Should -BeNullOrEmpty
+        # Cleared, not set to an empty text, which AD refuses.
+        @(Get-Logged 'Set-ADComputer')[-1].Clear | Should -Be 'Description'
+    }
+
+    It 'Moves a computer, and refuses one protected from accidental deletion without trying' {
+        $target = 'OU=Communs,OU=Postes,DC=demo,DC=local'
+        $write = Invoke-ComputerWrite 'Move' @((Get-TestComputer 'ORD-07'), (Get-TestComputer 'ORD-02')) $target
+        $write.Results[0].Problem | Should -BeExactly 'protégé contre la suppression accidentelle, non déplacé'
+        $write.Results[1].Problem | Should -BeNullOrEmpty
+        @(Get-Logged 'Move-ADObject').Identity | Should -Be @('CN=ORD-02,OU=Postes,DC=demo,DC=local')
+        (Get-TestComputer 'ORD-02').DistinguishedName | Should -BeExactly "CN=ORD-02,$target"
+        (Get-TestComputer 'ORD-07').DistinguishedName | Should -BeExactly 'CN=ORD-07,OU=Postes,DC=demo,DC=local'
+    }
+
+    It "Goes on to the next computer when AD refuses one, saying why" {
+        $write = Invoke-ComputerWrite 'Move' @((Get-TestComputer 'ORD-12'), (Get-TestComputer 'ORD-02')) 'OU=Communs,OU=Postes,DC=demo,DC=local'
+        $write.Results[0].Problem | Should -BeLike 'Insufficient access rights*'
+        $write.Results[1].Problem | Should -BeNullOrEmpty
+    }
+
+    It 'Deletes a computer and counts the objects it held' {
+        # ORD-09 holds BitLocker recovery information, deleted with it.
+        $computer = Get-TestComputer 'ORD-09'
+        $held = @(Get-ADObject -Server demo.local -Filter '*' -SearchBase $computer.DistinguishedName -SearchScope OneLevel).Count
+        $held | Should -BeGreaterThan 0
+        $write = Invoke-ComputerWrite 'Remove' @($computer)
+        $write.Results[0].Problem | Should -BeNullOrEmpty
+        $write.Results[0].Children | Should -Be $held
+        @(Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-09'") | Should -HaveCount 0
+    }
+
+    It "Doesn't delete without knowing which computer is its own" {
+        $script:Self = $null
+        $write = Invoke-ComputerWrite 'Remove' @(Get-TestComputer 'ORD-02')
+        $write.Results[0].Problem | Should -BeExactly "l'ordinateur où Repère est ouvert inconnu, non supprimé"
+        @(Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-02'") | Should -HaveCount 1
+    }
+}
+
+Describe 'Invoke-ComputerWrite: the DC it writes to' {
+    BeforeEach {
+        Import-RepereFakeAD
+        Clear-FakeADLog
+    }
+
+    AfterEach { $env:REPERE_FAKEAD_UNREACHABLE = $null }
+
+    It "Writes to the DC it's given (the one a Propriétés reads from)" {
+        $null = Invoke-ComputerWrite 'Description' @(Get-TestComputer 'ORD-02') 'Accueil' 'dc1.demo.local'
+        @(Get-Logged 'Set-ADComputer').Server | Should -Be @('dc1.demo.local')
+    }
+
+    It "Falls back to any DC of the domain when that DC doesn't answer" {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'dc1.demo.local'
+        $write = Invoke-ComputerWrite 'Description' @(Get-TestComputer 'ORD-02') 'Accueil' 'dc1.demo.local'
+        $write.Results[0].Problem | Should -BeNullOrEmpty
+        @(Get-Logged 'Set-ADComputer').Server | Should -Be 'dc1.demo.local', 'demo.local'
+        (Get-ADComputer -Server demo.local -Identity (Get-TestComputer 'ORD-02').DistinguishedName -Properties Description).Description | Should -BeExactly 'Accueil'
+    }
+
+    It 'Tries no other DC when the DC answered with a refusal' {
+        $write = Invoke-ComputerWrite 'Move' @(Get-TestComputer 'ORD-12') 'OU=Communs,OU=Postes,DC=demo,DC=local' 'dc1.demo.local'
+        $write.Results[0].Problem | Should -BeLike 'Insufficient access rights*'
+        @(Get-Logged 'Move-ADObject') | Should -HaveCount 1
+    }
+
+    It 'Has nothing to fall back on when the domain itself is down' {
+        # Read before the domain goes down.
+        $computer = Get-TestComputer 'ORD-02'
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        $write = Invoke-ComputerWrite 'Disable' @($computer)
+        $write.Results[0].Problem | Should -BeLike 'Unable to contact the server*'
+        @(Get-Logged 'Disable-ADAccount') | Should -HaveCount 1
+    }
+}
+
+Describe 'Invoke-ComputerWrite: its progress, for a DC that stops answering before the end' {
+    BeforeEach {
+        Import-RepereFakeAD
+        $script:WriteProgress = [hashtable]::Synchronized(@{})
+    }
+
+    AfterEach { $script:WriteProgress = $null }
+
+    It 'Puts each computer''s result in the progress, by its index, as it goes' {
+        $write = Invoke-ComputerWrite 'Move' @((Get-TestComputer 'ORD-07'), (Get-TestComputer 'ORD-02')) 'OU=Communs,OU=Postes,DC=demo,DC=local'
+        $script:WriteProgress.Keys | Sort-Object | Should -Be 0, 1
+        $script:WriteProgress[0].Problem | Should -BeExactly $write.Results[0].Problem
+        $script:WriteProgress[1].Problem | Should -BeNullOrEmpty
+    }
+}
