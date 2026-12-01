@@ -22,7 +22,7 @@
         # Ordinateurs: the page, its search, its actions and their windows.
         'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain' }
         'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers', 'SecurityFilters'; UI = 'Advanced', 'Search' }
-        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay' }
+        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity', 'Notices'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay' }
         'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
         'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
         'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
@@ -31,10 +31,12 @@
         'src/RestartDialog.ps1'                            = @{ Unit = 'Restart'; UI = 'Restart', 'SettingsSave' }
         'src/RemoteAccess.ps1'                             = @{ Unit = 'RemoteAccess', 'SecurityRemote'; UI = 'Remote', 'WinRMError', 'Specs' }
         'src/ShadowSession.ps1'                            = @{ Unit = 'Sessions', 'Helpers', 'RemoteAccess', 'SecurityRemote'; UI = 'Shadow' }
-        'src/PCSpecs.ps1'                                  = @{ Unit = 'PCSpecs'; UI = 'Specs', 'SpecsDelay' }
-        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError' }
+        'src/PCSpecs.ps1'                                  = @{ Unit = 'PCSpecs', 'Sccm'; UI = 'Specs', 'SpecsDelay', 'SpecsSccm' }
+        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError', 'SpecsSccm' }
         'src/NextName.ps1'                                 = @{ Unit = 'NextName', 'SecurityFilters'; UI = 'NextName', 'UnusedBox' }
-        'src/FakeAD/FakeSccm.psm1'                         = @{ Unit = 'NextName', 'FakeAD'; UI = 'NextName', 'SettingsSave' }
+        'src/FakeAD/FakeSccm.psm1'                         = @{ Unit = 'NextName', 'FakeAD', 'Sccm', 'SccmProbe'; UI = 'NextName', 'SettingsSave', 'SpecsSccm' }
+        # What asks SCCM: Prochain nom…, Caractéristiques' inventory, Paramètres › SCCM › Tester.
+        'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity'; UI = 'UserPage', 'UnusedBox' }
@@ -58,6 +60,7 @@
         # Outside src.
         'Repère.cmd'                                       = @{ Unit = 'Launcher', 'SecurityLauncher'; UI = @() }
         'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
+        'tools/Test-SccmInventory.ps1'                     = @{ Unit = 'SccmProbe'; UI = @() }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }
         'tests/Unit/StaticAnalysis.ps1'                    = @{ Unit = 'StaticChecks', 'Language'; UI = @() }
