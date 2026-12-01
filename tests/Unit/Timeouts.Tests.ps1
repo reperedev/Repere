@@ -103,6 +103,70 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         $done.TimedOut | Should -BeFalse
     }
 
+    It 'Never starts a read waiting for the runspaces that an OnDone stopped earlier in the same tick' {
+        # Both wait for runspaces still to open; the first, stopped, stops the second from its OnDone, in the tick
+        # that finds them open.
+        $opened = $script:searchPool
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2)
+        try {
+            $script:StopTest = @{ First = @{ Id = 1 }; Second = @{ Id = 2 }; Done = @{} }
+            Start-BackgroundRead -Command 'Get-QuickRead' -Context $script:StopTest.First -OnDone {
+                param($context, $read, $problem)
+                Stop-BackgroundRead $script:StopTest.Second
+            }
+            Start-BackgroundRead -Command 'Get-QuickRead' -Context $script:StopTest.Second -OnDone {
+                param($context, $read, $problem)
+                $script:StopTest.Done.Read = $read; $script:StopTest.Done.Problem = $problem
+            }
+            $second = $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
+            Stop-BackgroundRead $script:StopTest.First
+            $script:searchPool.Open()
+            Complete-BackgroundRead
+            $second.Stopped | Should -BeTrue
+            $second.Handle | Should -BeNullOrEmpty
+            Complete-BackgroundRead
+            $script:BackgroundReadList.Contains($second) | Should -BeFalse
+            $script:StopTest.Done.Read | Should -BeNullOrEmpty
+            $script:StopTest.Done.Problem | Should -BeExactly ([System.Management.Automation.PipelineStoppedException]::new().Message)
+        }
+        finally {
+            # A read the test left, when it failed: not for the next test's ticks to collect.
+            foreach ($read in @($script:BackgroundReadList | Where-Object { [object]::ReferenceEquals($_.Context, $script:StopTest.First) -or [object]::ReferenceEquals($_.Context, $script:StopTest.Second) })) {
+                $null = $script:BackgroundReadList.Remove($read)
+                $read.Shell.Dispose()
+            }
+            $script:BackgroundReadTimer.Stop()
+            $script:searchPool.Dispose()
+            $script:searchPool = $opened
+        }
+    }
+
+    It 'Runs SCCM''s reads on runspaces of their own: two that wait don''t keep a search waiting' {
+        # The search runspaces are two, as with a single domain.
+        $script:PoolTest = @{ Slow = @{ Id = 'slow' }; Done = @{} }
+        try {
+            foreach ($i in 1, 2) { Start-BackgroundRead -Command 'Wait-SlowRead' -Timeout 0 -Sccm -Context $script:PoolTest.Slow -OnDone {} }
+            # Both running, as the timer starts them once SCCM's runspaces have opened.
+            $slow = @($script:BackgroundReadList | Where-Object { [object]::ReferenceEquals($_.Context, $script:PoolTest.Slow) })
+            for ($i = 0; $i -lt 200 -and @($slow | Where-Object { -not $_.Clock.Started }).Count; $i++) { Complete-BackgroundRead; Start-Sleep -Milliseconds 50 }
+            @($slow | Where-Object { $_.Clock.Started }).Count | Should -Be 2
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { param($context, $read) $script:PoolTest.Done.Read = $read }
+            $quick = $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
+            [object]::ReferenceEquals($quick.Pool, $script:searchPool) | Should -BeTrue
+            @($script:BackgroundReadList | Where-Object { [object]::ReferenceEquals($_.Pool, $script:SccmReadPool) }).Count | Should -Be 2
+            $quick.Handle.AsyncWaitHandle.WaitOne(10000) | Should -BeTrue
+            Complete-BackgroundRead
+            $script:PoolTest.Done.Read | Should -BeExactly 'lu'
+        }
+        finally {
+            Stop-BackgroundRead $script:PoolTest.Slow
+            foreach ($read in @($script:BackgroundReadList | Where-Object { $_.Handle })) { $null = $read.Handle.AsyncWaitHandle.WaitOne(10000) }
+            Complete-BackgroundRead
+            $script:BackgroundReadTimer.Stop()
+            if ($script:SccmReadPool) { $script:SccmReadPool.Dispose(); $script:SccmReadPool = $null }
+        }
+    }
+
     It 'Ends a read started from a window its OnDone opened, while that window is open' {
         # ShowDialog's loop, as a dispatcher frame; the window's thread ticks the timer.
         $state = @{ Frame = [System.Windows.Threading.DispatcherFrame]::new(); Inner = [System.Windows.Threading.DispatcherFrame]::new(); Read = $null; InTime = $null }

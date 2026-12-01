@@ -640,13 +640,17 @@ function Start-UserAccountWrite([string]$Action, $Rows) {
     $Rows = @($Rows | Where-Object { -not (Test-ADWriteBusy (Get-UserWriteKey $Action $_)) })
     if (-not $Rows.Count) { return }
     $title = switch ($Action) { 'Unlock' { Tr 'Déverrouiller' } 'Enable' { Tr 'Activer' } default { Tr 'Désactiver' } }
-    $started = Start-ADWrite -Keys @($Rows | ForEach-Object { Get-UserWriteKey $Action $_ }) -Command 'Invoke-UserAccountWrite' -Arguments @($Action, @(ConvertTo-WriteUser $Rows)) `
-        -Count $Rows.Count -Context @{ Action = $Action; Rows = $Rows; Title = $title } -OnDone {
+    $keys = @($Rows | ForEach-Object { Get-UserWriteKey $Action $_ })
+    # Its own owner in the bar (Hide-ActionNotice): another write of the same action, under way meanwhile, keeps its
+    # « en cours… » once this one is over. Its accounts' keys: no two writes under way share one (Test-ADWriteBusy).
+    $owner = '{0} {1}' -f $title, ($keys -join ' ')
+    $started = Start-ADWrite -Keys $keys -Command 'Invoke-UserAccountWrite' -Arguments @($Action, @(ConvertTo-WriteUser $Rows)) `
+        -Count $Rows.Count -Context @{ Action = $Action; Rows = $Rows; Title = $title; Owner = $owner } -OnDone {
         param($write, $outcome)
         Complete-UserAccountWrite $write $outcome
     }
     $who = if ($Rows.Count -eq 1) { $Rows[0].Login } else { (Tr '{0} utilisateurs') -f $Rows.Count }
-    if ($started) { Show-ActionNotice $title ((Tr '{0} : en cours…') -f $who) -Persist }
+    if ($started) { Show-ActionNotice $title ((Tr '{0} : en cours…') -f $who) -Persist -Owner $owner }
 }
 
 function Complete-UserAccountWrite($Write, $Outcome) {
@@ -671,7 +675,7 @@ function Complete-UserAccountWrite($Write, $Outcome) {
     Update-UserRow
     Update-OpenUserDetail $Write.Rows
     # « en cours… » is over; a dialog wouldn't replace it.
-    Hide-ActionNotice
+    Hide-ActionNotice -Owner $Write.Owner
     $done = switch ($Write.Action) { 'Unlock' { (Tr 'Déverrouillé'), (Tr 'Déverrouillés') } 'Enable' { (Tr 'Activé'), (Tr 'Activés') } default { (Tr 'Désactivé'), (Tr 'Désactivés') } }
     Show-ActionReport @($report) $Write.Title -Many (Tr '✔ {0} utilisateurs') -Outcome $done
 }

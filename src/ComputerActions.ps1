@@ -849,7 +849,7 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
         param($state)
         # Turning it on takes up to a minute: « ORD-05 : activation de WinRM… » stays in the bar at the bottom, and the
         # pointer says something runs, until the terminal or the window opens, or the failure is said.
-        Show-ActionNotice $state.Title ((Tr '{0} : activation de WinRM…') -f $state.Computer.ComputerName) (Tr "Repère active WinRM, puis attend qu'il réponde : jusqu'à une minute.") -Persist
+        Show-ActionNotice $state.Title ((Tr '{0} : activation de WinRM…') -f $state.Computer.ComputerName) (Tr "Repère active WinRM, puis attend qu'il réponde : jusqu'à une minute.") -Persist -Owner 'WinRM'
         $null = $script:WinRMEnabling.Add($state.Computer.HostName)
         $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
         $parameters = @{ HostName = $state.Computer.HostName; Hours = $state.Hours; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
@@ -891,7 +891,7 @@ function Complete-WinRMEnable($Computer) {
     # Turning WinRM on is over there: its notice goes, and the pointer once no other computer is left.
     $null = $script:WinRMEnabling.Remove($Computer.HostName)
     if ($script:WinRMEnabling.Count) { return }
-    Hide-ActionNotice
+    Hide-ActionNotice -Owner 'WinRM'
     if (-not $script:SpecsChecks.Count) { $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty) }
 }
 
@@ -968,25 +968,27 @@ $specsCheckScript = {
     [pscustomobject]@{ State = 'NoWinRM' }
 }.ToString()
 
-# The computers whose Caractéristiques are being checked, so a second click doesn't check them again.
+# The computers whose Caractéristiques are being checked, so a second click doesn't check them again; the toast each
+# one shows, and which is up (Show-SpecsCheckNotice): the bar shows one at a time, so one that ends while another runs
+# puts the other's back rather than leave its own up. The kept toast a check's replaced comes back once none runs
+# (the main script's Restore-ReplacedNotice).
 $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$script:SpecsCheckNotices = @{}
+$script:SpecsCheckNoticeShown = @{ HostName = ''; Text = '' }
 
 function Start-SpecsCheck($Computer) {
     # Caractéristiques: its window opens once the computer answers and can be read. Until then, a toast says Repère is
     # reaching it (and the pointer that it's working); a computer that's off says so within a few seconds, and one
     # without WinRM offers to turn it on, as PowerShell à distance does. A window already open comes to the front at
-    # once.
+    # once. With a site in Paramètres › SCCM: off, not in the DNS or too slow, SCCM's inventory instead, by itself
+    # (Start-SpecsSccmFallback); reached but unreadable, Lire depuis SCCM.
     if (Show-OpenSpecsWindow $Computer) { return }
     if (-not $script:SpecsChecks.Add($Computer.HostName)) { return }
-    Show-ActionNotice (Tr 'Caractéristiques') ((Tr 'Connexion à {0}…') -f $Computer.ComputerName) -Persist
+    Show-SpecsCheckNotice $Computer.HostName ((Tr 'Connexion à {0}…') -f $Computer.ComputerName)
     $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
-        $null = $script:SpecsChecks.Remove($computer.HostName)
-        if (-not $script:SpecsChecks.Count) {
-            $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
-            Hide-ActionNotice
-        }
+        Exit-SpecsCheck $computer.HostName
         $title = Tr 'Caractéristiques'
         $answer = if (-not $failure) { @($output)[-1] }
         $name = $computer.ComputerName
@@ -995,14 +997,26 @@ function Start-SpecsCheck($Computer) {
         # heading, one short line, and Windows' own messages, when there are some, in a box that can be copied. Notice
         # and Details are read by key: some warnings have none, and strict mode refuses a missing key read as a property.
         $warning = Get-SpecsCheckWarning $name $answer $failure
+        $sccm = if ($warning) { Read-SccmSetting }
         if ($warning -and $warning['Notice']) {
+            if ($sccm) { Start-SpecsSccmFallback $computer $sccm $warning.Notice (Get-SpecsCheckWhy $answer $failure) -Short $warning['Short']; return }
             Show-ActionNotice $title $warning.Notice
             return
         }
         if ($warning) {
             $details = $warning['Details']
-            Show-Dialog -Title $title -Heading $warning.Heading -Message $warning.Message -Icon $warning.Icon -Tone 'warn' `
-                -Details $details -DetailsLabel $(if ($details) { Tr 'Message de Windows' })
+            $dialog = @{
+                Title = $title; Heading = $warning.Heading; Message = $warning.Message; Icon = $warning.Icon; Tone = 'warn'
+                Details = $details; DetailsLabel = $(if ($details) { Tr 'Message de Windows' })
+            }
+            # Reached, but it can't be read: SCCM's inventory is offered, not opened by itself, as the computer may
+            # well be read once the problem is fixed.
+            if ($sccm) {
+                $dialog.OkText = Tr 'Lire depuis SCCM'
+                $dialog.State = @{ Computer = $computer; Why = Get-SpecsCheckWhy $answer $failure; Failure = (Tr '{0} : {1}') -f $warning.Heading, $warning.Message }
+                $dialog.OnOk = { param($state) Open-SpecsWindow $state.Computer -FromSccm -Why $state.Why -Failure $state.Failure }
+            }
+            Show-Dialog @dialog
             return
         }
         if ($answer.State -eq 'Ready') {
@@ -1022,6 +1036,130 @@ function Start-SpecsCheck($Computer) {
     } $Computer
 }
 
+function Show-SpecsCheckNotice([string]$HostName, [string]$Text, [switch]$Quiet) {
+    # The toast of a check under way, kept up until it ends (Exit-SpecsCheck). What the bar shows is noted too: a
+    # notice shown since, by anything, isn't this one's. Another action's kept toast it replaces comes back after.
+    # Quiet: back in the bar, already read.
+    Show-ActionNotice (Tr 'Caractéristiques') $Text -Persist -Check -Quiet:$Quiet
+    $script:SpecsCheckNotices[$HostName] = $Text
+    $script:SpecsCheckNoticeShown = @{ HostName = $HostName; Text = $script:toastText.Text }
+}
+
+function Exit-SpecsCheck([string]$HostName) {
+    # A check of Caractéristiques, or its read of SCCM, that ended: the computer can be clicked again, and once none
+    # runs, the pointer goes. The toast goes only while it still says a check's: another's shown since (enabling WinRM)
+    # stays; once none runs, the kept toast a check replaced comes back (Hide-ActionNotice). While another check runs, a
+    # toast still saying this one's gives way to the other's.
+    $null = $script:SpecsChecks.Remove($HostName)
+    $script:SpecsCheckNotices.Remove($HostName)
+    $shown = $script:SpecsCheckNoticeShown
+    $checkShown = $script:noticePersists -and $shown.Text -and $script:toastText.Text -ceq $shown.Text
+    if (-not $script:SpecsChecks.Count) {
+        $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+        if ($checkShown) { Hide-ActionNotice -Check }
+        return
+    }
+    if ($shown.HostName -ne $HostName -or -not $checkShown) { return }
+    if (-not (Show-RunningSpecsCheckNotice)) { Hide-ActionNotice -Check }
+}
+
+function Show-RunningSpecsCheckNotice {
+    # The toast of a check still under way, back in the bar; $false when none runs.
+    $other = @($script:SpecsCheckNotices.Keys | Where-Object { $script:SpecsChecks.Contains($_) }) | Select-Object -First 1
+    if (-not $other) { return $false }
+    $null = Show-SpecsCheckNotice $other $script:SpecsCheckNotices[$other] -Quiet
+    $true
+}
+
+function Show-KeptNotice {
+    # What's still kept, back in the bar once what was over it is gone: a check under way's toast, or once none runs,
+    # the kept toast a check replaced. $false when there's none.
+    if (Show-RunningSpecsCheckNotice) { return $true }
+    if ($script:SpecsChecks.Count) { return $false }
+    Restore-ReplacedNotice
+}
+
+# A notice shown over a check's toast (how another check ended, say) fades after its few seconds: the check's comes
+# back, or the toast it replaced, rather than an empty bar. After the main script's tick, which hides the notice; kept
+# notices don't tick. (× on a kept one: the main script's Close-ActionNotice.)
+$script:noticeTimer.Add_Tick({ $null = Show-KeptNotice })
+
+function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why, [string]$Short) {
+    # Caractéristiques of a computer that's off, not in the DNS or too slow ($Notice, the toast that says it): SCCM's
+    # inventory, read before the window opens, so that a computer SCCM has no record of only gets the toast, which
+    # then says so too, after $Short when it has one (« hors ligne », without the details). The toast says the inventory is being read, and the pointer that something runs, until then;
+    # a second click meanwhile doesn't read it again. No SID: the results don't read it, and Select-SccmDevice does
+    # without.
+    $null = $script:SpecsChecks.Add($Computer.HostName)
+    Show-SpecsCheckNotice $Computer.HostName ((Tr '{0} : lecture de son inventaire SCCM…') -f $Computer.ComputerName)
+    $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
+    $lead = if ($Short) { $Short } else { $Notice }
+    $context = @{ Computer = $Computer; Notice = $Notice; Lead = $lead; Why = $Why; Watch = [System.Diagnostics.Stopwatch]::StartNew() }
+    try {
+        Start-BackgroundRead -Command 'Get-SccmSpec' -Arguments @($Sccm, $Computer.ComputerName, $Computer.Domain) `
+            -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Sccm -Context $context -OnDone {
+            param($context, $read, $problem)
+            $computer = $context.Computer
+            # First: whatever fails below, the computer isn't left blocked, nor the toast and the pointer up.
+            Exit-SpecsCheck $computer.HostName
+            Start-SccmStopSweep
+            try {
+                if (-not $problem -and $read -and $read.Inventory) {
+                    # How long it took, for the window's status.
+                    $read.Seconds = $context.Watch.Elapsed.TotalSeconds
+                    Open-SpecsWindow $computer -SccmRead $read -Why $context.Why -Failure ($context.Notice -replace '^✖\s*')
+                    return
+                }
+                $answer = if ($problem -or -not $read) { 'NotChecked' } else { [string]$read.Answer }
+                $reason = if ($problem) { ConvertTo-FrenchError $problem } elseif ($read -and $read.Reason) { [string]$read.Reason } else { Tr "sa réponse n'est pas lisible" }
+                # A record without an inventory has nothing to show, as one SCCM doesn't have: its reason says which.
+                $sccm = if ($answer -eq 'NotFound') { Tr 'introuvable dans SCCM (avec vos accès)' }
+                        elseif ($answer -eq 'NoInventory') { $reason }
+                        else { (Tr 'SCCM non vérifié : {0}') -f $reason }
+                Show-ActionNotice (Tr 'Caractéristiques') "$($context.Lead) · $sccm"
+            }
+            catch {
+                # Said in the toast, and logged as Complete-BackgroundRead would: not thrown, so the toast stays.
+                $sccm = (Tr 'Erreur inattendue : {0}') -f $_.Exception.Message
+                Show-ActionNotice (Tr 'Caractéristiques') "$($context.Lead) · $sccm"
+                Write-Host ((Tr '{0} : {1}') -f (Tr 'Caractéristiques'), $_)
+            }
+        }
+    }
+    catch {
+        # Not started: the computer can be clicked again, and the toast says what it would have without SCCM, and why.
+        # Logged, not thrown: Start-SpecsCheck's OnDone has no catch, and the Dispatcher's handler would put the raw
+        # error in the toast's place.
+        Exit-SpecsCheck $Computer.HostName
+        $notChecked = (Tr 'SCCM non vérifié : {0}') -f (ConvertTo-FrenchError $_.Exception.Message)
+        Show-ActionNotice (Tr 'Caractéristiques') "$lead · $notChecked"
+        Write-Host ((Tr '{0} : {1}') -f (Tr 'Caractéristiques'), $_)
+    }
+}
+
+function Get-SpecsCheckWhy($Answer, [string]$Failure) {
+    # Why the computer wasn't read, as the banner over SCCM's inventory says it after its name: « ORD-06 ne répond
+    # pas. » ($Answer and $Failure: Get-SpecsCheckWarning's). Too slow only for the check's own time limit; access
+    # denied by the errors' codes, or by their text as Get-SpecsCheckWarning reads it.
+    $denied = 'Accès refusé|Access is denied|0x80070005'
+    if ($Failure -or -not $Answer) {
+        if ($Failure -eq ((Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f 30)) { return Tr "n'a pas répondu à temps" }
+        if ($Failure -match $denied) { return Tr 'ne peut pas être lu : accès refusé' }
+        return Tr 'ne peut pas être lu'
+    }
+    switch ($Answer.State) {
+        'NoDns' { return Tr "n'est pas dans le DNS" }
+        'Offline' { return Tr 'ne répond pas' }
+        'Failed' {
+            $causes = $Answer.PSObject.Properties['Causes']
+            $kinds = @(if ($causes) { Get-ErrorKind $causes.Value })
+            $text = @('WinRMError', 'DcomError' | ForEach-Object { $property = $Answer.PSObject.Properties[$_]; if ($property) { "$($property.Value)" } }) -join ' '
+            if ($kinds -contains 'AccessDenied' -or (-not $kinds.Count -and $text -match $denied)) { return Tr 'ne peut pas être lu : accès refusé' }
+        }
+    }
+    Tr 'ne peut pas être lu'
+}
+
 function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
     # What Caractéristiques says when the computer can't be read ($Answer from $specsCheckScript, or the background
     # action's $Failure): Notice, the toast's line, when it's only off, too slow or not in the DNS; otherwise Heading,
@@ -1037,7 +1175,8 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
         'NoDns' { return @{ Notice = (Tr "✖ {0} : introuvable (son nom n'est pas dans le DNS)") -f $Name } }
         'Offline' {
             if ($Answer.Ping) { return $null }
-            return @{ Notice = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)') }
+            # Short: before what SCCM says (Start-SpecsSccmFallback), which the details would make too long.
+            return @{ Notice = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)'); Short = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne') }
         }
         'Failed' {
             # Both messages, WinRM's first: its port closed says so.
@@ -1059,9 +1198,10 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
     $null
 }
 
-function Open-SpecsWindow($Computer) {
-    # The window, once the computer answered; it keeps WinRM on while it's open when Repère turned it on there.
-    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule
+function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm) {
+    # The window, once the computer answered, or on SCCM's inventory (Show-SpecsWindow's -SccmRead and -FromSccm); it
+    # keeps WinRM on while it's open when Repère turned it on there.
+    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm
     $lease = $script:WinRMLeases[$Computer.HostName]
     $window = $script:SpecsWindows["$($Computer.Domain)|$($Computer.DistinguishedName)"]
     if (-not $lease -or -not $window) { return }

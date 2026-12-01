@@ -9,6 +9,8 @@
   - **Propriétés**, **Mot de passe LAPS** et **Clés BitLocker** disent la même chose au bout de 30 secondes, au lieu d'attendre sans fin.
 - **Exporter et Copier les lignes suivent la grille** : les colonnes affichées, dans leur ordre, sous leur titre, et le nom distinctif en dernier. Une colonne masquée n'est plus exportée : par défaut, **Courriel** sur Utilisateurs et **Géré par** sur Groupes.
 - **Les erreurs de Windows sont comprises dans toutes les langues** : accès refusé, ordinateur injoignable, WinRM fermé ou site SCCM introuvable sont reconnus par leur code, et plus seulement par leur texte en français ou en anglais.
+- **SCCM** : « Pas dans SCCM » devient « Libre dans SCCM (avec vos accès) », car SCCM peut cacher des ordinateurs à votre compte. **Paramètres › SCCM › Tester** dit aussi si l'inventaire de cet ordinateur est lisible, et par quel serveur le site répond quand ce n'est pas celui des Paramètres. La console n'est chargée qu'une fois : les vérifications suivantes sont plus rapides.
+- **Prochain nom…** ne demande plus à SCCM toute la série, seulement les noms qu'il va proposer : la console arrêtait sa réponse à 1 000 ordinateurs, et une grande série pouvait faire paraître libre un nom que SCCM avait. Un nom que SCCM a est sauté, sans changer l'endroit où la série reprend, et la ligne du compte ne compte plus que les noms de l'AD.
 - **Nouveautés est en anglais** quand Repère l'est, à partir de cette version, comme les questions du lanceur (PowerShell 7.5 absent) et les messages de la console.
 - **Une valeur de l'AD ne change plus une fenêtre** : un téléphone, un bureau ou un nom qui commence par un retour à la ligne s'affiche tel quel, au lieu d'être lu comme une partie de la fenêtre.
 - **Un `\` dans un nom cherché se trouve** (nom d'ordinateur, OU, système, groupe à ajouter), au lieu de faire échouer la recherche.
@@ -16,6 +18,7 @@
 - **Le lien vers une nouvelle version** n'ouvre que les versions de Repère.
 
 ### Ordinateurs
+- **Caractéristiques lit l'inventaire SCCM quand l'ordinateur ne peut pas l'être** : éteint, absent du DNS ou trop lent, la fenêtre s'ouvre d'elle-même sur son dernier inventaire, sous un bandeau qui dit sa date, orange puis rouge quand il vieillit ; joint mais illisible (accès refusé), **Lire depuis SCCM** le propose. **Actualiser** (F5) essaie d'abord l'ordinateur, et **Copier** et **Exporter** disent d'où viennent les valeurs. Il faut le site dans **Paramètres › SCCM**, qui demande aussi tous les combien il inventorie les ordinateurs (7 jours par défaut).
 - **Désactiver** et **Déplacer vers…** laissent de nouveau de côté un contrôleur de domaine, ou l'ordinateur où Repère est ouvert, quand plusieurs ordinateurs sont sélectionnés : ils n'étaient épargnés que sélectionnés seuls.
 - **Exporter** donne **En ligne** et l'adresse IP quand la colonne est affichée, l'emplacement tel que la grille le montre (`Postes › Communs`) et la date exacte de la dernière connexion. Le fichier proposé porte le nom du domaine cherché, `Repere_ordinateurs_demo.local_2026-11-24.csv`, ou aucun quand il y en a plusieurs.
 - **Une version de Windows plus récente que Repère** s'affiche par son numéro (« Windows 11 (build 26300) »), sans alerte ni couleur : l'info-bulle et **Caractéristiques** disent que sa fin de support n'est pas encore connue.

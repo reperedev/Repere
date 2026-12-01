@@ -81,7 +81,7 @@ Describe 'Export-SpecsReport: a Documents folder with brackets in its path' {
         Mock Format-PCSpecReport { 'rapport' }
         $state = @{
             Last = [pscustomobject]@{ General = [pscustomobject]@{ ComputerName = 'PC-01' }; Timestamp = [datetime]'2026-11-29 10:00' }
-            Computer = [pscustomobject]@{ ComputerName = 'PC-01' }; LastExport = $null
+            Computer = [pscustomobject]@{ ComputerName = 'PC-01' }; LastExport = $null; Job = $null; SccmRead = $null
             Controls = @{ spec_open_folder = [pscustomobject]@{ Visibility = 'Collapsed' }; spec_status = [pscustomobject]@{ Text = '' } }
         }
         Export-SpecsReport $state
