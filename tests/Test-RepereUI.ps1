@@ -3500,8 +3500,10 @@ function Get-ComputerDetailValue($Details, [string]$Id) {
 }
 
 function Wait-ComputerDetailValue($Details, [string]$Id, [string]$Expected) {
-    # A value the window shows once a change is made and it has read the computer again (5 s at most): what it shows.
-    for ($i = 0; $i -lt 25; $i++) {
+    # A value the window shows once a change is made and it has read the computer again (15 s at most): what it shows.
+    # The change runs in the background, then the window reads the computer again: on a slow runner, the window's
+    # first change took more than 5 s.
+    for ($i = 0; $i -lt 75; $i++) {
         $value = Get-ComputerDetailValue $Details $Id
         if ($value -eq $Expected) { break }
         Start-Sleep -Milliseconds 200
