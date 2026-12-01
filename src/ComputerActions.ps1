@@ -838,13 +838,21 @@ function Start-RemotePowerShell($Computer) {
     } $Computer
 }
 
-function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [string]$Icon, [int]$Hours, [string]$OpenWith, [string]$AltText, [string]$Heading) {
+function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [string]$Icon, [int]$Hours, [string]$OpenWith, [string]$AltText, [string]$Heading, [string]$SccmWhy) {
     # Asks to turn WinRM on for a while, then turns it on in the background and opens what needed it (OpenWith: Terminal,
     # or Specs, the Caractéristiques window). AltText: a way to go on without it, which opens the same over DCOM.
     # Heading: « WinRM n'est pas activé sur ORD-04 » unless it's said otherwise (a computer that only answers ping).
+    # SccmWhy: Caractéristiques with a site in Paramètres › SCCM, a third way, Lire depuis SCCM, which doesn't reach
+    # the computer at all: its window opens on SCCM's inventory, under a banner that says why after its name (« n'a pas
+    # été lu : WinRM n'y est pas activé »); the heading says it when SCCM has nothing either.
     if (-not $Heading) { $Heading = (Tr "WinRM n'est pas activé sur {0}") -f $Computer.ComputerName }
-    $state = @{ Computer = $Computer; Hours = $Hours; Title = $Title; OpenWith = $OpenWith }
-    Show-Dialog -Title $Title -Heading $Heading -Message $Message -Icon $Icon -Tone 'warn' `
+    $state = @{ Computer = $Computer; Hours = $Hours; Title = $Title; OpenWith = $OpenWith; SccmWhy = $SccmWhy; SccmFailure = $Heading }
+    $sccm = @{}
+    if ($SccmWhy) {
+        $Message = $Message + ' ' + (Tr "Lire depuis SCCM montre son dernier inventaire, sans contacter l'ordinateur.")
+        $sccm = @{ OtherText = Tr 'Lire depuis SCCM'; OnOther = { param($state) Open-SpecsWindow $state.Computer -FromSccm -Why $state.SccmWhy -Failure $state.SccmFailure } }
+    }
+    Show-Dialog -Title $Title -Heading $Heading -Message $Message -Icon $Icon -Tone 'warn' @sccm `
         -OkText (Tr 'Activer WinRM') -AltText $AltText -State $state -OnAlt { param($state) Open-WinRMClient $state.Computer $state.OpenWith } -OnOk {
         param($state)
         # Turning it on takes up to a minute: « ORD-05 : activation de WinRM… » stays in the bar at the bottom, and the
@@ -981,7 +989,7 @@ function Start-SpecsCheck($Computer) {
     # reaching it (and the pointer that it's working); a computer that's off says so within a few seconds, and one
     # without WinRM offers to turn it on, as PowerShell à distance does. A window already open comes to the front at
     # once. With a site in Paramètres › SCCM: off, not in the DNS or too slow, SCCM's inventory instead, by itself
-    # (Start-SpecsSccmFallback); reached but unreadable, Lire depuis SCCM.
+    # (Start-SpecsSccmFallback); reached but unreadable, or without WinRM, Lire depuis SCCM.
     if (Show-OpenSpecsWindow $Computer) { return }
     if (-not $script:SpecsChecks.Add($Computer.HostName)) { return }
     Show-SpecsCheckNotice $Computer.HostName ((Tr 'Connexion à {0}…') -f $Computer.ComputerName)
@@ -1024,15 +1032,20 @@ function Start-SpecsCheck($Computer) {
             return
         }
         $hours = 4
+        # With a site in Paramètres › SCCM, its inventory too (Lire depuis SCCM): $why, how its banner says why the
+        # computer wasn't read.
+        $site = Read-SccmSetting
         if ($answer.State -eq 'Offline') {
             # It answers ping, but neither port answered in time: a firewall, or a slow network. Turning WinRM on goes
             # through DCOM, as Lire par DCOM does, so either may fail too; that failure is then reported.
             $message = Tr "Ni WinRM ni DCOM n'ont répondu : un pare-feu les bloque peut-être. Repère peut essayer d'activer WinRM pour cette lecture, ou de lire par DCOM. WinRM est remis comme avant à la fermeture de la fenêtre."
-            Request-TemporaryWinRM $computer $title $message 'cpu' $hours 'Specs' (Tr 'Lire par DCOM') -Heading ((Tr '{0} répond au ping, mais pas à Repère') -f $name)
+            $why = if ($site) { Tr 'répond au ping, mais pas à Repère' }
+            Request-TemporaryWinRM $computer $title $message 'cpu' $hours 'Specs' (Tr 'Lire par DCOM') -Heading ((Tr '{0} répond au ping, mais pas à Repère') -f $name) -SccmWhy $why
             return
         }
         $message = Tr "Repère peut l'activer pour cette lecture. Il est remis comme avant à la fermeture de la fenêtre."
-        Request-TemporaryWinRM $computer $title $message 'cpu' $hours 'Specs' (Tr 'Lire par DCOM')
+        $why = if ($site) { Tr "n'a pas été lu : WinRM n'y est pas activé" }
+        Request-TemporaryWinRM $computer $title $message 'cpu' $hours 'Specs' (Tr 'Lire par DCOM') -SccmWhy $why
     } $Computer
 }
 

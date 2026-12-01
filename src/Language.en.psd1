@@ -1283,6 +1283,9 @@
         @('WinRM est fermé, et la connexion par DCOM a échoué.', 'WinRM is closed, and the connection over DCOM failed.'),
         @('Repère peut l''activer pour cette lecture. Il est remis comme avant à la fermeture de la fenêtre.', 'Repère can turn it on for this reading. It''s put back as it was when the window closes.'),
         @('Lire par DCOM', 'Read over DCOM'),
+        @('Lire depuis SCCM montre son dernier inventaire, sans contacter l''ordinateur.', 'Read from SCCM shows its last inventory, without reaching the computer.'),
+        @('répond au ping, mais pas à Repère', 'answers ping, but not Repère'),
+        @('n''a pas été lu : WinRM n''y est pas activé', 'wasn''t read: WinRM isn''t enabled there'),
         # RemoteAccess.ps1
         @('DCOM : {0}', 'DCOM: {0}'),
         @('Repère : {0}, par {1} depuis {2}', 'Repère: {0}, by {1} from {2}'),
