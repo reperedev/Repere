@@ -46,3 +46,5 @@ Switch pages with **Computers**, **Users** and **Groups** at the top of the wind
 ## License
 
 [MIT](LICENSE). The fonts in `src/fonts` are under the SIL Open Font License 1.1.
+
+Repère is an independent project. It isn't affiliated with, endorsed by or sponsored by Microsoft. Microsoft, Windows, Active Directory, PowerShell, BitLocker and Configuration Manager (SCCM) are trademarks of the Microsoft group of companies.

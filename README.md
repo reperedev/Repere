@@ -46,3 +46,5 @@ Changez de page avec **Ordinateurs**, **Utilisateurs** et **Groupes** en haut de
 ## Licence
 
 [MIT](LICENSE). Les polices du dossier `src/fonts` sont sous licence SIL Open Font License 1.1.
+
+Repère est un projet indépendant, sans lien avec Microsoft, qui ne l'approuve ni ne le soutient. Microsoft, Windows, Active Directory, PowerShell, BitLocker et Configuration Manager (SCCM) sont des marques du groupe Microsoft.
