@@ -748,6 +748,8 @@ function Register-PasswordEye([System.Windows.Controls.PasswordBox]$Box, [System
     $Show.CommandParameter = $parts
     $Hide.CommandParameter = $parts
     $Text.Resources['Repere.PasswordEye'] = $parts
+    # Shown, the password is in a text box: copied from there, it's a secret, as the other passwords Repère copies.
+    Register-SecretCopy $Text
     $Show.Add_Click({ param($button) Set-PasswordShown $button.CommandParameter $true })
     $Hide.Add_Click({ param($button) Set-PasswordShown $button.CommandParameter $false })
     $Text.Add_TextChanged({

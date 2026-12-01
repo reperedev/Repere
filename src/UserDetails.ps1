@@ -1203,7 +1203,9 @@ function Get-UserManagerChoice([string[]]$Domains, [string]$Text, [string]$Self)
     # page searches), 50 at most, but $Self (the account whose manager it is): as Items, each its Name, DistinguishedName
     # and Details (login, title, department, and its domain when there are several). Unsearched: each domain that
     # couldn't be, and why.
-    $filter = "(&(objectCategory=person)(objectClass=user)(anr=$(Get-LdapText $Text)))"
+    # anr, as on the Utilisateurs page: with mail and userPrincipalName, which a real DC's anr doesn't cover.
+    $name = Get-LdapText $Text
+    $filter = "(&(objectCategory=person)(objectClass=user)(|(anr=$name)(mail=$name*)(userPrincipalName=$name*)))"
     $items = [System.Collections.Generic.List[object]]::new()
     $unsearched = [System.Collections.Generic.List[object]]::new()
     foreach ($domain in $Domains) {
@@ -1639,7 +1641,7 @@ function Find-UserGroupChoice($Content) {
         return
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
-    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Test-AdminGroupSid', 'Test-PrivilegedGroup' `
+    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Test-PrivilegedGroup' `
         -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text; Others = $others } -OnDone {
         param($context, $found, $problem)
         $content = $context.Content
@@ -1689,7 +1691,7 @@ function Get-UserGroupChoice([string]$Domain, [string]$Text, [string[]]$Already,
             Privileged = Test-PrivilegedGroup $Group
         }
     }
-    $matched = @(Get-ADGroup -Server $Domain -Filter "Name -like '*$($Text -replace "'", "''")*'" -Properties $read -ResultSetSize $size -ErrorAction Stop)
+    $matched = @(Get-ADGroup -Server $Domain -Filter "Name -like '*$(Get-ADFilterText $Text -Wildcard)*'" -Properties $read -ResultSetSize $size -ErrorAction Stop)
     $found = @($matched | Where-Object { $Already -notcontains $_.DistinguishedName } | Sort-Object Name | Select-Object -First 50)
     # How many of $Domain's left out, as already joined: with none other, the list says so rather than « aucun groupe ».
     $alreadyIn = $matched.Count - @($matched | Where-Object { $Already -notcontains $_.DistinguishedName }).Count

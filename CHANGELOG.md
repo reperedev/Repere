@@ -12,6 +12,10 @@
 - **SCCM** : « Pas dans SCCM » devient « Libre dans SCCM (avec vos accès) », car SCCM peut cacher des ordinateurs à votre compte. **Paramètres › SCCM › Tester** dit aussi si l'inventaire de cet ordinateur est lisible, et par quel serveur le site répond quand ce n'est pas celui des Paramètres. La console n'est chargée qu'une fois : les vérifications suivantes sont plus rapides.
 - **Prochain nom…** ne demande plus à SCCM toute la série, seulement les noms qu'il va proposer : la console arrêtait sa réponse à 1 000 ordinateurs, et une grande série pouvait faire paraître libre un nom que SCCM avait. Un nom que SCCM a est sauté, sans changer l'endroit où la série reprend, et la ligne du compte ne compte plus que les noms de l'AD.
 - **Nouveautés est en anglais** quand Repère l'est, à partir de cette version, comme les questions du lanceur (PowerShell 7.5 absent) et les messages de la console.
+- **Une valeur de l'AD ne change plus une fenêtre** : un téléphone, un bureau ou un nom qui commence par un retour à la ligne s'affiche tel quel, au lieu d'être lu comme une partie de la fenêtre.
+- **Un `\` dans un nom cherché se trouve** (nom d'ordinateur, OU, système, groupe à ajouter), au lieu de faire échouer la recherche.
+- **Repère.cmd lance les programmes de Windows**, jamais ceux du dossier où la console est ouverte, et Repère démarre depuis un dossier partagé où l'on ne peut que lire. **Administration** dit comment régler ce dossier.
+- **Le lien vers une nouvelle version** n'ouvre que les versions de Repère.
 
 ### Ordinateurs
 - **Caractéristiques lit l'inventaire SCCM quand l'ordinateur ne peut pas l'être** : éteint, absent du DNS ou trop lent, la fenêtre s'ouvre d'elle-même sur son dernier inventaire, sous un bandeau qui dit sa date, orange puis rouge quand il vieillit ; joint mais illisible (accès refusé), **Lire depuis SCCM** le propose. **Actualiser** (F5) essaie d'abord l'ordinateur, et **Copier** et **Exporter** disent d'où viennent les valeurs. Il faut le site dans **Paramètres › SCCM**, qui demande aussi tous les combien il inventorie les ordinateurs (7 jours par défaut).
@@ -20,6 +24,16 @@
 - **Une version de Windows plus récente que Repère** s'affiche par son numéro (« Windows 11 (build 26300) »), sans alerte ni couleur : l'info-bulle et **Caractéristiques** disent que sa fin de support n'est pas encore connue.
 - **Windows 10 22H2** : l'alerte de fin de support rappelle qu'un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.
 - **Un `*` dans une recherche par description est une étoile**, et plus n'importe quel texte. Un `\` se trouve aussi.
+- **Bureau à distance, Gestion de l'ordinateur, Services, Observateur d'événements, Ouvrir C$ et Prendre la main** refusent un nom d'ordinateur qui n'en est pas un, comme **PowerShell à distance** le faisait déjà.
+- **Propriétés** ne lit plus le mot de passe LAPS, seulement sa date d'expiration ; **Mot de passe LAPS** nomme le compte d'un mot de passe LAPS hérité.
+- **PowerShell à distance** remet WinRM comme avant même quand une autre tâche portait déjà le nom de la sienne.
+- **Caractéristiques › Exporter** fonctionne quand le dossier Documents a des crochets dans son nom, et **Supprimer des clés BitLocker** quand le nom de l'ordinateur a des accolades.
+- **Prochain nom…** laisse de côté un modèle récent mal enregistré.
+
+### Utilisateurs
+- **La recherche par courriel trouve dans un vrai domaine** (**Nom, identifiant ou courriel**, le responsable, **Comparer les groupes**) : elle ne trouvait que ceux dont le courriel commence comme l'identifiant.
+- **Un mot de passe affiché** (**Nouveau mot de passe**, **Paramètres › Mots de passe**) copié avec Ctrl+C reste hors de l'historique du presse-papiers et en est effacé après une minute, comme avec **Copier**.
+- **Comparer les groupes › Exporter** fonctionne quand un identifiant est « groupe » ou « domaine », ou le même dans deux domaines.
 
 ## 0.15.1 — 2026-11-23
 

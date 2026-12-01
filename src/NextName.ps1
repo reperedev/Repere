@@ -293,7 +293,14 @@ function ConvertFrom-SavedNameFormat($Saved) {
     $blocks = @(foreach ($block in @($Saved)) {
             $read = $block | Select-Object Kind, Length, Text, Varies, Locked
             if ($read.Kind -notin 'Text', 'Digits', 'Letters' -or $read.Length -isnot [ValueType] -or [int]$read.Length -lt 1) { return }
-            @{ Kind = [string]$read.Kind; Length = [int]$read.Length; Text = [string]$read.Text; Varies = $read.Varies -eq $true; Locked = $read.Locked -eq $true }
+            # Its text as ConvertTo-NameFormat makes it: what its kind can hold, as long as the block (none for a block
+            # that varies, typed as # or @). The file is anyone's who can write %APPDATA%: a quote in it would reach AD's
+            # -Filter (Get-NextNameRead) as the series' start.
+            $text = [string]$read.Text
+            $allowed = switch ($read.Kind) { 'Digits' { '^[0-9]*$' } 'Letters' { '^[A-Za-z]*$' } 'Text' { '^[-_]+$' } }
+            $varies = $read.Varies -eq $true
+            if ($text -notmatch $allowed -or ($text.Length -ne [int]$read.Length -and -not ($varies -and -not $text))) { return }
+            @{ Kind = [string]$read.Kind; Length = [int]$read.Length; Text = $text; Varies = $varies; Locked = $read.Locked -eq $true }
         })
     if ($blocks.Count -and -not (Get-NameFormatProblem $blocks)) { $blocks }
 }
@@ -321,7 +328,8 @@ function Get-NextNameRead([string]$Start, [string[]]$Domains) {
     $failed = [System.Collections.Generic.List[hashtable]]::new()
     foreach ($domain in $Domains) {
         try {
-            foreach ($computer in Get-ADComputer -Filter "Name -like '$Start*'" -Server $domain -ErrorAction Stop) { $names.Add($computer.Name) }
+            # $Start is a format's fixed text (letters, digits, - and _): its quote doubled all the same.
+            foreach ($computer in Get-ADComputer -Filter "Name -like '$($Start.Replace("'", "''"))*'" -Server $domain -ErrorAction Stop) { $names.Add($computer.Name) }
         }
         catch { $failed.Add(@{ Domain = $domain; Reason = ConvertTo-FrenchError $_.Exception.Message }) }
     }

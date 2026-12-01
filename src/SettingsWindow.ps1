@@ -21,12 +21,12 @@ $script:NewerRelease = $null
 
 function Get-NewerRelease($Release, [string]$Current) {
     # GitHub's latest release (its tag_name, v1.2.3 or 1.2.3, and html_url) when it's newer than $Current: its Version
-    # and Url. $null when it isn't, or doesn't read as one (only a page of github.com is opened).
+    # and Url. $null when it isn't, or doesn't read as one (only a page of Repère's own releases on github.com is opened: not another repository's).
     if (-not $Release) { return }
     $Release = $Release | Select-Object tag_name, html_url
     if ("$($Release.tag_name)" -notmatch '^v?(\d+\.\d+\.\d+)$') { return }
     $latest = [version]$Matches[1]
-    if ($latest -le [version]$Current -or "$($Release.html_url)" -notmatch '^https://github\.com/') { return }
+    if ($latest -le [version]$Current -or "$($Release.html_url)" -notmatch '^https://github\.com/reperedev/Repere/releases/') { return }
     @{ Version = $latest.ToString(); Url = [string]$Release.html_url }
 }
 

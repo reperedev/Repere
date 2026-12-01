@@ -229,14 +229,17 @@ function Set-SecretClipboard([string]$Text) {
 
 function Register-SecretCopy([System.Windows.Controls.TextBox]$Box, [System.Windows.Controls.Button]$Button) {
     # A box that shows secrets for the user to copy (Show-Dialog's -SecretDetails: the BitLocker keys a deletion takes
-    # with it). Ctrl+C, Ctrl+Insert and its menu's Copier (all ApplicationCommands.Copy) copy through
-    # Set-SecretClipboard (Copy-SecretText): what's selected, or all of it. $Button always copies all of it: the keys
-    # are about to be deleted, and a selection left over shouldn't make it copy part of them. WPF's own copy, which
-    # would leave the keys in the clipboard history, never runs: the command is handled before it, and its data
-    # object, which a drag of the selection also makes, is refused.
+    # with it), or a password shown in plain text (its eye, Mot de passe réinitialisé). Ctrl+C, Ctrl+Insert and its
+    # menu's Copier (all ApplicationCommands.Copy) copy through Set-SecretClipboard (Copy-SecretText): what's selected,
+    # or all of it. $Button, when there's one, always copies all of it: the keys are about to be deleted, and a
+    # selection left over shouldn't make it copy part of them. WPF's own copy, which would leave the secret in the
+    # clipboard history, never runs: the command is handled before it, and its data object, which a drag of the
+    # selection or a cut also makes, is refused.
     $Box.Resources['Repere.SecretCopy'] = $Button
-    $Button.CommandParameter = $Box
-    $Button.Add_Click({ param($button) $null = Copy-SecretText $button.CommandParameter -All })
+    if ($Button) {
+        $Button.CommandParameter = $Box
+        $Button.Add_Click({ param($button) $null = Copy-SecretText $button.CommandParameter -All })
+    }
     [System.Windows.Input.CommandManager]::AddPreviewCanExecuteHandler($Box, [System.Windows.Input.CanExecuteRoutedEventHandler]{
         param($box, $e)
         # Even with nothing selected, as it then copies all.

@@ -12,6 +12,8 @@ Le zip d'une release contient tout ce qu'il faut : extrayez-le dans un dossier p
 - débloque les fichiers téléchargés, pour que Windows ne refuse pas de les exécuter ;
 - lance Repère sans fenêtre de console.
 
+**Dans un dossier partagé, les techniciens ne doivent pouvoir que le lire.** Quiconque peut modifier les fichiers de Repère exécute son propre code avec les droits de chaque technicien qui l'ouvre : ses mots de passe LAPS, ses clés BitLocker, ses réinitialisations de mots de passe. Ne donnez l'accès en écriture qu'à qui publie Repère. Avant d'extraire le zip, débloquez-le (clic droit › Propriétés › Débloquer), pour que ses fichiers ne soient pas marqués comme téléchargés : Repère.cmd ne peut pas retirer cette marque dans un dossier où son utilisateur ne peut pas écrire, même si Repère démarre quand même.
+
 Chaque personne garde ses propres paramètres (voir plus bas). Repère agit avec les droits de la personne qui l'ouvre : il n'a besoin d'aucun compte de service ni d'aucune installation sur les contrôleurs de domaine.
 
 ## Options de lancement
@@ -83,5 +85,6 @@ Le dépôt contient aussi ce que le zip n'a pas :
 
 - `src\FakeAD` : un AD fictif pour essayer Repère sans domaine (`-FakeAD`, depuis le dépôt seulement) ;
 - `tests` : les tests unitaires (Pester) et les tests de l'interface (`Test-RepereUI.ps1`) ;
+- `tests\Test-Changed.ps1` : lance seulement les tests unitaires des fichiers modifiés sur la branche, et nomme les sessions des tests de l'interface qui passent par eux (`-UI` les lance aussi). `tests\TestMap.psd1` dit quels tests vont avec chaque fichier ;
 - `tests\Capture-Docs.ps1` : refait les captures de cette documentation, en français et en anglais (`-Language en`) ;
 - `tools\New-RepereRelease.ps1` : construit le zip d'une release et ses notes, tirées du [journal des versions](../../CHANGELOG.md). La version doit aussi être dans [CHANGELOG.en.md](../../CHANGELOG.en.md), que **Nouveautés** montre en anglais.

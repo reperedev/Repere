@@ -340,12 +340,19 @@ function Export-GroupCompare([System.Windows.Window]$Window) {
         $path = $dialog.FileName
     }
     try {
-        $group, $domain = (Tr 'Groupe'), (Tr 'Domaine')
+        # The headers: Groupe, Domaine and the two users' labels, each once. A login can be « groupe », or both users
+        # the same login in two domains: a header already taken gets (2) after it, as keys ignore case.
+        $headers = [System.Collections.Generic.List[string]]::new()
+        foreach ($label in (Tr 'Groupe'), (Tr 'Domaine'), [string]$state.LabelA, [string]$state.LabelB) {
+            $header = $label
+            for ($n = 2; $headers -contains $header; $n++) { $header = "$label ($n)" }
+            $headers.Add($header)
+        }
         $lines = $shown | ForEach-Object {
             [pscustomobject][ordered]@{
-                $group = $_.Name; $domain = $_.Domain
-                ($state.LabelA) = if ($_.A) { Tr $_.A } else { '' }
-                ($state.LabelB) = if ($_.B) { Tr $_.B } else { '' }
+                ($headers[0]) = $_.Name; ($headers[1]) = $_.Domain
+                ($headers[2]) = if ($_.A) { Tr $_.A } else { '' }
+                ($headers[3]) = if ($_.B) { Tr $_.B } else { '' }
             }
         } | Protect-CsvValue | ConvertTo-Csv -Delimiter (Get-Culture).TextInfo.ListSeparator -UseQuotes AsNeeded
         Set-Content -LiteralPath $path -Value $lines -Encoding utf8BOM -ErrorAction Stop
@@ -461,7 +468,9 @@ function Get-CompareUserChoice([string[]]$Domains, [string]$Text, [string]$Excep
     # window's user) left out, 25 at most, by name, as Items (one object: a read gives back the last one written);
     # each with the row the comparison needs. A domain that can't be searched is passed over, unless none can be, and
     # given back in Unsearched with why (as Get-UserGroupChoice does), for the note under the list.
-    $filter = "(&(objectCategory=person)(objectClass=user)(anr=$(Get-LdapText $Text)))"
+    # anr, as on the Utilisateurs page: with mail and userPrincipalName, which a real DC's anr doesn't cover.
+    $name = Get-LdapText $Text
+    $filter = "(&(objectCategory=person)(objectClass=user)(|(anr=$name)(mail=$name*)(userPrincipalName=$name*)))"
     $problem = $null
     $unsearched = [System.Collections.Generic.List[object]]::new()
     $items = @(foreach ($domain in $Domains) {

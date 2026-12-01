@@ -1,0 +1,69 @@
+﻿# Which tests exercise each of Repère's files, for Test-Changed.ps1: the unit tests to run for a change to that file
+# (Unit: tests\Unit\<name>.Tests.ps1), and the sessions of Test-RepereUI.ps1 that go through it (UI: its -Only names).
+# '*' is all of them: a file everything loads or goes through. A file of tests\Unit is its own test, and changes to
+# LoadRepere.ps1 or TestSetup.ps1 run them all. Always: run for any change to Repère's files or its tests, as they
+# check the whole repo (its encoding, its English texts, this map).
+# tests\Unit\TestMap.Tests.ps1 checks that every file of src has its entry here, that each name exists, and that every
+# unit test file is listed for at least one file: add a new file's entry when adding the file.
+@{
+    Always = @('StaticChecks', 'Language', 'TestMap')
+
+    Files  = @{
+        # Everything loads or goes through these: the main script, the background reads, the settings, the texts, the
+        # errors' French, the fake AD every test uses.
+        'src/Repere - Recherche PC AD par description.ps1' = @{ Unit = '*'; UI = '*' }
+        'src/Background.ps1'                               = @{ Unit = '*'; UI = 'Parallel', 'Copy', 'CopyButton', 'Actions' }
+        'src/Settings.ps1'                                 = @{ Unit = '*'; UI = 'Settings', 'SettingsSave', 'SearchMemory', 'Appearance' }
+        'src/Language.ps1'                                 = @{ Unit = '*'; UI = 'Changelog', 'Search' }
+        'src/FakeAD/FakeAD.psm1'                           = @{ Unit = '*'; UI = '*' }
+        'src/Errors.ps1'                                   = @{ Unit = 'Errors', 'RemoteAccess', 'NextName', 'Laps'; UI = 'Actions', 'Remote', 'UserPage' }
+        'src/Language.en.psd1'                             = @{ Unit = 'Language'; UI = @() }
+
+        # Ordinateurs: the page, its search, its actions and their windows.
+        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain' }
+        'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers', 'SecurityFilters'; UI = 'Advanced', 'Search' }
+        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay' }
+        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
+        'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
+        'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
+        'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard'; UI = 'Actions', 'ComputerDetail' }
+        'src/SelectionGroups.ps1'                          = @{ Unit = 'SelectionGroups'; UI = 'Actions', 'UserPage' }
+        'src/RestartDialog.ps1'                            = @{ Unit = 'Restart'; UI = 'Restart', 'SettingsSave' }
+        'src/RemoteAccess.ps1'                             = @{ Unit = 'RemoteAccess', 'SecurityRemote'; UI = 'Remote', 'WinRMError', 'Specs' }
+        'src/ShadowSession.ps1'                            = @{ Unit = 'Sessions', 'Helpers', 'RemoteAccess', 'SecurityRemote'; UI = 'Shadow' }
+        'src/PCSpecs.ps1'                                  = @{ Unit = 'PCSpecs'; UI = 'Specs', 'SpecsDelay' }
+        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError' }
+        'src/NextName.ps1'                                 = @{ Unit = 'NextName', 'SecurityFilters'; UI = 'NextName', 'UnusedBox' }
+        'src/FakeAD/FakeSccm.psm1'                         = @{ Unit = 'NextName', 'FakeAD'; UI = 'NextName', 'SettingsSave' }
+
+        # Utilisateurs and Groupes.
+        'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity'; UI = 'UserPage', 'UnusedBox' }
+        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters'; UI = 'UserDetail', 'UserPage', 'ComputerDetail' }
+        'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare', 'SecurityRendering'; UI = 'UserPage' }
+        'src/GroupPage.ps1'                                = @{ Unit = 'Groups'; UI = 'GroupPage' }
+        'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
+
+        # What the three pages share.
+        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage' }
+        'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter'; UI = 'Column' }
+        'src/GridText.ps1'                                 = @{ Unit = @(); UI = 'Copy' }
+
+        # The window, its look and Paramètres.
+        'src/Theme.ps1'                                    = @{ Unit = 'Theme', 'Helpers', 'Settings', 'SecuritySecrets'; UI = 'Appearance', 'Density' }
+        'src/SettingsWindow.ps1'                           = @{ Unit = 'Settings', 'SecurityLauncher', 'SecuritySecrets'; UI = 'Settings', 'SettingsSave', 'Appearance' }
+        'src/Changelog.ps1'                                = @{ Unit = 'Changelog'; UI = 'Changelog' }
+        'src/Splash.ps1'                                   = @{ Unit = 'Startup'; UI = 'Search' }
+        'src/Taskbar.ps1'                                  = @{ Unit = 'Helpers'; UI = 'Search' }
+
+        # Outside src.
+        'Repère.cmd'                                       = @{ Unit = 'Launcher', 'SecurityLauncher'; UI = @() }
+        'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
+        'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
+        'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }
+        'tests/Unit/StaticAnalysis.ps1'                    = @{ Unit = 'StaticChecks', 'Language'; UI = @() }
+        'tests/Test-RepereUI.ps1'                          = @{ Unit = @(); UI = '*' }
+        'tests/TestMap.psd1'                               = @{ Unit = 'TestMap'; UI = @() }
+        'tests/Test-Changed.ps1'                           = @{ Unit = 'TestMap'; UI = @() }
+        'PSScriptAnalyzerSettings.psd1'                    = @{ Unit = 'StaticChecks'; UI = @() }
+    }
+}

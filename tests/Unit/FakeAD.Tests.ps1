@@ -14,14 +14,18 @@ BeforeAll {
 }
 
 Describe 'Fake AD: users by LDAP filter' {
-    It 'Finds by the start of a name, login or email (anr), in the domain asked: <Text> in <Domain>' -ForEach @(
+    It 'Finds by the start of a name or login (anr), in the domain asked: <Text> in <Domain>' -ForEach @(
         @{ Text = 'bert'; Domain = 'demo.local'; Expected = @('Jean Bertrand', 'Julie Bertrand') }
         @{ Text = 'bert'; Domain = 'nord.demo.local'; Expected = @('Paul Bertrand') }
         @{ Text = 'julie b'; Domain = 'demo.local'; Expected = @('Julie Bertrand') }
         @{ Text = 'mdur'; Domain = 'demo.local'; Expected = @('Marc Durand') }
-        @{ Text = 'nlevy@'; Domain = 'demo.local'; Expected = @('Nathalie Lévy') }
     ) {
         @(Get-ADUser -Server $Domain -LDAPFilter "(&$script:Person(anr=$Text))" | Sort-Object Name).Name | Should -Be $Expected
+    }
+
+    It 'Finds by the start of an email as a real DC does: with (mail=…*), not anr, whose default attributes leave mail out' {
+        @(Get-ADUser -Server demo.local -LDAPFilter "(&$script:Person(anr=nlevy@))").Name | Should -BeNullOrEmpty
+        @(Get-ADUser -Server demo.local -LDAPFilter "(&$script:Person(|(anr=nlevy@)(mail=nlevy@*)(userPrincipalName=nlevy@*)))").Name | Should -BeExactly 'Nathalie Lévy'
     }
 
     It 'Finds the locked, the disabled accounts and a description' {

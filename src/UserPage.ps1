@@ -16,12 +16,15 @@ $script:PasswordSettingPath = Get-SettingPath 'motdepasse.json'
 # says. Every search is for people: (objectCategory=person)(objectClass=user). LockedOnly: only the accounts still
 # locked (the search script's). Each type's name is both what the type box shows and its key there, in this run's
 # language: it's never saved.
+# AD's ambiguous name resolution (anr) covers the start of the first name, last name, display name and login, but not
+# the email: a real DC's default ANR attributes leave out mail and userPrincipalName, so both are asked for as well.
+$script:UserNameMatch = '(|(anr={0})(mail={0}*)(userPrincipalName={0}*))'
 $script:UserSearchTypes = [ordered]@{
-    (Tr 'Nom, identifiant ou courriel') = @{ Id = 'Name'; Clause = ''; NeedsText = $true; Match = '(anr={0})'; Prompt = (Tr 'Entrez un nom, un identifiant ou un courriel')
+    (Tr 'Nom, identifiant ou courriel') = @{ Id = 'Name'; Clause = ''; NeedsText = $true; Match = $script:UserNameMatch; Prompt = (Tr 'Entrez un nom, un identifiant ou un courriel')
                                              Tag = (Tr 'Nom, identifiant ou courriel (ex. bert)'); Tip = (Tr "Le début du prénom, du nom, de l'identifiant ou du courriel (Ctrl+F)") }
-    (Tr 'Verrouillés')                  = @{ Id = 'Locked'; Clause = '(lockoutTime>=1)'; NeedsText = $false; Match = '(anr={0})'; LockedOnly = $true; ScopeText = (Tr 'verrouillés')
+    (Tr 'Verrouillés')                  = @{ Id = 'Locked'; Clause = '(lockoutTime>=1)'; NeedsText = $false; Match = $script:UserNameMatch; LockedOnly = $true; ScopeText = (Tr 'verrouillés')
                                              Tag = (Tr 'Nom (facultatif)'); Tip = (Tr "Facultatif : le début du nom, de l'identifiant ou du courriel (Ctrl+F)") }
-    (Tr 'Désactivés')                   = @{ Id = 'Disabled'; Clause = '(userAccountControl:1.2.840.113556.1.4.803:=2)'; NeedsText = $false; Match = '(anr={0})'; ScopeText = (Tr 'désactivés')
+    (Tr 'Désactivés')                   = @{ Id = 'Disabled'; Clause = '(userAccountControl:1.2.840.113556.1.4.803:=2)'; NeedsText = $false; Match = $script:UserNameMatch; ScopeText = (Tr 'désactivés')
                                              Tag = (Tr 'Nom (facultatif)'); Tip = (Tr "Facultatif : le début du nom, de l'identifiant ou du courriel (Ctrl+F)") }
     (Tr 'Description contient')         = @{ Id = 'Description'; Clause = ''; NeedsText = $true; Match = '(description=*{0}*)'; Prompt = (Tr 'Entrez une partie de la description')
                                              Tag = (Tr 'Description (ex. sauvegarde)'); Tip = (Tr 'Une partie de la description (Ctrl+F)') }
@@ -986,6 +989,8 @@ function Show-NewPassword {
     $eye.Show.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $true })
     $eye.Hide.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $false })
     Set-NewPasswordShown $eye $false
+    # Selected once shown, and copied with Ctrl+C or its menu: as a secret, as its Copier button copies it.
+    Register-SecretCopy $eye.Box
     $shown.FindName('user_new_password_copy').CommandParameter = $Password
     $shown.FindName('user_new_password_copy').Add_Click({ param($button) Show-CopyFeedback $button (Set-SecretClipboard ([string]$button.CommandParameter)) })
     $message = if ($Unsure) { (Tr "Le contrôleur de domaine n'a pas répondu en {0} secondes : le mot de passe a peut-être été réinitialisé. Vérifiez-le (Propriétés, Actualiser) ; s'il l'a été, c'est celui-ci. Il n'est gardé nulle part.") -f $Timeout }

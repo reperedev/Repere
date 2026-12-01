@@ -338,7 +338,10 @@ function Get-LapsPassword([string]$DistinguishedName, [string]$Server) {
             if ($laps) {
                 $kind = if ("$($laps.Source)" -like 'Legacy*') { Tr 'LAPS hérité' } else { 'Windows LAPS' }
                 if ($laps.Password) {
-                    return [pscustomobject]@{ Kind = $kind; Account = $laps.Account; Password = $laps.Password; Expires = Format-LapsDate $laps.ExpirationTimestamp; Problem = $null }
+                    # Legacy LAPS doesn't keep the account's name: Get-LapsADPassword gives none for it, so it's named as
+                    # when ms-Mcs-AdmPwd is read below.
+                    $account = if (-not $laps.Account -and "$($laps.Source)" -like 'Legacy*') { Tr 'administrateur intégré (ou celui de la GPO LAPS)' } else { $laps.Account }
+                    return [pscustomobject]@{ Kind = $kind; Account = $account; Password = $laps.Password; Expires = Format-LapsDate $laps.ExpirationTimestamp; Problem = $null }
                 }
                 if ("$($laps.Source)" -like 'Encrypted*') {
                     return [pscustomobject]@{ Kind = (Tr 'Windows LAPS (chiffré)'); Account = $laps.Account; Password = $null; Expires = Format-LapsDate $laps.ExpirationTimestamp; Problem = (Tr 'chiffré, non déchiffrable avec vos droits') }
@@ -582,8 +585,15 @@ function Update-OnlineCheck {
 }
 $onlineTimer.Add_Tick({ Update-OnlineCheck })
 
-function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments) {
+function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments, $Computer) {
     # Starts the tool without waiting for it. With the fake AD, the computers don't exist: shows the command instead.
+    # $Computer: the row whose HostName is in $Arguments. Its name comes from AD (dNSHostName, which whoever may write
+    # the object sets) and reaches the tool's command line: only what a host name can hold gets there, as for
+    # PowerShell à distance. A space would give the tool another argument (mstsc: a connection file on someone's share).
+    if ($Computer -and "$($Computer.HostName)" -notmatch '^[A-Za-z0-9._-]+\z') {
+        Show-ActionReport @((Tr '✖ {0} : {1}') -f $Computer.ComputerName, ((Tr "nom d'ordinateur invalide : '{0}'") -f $Computer.HostName)) -Title $Title
+        return
+    }
     if ($useFakeAD) {
         Show-Dialog -Title $Title -Message ((Tr "AD fictif : rien n'est lancé.") + "`n`n$FilePath $Arguments")
         return
@@ -1851,7 +1861,7 @@ $actions.Specs = {
 $actions.Rdp = {
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
-    Start-RemoteTool (Tr 'Bureau à distance') 'mstsc.exe' "/v:$($selected[0].HostName)"
+    Start-RemoteTool (Tr 'Bureau à distance') 'mstsc.exe' "/v:$($selected[0].HostName)" $selected[0]
 }
 
 $actions.Shadow = {
@@ -1871,7 +1881,7 @@ $actions.Sessions = {
 $actions.CompMgmt = {
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
-    Start-RemoteTool (Tr "Gestion de l'ordinateur") 'compmgmt.msc' "/computer=$($selected[0].HostName)"
+    Start-RemoteTool (Tr "Gestion de l'ordinateur") 'compmgmt.msc' "/computer=$($selected[0].HostName)" $selected[0]
 }
 
 $actions.Pwsh = {
@@ -1885,13 +1895,13 @@ $actions.Pwsh = {
 $actions.Services = {
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
-    Start-RemoteTool 'Services' 'services.msc' "/computer=$($selected[0].HostName)"
+    Start-RemoteTool 'Services' 'services.msc' "/computer=$($selected[0].HostName)" $selected[0]
 }
 
 $actions.Events = {
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
-    Start-RemoteTool (Tr "Observateur d'événements") 'eventvwr.exe' $selected[0].HostName
+    Start-RemoteTool (Tr "Observateur d'événements") 'eventvwr.exe' $selected[0].HostName $selected[0]
 }
 
 $actions.Gpupdate = {
@@ -1917,7 +1927,7 @@ $actions.CShare = {
     # Needs admin rights on the computer; if they're missing, Explorer shows its own error.
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
-    Start-RemoteTool (Tr 'Ouvrir C$') 'explorer.exe' "\\$($selected[0].HostName)\c$"
+    Start-RemoteTool (Tr 'Ouvrir C$') 'explorer.exe' "\\$($selected[0].HostName)\c$" $selected[0]
 }
 
 $actions.Enable = {

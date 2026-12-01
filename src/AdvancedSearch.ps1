@@ -90,8 +90,8 @@ function Get-AdvancedSearchFilter($Criteria, [datetime]$Today) {
     $createdBefore = $null
     if ($Criteria.State -eq 'Enabled') { $filter += " -and Enabled -eq 'True'" }
     elseif ($Criteria.State -eq 'Disabled') { $filter += " -and Enabled -eq 'False'" }
-    # Double single quotes so input like "d'accueil" doesn't break the AD filter.
-    if ($Criteria.System) { $filter += " -and OperatingSystem -like '*$($Criteria.System -replace "'", "''")*'" }
+    # Its quotes doubled, so input like "d'accueil" doesn't break the AD filter, and its \ escaped (Get-ADFilterText).
+    if ($Criteria.System) { $filter += " -and OperatingSystem -like '*$(Get-ADFilterText $Criteria.System -Wildcard)*'" }
     if ($Criteria.Logon -ne 'Any') {
         $cutoff = Get-AgeCutoff $Criteria.Number $Criteria.Unit $Today
         # 426 years ago or more is before what AD's dates can hold: no logon is that old.

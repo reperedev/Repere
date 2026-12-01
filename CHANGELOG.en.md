@@ -14,6 +14,10 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **SCCM**: "Not in SCCM" becomes "Free in SCCM (with your access)", because SCCM may hide computers from your account. **Settings › SCCM › Test** also says whether this computer's inventory can be read, and through which server the site answers when it isn't the one in Settings. The console is loaded only once: the next checks are faster.
 - **Next name…** no longer asks SCCM for the whole series, only for the names it's about to offer: the console stopped its answer at 1,000 computers, and a large series could make a name SCCM had look free. A name SCCM has is skipped, without changing where the series goes on from, and the count line counts AD's names only.
 - **What's new is in English** when Repère is, from this version on, as are the launcher's questions (PowerShell 7.5 missing) and the console's messages.
+- **A value from AD no longer changes a window**: a phone number, an office or a name that starts with a line break shows as it is, instead of being read as part of the window.
+- **A `\` in a name searched is found** (computer name, OU, system, group to add), instead of making the search fail.
+- **Repère.cmd starts Windows's own programs**, never those of the folder the console is open in, and Repère starts from a shared folder that can only be read. **Administration** says how to set up that folder.
+- **The link to a new version** only opens Repère's releases.
 
 ### Computers
 - **Specifications reads SCCM's inventory when the computer can't be read**: off, not in DNS or too slow, the window opens by itself on its last inventory, under a banner that gives its date, amber then red as it ages; reached but unreadable (access denied), **Read from SCCM** offers it. **Refresh** (F5) tries the computer first, and **Copy** and **Export** say where the values come from. It needs the site in **Settings › SCCM**, which also asks how often it inventories computers (7 days by default).
@@ -22,6 +26,16 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **A Windows release newer than Repère** shows by its number ("Windows 11 (build 26300)"), without an alert or a color: the tooltip and **Specifications** say that its end of support isn't known yet.
 - **Windows 10 22H2**: the end-of-support alert reminds you that a computer enrolled in Extended Security Updates (ESU) still gets security updates.
 - **A `*` in a description search is a star**, and no longer any text. A `\` is found too.
+- **Remote Desktop, Computer Management, Services, Event Viewer, Open C$ and Take control** refuse a computer name that isn't one, as **Remote PowerShell** already did.
+- **Properties** no longer reads the LAPS password, only when it expires; **LAPS password** names the account of a legacy LAPS password.
+- **Remote PowerShell** puts WinRM back as it was even when another task already had its task's name.
+- **Specifications › Export** works when the Documents folder has brackets in its name, and **Delete BitLocker keys** when the computer's name has braces.
+- **Next name…** leaves out a recent pattern saved wrong.
+
+### Users
+- **Searching by email finds in a real domain** (**Name, logon name or email**, the manager, **Compare groups**): it only found those whose email starts like their login.
+- **A password shown** (**New password**, **Settings › Passwords**) and copied with Ctrl+C stays out of the clipboard history and is cleared after a minute, as with **Copy**.
+- **Compare groups › Export** works when a login is "group" or "domain", or the same in two domains.
 
 ## 0.15.1 — 2026-11-23
 
