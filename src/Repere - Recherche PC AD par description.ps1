@@ -991,7 +991,8 @@ function Show-Dialog {
     # A small window over the main one, which waits for it: an icon, a heading and its explanation, then what the
     # dialog shows. With -OkText, the OK button closes the dialog, then runs -OnOk with -State (plus State.TextBox with
     # -WithTextBox). Without it, there's only a Fermer button. -AltText: a second way to go on, between OK and
-    # Annuler, which closes the dialog and runs -OnAlt with -State (Lire par DCOM, rather than Activer WinRM).
+    # Annuler, which closes the dialog and runs -OnAlt with -State (Lire par DCOM, rather than Activer WinRM); -OtherText,
+    # a third, after it, which runs -OnOther (Lire depuis SCCM).
     # -Names: the computers concerned, as chips. -Details: a read-only box (BitLocker keys), so it can be selected and
     # copied, under -DetailsLabel; with -SecretDetails, a Copier button by the label, and the box's own copy, copy it
     # as every other secret (Register-SecretCopy). -Content: any element of the caller's (a report's rows).
@@ -1010,6 +1011,8 @@ function Show-Dialog {
         [scriptblock]$OnOk,
         [string]$AltText,
         [scriptblock]$OnAlt,
+        [string]$OtherText,
+        [scriptblock]$OnOther,
         [hashtable]$State = @{},
         [switch]$WithTextBox,
         [string]$Text,
@@ -1203,6 +1206,21 @@ function Show-Dialog {
         })
         $null = $buttons.Children.Add($altButton)
     }
+    if ($OkText -and $OtherText) {
+        # The same, for a third way.
+        $otherButton = [System.Windows.Controls.Button]::new()
+        $otherButton.Name = 'dialog_other'
+        $otherButton.Content = $OtherText
+        $otherButton.MinWidth = 90
+        $otherButton.Margin = '8,0,0,0'
+        $otherButton.CommandParameter = $State
+        $otherButton.Add_Click({
+            param($button)
+            $button.CommandParameter.ChoseOther = $true
+            [System.Windows.Window]::GetWindow($button).DialogResult = $false
+        })
+        $null = $buttons.Children.Add($otherButton)
+    }
     $cancelButton = [System.Windows.Controls.Button]::new()
     $cancelButton.Name = 'dialog_cancel'
     $cancelButton.Content = if ($OkText) { Tr 'Annuler' } else { Tr 'Fermer' }
@@ -1225,9 +1243,11 @@ function Show-Dialog {
     $script:search.Dialogs++
     try { $confirmed = $dialog.ShowDialog() }
     finally { $script:search.Dialogs-- }
-    # ChoseAlt by key: it's only there once the Alt button is clicked, and strict mode refuses it read as a property.
+    # ChoseAlt and ChoseOther by key: each is only there once its button is clicked, and strict mode refuses it read as
+    # a property.
     if ($confirmed -and $OnOk) { & $OnOk $State }
     elseif ($OnAlt -and $State['ChoseAlt']) { & $OnAlt $State }
+    elseif ($OnOther -and $State['ChoseOther']) { & $OnOther $State }
 }
 
 function Update-DialogOk([System.Windows.DependencyObject]$Part) {

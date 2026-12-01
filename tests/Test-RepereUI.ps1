@@ -2023,6 +2023,8 @@ function Test-SpecsWindow {
             $part = Get-DialogPart $dialog $button.Id
             if (-not $part -or $part.Current.Name -ne $button.Name) { $problems.Add("$($button.Id) is '$(if ($part) { $part.Current.Name })'") }
         }
+        # No site in Paramètres › SCCM here: no Lire depuis SCCM (SpecsSccm has one).
+        if (Get-DialogPart $dialog 'dialog_other') { $problems.Add('it offers Lire depuis SCCM without a site') }
         Close-Dialog $dialog 'dialog_cancel'
         if (@(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Caractéristiques — ORD-08' }).Count) { $problems.Add('its window opened') }
     }
@@ -6883,6 +6885,7 @@ function Test-SpecsSccm([string]$OfflineFile) {
     # Caractéristiques with the fake SCCM's site: ORD-01 off for now ($OfflineFile lists it), whose inventory opens by
     # itself, again on F5 while it's still off, then read live once it's back; ORD-06, which refuses this account
     # (REPERE_FAKEAD_CIM_DENIED), whose inventory is offered, 20 days old, and kept on F5; ORD-04, refusing too and
+    # unknown to SCCM, the failure; ORD-08, answering ping only, Lire depuis SCCM beside the WinRM prompt's choices, and
     # unknown to SCCM, the failure; ORD-09, off and unknown to SCCM, only a toast.
     Select-Domain 'demo.local'
     Invoke-PrefixSearch 'ORD-0'
@@ -6985,6 +6988,36 @@ function Test-SpecsSccm([string]$OfflineFile) {
         $errorText = (Get-SpecsValue $specsWindow 'spec_error_text') -replace "`r", ''
         if ($errorText -notlike "Impossible de lire ORD-04 : Accès refusé*`nIntrouvable dans SCCM (avec vos accès).") { $problems.Add("the failure says '$errorText'") }
         if (Get-DialogPart $specsWindow 'spec_source') { $problems.Add('the SCCM banner is shown') }
+        Close-SpecsWindow $specsWindow
+    }
+
+    Invoke-Check 'Caractéristiques on ORD-08, which answers ping only, also offers Lire depuis SCCM, which says both when SCCM has no record of it' {
+        param($problems)
+        Select-ResultRow 'ORD-08'
+        Invoke-ResultMenuItem 'Caractéristiques…'
+        $dialog = Wait-AnyDialog
+        $text = if ($dialog) { (Get-DialogText $dialog) -replace "`r", '' } else { '' }
+        if (-not $dialog -or $text -notlike "ORD-08 répond au ping, mais pas à Repère*Lire depuis SCCM montre son dernier inventaire, sans contacter l'ordinateur.") { throw "No prompt for ORD-08: '$text'" }
+        # Activer WinRM, Lire par DCOM, Lire depuis SCCM, then Annuler, each beside the one before, within the dialog.
+        $box = $dialog.Current.BoundingRectangle
+        $right = $null
+        foreach ($button in @{ Id = 'dialog_ok'; Name = 'Activer WinRM' }, @{ Id = 'dialog_alt'; Name = 'Lire par DCOM' }, @{ Id = 'dialog_other'; Name = 'Lire depuis SCCM' }, @{ Id = 'dialog_cancel'; Name = 'Annuler' }) {
+            $part = Get-DialogPart $dialog $button.Id
+            if (-not $part -or $part.Current.Name -ne $button.Name) { $problems.Add("$($button.Id) is '$(if ($part) { $part.Current.Name })'"); continue }
+            $rect = $part.Current.BoundingRectangle
+            if ($rect.Left -lt $box.Left + 8 -or $rect.Right -gt $box.Right - 8) { $problems.Add("$($button.Id) spans $($rect.Left)-$($rect.Right), the dialog $($box.Left)-$($box.Right)") }
+            if ($null -ne $right -and $rect.Left -lt $right) { $problems.Add("$($button.Id) overlaps the button before it") }
+            $right = $rect.Right
+        }
+        if ($ScreenshotDirectory) { Save-Screenshot 'winrm-prompt-sccm-ORD-08' $dialog }
+        Close-Dialog $dialog 'dialog_other'
+        $specsWindow = Wait-SpecsWindow 'ORD-08'
+        if (-not $specsWindow) { throw 'No window for ORD-08.' }
+        $status = Get-DialogPart $specsWindow 'spec_status'
+        for ($i = 0; $i -lt 80 -and $status.Current.Name -ne 'Échec de la lecture.'; $i++) { Start-Sleep -Milliseconds 250 }
+        if ($status.Current.Name -ne 'Échec de la lecture.') { $problems.Add("status is '$($status.Current.Name)'") }
+        $errorText = (Get-SpecsValue $specsWindow 'spec_error_text') -replace "`r", ''
+        if ($errorText -ne "ORD-08 répond au ping, mais pas à Repère`nIntrouvable dans SCCM (avec vos accès).") { $problems.Add("the failure says '$errorText'") }
         Close-SpecsWindow $specsWindow
     }
 

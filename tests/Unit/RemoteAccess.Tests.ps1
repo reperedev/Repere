@@ -383,6 +383,57 @@ Describe 'Get-SpecsCheckWarning: what Caractéristiques says when a computer can
     }
 }
 
+Describe 'Request-TemporaryWinRM: Lire depuis SCCM, beside Activer WinRM and Lire par DCOM, for Caractéristiques with a site' {
+    BeforeAll {
+        # ComputerActions.ps1 loads only with the window: the function alone, from its source. The dialog and the window
+        # stand in, noting what they were given.
+        $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        $definition = $source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Request-TemporaryWinRM' }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+        function Show-Dialog {
+            param([string]$Title, [string]$Message, [string]$Heading, [string]$Icon, [string]$Tone, [string]$OkText, [scriptblock]$OnOk,
+                  [string]$AltText, [scriptblock]$OnAlt, [string]$OtherText, [scriptblock]$OnOther, [hashtable]$State)
+            $script:Dialog = [hashtable]::new($PSBoundParameters)
+        }
+        function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm) {
+            $script:Opened = @{ Computer = $Computer.ComputerName; Why = $Why; Failure = $Failure; FromSccm = [bool]$FromSccm }
+        }
+        $script:Computer = [pscustomobject]@{ ComputerName = 'ORD-04'; HostName = 'ord-04.demo.local' }
+        $script:Message = "Repère peut l'activer pour cette lecture. Il est remis comme avant à la fermeture de la fenêtre."
+    }
+    BeforeEach { $script:Dialog = $script:Opened = $null }
+
+    It 'Offers it with its line, and opens the window on SCCM''s inventory, saying why after the name' {
+        Request-TemporaryWinRM $script:Computer 'Caractéristiques' $script:Message 'cpu' 4 'Specs' 'Lire par DCOM' -SccmWhy "n'a pas été lu : WinRM n'y est pas activé"
+        $script:Dialog.OkText | Should -BeExactly 'Activer WinRM'
+        $script:Dialog.AltText | Should -BeExactly 'Lire par DCOM'
+        $script:Dialog.OtherText | Should -BeExactly 'Lire depuis SCCM'
+        $script:Dialog.Message | Should -BeExactly "$($script:Message) Lire depuis SCCM montre son dernier inventaire, sans contacter l'ordinateur."
+        & $script:Dialog.OnOther $script:Dialog.State
+        $script:Opened.Computer | Should -BeExactly 'ORD-04'
+        $script:Opened.FromSccm | Should -BeTrue
+        $script:Opened.Why | Should -BeExactly "n'a pas été lu : WinRM n'y est pas activé"
+        # When SCCM has nothing either, the window's failure says it as the prompt did.
+        $script:Opened.Failure | Should -BeExactly "WinRM n'est pas activé sur ORD-04"
+    }
+
+    It 'Says it under the heading given (a computer that answers ping only)' {
+        Request-TemporaryWinRM $script:Computer 'Caractéristiques' 'Ni WinRM ni DCOM…' 'cpu' 4 'Specs' 'Lire par DCOM' -Heading 'ORD-04 répond au ping, mais pas à Repère' -SccmWhy 'répond au ping, mais pas à Repère'
+        & $script:Dialog.OnOther $script:Dialog.State
+        $script:Opened.Why | Should -BeExactly 'répond au ping, mais pas à Repère'
+        $script:Opened.Failure | Should -BeExactly 'ORD-04 répond au ping, mais pas à Repère'
+    }
+
+    It 'Isn''t offered without a site, nor for PowerShell à distance' {
+        Request-TemporaryWinRM $script:Computer 'Caractéristiques' $script:Message 'cpu' 4 'Specs' 'Lire par DCOM'
+        $script:Dialog.ContainsKey('OtherText') | Should -BeFalse
+        $script:Dialog.ContainsKey('OnOther') | Should -BeFalse
+        $script:Dialog.Message | Should -BeExactly $script:Message
+        Request-TemporaryWinRM $script:Computer 'PowerShell à distance' 'Repère peut l''activer pour cette session.' 'terminal' 4 'Terminal'
+        $script:Dialog.ContainsKey('OtherText') | Should -BeFalse
+    }
+}
+
 Describe 'Test-RemoteUnreachable: the failures said in a toast rather than a report' {
     BeforeAll {
         $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
