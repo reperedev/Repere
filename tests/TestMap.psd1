@@ -20,43 +20,43 @@
         'src/Language.en.psd1'                             = @{ Unit = 'Language'; UI = @() }
 
         # Ordinateurs: the page, its search, its actions and their windows.
-        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain' }
-        'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers'; UI = 'Advanced', 'Search' }
-        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay' }
-        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'Timeouts'; UI = 'ComputerDetail' }
-        'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts'; UI = 'BitLocker', 'CopyButton' }
+        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain' }
+        'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers', 'SecurityFilters'; UI = 'Advanced', 'Search' }
+        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay' }
+        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
+        'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
         'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
         'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard'; UI = 'Actions', 'ComputerDetail' }
         'src/SelectionGroups.ps1'                          = @{ Unit = 'SelectionGroups'; UI = 'Actions', 'UserPage' }
         'src/RestartDialog.ps1'                            = @{ Unit = 'Restart'; UI = 'Restart', 'SettingsSave' }
-        'src/RemoteAccess.ps1'                             = @{ Unit = 'RemoteAccess'; UI = 'Remote', 'WinRMError', 'Specs' }
-        'src/ShadowSession.ps1'                            = @{ Unit = 'Sessions', 'Helpers', 'RemoteAccess'; UI = 'Shadow' }
+        'src/RemoteAccess.ps1'                             = @{ Unit = 'RemoteAccess', 'SecurityRemote'; UI = 'Remote', 'WinRMError', 'Specs' }
+        'src/ShadowSession.ps1'                            = @{ Unit = 'Sessions', 'Helpers', 'RemoteAccess', 'SecurityRemote'; UI = 'Shadow' }
         'src/PCSpecs.ps1'                                  = @{ Unit = 'PCSpecs'; UI = 'Specs', 'SpecsDelay' }
-        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs'; UI = 'Specs', 'SpecsDelay', 'WinRMError' }
-        'src/NextName.ps1'                                 = @{ Unit = 'NextName'; UI = 'NextName', 'UnusedBox' }
+        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError' }
+        'src/NextName.ps1'                                 = @{ Unit = 'NextName', 'SecurityFilters'; UI = 'NextName', 'UnusedBox' }
         'src/FakeAD/FakeSccm.psm1'                         = @{ Unit = 'NextName', 'FakeAD'; UI = 'NextName', 'SettingsSave' }
 
         # Utilisateurs and Groupes.
-        'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails'; UI = 'UserPage', 'UnusedBox' }
-        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite'; UI = 'UserDetail', 'UserPage', 'ComputerDetail' }
-        'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare'; UI = 'UserPage' }
+        'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity'; UI = 'UserPage', 'UnusedBox' }
+        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters'; UI = 'UserDetail', 'UserPage', 'ComputerDetail' }
+        'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare', 'SecurityRendering'; UI = 'UserPage' }
         'src/GroupPage.ps1'                                = @{ Unit = 'Groups'; UI = 'GroupPage' }
-        'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'Timeouts'; UI = 'GroupPage' }
+        'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
 
         # What the three pages share.
-        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage' }
+        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage' }
         'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter'; UI = 'Column' }
         'src/GridText.ps1'                                 = @{ Unit = @(); UI = 'Copy' }
 
         # The window, its look and Paramètres.
-        'src/Theme.ps1'                                    = @{ Unit = 'Theme', 'Helpers', 'Settings'; UI = 'Appearance', 'Density' }
-        'src/SettingsWindow.ps1'                           = @{ Unit = 'Settings'; UI = 'Settings', 'SettingsSave', 'Appearance' }
+        'src/Theme.ps1'                                    = @{ Unit = 'Theme', 'Helpers', 'Settings', 'SecuritySecrets'; UI = 'Appearance', 'Density' }
+        'src/SettingsWindow.ps1'                           = @{ Unit = 'Settings', 'SecurityLauncher', 'SecuritySecrets'; UI = 'Settings', 'SettingsSave', 'Appearance' }
         'src/Changelog.ps1'                                = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'src/Splash.ps1'                                   = @{ Unit = 'Startup'; UI = 'Search' }
         'src/Taskbar.ps1'                                  = @{ Unit = 'Helpers'; UI = 'Search' }
 
         # Outside src.
-        'Repère.cmd'                                       = @{ Unit = 'Launcher'; UI = @() }
+        'Repère.cmd'                                       = @{ Unit = 'Launcher', 'SecurityLauncher'; UI = @() }
         'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }

@@ -10,6 +10,10 @@
 - **Exporter et Copier les lignes suivent la grille** : les colonnes affichées, dans leur ordre, sous leur titre, et le nom distinctif en dernier. Une colonne masquée n'est plus exportée : par défaut, **Courriel** sur Utilisateurs et **Géré par** sur Groupes.
 - **Les erreurs de Windows sont comprises dans toutes les langues** : accès refusé, ordinateur injoignable, WinRM fermé ou site SCCM introuvable sont reconnus par leur code, et plus seulement par leur texte en français ou en anglais.
 - **Nouveautés est en anglais** quand Repère l'est, à partir de cette version, comme les questions du lanceur (PowerShell 7.5 absent) et les messages de la console.
+- **Une valeur de l'AD ne change plus une fenêtre** : un téléphone, un bureau ou un nom qui commence par un retour à la ligne s'affiche tel quel, au lieu d'être lu comme une partie de la fenêtre.
+- **Un `\` dans un nom cherché se trouve** (nom d'ordinateur, OU, système, groupe à ajouter), au lieu de faire échouer la recherche.
+- **Repère.cmd lance les programmes de Windows**, jamais ceux du dossier où la console est ouverte, et Repère démarre depuis un dossier partagé où l'on ne peut que lire. **Administration** dit comment régler ce dossier.
+- **Le lien vers une nouvelle version** n'ouvre que les versions de Repère.
 
 ### Ordinateurs
 - **Désactiver** et **Déplacer vers…** laissent de nouveau de côté un contrôleur de domaine, ou l'ordinateur où Repère est ouvert, quand plusieurs ordinateurs sont sélectionnés : ils n'étaient épargnés que sélectionnés seuls.
@@ -17,6 +21,16 @@
 - **Une version de Windows plus récente que Repère** s'affiche par son numéro (« Windows 11 (build 26300) »), sans alerte ni couleur : l'info-bulle et **Caractéristiques** disent que sa fin de support n'est pas encore connue.
 - **Windows 10 22H2** : l'alerte de fin de support rappelle qu'un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.
 - **Un `*` dans une recherche par description est une étoile**, et plus n'importe quel texte. Un `\` se trouve aussi.
+- **Bureau à distance, Gestion de l'ordinateur, Services, Observateur d'événements, Ouvrir C$ et Prendre la main** refusent un nom d'ordinateur qui n'en est pas un, comme **PowerShell à distance** le faisait déjà.
+- **Propriétés** ne lit plus le mot de passe LAPS, seulement sa date d'expiration ; **Mot de passe LAPS** nomme le compte d'un mot de passe LAPS hérité.
+- **PowerShell à distance** remet WinRM comme avant même quand une autre tâche portait déjà le nom de la sienne.
+- **Caractéristiques › Exporter** fonctionne quand le dossier Documents a des crochets dans son nom, et **Supprimer des clés BitLocker** quand le nom de l'ordinateur a des accolades.
+- **Prochain nom…** laisse de côté un modèle récent mal enregistré.
+
+### Utilisateurs
+- **La recherche par courriel trouve dans un vrai domaine** (**Nom, identifiant ou courriel**, le responsable, **Comparer les groupes**) : elle ne trouvait que ceux dont le courriel commence comme l'identifiant.
+- **Un mot de passe affiché** (**Nouveau mot de passe**, **Paramètres › Mots de passe**) copié avec Ctrl+C reste hors de l'historique du presse-papiers et en est effacé après une minute, comme avec **Copier**.
+- **Comparer les groupes › Exporter** fonctionne quand un identifiant est « groupe » ou « domaine », ou le même dans deux domaines.
 
 ## 0.15.1 — 2026-11-23
 

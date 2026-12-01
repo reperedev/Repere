@@ -722,7 +722,8 @@ $domainSearchScript = {
             # The OUs the name finds (and their sub-OUs). With none there are no results: never fall back to a
             # domain-wide search.
             if ($null -eq $NamedOUs) {
-                $ouDNs = @(Get-ADOrganizationalUnit -Server $Domain -Filter "Name -like '$($OUName -replace "'", "''")*'" -ErrorAction Stop | & $heard | ForEach-Object DistinguishedName)
+                # Escaped as Get-ADFilterText -Wildcard does (this runspace has none of Repère's functions): \ and '.
+                $ouDNs = @(Get-ADOrganizationalUnit -Server $Domain -Filter "Name -like '$($OUName.Replace('\', '\5c').Replace("'", "''"))*'" -ErrorAction Stop | & $heard | ForEach-Object DistinguishedName)
                 # Skip OUs inside another one found: that OU's subtree search already covers them.
                 $NamedOUs = @($ouDNs | Where-Object {
                     $dn = $_
@@ -889,8 +890,8 @@ function Invoke-Search([string]$ForUser) {
     }
     $script:BitLockerKeySought = $keyId
 
-    # Double single quotes so input like "d'accueil" doesn't break the AD filter.
-    $prefix     = $prefixText.Trim() -replace "'", "''"
+    # Its quotes doubled so input like "d'accueil" doesn't break the AD filter, its \ escaped; its * stays any text.
+    $prefix     = Get-ADFilterText $prefixText.Trim() -Wildcard
     $searchTerm = Get-ADFilterText $termText
 
     # The name's box: that text anywhere in the name. The other box narrows it down, so both have to match.

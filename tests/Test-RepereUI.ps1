@@ -4591,7 +4591,8 @@ function Test-UserPage {
         for ($i = 0; $listed -and $i -lt 3; $i++) { $listed = $rows[$i] -like $expected[$i] }
         if (-not $listed) { $problems.Add("rows: $($rows -join ' // ')") }
         $searches = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Get-ADUser' | ForEach-Object { "$($_.Server) $($_.LDAPFilter)" } | Sort-Object)
-        $filter = '(&(objectCategory=person)(objectClass=user)(anr=bert))'
+        # anr, then the email and the UPN, which a real DC's anr doesn't look at.
+        $filter = '(&(objectCategory=person)(objectClass=user)(|(anr=bert)(mail=bert*)(userPrincipalName=bert*)))'
         if (($searches -join ' | ') -ne "demo.local $filter | nord.demo.local $filter") { $problems.Add("searches: $($searches -join ' | ')") }
         $count = (Find-Control 'user_count').Current.Name
         if ($count -ne '3 utilisateurs') { $problems.Add("the count says '$count'") }

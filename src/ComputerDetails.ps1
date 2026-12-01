@@ -17,21 +17,35 @@ $script:ComputerPasswordStaleDays = 60
 function Read-ComputerDetail($Row, [string]$Server) {
     # Everything the window shows, read on a search runspace (Start-DetailRead) in the computer's domain, on $Server
     # (Get-UserServer: the PDC, where the window's changes go, so it shows them once read again). One that doesn't
-    # answer: another DC (Get-DomainFallback), and Down says which (Register-ServerDown). Every attribute, as Mot de
-    # passe LAPS… reads them (a LAPS attribute the schema doesn't have would fail a query that names it), then only
-    # what the window shows: never a LAPS password, only when it expires. Its groups as Groupes… reads them, and how many
-    # BitLocker keys it holds (their recovery passwords aren't read).
+    # answer: another DC (Get-DomainFallback), and Down says which (Register-ServerDown). Only the attributes the window
+    # shows, and when a LAPS password expires: never the password. -Properties * would return the LAPS passwords too, to
+    # whoever may read them, and a domain that audits their reads would log one nobody asked for. A LAPS attribute the
+    # schema doesn't have fails a query that names it (an ArgumentException): then it's asked again without it. Its
+    # groups as Groupes… reads them, and how many BitLocker keys it holds (their recovery passwords aren't read).
     $domain = $Row.Domain
     if (-not $Server) { $Server = $domain }
     $down = $null
     $dn = [string]$Row.DistinguishedName
-    $read = try { Get-ADComputer -Server $Server -Identity $dn -Properties * -ErrorAction Stop }
+    $properties = 'Description', 'OperatingSystem', 'OperatingSystemVersion', 'whenCreated', 'whenChanged', 'Location', 'ManagedBy', 'LastLogonDate',
+        'PasswordLastSet', 'MemberOf', 'PrimaryGroup', 'PrimaryGroupID', 'ProtectedFromAccidentalDeletion'
+    $expiries = 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
+    $readOn = {
+        param([string]$From)
+        try { Get-ADComputer -Server $From -Identity $dn -Properties ($properties + $expiries) -ErrorAction Stop }
+        catch [System.ArgumentException] {
+            $known = @(foreach ($expiry in $expiries) {
+                    try { $null = Get-ADComputer -Server $From -Identity $dn -Properties $expiry -ErrorAction Stop; $expiry } catch [System.ArgumentException] { }
+                })
+            Get-ADComputer -Server $From -Identity $dn -Properties ($properties + $known) -ErrorAction Stop
+        }
+    }
+    $read = try { & $readOn $Server }
             catch {
                 if ($Server -eq $domain -or -not (Test-ServerDown $_)) { throw }
                 $other = Get-DomainFallback $domain $Server
                 $down = @{ Server = $Server; Problem = $_.Exception.Message; Fallback = $other }
                 $Server = $other
-                Get-ADComputer -Server $Server -Identity $dn -Properties * -ErrorAction Stop
+                & $readOn $Server
             }
     $computer = $read | Select-Object Name, SamAccountName, DNSHostName, Description, Enabled, OperatingSystem, OperatingSystemVersion, whenCreated,
         whenChanged, Location, ManagedBy, LastLogonDate, PasswordLastSet, MemberOf, PrimaryGroup, PrimaryGroupID, ProtectedFromAccidentalDeletion, DistinguishedName

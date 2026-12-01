@@ -199,7 +199,7 @@ function Start-ShadowSession($Computer, [string]$FakeModule) {
         if (-not $choice) { return }
         $arguments = "/v:$($computer.HostName) /shadow:$($choice.Id)"
         if ($choice.Control) { $arguments += ' /control' }
-        Start-RemoteTool $title 'mstsc.exe' $arguments
+        Start-RemoteTool $title 'mstsc.exe' $arguments $computer
     } $Computer
 }
 

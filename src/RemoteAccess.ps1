@@ -176,6 +176,18 @@ $script:RemoteAccessScript = {
         [bool]@(Get-CimInstance -CimSession $CimSession -Namespace 'root\StandardCimv2' -ClassName MSFT_NetFirewallRule -Filter "DisplayName = '$Name'" -ErrorAction Stop).Count
     }
 
+    function Get-WinRMRestoreTask($CimSession, [string]$Name) {
+        # The task by this technician's name that puts WinRM back, when it's Repère's: run as a service account (SYSTEM,
+        # which only an administrator can register) with cmd.exe and this rule's restore. Anyone may create a task by that
+        # name in the root folder: one of a standard user's, run as themselves, would put nothing back, so it's left
+        # out, and Repère registers its own over it. Get-ScheduledTask's name is a pattern (WQL's LIKE): that very name.
+        Get-ScheduledTask -CimSession $CimSession -TaskName $Name -TaskPath '\' -ErrorAction Ignore | Where-Object {
+            $action = @($_.Actions)[0]
+            $_.TaskName -eq $Name -and $_.TaskPath -eq '\' -and "$($_.Principal.LogonType)" -in 'ServiceAccount', '5' -and
+                "$($action.Execute)" -eq 'cmd.exe' -and "$($action.Arguments)".StartsWith("/c netsh.exe advfirewall firewall delete rule name=$Name ")
+        } | Select-Object -First 1
+    }
+
     function Enable-TemporaryWinRM([string]$HostName, [string[]]$Addresses, [int]$Hours = 4) {
         # Turns WinRM on until Restore-TemporaryWinRM, or $Hours, or the computer's next start, then waits for it to
         # answer. Returns when the computer puts it back on its own (local time).
@@ -183,7 +195,7 @@ $script:RemoteAccessScript = {
         $name = Get-WinRMRuleName
         try {
             $restore = @{ CimSession = $session; TaskName = $name; TaskPath = '\' }
-            $existing = Get-ScheduledTask @restore -ErrorAction Ignore
+            $existing = Get-WinRMRestoreTask $session $name
             $state = Get-WinRMState $session
             if ($existing) {
                 # Turned on by this technician already (a terminal this Repère lost track of), or tried and failed, its
@@ -256,7 +268,7 @@ $script:RemoteAccessScript = {
         try {
             $name = Get-WinRMRuleName
             $restore = @{ CimSession = $session; TaskName = $name; TaskPath = '\' }
-            if (-not (Get-ScheduledTask @restore -ErrorAction Ignore)) { return }
+            if (-not (Get-WinRMRestoreTask $session $name)) { return }
             # A task that keeps its rule doesn't delete itself: it ended once it no longer runs and has run since.
             $lastRun = (Get-ScheduledTaskInfo @restore -ErrorAction Stop).LastRunTime
             Start-ScheduledTask @restore -ErrorAction Stop

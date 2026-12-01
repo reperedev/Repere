@@ -564,7 +564,7 @@ function Find-GroupMemberChoice($Content) {
         return
     }
     if (-not $Content.FindName('member_results').Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
-    Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already) -Functions 'Get-LdapText' `
+    Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already) -Functions 'Get-LdapText', 'Get-ADFilterText' `
         -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
         $content = $context.Content
@@ -599,7 +599,7 @@ function Get-GroupMemberChoice([string]$Domain, [string]$Text, [string[]]$Alread
     $found = @(
         Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(anr=$ldap))" -ResultSetSize $size -ErrorAction Stop |
             ForEach-Object { @{ Object = $_; Kind = Tr 'Utilisateur'; Login = $_.SamAccountName } }
-        Get-ADComputer -Server $Domain -Filter "Name -like '$($Text -replace "'", "''")*'" -ResultSetSize $size -ErrorAction Stop |
+        Get-ADComputer -Server $Domain -Filter "Name -like '$(Get-ADFilterText $Text -Wildcard)*'" -ResultSetSize $size -ErrorAction Stop |
             ForEach-Object { @{ Object = $_; Kind = Tr 'Ordinateur'; Login = '' } }
         Get-ADGroup -Server $Domain -LDAPFilter "(&(objectCategory=group)(anr=$ldap))" -ResultSetSize $size -ErrorAction Stop |
             ForEach-Object { @{ Object = $_; Kind = Tr 'Groupe'; Login = '' } }

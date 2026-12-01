@@ -639,8 +639,9 @@ function Export-SpecsReport($State) {
         $name = if ($specs.General -and $specs.General.ComputerName) { $specs.General.ComputerName } else { $State.Computer.ComputerName }
         # The date in the Gregorian calendar whatever the culture's (-f would write 2569 in th-TH), so reports sort by name.
         $base = Join-Path $folder ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0}_{1:yyyyMMdd-HHmmss}', ($name -replace '[^\w\-\.]', '_'), $specs.Timestamp))
-        $specs | ConvertTo-Json -Depth 6 | Set-Content -Path "$base.json" -Encoding utf8
-        Format-PCSpecReport $specs | Set-Content -Path "$base.txt" -Encoding utf8
+        # -LiteralPath: a Documents folder's [ ] (« Documents [FR] ») would be a wildcard for -Path.
+        $specs | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$base.json" -Encoding utf8
+        Format-PCSpecReport $specs | Set-Content -LiteralPath "$base.txt" -Encoding utf8
         $State.LastExport = "$base.txt"
         $State.Controls['spec_open_folder'].Visibility = 'Visible'
         $State.Controls['spec_status'].Text = (Tr 'Exporté : {0}.json et .txt') -f $base

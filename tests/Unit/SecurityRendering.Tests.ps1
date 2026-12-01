@@ -1,0 +1,113 @@
+﻿# Data from AD or a workstation in Repère's XAML and in the files it writes: a value never becomes markup (a markup
+# extension can open a file of its choosing as the window is built), an icon or a wildcard; an export never fails on
+# what a name holds. Nothing here starts a process or reaches the network: harmless objects (a Type, a local file that
+# doesn't exist) stand for what an attacker would use.
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
+    $script:Ns = 'xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"'
+
+    function Get-InnermostMessage($Exception) {
+        while ($Exception.InnerException) { $Exception = $Exception.InnerException }
+        $Exception.Message
+    }
+
+    function New-TestDetail([hashtable]$User = @{}) {
+        # What Read-UserDetail returns (as tests/Unit/UserDetails.Tests.ps1 makes it), with $User's values.
+        $properties = [ordered]@{
+            Enabled = $true; LockedOut = $false; AccountLockoutTime = $null; AccountExpirationDate = $null; badPwdCount = 0
+            LastBadPasswordAttempt = $null; LastLogonDate = $null; whenCreated = $null; whenChanged = $null; PasswordLastSet = $null
+            DisplayName = $null; GivenName = $null; Surname = $null; SamAccountName = $null; UserPrincipalName = $null; mail = $null
+            EmployeeID = $null; Description = $null; Title = $null; Department = $null; Company = $null; Office = $null; Manager = $null
+            OfficePhone = $null; MobilePhone = $null; HomeDirectory = $null; HomeDrive = $null; ProfilePath = $null; ScriptPath = $null
+        }
+        foreach ($key in $User.Keys) { $properties[$key] = $User[$key] }
+        @{ User = [pscustomobject]$properties; Row = [pscustomobject]@{ Password = 'Expire dans 40 jours'; PasswordTone = $null }; Policy = $null }
+    }
+
+    # Show-Dialog is the main script's (loaded only with the window): what it was given.
+    function Show-Dialog {
+        param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $DetailsLabel, [switch]$SecretDetails, $OkText,
+              [switch]$CancelIsDefault, $Owner, $State, $OnOk)
+        $script:Dialog = @{ Title = $Title; Message = $Message; Content = $Content }
+    }
+}
+
+Describe 'ConvertTo-XamlValue: a value that starts with a carriage return' {
+    # XAML drops the leading CR (&#13;) before it looks for a markup extension, so « CR{…} » is one: the {} escape is
+    # only written when the first character is {.
+    It 'Keeps « CR{x:Type Button} » as text, not a markup extension' {
+        $value = ConvertTo-XamlValue "`r{x:Type Button}"
+        $block = [System.Windows.Markup.XamlReader]::Parse("<TextBlock $script:Ns Tag=`"$value`"/>")
+        $block.Tag | Should -BeOfType [string]
+        $block.Tag | Should -BeLike '*{x:Type Button}'
+    }
+
+    It "Doesn't let a user's own telephone number (SELF-writable) make Propriétés open a file of its choosing" {
+        # A domain user can write their own telephoneNumber (Personal-Information). ColorConvertedBitmap opens its colour
+        # profile at the URI given, when the XAML is parsed: a file://host/share/… URI is an SMB connection with the
+        # technician's credentials. Here, a local file that doesn't exist.
+        $uri = ([uri](Join-Path $TestDrive 'probe.icc')).AbsoluteUri
+        $phone = "`r{ColorConvertedBitmap $uri $uri $uri}"
+        $rows = (Get-UserDetailSection (New-TestDetail @{ OfficePhone = $phone }))['Organisation']
+        $xaml = "<Grid $script:Ns><Grid.Resources><Style x:Key=`"Txt.Muted`" TargetType=`"TextBlock`"/><Style x:Key=`"Txt.Faint`" TargetType=`"TextBlock`"/>" +
+                "<Style x:Key=`"Btn.Mini`" TargetType=`"Button`"/></Grid.Resources>$(Get-DetailRowsXaml $rows)</Grid>"
+        $problem = $null
+        $grid = $null
+        try { $grid = [System.Windows.Markup.XamlReader]::Parse($xaml) } catch { $problem = Get-InnermostMessage $_.Exception }
+        $problem | Should -BeNullOrEmpty
+        $grid.FindName('user_detail_phone').Text | Should -BeLike '*{ColorConvertedBitmap*'
+    }
+}
+
+Describe 'Remove-BitLockerKey: the warning about a disk''s newest key' {
+    # Its text is escaped with SecurityElement.Escape, not ConvertTo-XamlValue, then goes through Expand-Icon: a
+    # computer's name (its cn, chosen by whoever created it) with {{icon:…}} in it becomes an icon's XAML inside the
+    # attribute, and the confirmation can't be built.
+    It 'Asks to confirm the deletion of a key of a computer named PC{{icon:key}}' {
+        $script:Dialog = $null
+        $row = [pscustomobject]@{ Selected = $true; Latest = $true; ComputerName = 'PC{{icon:key}}'; DateLabel = '2026-11-01'; KeyId = 'ABCD1234'; Password = '111111-222222' }
+        $state = @{ Rows = [System.Collections.Generic.List[object]]@($row); Window = $null; Removing = $false }
+        { Remove-BitLockerKey $state } | Should -Not -Throw
+        $script:Dialog.Content.Child.Text | Should -BeLike '*PC{{icon:key}}*'
+    }
+}
+
+Describe 'Export-SpecsReport: a Documents folder with brackets in its path' {
+    # Set-Content -Path reads [FR] as a wildcard: the export fails (or would write where the pattern matches).
+    It 'Writes the .json and .txt under « Documents [FR] »' {
+        $folder = Join-Path $TestDrive 'Documents [FR]\PCSpecs'
+        Mock Join-Path -ParameterFilter { $ChildPath -eq 'PCSpecs' } -MockWith { $folder }.GetNewClosure()
+        Mock Format-PCSpecReport { 'rapport' }
+        $state = @{
+            Last = [pscustomobject]@{ General = [pscustomobject]@{ ComputerName = 'PC-01' }; Timestamp = [datetime]'2026-11-29 10:00' }
+            Computer = [pscustomobject]@{ ComputerName = 'PC-01' }; LastExport = $null
+            Controls = @{ spec_open_folder = [pscustomobject]@{ Visibility = 'Collapsed' }; spec_status = [pscustomobject]@{ Text = '' } }
+        }
+        Export-SpecsReport $state
+        $state.Controls['spec_status'].Text | Should -BeLike 'Exporté*'
+        @(Get-ChildItem -LiteralPath $folder -Filter 'PC-01_*').Count | Should -Be 2
+    }
+}
+
+Describe 'Export-GroupCompare: a user whose login is a column''s header' {
+    # The users' labels are the CSV's headers, in a hash literal with « Groupe » and « Domaine »: a login « groupe »
+    # (keys ignore case) is a duplicate key, and the export fails.
+    It 'Exports the comparison of « groupe » and jbertrand' {
+        $script:Dialog = $null
+        $path = Join-Path $TestDrive 'compare.csv'
+        $entry = [pscustomobject]@{ Name = 'Comptabilité'; Domain = 'demo.local'; A = 'Directe'; B = $null }
+        $window = [System.Windows.Window]::new()
+        $window.Tag = @{
+            Views = @{ A = @([pscustomobject]@{ Entry = $entry }); Both = @(); B = @() }
+            RowA = [pscustomobject]@{ Login = 'groupe' }; RowB = [pscustomobject]@{ Login = 'jbertrand' }; LabelA = 'groupe'; LabelB = 'jbertrand'
+            Status = [pscustomobject]@{ Text = ''; ToolTip = $null }
+        }
+        $saved = $env:REPERE_EXPORT_PATH
+        $env:REPERE_EXPORT_PATH = $path
+        try { Export-GroupCompare $window }
+        finally { $env:REPERE_EXPORT_PATH = $saved }
+        $(if ($script:Dialog) { $script:Dialog.Message }) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $path | Should -BeTrue
+    }
+}

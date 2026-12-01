@@ -2,6 +2,10 @@
 rem Starts Repere with PowerShell 7 and no console window: double-click this file, or a shortcut to it (whose target
 rem can add Repere's parameters, e.g. -Domains a.local,b.local). Repere shows its own errors in a dialog.
 setlocal
+rem A bare name (conhost.exe, powershell.exe, choice, where, winget) is looked for in the current directory before the
+rem PATH, unless this is set: a shortcut's "Start in", or a console opened in a folder someone else can write to, would
+rem run what was put there with the technician's rights instead of Windows's own.
+set "NoDefaultCurrentDirectoryInExePath=1"
 set "REPERE_DIR=%~dp0"
 rem Repere needs PowerShell 7.5 or later (WPF's Fluent theme): missing and too old are asked about here, in this
 rem console, while it's still seen. Once started headless below, nothing Repere's script writes would be.
@@ -60,7 +64,10 @@ exit /b 1
 rem Files downloaded from the Internet are marked, and PowerShell then refuses to load them, before Repere could say
 rem why: unmark this folder's files once, on the first launch. The mark is read by cmd itself (no dir or find to start).
 ((set /p REPERE_ZONE=) <"%REPERE_DIR%src\Repere - Recherche PC AD par description.ps1:Zone.Identifier") 2>nul && "%PWSH%" -NoProfile -NonInteractive -Command "Get-ChildItem -LiteralPath $env:REPERE_DIR -Recurse | Unblock-File"
-start "" conhost.exe --headless "%PWSH%" -NoProfile -File "%REPERE_DIR%src\Repere - Recherche PC AD par description.ps1" %*
+rem A folder its user can't write to (a shared folder, as it should be) keeps the mark: -ExecutionPolicy Bypass, or the
+rem marked script would be refused, unseen once headless. It allows nothing the unmarking above doesn't, and a policy set
+rem by Group Policy still comes first.
+start "" conhost.exe --headless "%PWSH%" -NoProfile -ExecutionPolicy Bypass -File "%REPERE_DIR%src\Repere - Recherche PC AD par description.ps1" %*
 exit /b 0
 
 :findpwsh
