@@ -64,6 +64,8 @@ You need to be an administrator of the computer, and:
 
 Repère reads each account and deletes it on its domain's PDC, as for its other user changes. To tell whether an account is in a protected group, nested ones included, it reads its `tokenGroups` attribute: a hardened domain may refuse it, and the confirmation then says the protected groups weren't read. That isn't an error.
 
+Restoring a deleted account takes more than deleting it: by default, only domain admins can see the **Deleted Objects** container and hold the *Reanimate Tombstones* right on the domain. Those rights can be delegated (`dsacls`), but Repère doesn't assume they are: the confirmation says a domain admin can restore the account, not whoever deletes it.
+
 On the domain controller, each delete leaves event 4726 (*A user account was deleted*) in the Security log, and 5141 (*A directory service object was deleted*) when directory service changes auditing is on. The record Repère saves before each delete isn't an audit log: see the [guide](guide.md#delete-from-ad).
 
 ## Where Repère keeps its settings

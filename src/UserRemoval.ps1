@@ -173,9 +173,10 @@ function Get-UserRemovalSummary($Facts) {
 }
 
 function Get-UserRecovery([string]$Server) {
-    # Whether the forest $Server is in gets its deleted accounts back whole: its Recycle Bin (EnabledScopes, which
-    # can't be emptied once set), and for how long, msDS-deletedObjectLifetime, else tombstoneLifetime, else 60 days
-    # ([MS-ADTS] 3.1.1.1.5.1). Problem: why it couldn't be read; the confirmation then promises nothing.
+    # Whether the forest $Server is in gets its deleted accounts back whole: its Recycle Bin, on when EnabledScopes holds
+    # the forest's CN=Partitions (a DC's NTDS Settings alone is not the forest's switch; neither can be undone once
+    # set), and for how long, msDS-deletedObjectLifetime, else tombstoneLifetime, else 60 days ([MS-ADTS] 3.1.1.1.5.1).
+    # Problem: why it couldn't be read; the confirmation then promises nothing.
     try {
         $forest = [string](Get-ADRootDSE -Server $Server -ErrorAction Stop).configurationNamingContext
         $feature = Get-ADOptionalFeature -Identity 'Recycle Bin Feature' -Server $Server -ErrorAction Stop
@@ -185,7 +186,8 @@ function Get-UserRecovery([string]$Server) {
         $tombstone = if ($null -eq $tombstone) { 60 } else { [Math]::Max(2, [int]$tombstone) }
         $deleted = Get-ADEntryValue $service 'msDS-deletedObjectLifetime'
         $deleted = if ($null -eq $deleted) { $tombstone } else { [Math]::Max(2, [int]$deleted) }
-        $on = [bool]@($feature.EnabledScopes | Where-Object { $_ }).Count
+        $partitions = "CN=Partitions,$forest"
+        $on = [bool]@($feature.EnabledScopes | Where-Object { "$_" -eq $partitions }).Count
         @{ Forest = $forest; RecycleBin = $on; Days = $(if ($on) { $deleted } else { $tombstone }); Problem = $null; Domains = @() }
     }
     catch { @{ Forest = "?$Server"; RecycleBin = $null; Days = $null; Problem = ConvertTo-FrenchError $_.Exception.Message; Domains = @() } }
@@ -197,8 +199,8 @@ function Get-UserRecoveryText($Recoveries) {
     $all = @($Recoveries)
     $lines = foreach ($recovery in $all) {
         $text = if ($recovery['Problem']) { (Tr "Repère n'a pas pu lire si la corbeille AD est activée ({0}) : comptez qu'un compte supprimé revient sans ses groupes.") -f $recovery.Problem }
-                elseif ($recovery.RecycleBin) { (Tr 'Corbeille AD activée : un compte supprimé se récupère pendant {0} jours, avec ses groupes et ses attributs.') -f $recovery.Days }
-                else { Tr 'Corbeille AD désactivée : un compte supprimé ne revient que sans ses groupes, son responsable ni la plupart de ses attributs (nom affiché, courriel…).' }
+                elseif ($recovery.RecycleBin) { (Tr 'Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant {0} jours, avec ses groupes et ses attributs.') -f $recovery.Days }
+                else { Tr 'Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes, son responsable ni la plupart de ses attributs (nom affiché, courriel…).' }
         if ($all.Count -gt 1) { '{0} : {1}' -f (@($recovery['Domains']) -join ', '), $text } else { $text }
     }
     @($lines) -join "`n"

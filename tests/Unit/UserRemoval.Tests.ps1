@@ -187,7 +187,7 @@ Describe 'Get-UserRecovery and Get-UserRecoveryText: whether a deleted account c
         $recovery.RecycleBin | Should -BeTrue
         $recovery.Days | Should -Be 180
         $recovery.Forest | Should -Be 'CN=Configuration,DC=demo,DC=local'
-        Get-UserRecoveryText @($recovery) | Should -Be 'Corbeille AD activée : un compte supprimé se récupère pendant 180 jours, avec ses groupes et ses attributs.'
+        Get-UserRecoveryText @($recovery) | Should -Be 'Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant 180 jours, avec ses groupes et ses attributs.'
     }
 
     It 'Reads it as off, and says what a tombstone loses' {
@@ -195,7 +195,14 @@ Describe 'Get-UserRecovery and Get-UserRecoveryText: whether a deleted account c
         Import-RepereFakeAD
         $recovery = Get-UserRecovery 'dc1.demo.local'
         $recovery.RecycleBin | Should -BeFalse
-        Get-UserRecoveryText @($recovery) | Should -Match '^Corbeille AD désactivée : un compte supprimé ne revient que sans ses groupes'
+        Get-UserRecoveryText @($recovery) | Should -Match '^Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes'
+    }
+
+    It 'Reads it as off when only a DC''s NTDS Settings is in EnabledScopes, not the forest''s CN=Partitions' {
+        Mock Get-ADOptionalFeature { [pscustomobject]@{ EnabledScopes = @('CN=NTDS Settings,CN=DC1,CN=Servers,CN=Siege,CN=Sites,CN=Configuration,DC=demo,DC=local') } }
+        $recovery = Get-UserRecovery 'dc1.demo.local'
+        $recovery.RecycleBin | Should -BeFalse
+        $recovery.Days | Should -Be 180
     }
 
     It 'Falls back to 60 days when neither lifetime is set, uses msDS-deletedObjectLifetime when it is, and 2 days at least' {

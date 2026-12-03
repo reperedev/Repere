@@ -144,10 +144,10 @@ Repère lit d'abord chaque compte, en arrière-plan, sur le contrôleur de domai
 - les comptes d'approbation entre domaines ;
 - les comptes protégés contre la suppression accidentelle : Repère le dit, et ne retire jamais cette protection.
 
-La confirmation dit d'abord si la forêt peut rendre un compte supprimé :
+La confirmation dit d'abord si la forêt peut rendre un compte supprimé. Elle lit la corbeille AD de la forêt (`EnabledScopes` du *Recycle Bin Feature* contient `CN=Partitions`) :
 
-- corbeille AD activée : il se récupère pendant N jours (`msDS-deletedObjectLifetime`, sinon `tombstoneLifetime`, sinon 60), avec ses groupes et ses attributs ;
-- désactivée : il ne revient que sans ses groupes, son responsable ni la plupart de ses attributs ;
+- corbeille AD activée : un administrateur du domaine peut le récupérer pendant N jours (`msDS-deletedObjectLifetime`, sinon `tombstoneLifetime`, sinon 60), avec ses groupes et ses attributs ;
+- désactivée : il ne peut le récupérer que sans ses groupes, son responsable ni la plupart de ses attributs ;
 - illisible : elle dit que Repère n'a pas pu le savoir.
 
 Avec plusieurs comptes, elle compte ce qu'il faut vérifier (« À vérifier : 2 encore actifs, 1 avec une boîte aux lettres… »). Elle dit aussi où la fiche de chaque compte sera enregistrée. Ses détails donnent, pour chaque compte, en commençant par ceux qui ont quelque chose à peser :
@@ -169,7 +169,7 @@ Juste avant de supprimer chaque compte, Repère enregistre sa fiche en JSON dans
 
 Pour supprimer, Repère relit le compte sur ce contrôleur, et le refuse de nouveau s'il est de ceux qu'il laisse de côté. Si l'AD refuse la suppression parce que le compte contient des objets (des appareils ActiveSync…), Repère supprime ces objets, avec tout ce qu'ils contiennent, puis le compte. Il le cherche enfin sur ce contrôleur : la ligne ne quitte la grille qu'une fois le compte introuvable ; si le contrôleur ne peut pas le confirmer, le rapport le dit (⚠) et la ligne reste. Le rapport donne ✔, ✖ ou ⚠ pour chaque compte, et les **Propriétés** ouvertes des comptes supprimés se ferment.
 
-Repère ne restaure pas un compte : avec la corbeille AD, `Restore-ADObject` ou le Centre d'administration Active Directory (**Deleted Objects**) le rend. Les droits qu'il faut : voir [Administration](administration.md#supprimer-des-utilisateurs).
+Repère ne restaure pas un compte : avec la corbeille AD, `Restore-ADObject` ou le Centre d'administration Active Directory (**Deleted Objects**) le rend, et par défaut seul un administrateur du domaine peut l'y voir et le restaurer. Les droits qu'il faut pour supprimer et pour restaurer : voir [Administration](administration.md#supprimer-des-utilisateurs).
 
 ## Groupes
 

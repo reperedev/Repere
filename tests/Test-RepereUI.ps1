@@ -5142,7 +5142,7 @@ function Test-UserRemoval {
         Invoke-Element $item
         $dialog = Wait-Dialog "Supprimer de l'AD"
         $text = Get-DialogText $dialog
-        foreach ($expected in "Supprimer Julie Bertrand de l'AD ?*", '*Corbeille AD activée : un compte supprimé se récupère pendant 180 jours*',
+        foreach ($expected in "Supprimer Julie Bertrand de l'AD ?*", '*Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant 180 jours*',
                               '*Julie Bertrand (jbertrand) · demo.local · Utilisateurs*', '*⚠ Encore actif, dernière connexion le*',
                               '*⚠ Boîte aux lettres Exchange*', '*⚠ Synchronisé avec Entra ID*', '*Contient, supprimé avec lui : ExchangeActiveSyncDevices*',
                               '*Repere\Suppressions*') {

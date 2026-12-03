@@ -146,10 +146,10 @@ Repère first reads each account, in the background, on the domain controller it
 - trust accounts between domains;
 - accounts protected from accidental deletion: Repère says so, and never removes the protection.
 
-The confirmation first says whether the forest can give a deleted account back:
+The confirmation first says whether the forest can give a deleted account back. It reads the forest's AD Recycle Bin (the *Recycle Bin Feature*'s `EnabledScopes` holds `CN=Partitions`):
 
-- AD Recycle Bin enabled: it can be restored for N days (`msDS-deletedObjectLifetime`, else `tombstoneLifetime`, else 60), with its groups and attributes;
-- disabled: it only comes back without its groups, its manager or most of its attributes;
+- AD Recycle Bin enabled: a domain admin can restore it for N days (`msDS-deletedObjectLifetime`, else `tombstoneLifetime`, else 60), with its groups and attributes;
+- disabled: they can restore it only without its groups, its manager or most of its attributes;
 - unreadable: it says Repère couldn't tell.
 
 With several accounts, it counts what to check ("To check: 2 still enabled, 1 with a mailbox…"). It also says where each account's record will be saved. Its details give, for each account, starting with those that have something to weigh:
@@ -171,7 +171,7 @@ Just before deleting each account, Repère saves its record as JSON in `%APPDATA
 
 To delete, Repère reads the account again on that domain controller, and refuses it again if it's one it leaves out. If AD refuses the delete because the account holds objects (ActiveSync devices…), Repère deletes those objects, with everything under them, then the account. It then looks for it on that domain controller: a row only leaves the grid once the account can't be found there; if the domain controller can't confirm it, the report says so (⚠) and the row stays. The report gives ✔, ✖ or ⚠ for each account, and the open **Properties** of deleted accounts close.
 
-Repère doesn't restore accounts: with the AD Recycle Bin, `Restore-ADObject` or the Active Directory Administrative Center (**Deleted Objects**) brings one back. The rights it needs: see [Administration](administration.md#deleting-users).
+Repère doesn't restore accounts: with the AD Recycle Bin, `Restore-ADObject` or the Active Directory Administrative Center (**Deleted Objects**) brings one back, and by default only a domain admin can see it there and restore it. The rights deleting and restoring need: see [Administration](administration.md#deleting-users).
 
 ## Groups
 
