@@ -28,7 +28,7 @@ param(
 
     # Only these sessions (each starts Repère afresh), e.g. -Only UserDetail, GroupPage for a change to the Propriétés
     # windows; all of them without it.
-    [ValidateSet('Search', 'Address', 'Unreachable', 'Parallel', 'Actions', 'Remote', 'WinRMError', 'Shadow', 'Specs', 'SpecsDelay', 'MoveRootsLong', 'SingleDomain', 'Appearance', 'Column', 'Restart', 'Safeguards', 'Advanced', 'SearchMemory', 'UserPage', 'UserDetail', 'ComputerDetail', 'GroupPage', 'Settings', 'SettingsSave', 'Density', 'Limit', 'NextName', 'SpecsSccm', 'Copy', 'CopyButton', 'UnusedBox', 'BitLocker', 'Changelog')]
+    [ValidateSet('Search', 'Address', 'Unreachable', 'Parallel', 'Actions', 'Remote', 'WinRMError', 'Shadow', 'Specs', 'SpecsDelay', 'MoveRootsLong', 'SingleDomain', 'Appearance', 'Column', 'Restart', 'Safeguards', 'Advanced', 'SearchMemory', 'UserPage', 'UserDetail', 'UserRemoval', 'ComputerDetail', 'GroupPage', 'Settings', 'SettingsSave', 'Density', 'Limit', 'NextName', 'SpecsSccm', 'Copy', 'CopyButton', 'UnusedBox', 'BitLocker', 'Changelog')]
     [string[]]$Only,
 
     # Repère in strict mode (REPERE_STRICT): what strict mode refuses fails the checks that reach it.
@@ -4107,7 +4107,7 @@ function Test-Safeguard {
     # jebertrand as its user, and Supprimer asking for the count above 2 computers: DC1 (a domain controller) and
     # ORD-10 are never disabled, deleted or moved, the deletion shows every object it removes, and jebertrand can't
     # disable their own account. Nothing is changed but two other Bertrands, disabled last.
-    $changes = 'Disable-ADAccount', 'Remove-ADComputer', 'Remove-ADObject', 'Move-ADObject'
+    $changes = 'Disable-ADAccount', 'Remove-ADComputer', 'Remove-ADUser', 'Remove-ADObject', 'Move-ADObject'
     Select-Domain 'demo.local'
 
     Invoke-Check 'A domain controller is never disabled, deleted or moved' {
@@ -5112,6 +5112,152 @@ function Open-UserMenuItem([string]$Name) {
     throw "No '$Name' in the '$group' submenu."
 }
 
+function Wait-UserRowGone([string]$Name) {
+    # Whether the Utilisateurs grid lost the row named $Name (5 s at most): the delete is confirmed by then.
+    $isCell = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock')
+    for ($i = 0; $i -lt 25; $i++) {
+        $names = @((Find-Control 'user_grid').FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name })
+        if ($names -notcontains $Name) { return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    $false
+}
+
+function Test-UserRemoval {
+    # Supprimer de l'AD… for users, run as jebertrand, the count typed above 2 accounts, and « piege », whose display
+    # name is markup, a binding and format placeholders. Julie Bertrand has a mailbox, is synced to Entra ID and holds
+    # her ActiveSync devices; Luc Lefebvre is protected from accidental deletion; Hugo Tremblay has adminCount = 1;
+    # Sophie Rey is disabled. Only « piege » and Léa Perrin are deleted, last.
+    $changes = 'Remove-ADUser', 'Remove-ADObject'
+    Show-UserPage
+
+    Invoke-Check "Supprimer de l'AD…: the menu asks first, says what the account takes with it, and Entrée cancels" {
+        param($problems)
+        $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'jbertrand'
+        Select-UserRow 'Julie Bertrand'
+        if (-not (Find-Control 'user_remove').Current.IsEnabled) { $problems.Add("the bar's button is disabled with a user selected") }
+        $queriesBefore = @(Get-LoggedQuery).Count
+        $item = Open-UserMenuItem "Supprimer de l'AD…"
+        if (-not $item.Current.IsEnabled) { throw "Supprimer de l'AD… is disabled in the menu." }
+        Invoke-Element $item
+        $dialog = Wait-Dialog "Supprimer de l'AD"
+        $text = Get-DialogText $dialog
+        foreach ($expected in "Supprimer Julie Bertrand de l'AD ?*", '*Corbeille AD activée : un compte supprimé se récupère pendant 180 jours*',
+                              '*Julie Bertrand (jbertrand) · demo.local · Utilisateurs*', '*⚠ Encore actif, dernière connexion le*',
+                              '*⚠ Boîte aux lettres Exchange*', '*⚠ Synchronisé avec Entra ID*', '*Contient, supprimé avec lui : ExchangeActiveSyncDevices*',
+                              '*Repere\Suppressions*') {
+            if ($text -notlike $expected) { $problems.Add("the confirmation doesn't say '$expected': '$text'") }
+        }
+        # Annuler is the default: Entrée closes it, and nothing is deleted.
+        Send-Key 0x0D $dialog
+        Wait-DialogsClosed
+        if (@(Get-AppWindow | Where-Object { $_.Current.Name -eq "Supprimer de l'AD" }).Count) { $problems.Add('Entrée left the confirmation open'); Close-OpenDialog }
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in $changes })
+        if ($sent.Count) { $problems.Add("AD was changed: $(($sent | ForEach-Object { Format-Query $_ }) -join ' | ')") }
+    }
+
+    Invoke-Check 'Suppr asks too, leaving out your own account and a protected one, and saying why' {
+        param($problems)
+        $null = Invoke-UserSearch 'demo.local' "Liste d'identifiants" 'jebertrand,lperrin,llefebvre'
+        Select-UserRow 'Jean Bertrand'
+        Select-UserRow 'Léa Perrin' -Add
+        Select-UserRow 'Luc Lefebvre' -Add
+        $queriesBefore = @(Get-LoggedQuery).Count
+        (Find-Control 'user_grid').SetFocus()
+        Send-Key 0x2E
+        $dialog = Wait-Dialog "Supprimer de l'AD"
+        $text = Get-DialogText $dialog
+        if ($text -notlike "Supprimer Léa Perrin de l'AD ?*") { $problems.Add("the confirmation asks: '$text'") }
+        foreach ($expected in '*Laissés de côté : *jebertrand (votre compte)*', '*llefebvre (protégé contre la suppression accidentelle)*') {
+            if ($text -notlike $expected) { $problems.Add("the confirmation doesn't say '$expected': '$text'") }
+        }
+        Close-Dialog $dialog 'dialog_cancel'
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in $changes })
+        if ($sent.Count) { $problems.Add("AD was changed: $(($sent | ForEach-Object { Format-Query $_ }) -join ' | ')") }
+    }
+
+    Invoke-Check 'For several accounts: what to check counted at the top, those with something to weigh first, the count typed' {
+        param($problems)
+        $null = Invoke-UserSearch 'demo.local' "Liste d'identifiants" 'jbertrand,srey,htremblay,lperrin'
+        Select-UserRow 'Julie Bertrand'
+        foreach ($name in 'Sophie Rey', 'Hugo Tremblay', 'Léa Perrin') { Select-UserRow $name -Add }
+        $queriesBefore = @(Get-LoggedQuery).Count
+        Invoke-Element (Find-Control 'user_remove')
+        $dialog = Wait-Dialog "Supprimer de l'AD"
+        $text = Get-DialogText $dialog
+        foreach ($expected in "Supprimer 4 utilisateurs de l'AD ?*", '*À vérifier : 3 encore actifs*1 avec une boîte aux lettres*', '*adminCount = 1*',
+                              '*Sophie Rey (srey)*· Désactivé (état changé le*') {
+            if ($text -notlike $expected) { $problems.Add("the confirmation doesn't say '$expected': '$text'") }
+        }
+        $last = $text.IndexOf('Sophie Rey (srey)')
+        foreach ($flagged in 'Julie Bertrand (jbertrand)', 'Hugo Tremblay (htremblay)', 'Léa Perrin (lperrin)') {
+            if ($text.IndexOf($flagged) -lt 0 -or $text.IndexOf($flagged) -gt $last) { $problems.Add("$flagged isn't listed before Sophie Rey, who has nothing to weigh") }
+        }
+        $box = Get-DialogPart $dialog 'dialog_confirm'
+        if (-not $box) { $problems.Add("4 accounts don't ask for their number") }
+        elseif ($box.Current.Name -ne 'Pour confirmer, tapez 4 :') { $problems.Add("the box reads '$($box.Current.Name)'") }
+        if ((Get-DialogPart $dialog 'dialog_ok').Current.IsEnabled) { $problems.Add('Supprimer is enabled before the number is typed') }
+        Close-Dialog $dialog 'dialog_cancel'
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in $changes })
+        if ($sent.Count) { $problems.Add("AD was changed: $(($sent | ForEach-Object { Format-Query $_ }) -join ' | ')") }
+    }
+
+    $hostile = '<Bold>Pirate</Bold> {Binding Login} {0} &amp; "x"'
+    Invoke-Check 'A display name that is markup is shown as it is, never read, in the chips, the heading and the details' {
+        param($problems)
+        $null = Invoke-UserSearch 'demo.local' "Liste d'identifiants" 'piege,srey'
+        Select-UserRow $hostile
+        Select-UserRow 'Sophie Rey' -Add
+        Invoke-Element (Find-Control 'user_remove')
+        $dialog = Wait-Dialog "Supprimer de l'AD"
+        $text = Get-DialogText $dialog
+        if (-not $text.Contains("$hostile (piege) · demo.local")) { $problems.Add("the details don't show the name as it is: '$text'") }
+        $isText = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+        $shown = @($dialog.FindAll($Descendants, $isText) | ForEach-Object { $_.Current.Name })
+        if ($shown -notcontains $hostile) { $problems.Add("no chip reads the name as it is: $($shown -join ' | ')") }
+        if (@($shown | Where-Object { $_ -eq 'Pirate' }).Count) { $problems.Add('the name was read as markup (a « Pirate » text)') }
+        Close-Dialog $dialog 'dialog_cancel'
+    }
+
+    Invoke-Check 'Supprimer deletes the account, saves its record first, and its row leaves the page' {
+        param($problems)
+        $null = Invoke-UserSearch 'demo.local' "Liste d'identifiants" 'piege'
+        Select-UserRow $hostile
+        $queriesBefore = @(Get-LoggedQuery).Count
+        Invoke-Element (Find-Control 'user_remove')
+        $dialog = Wait-Dialog "Supprimer de l'AD"
+        $heading = (Get-DialogText $dialog)
+        if (-not $heading.StartsWith("Supprimer $hostile de l'AD ?")) { $problems.Add("the heading reads: '$heading'") }
+        Close-Dialog $dialog 'dialog_ok'
+        if (-not (Wait-UserRowGone $hostile)) { $problems.Add("the deleted account's row is still on the page") }
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in $changes } | ForEach-Object { "$($_.Command) $($_.Identity)" })
+        if (($sent -join ' | ') -ne 'Remove-ADUser CN=Compte piege,OU=Utilisateurs,DC=demo,DC=local') { $problems.Add("AD was asked: $($sent -join ' | ')") }
+        $records = @(Get-ChildItem (Join-Path $testAppData 'Repere\Suppressions') -Filter '*_piege_demo.local.json' -ErrorAction Ignore)
+        if ($records.Count -ne 1) { $problems.Add("$($records.Count) records saved for piege") }
+        elseif ((Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json).SID -ne 'S-1-5-21-1111-2222-3333-1312') { $problems.Add("the record's SID isn't piege's") }
+        if (Test-ReportShown) { $problems.Add('a report opened for a delete that went well'); Close-OpenDialog }
+    }
+
+    Invoke-Check "From Propriétés: the confirmation opens over it, and it closes once the account is gone" {
+        param($problems)
+        $details = Open-UserDetail 'Nom, identifiant ou courriel' 'lperrin' 'Léa Perrin'
+        $queriesBefore = @(Get-LoggedQuery).Count
+        Invoke-Element (Get-DialogPart $details 'user_detail_remove')
+        $dialog = Wait-OwnedDialog $details "Supprimer de l'AD"
+        $text = Get-DialogText $dialog
+        if ($text -notlike "Supprimer Léa Perrin de l'AD ?*Léa Perrin (lperrin)*") { $problems.Add("the confirmation asks: '$text'") }
+        Close-OwnedDialog $dialog 'dialog_ok'
+        $open = $true
+        for ($i = 0; $i -lt 25 -and $open; $i++) {
+            $open = [bool]@(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Propriétés de Léa Perrin' }).Count
+            if ($open) { Start-Sleep -Milliseconds 200 }
+        }
+        if ($open) { $problems.Add('Propriétés is still open for the deleted account'); Close-UserDetail $details }
+        if (-not (Wait-UserRowGone 'Léa Perrin')) { $problems.Add("the deleted account's row is still on the page") }
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in $changes } | ForEach-Object { "$($_.Command) $($_.Identity)" })
+        if (($sent -join ' | ') -ne 'Remove-ADUser CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local') { $problems.Add("AD was asked: $($sent -join ' | ')") }
+    }
+}
 function Test-UserListUnanswered {
     # Run with nord.demo.local down (#236): a list searched in every domain can't call pbertrand, of nord, truly not
     # found, so the banner says which domain didn't answer. The next search, in demo.local alone, no longer says it.
@@ -9621,6 +9767,19 @@ try {
         Stop-App
     }
 
+    if (Test-Session 'UserRemoval') {
+        # Supprimer de l'AD… for users: run as jebertrand, the count typed above 2 accounts, and an account whose
+        # display name is markup.
+        $env:REPERE_FAKEAD_USER = 'jebertrand@demo.local'
+        $env:REPERE_TYPE_TO_CONFIRM_ABOVE = '2'
+        $env:REPERE_FAKEAD_HOSTILE_USER = '1'
+        Start-App
+        Test-UserRemoval
+        Stop-App
+        $env:REPERE_FAKEAD_USER = $null
+        $env:REPERE_TYPE_TO_CONFIRM_ABOVE = $null
+        $env:REPERE_FAKEAD_HOSTILE_USER = $null
+    }
     if (Test-Session 'ComputerDetail') {
         # Propriétés of a computer: its cards, and what it changes, from the fake AD as it starts.
         Start-App

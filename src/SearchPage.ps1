@@ -877,6 +877,8 @@ function Complete-PageSearch($Page) {
     $Page.LastRequest = $search.Request
     # A new search clears the column filters; Tout afficher keeps them.
     if (-not $search.KeepFilters -and $Page.ColumnFilter.Active.Count) { Clear-ColumnFilter $Page.ColumnFilter }
+    # The accounts deleted while it ran (Remove-UserPageRow): a domain may have answered before their delete.
+    if ($search['Removed']) { $found = @($found | Where-Object { -not $search.Removed.Contains("$($_.Domain)|$($_.DistinguishedName)") }) }
     Set-PageRow $Page @($found | Sort-Object Name)
     $Page.MultiDomain = $search.Domains.Count -gt 1
     Update-PageColumn $Page

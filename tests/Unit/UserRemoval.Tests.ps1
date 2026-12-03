@@ -1,0 +1,408 @@
+﻿# Supprimer de l'AD for users (UserRemoval.ps1), without the window: the accounts Repère never deletes, what the
+# confirmation says of each account and of the forest's Recycle Bin, the read done before it on the DC the delete goes
+# to, and the delete itself on the fake AD: the account read again there, its record saved first, the objects it holds
+# removed when AD refuses it for them, then looked for. The window's side (the menu, Suppr, the dialog) is tested by
+# Test-RepereUI.ps1's UserRemoval session.
+#   In the fake AD, Julie Bertrand has a mailbox, is synced to Entra ID and holds her ActiveSync devices; Luc Lefebvre
+#   is protected from accidental deletion; Hugo Tremblay has adminCount = 1; the user may not change Nathalie Lévy
+#   (DenyWrite), everyone's manager.
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
+    Import-RepereFakeAD
+    $env:REPERE_FAKEAD_LOG = Join-Path ([System.IO.Path]::GetTempPath()) "repere-user-removal-tests-$PID.log"
+
+    # Test-SelfAccount is the main script's: the function alone, from its source.
+    $main = Get-RepereScriptAst $script:RepereMainScript
+    $definition = $main.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-SelfAccount' }, $true)
+    . ([scriptblock]::Create($definition.Extent.Text))
+    $script:TypeToConfirmAbove = 25
+
+    function Set-SelfUser([string]$Login = 'jebertrand', [string]$Domain = 'DEMO.LOCAL') {
+        # The account running Repère, as the main script reads it ($env:USERDNSDOMAIN is upper case).
+        $script:Self = @{ Computer = @('SALLE-REU2'); ComputerDN = ''; ComputerDomain = 'demo.local'; User = $Login; UserDomain = $Domain }
+    }
+
+    function New-TestUser([string]$Login = 'test', [string]$Sid = 'S-1-5-21-1111-2222-3333-1500', [hashtable]$More = @{}) {
+        # An account as Get-ADUser -Properties * gives it, with only what the test needs.
+        $user = [ordered]@{ SamAccountName = $Login; DistinguishedName = "CN=$Login,OU=Utilisateurs,DC=demo,DC=local"; SID = $Sid; Name = $Login; userAccountControl = 0x200 }
+        foreach ($key in $More.Keys) { $user[$key] = $More[$key] }
+        [pscustomobject]$user
+    }
+
+    function Get-Logged([string]$Command) {
+        @(Read-FakeADLog | Where-Object Command -eq $Command)
+    }
+
+    function Get-TestRow([string]$Login, [string]$Domain = 'demo.local') {
+        # What a change on a search runspace gets of a row (ConvertTo-WriteUser).
+        $user = Get-ADUser -Server $Domain -LDAPFilter "(sAMAccountName=$Login)"
+        [pscustomobject]@{ Login = $Login; Domain = $Domain; DistinguishedName = [string]$user.DistinguishedName }
+    }
+
+    $script:Now = [datetime]'2026-12-02T10:00:00'
+}
+
+AfterAll {
+    Clear-FakeADLog
+    $env:REPERE_FAKEAD_LOG = $null
+    $env:REPERE_FAKEAD_UNREACHABLE = $null
+    $env:REPERE_FAKEAD_RECYCLE_BIN = $null
+    $script:WriteProgress = $null
+    Import-RepereFakeAD
+}
+
+Describe 'Get-UserRemovalRefusal: the accounts that are nobody''s to offboard' {
+    BeforeAll { Set-SelfUser }
+
+    It 'Refuses the account running Repère, whatever the case of its domain' {
+        Get-UserRemovalRefusal (New-TestUser 'jebertrand') 'demo.local' | Should -Be 'votre compte'
+    }
+
+    It 'Leaves the same login of another domain alone' {
+        Get-UserRemovalRefusal (New-TestUser 'jebertrand') 'nord.demo.local' | Should -BeNullOrEmpty
+    }
+
+    It 'Refuses a built-in account: RID <Rid>, under 1000, which the domain itself won''t delete ([MS-SAMR] SamrDeleteUser)' -TestCases @(
+        @{ Rid = 500 }, @{ Rid = 501 }, @{ Rid = 502 }, @{ Rid = 503 }, @{ Rid = 504 }, @{ Rid = 999 }) {
+        param($Rid)
+        Get-UserRemovalRefusal (New-TestUser 'compte' "S-1-5-21-1111-2222-3333-$Rid") 'demo.local' | Should -Be 'compte intégré du domaine'
+    }
+
+    It 'Refuses a read-only DC''s krbtgt account, whose RID is over 1000' {
+        Get-UserRemovalRefusal (New-TestUser 'krbtgt_31337' 'S-1-5-21-1111-2222-3333-1602' @{ 'msDS-SecondaryKrbTgtNumber' = 31337 }) 'demo.local' | Should -Be 'compte intégré du domaine'
+        Get-UserRemovalRefusal (New-TestUser 'krbtgt_31337' 'S-1-5-21-1111-2222-3333-1602') 'demo.local' | Should -Be 'compte intégré du domaine'
+    }
+
+    It 'Refuses a trust account (userAccountControl 0x800)' {
+        Get-UserRemovalRefusal (New-TestUser 'NORD$' 'S-1-5-21-1111-2222-3333-1103' @{ userAccountControl = 0x820 }) 'demo.local' | Should -Be "compte d'approbation entre domaines"
+    }
+
+    It 'Refuses an account protected from accidental deletion, never removing the protection' {
+        Get-UserRemovalRefusal (New-TestUser 'llefebvre' -More @{ ProtectedFromAccidentalDeletion = $true }) 'demo.local' | Should -Be 'protégé contre la suppression accidentelle'
+    }
+
+    It 'Refuses nothing else: an enabled, privileged account with a mailbox is the technician''s call' {
+        $user = New-TestUser 'admin.paul' -More @{ Enabled = $true; adminCount = 1; msExchRecipientTypeDetails = 1; ProtectedFromAccidentalDeletion = $false }
+        Get-UserRemovalRefusal $user 'demo.local' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-UserRemovalFact and Format-UserRemovalFact: what the confirmation says of each account' {
+    It 'Calls out an enabled account, with its last sign-in' {
+        $fact = Get-UserRemovalFact (New-TestUser -More @{ Enabled = $true; LastLogonDate = [datetime]'2026-11-30T08:30:00' }) @() @() $script:Now
+        $fact.Flags | Should -Contain 'Enabled'
+        Format-UserRemovalFact $fact | Should -Match '⚠ Encore actif, dernière connexion le 2026-11-30'
+    }
+
+    It 'Says since when a disabled account is, from when userAccountControl last changed (msDS-ReplAttributeMetaData, NULs stripped)' {
+        $meta = "<DS_REPL_ATTR_META_DATA>`n`t<pszAttributeName>userAccountControl</pszAttributeName>`n`t<ftimeLastOriginatingChange>2026-05-26T20:45:00Z</ftimeLastOriginatingChange>`n</DS_REPL_ATTR_META_DATA>`n`0"
+        $fact = Get-UserRemovalFact (New-TestUser -More @{ Enabled = $false; 'msDS-ReplAttributeMetaData' = @($meta) }) @() @() $script:Now
+        $fact.Flags | Should -Not -Contain 'Enabled'
+        $fact.StateChanged.ToUniversalTime() | Should -Be ([datetime]'2026-05-26T20:45:00')
+        Format-UserRemovalFact $fact | Should -Match "· Désactivé \(état changé le 2026-05-2\d\), jamais connecté"
+    }
+
+    It 'Names the protected groups it belongs to, from tokenGroups (nested ones included)' {
+        $tokens = 'S-1-5-21-1111-2222-3333-513', 'S-1-5-21-1111-2222-3333-512', 'S-1-5-32-551', 'S-1-5-21-1111-2222-3333-1110'
+        $fact = Get-UserRemovalFact (New-TestUser) $tokens @() $script:Now
+        $fact.Privileged | Should -Be @('Admins du domaine', 'Opérateurs de sauvegarde')
+        $fact.Flags | Should -Contain 'Privileged'
+        Format-UserRemovalFact $fact | Should -Match '⚠ Membre de Admins du domaine, Opérateurs de sauvegarde'
+    }
+
+    It 'Says an account with adminCount = 1 and no protected group once was in one, which AD doesn''t clear' {
+        $fact = Get-UserRemovalFact (New-TestUser -More @{ adminCount = 1 }) @('S-1-5-21-1111-2222-3333-513') @() $script:Now
+        $fact.WasPrivileged | Should -BeTrue
+        $fact.Flags | Should -Contain 'Privileged'
+        Format-UserRemovalFact $fact | Should -Match 'adminCount = 1'
+    }
+
+    It 'Doesn''t guess when tokenGroups couldn''t be read' {
+        $fact = Get-UserRemovalFact (New-TestUser) $null @() $script:Now
+        $fact.Privileged | Should -BeNullOrEmpty
+        Format-UserRemovalFact $fact | Should -Match 'groupes protégés non lus'
+    }
+
+    It 'Tells an Exchange mailbox (<Type>) from one in Exchange Online, and a mail user from neither' -TestCases @(
+        @{ Type = 1; Mailbox = 'Exchange' }, @{ Type = 4; Mailbox = 'Exchange' }, @{ Type = 2147483648; Mailbox = 'Online' },
+        @{ Type = 34359738368; Mailbox = 'Online' }, @{ Type = 128; Mailbox = $null }) {
+        param($Type, $Mailbox)
+        (Get-UserRemovalFact (New-TestUser -More @{ msExchRecipientTypeDetails = [int64]$Type }) @() @() $script:Now).Mailbox | Should -Be $Mailbox
+    }
+
+    It 'Names the reports who lose their manager, a DN''s escaped comma kept in the name' {
+        $reports = 'CN=Durand\, Marc,OU=Utilisateurs,DC=demo,DC=local', 'CN=Sophie Rey,OU=Utilisateurs,DC=demo,DC=local'
+        $fact = Get-UserRemovalFact (New-TestUser -More @{ directReports = $reports }) @() @() $script:Now
+        $fact.Reports | Should -Be @('Durand, Marc', 'Sophie Rey')
+        Format-UserRemovalFact $fact | Should -Match '⚠ 2 subordonnés perdent leur responsable : Durand, Marc, Sophie Rey'
+    }
+
+    It 'Says what goes with it and what stays behind' {
+        $children = @([pscustomobject]@{ Name = 'ExchangeActiveSyncDevices'; ObjectClass = 'msExchActiveSyncDevices' })
+        $user = New-TestUser -More @{ HomeDirectory = '\\fichiers\home$\test'; ProfilePath = '\\fichiers\profils$\test'; MemberOf = @('CN=GG-VPN,OU=Groupes,DC=demo,DC=local'); AccountExpirationDate = [datetime]'2026-11-01' }
+        $text = Format-UserRemovalFact (Get-UserRemovalFact $user @() $children $script:Now)
+        $text | Should -Match 'Contient, supprimé avec lui : ExchangeActiveSyncDevices \(msExchActiveSyncDevices\)'
+        $text | Should -Match 'Restent derrière : dossier de base \\\\fichiers\\home\$\\test ; profil itinérant \\\\fichiers\\profils\$\\test'
+        $text | Should -Match 'Membre de 1 groupe'
+        # By its last day, as Propriétés says it: the day before AccountExpirationDate.
+        $text | Should -Match 'Expiré depuis le 2026-10-31'
+    }
+
+    It 'Reads it all from the fake AD as Get-ADUser -Properties * gives it: Julie Bertrand' {
+        Import-RepereFakeAD
+        $dn = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'
+        $user = Get-ADUser -Server demo.local -Identity $dn -Properties *, 'msDS-ReplAttributeMetaData'
+        $children = @(Get-ADObject -Server demo.local -Filter * -SearchBase $dn -SearchScope OneLevel)
+        $fact = Get-UserRemovalFact $user @() $children $script:Now
+        $fact.Flags | Should -Be @('Enabled', 'Mailbox', 'Synced')
+        $fact.Login | Should -Be 'jbertrand'
+        $fact.Domain | Should -Be 'demo.local'
+        $fact.Place | Should -Be 'Utilisateurs'
+        $fact.Groups | Should -Be 2
+        $fact.Children | Should -Be @('ExchangeActiveSyncDevices (msExchActiveSyncDevices)')
+    }
+}
+
+Describe 'Get-UserRemovalSummary: the counts above a confirmation of several accounts' {
+    It 'Counts each warning, singular and plural' {
+        $facts = @(@{ Flags = @('Enabled', 'Mailbox') }, @{ Flags = @('Enabled', 'Reports') }, @{ Flags = @() })
+        Get-UserRemovalSummary $facts | Should -Be 'À vérifier : 2 encore actifs, 1 avec une boîte aux lettres, 1 avec des subordonnés.'
+    }
+
+    It 'Says nothing when there''s nothing to check' {
+        Get-UserRemovalSummary @(@{ Flags = @() }, @{ Flags = @() }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-UserRecovery and Get-UserRecoveryText: whether a deleted account comes back' {
+    AfterEach {
+        $env:REPERE_FAKEAD_RECYCLE_BIN = $null
+        $env:REPERE_FAKEAD_UNREACHABLE = $null
+        Import-RepereFakeAD
+    }
+
+    It 'Reads the Recycle Bin as on, for msDS-deletedObjectLifetime or else tombstoneLifetime days ([MS-ADTS] 3.1.1.1.5.1)' {
+        $recovery = Get-UserRecovery 'dc1.demo.local'
+        $recovery.RecycleBin | Should -BeTrue
+        $recovery.Days | Should -Be 180
+        $recovery.Forest | Should -Be 'CN=Configuration,DC=demo,DC=local'
+        Get-UserRecoveryText @($recovery) | Should -Be 'Corbeille AD activée : un compte supprimé se récupère pendant 180 jours, avec ses groupes et ses attributs.'
+    }
+
+    It 'Reads it as off, and says what a tombstone loses' {
+        $env:REPERE_FAKEAD_RECYCLE_BIN = 'off'
+        Import-RepereFakeAD
+        $recovery = Get-UserRecovery 'dc1.demo.local'
+        $recovery.RecycleBin | Should -BeFalse
+        Get-UserRecoveryText @($recovery) | Should -Match '^Corbeille AD désactivée : un compte supprimé ne revient que sans ses groupes'
+    }
+
+    It 'Falls back to 60 days when neither lifetime is set, uses msDS-deletedObjectLifetime when it is, and 2 days at least' {
+        Mock Get-ADObject { [pscustomobject]@{ tombstoneLifetime = $null; 'msDS-deletedObjectLifetime' = $null } } -ParameterFilter { $Identity -like 'CN=Directory Service,*' }
+        (Get-UserRecovery 'dc1.demo.local').Days | Should -Be 60
+        Mock Get-ADObject { [pscustomobject]@{ tombstoneLifetime = 180; 'msDS-deletedObjectLifetime' = 365 } } -ParameterFilter { $Identity -like 'CN=Directory Service,*' }
+        (Get-UserRecovery 'dc1.demo.local').Days | Should -Be 365
+        Mock Get-ADObject { [pscustomobject]@{ tombstoneLifetime = 1; 'msDS-deletedObjectLifetime' = 0 } } -ParameterFilter { $Identity -like 'CN=Directory Service,*' }
+        (Get-UserRecovery 'dc1.demo.local').Days | Should -Be 2
+    }
+
+    It 'Says it couldn''t tell, rather than promising, when the forest can''t be read' {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        $recovery = Get-UserRecovery 'demo.local'
+        $recovery.RecycleBin | Should -BeNullOrEmpty
+        $recovery.Problem | Should -Not -BeNullOrEmpty
+        Get-UserRecoveryText @($recovery) | Should -Match "^Repère n'a pas pu lire si la corbeille AD est activée"
+    }
+
+    It 'Says it per domain when the accounts are in forests that differ' {
+        $text = Get-UserRecoveryText @(@{ Forest = 'a'; RecycleBin = $true; Days = 180; Domains = @('demo.local') }, @{ Forest = 'b'; RecycleBin = $false; Days = 60; Domains = @('autre.local') })
+        @($text -split "`n") | Should -HaveCount 2
+        $text | Should -Match '^demo\.local : Corbeille AD activée'
+        $text | Should -Match "`nautre\.local : Corbeille AD désactivée"
+    }
+}
+
+Describe 'Read-UserRemoval: the confirmation''s read, on the DC each account is deleted on' {
+    BeforeAll { Set-SelfUser }
+    BeforeEach {
+        Import-RepereFakeAD
+        Clear-FakeADLog
+        $script:DomainCache = @{}
+    }
+
+    It 'Reads each account on its domain''s PDC, skips those Repère never deletes, and reads the forest once' {
+        $rows = @((Get-TestRow 'jbertrand'), (Get-TestRow 'llefebvre'), (Get-TestRow 'jebertrand'), (Get-TestRow 'nmoreau' 'nord.demo.local'))
+        $read = Read-UserRemoval $rows
+        @($read.Users | Where-Object Fact | ForEach-Object Index) | Should -Be @(0, 3)
+        @($read.Users | Where-Object Skip | ForEach-Object Skip) | Should -Be @('llefebvre (protégé contre la suppression accidentelle)', 'jebertrand (votre compte)')
+        ($read.Users | Where-Object Index -eq 0).Fact.Flags | Should -Contain 'Mailbox'
+        @(Get-Logged 'Get-ADUser' | Where-Object Identity -eq $rows[0].DistinguishedName | ForEach-Object Server | Sort-Object -Unique) | Should -Be @('dc1.demo.local')
+        @(Get-Logged 'Get-ADUser' | Where-Object Identity -eq $rows[3].DistinguishedName | ForEach-Object Server | Sort-Object -Unique) | Should -Be @('dc1.nord.demo.local')
+        @($read.Recoveries) | Should -HaveCount 1
+        @($read.Recoveries[0].Domains | Sort-Object) | Should -Be @('demo.local', 'nord.demo.local')
+        Get-Logged 'Get-ADOptionalFeature' | Should -HaveCount 1
+    }
+
+    It 'Skips an account it can''t read, saying why: no informed decision without its facts' {
+        $gone = [pscustomobject]@{ Login = 'parti'; Domain = 'demo.local'; DistinguishedName = 'CN=Parti,OU=Utilisateurs,DC=demo,DC=local' }
+        $read = Read-UserRemoval @($gone, (Get-TestRow 'lperrin'))
+        @($read.Users | Where-Object Skip)[0].Skip | Should -Match '^parti \(non lu : '
+        @($read.Users | Where-Object Fact)[0].Index | Should -Be 1
+    }
+
+    It 'Still offers an account whose tokenGroups the DC refuses: its groups are said unread' {
+        $read = Read-UserRemoval @(Get-TestRow 'svc-sauvegarde')
+        $read.Users[0].Fact | Should -Not -BeNullOrEmpty
+        $read.Users[0].Fact.Privileged | Should -BeNullOrEmpty
+        $read.Users[0].Fact.PrivilegedUnknown | Should -BeTrue
+    }
+}
+
+Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
+    BeforeAll {
+        Set-SelfUser
+        $script:UserNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213, 8332 }
+    }
+    BeforeEach {
+        Import-RepereFakeAD
+        Clear-FakeADLog
+        $script:Folder = Join-Path $TestDrive "fiches-$([guid]::NewGuid())"
+    }
+
+    It 'Deletes a leaf account, its record saved first, and checks the DC no longer finds it' {
+        $dn = 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local'
+        $result = Remove-UserFromAD $dn 'dc1.demo.local' $script:Folder
+        $result.Children | Should -Be 0
+        $result.Unconfirmed | Should -BeNullOrEmpty
+        { Get-ADUser -Server demo.local -Identity $dn } | Should -Throw 'Cannot find an object*'
+        $record = Get-Content -LiteralPath $result.Record -Raw | ConvertFrom-Json
+        $record.SamAccountName | Should -Be 'lperrin'
+        $record.SID | Should -Be 'S-1-5-21-1111-2222-3333-1310'
+        $record.MemberOf | Should -Be @('CN=GG-Accueil,OU=Groupes,DC=demo,DC=local')
+        $record.Manager | Should -Be 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local'
+        $record.Server | Should -Be 'dc1.demo.local'
+        $record.DeletedBy | Should -Not -BeNullOrEmpty
+        Split-Path $result.Record -Leaf | Should -Match '^\d{4}-\d{2}-\d{2}_\d{6}_lperrin_demo\.local\.json$'
+        @(Read-FakeADLog | Where-Object Command -like 'Remove-*' | ForEach-Object Command) | Should -Be @('Remove-ADUser')
+        @(Get-Logged 'Get-ADObject' | Where-Object Identity -eq "$($record.ObjectGUID)") | Should -HaveCount 1
+    }
+
+    It 'Removes the objects an account holds when AD refuses it for them, then the account' {
+        $dn = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'
+        $result = Remove-UserFromAD $dn 'dc1.demo.local' $script:Folder
+        $result.Children | Should -Be 1
+        @(Read-FakeADLog | Where-Object Command -like 'Remove-*' | ForEach-Object { "$($_.Command) $($_.Identity) $(if ($_.PSObject.Properties['Recursive']) { $_.Recursive })" }) | Should -Be @(
+            "Remove-ADUser $dn ", "Remove-ADObject CN=ExchangeActiveSyncDevices,$dn True", "Remove-ADUser $dn ")
+    }
+
+    It 'Knows that refusal by its code in any language: 8332, as the DC sends it, as well as 8213' {
+        $dn = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'
+        $script:Refused = $false
+        Mock Remove-ADUser {
+            if (-not $script:Refused) {
+                $script:Refused = $true
+                $failure = [System.InvalidOperationException]::new('Der Vorgang kann nicht ausgeführt werden, da untergeordnete Objekte vorhanden sind.')
+                $failure | Add-Member ErrorCode 8332
+                throw $failure
+            }
+        }
+        Mock Get-ADObject { } -ParameterFilter { $Identity }
+        (Remove-UserFromAD $dn 'dc1.demo.local' $script:Folder).Children | Should -Be 1
+        Should -Invoke Remove-ADUser -Times 2 -Exactly
+    }
+
+    It 'Refuses again, on that DC, what Read-UserRemoval would have skipped, and removes nothing: <Login>' -TestCases @(
+        @{ Login = 'jebertrand'; Name = 'Jean Bertrand'; Why = 'votre compte, non supprimé' },
+        @{ Login = 'llefebvre'; Name = 'Luc Lefebvre'; Why = 'protégé contre la suppression accidentelle, non supprimé' }) {
+        { Remove-UserFromAD "CN=$Name,OU=Utilisateurs,DC=demo,DC=local" 'dc1.demo.local' $script:Folder } | Should -Throw $Why
+        @(Read-FakeADLog | Where-Object Command -like 'Remove-*') | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $script:Folder | Should -BeFalse
+    }
+
+    It 'Refuses everything when it can''t tell which account is its own (Self not passed to the runspace)' {
+        $saved = $script:Self
+        $script:Self = $null
+        try { { Remove-UserFromAD 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } | Should -Throw '*inconnu, non supprimé' }
+        finally { $script:Self = $saved }
+        @(Read-FakeADLog | Where-Object Command -like 'Remove-*') | Should -BeNullOrEmpty
+    }
+
+    It 'Deletes nothing when the record can''t be saved' {
+        $blocked = Join-Path $TestDrive 'un-fichier'
+        Set-Content -LiteralPath $blocked -Value 'pas un dossier'
+        { Remove-UserFromAD 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $blocked } | Should -Throw 'fiche non enregistrée, non supprimé*'
+        @(Read-FakeADLog | Where-Object Command -like 'Remove-*') | Should -BeNullOrEmpty
+    }
+
+    It 'Takes back the record of an account AD refused to delete (no right: Nathalie Lévy)' {
+        { Remove-UserFromAD 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } | Should -Throw '*Insufficient access rights*'
+        @(Get-ChildItem -LiteralPath $script:Folder -ErrorAction Ignore) | Should -BeNullOrEmpty
+    }
+
+    It 'Says so when the DC still finds the account after deleting it' {
+        Mock Remove-ADUser { }
+        { Remove-UserFromAD 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } | Should -Throw 'toujours trouvé sur dc1.demo.local après sa suppression'
+    }
+
+    It 'Says the delete is unconfirmed, not failed, when the DC stops answering after it' {
+        Mock Get-ADObject { throw [System.Exception]::new('Unable to contact the server.') } -ParameterFilter { $Identity }
+        $result = Remove-UserFromAD 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder
+        $result.Unconfirmed | Should -Match '^supprimé, mais dc1\.demo\.local ne le confirme pas'
+    }
+}
+
+Describe 'Invoke-UserRemoval: each account in its domain, one failure not stopping the others' {
+    BeforeAll { Set-SelfUser }
+    BeforeEach {
+        Import-RepereFakeAD
+        Clear-FakeADLog
+        $script:DomainCache = @{}
+        $script:UserNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213, 8332 }
+        $script:WriteProgress = [hashtable]::Synchronized(@{})
+    }
+    AfterEach { $script:WriteProgress = $null }
+
+    It 'Deletes each on its domain''s PDC, and records how each went' {
+        $rows = @((Get-TestRow 'nlevy'), (Get-TestRow 'lperrin'), (Get-TestRow 'pbertrand' 'nord.demo.local'))
+        Invoke-UserRemoval $rows (Join-Path $TestDrive 'fiches')
+        $script:WriteProgress[0].Problem | Should -Match 'Insufficient access rights'
+        $script:WriteProgress[1].Problem | Should -BeNullOrEmpty
+        $script:WriteProgress[1].Record | Should -Exist
+        $script:WriteProgress[2].Problem | Should -BeNullOrEmpty
+        @(Get-Logged 'Remove-ADUser' | ForEach-Object Server) | Should -Be @('dc1.demo.local', 'dc1.demo.local', 'dc1.nord.demo.local')
+    }
+}
+
+Describe 'Remove-UserPageRow: a deleted account leaves the page, and a search under way doesn''t bring it back' {
+    BeforeEach {
+        $script:Shown = [System.Collections.ObjectModel.ObservableCollection[object]]::new()
+        foreach ($login in 'jbertrand', 'lperrin') { $script:Shown.Add([pscustomobject]@{ Login = $login; Domain = 'demo.local'; DistinguishedName = "CN=$login,OU=Utilisateurs,DC=demo,DC=local" }) }
+        $script:SavedPage = $script:UserPage
+        $script:UserPage = @{ Rows = $script:Shown; Search = @{ Removed = $null } }
+        Mock Update-PageFilter { }
+        Mock Update-UserAction { }
+    }
+    AfterEach { $script:UserPage = $script:SavedPage }
+
+    It 'Takes its row out, by DN and domain, and keeps it for the search under way' {
+        Remove-UserPageRow @([pscustomobject]@{ Login = 'jbertrand'; Domain = 'demo.local'; DistinguishedName = 'CN=jbertrand,OU=Utilisateurs,DC=demo,DC=local' })
+        @($script:Shown.Login) | Should -Be @('lperrin')
+        $script:UserPage.Search.Removed.Contains('demo.local|CN=jbertrand,OU=Utilisateurs,DC=demo,DC=local') | Should -BeTrue
+        Should -Invoke Update-PageFilter -Times 1 -Exactly
+    }
+
+    It 'Leaves the same DN of another domain' {
+        Remove-UserPageRow @([pscustomobject]@{ Login = 'jbertrand'; Domain = 'nord.demo.local'; DistinguishedName = 'CN=jbertrand,OU=Utilisateurs,DC=demo,DC=local' })
+        @($script:Shown.Login) | Should -Be @('jbertrand', 'lperrin')
+    }
+}
+
+Describe 'Every change Supprimer de l''AD makes to a user goes through Invoke-UserChange' {
+    It 'Names no server but the one Invoke-UserChange gives it' {
+        $writes = 'Remove-ADUser|Remove-ADObject'
+        $found = Select-String -LiteralPath (Join-Path $script:RepereSource 'UserRemoval.ps1') -Pattern "\b($writes)\b.*-Server\s+(?!\`$Server\b)\S+" |
+            ForEach-Object { "$($_.LineNumber): $($_.Line.Trim())" }
+        @($found) | Should -BeNullOrEmpty
+    }
+}

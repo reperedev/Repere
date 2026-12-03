@@ -39,14 +39,15 @@
         'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
         # Utilisateurs and Groupes.
-        'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity'; UI = 'UserPage', 'UnusedBox' }
-        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters'; UI = 'UserDetail', 'UserPage', 'ComputerDetail' }
+        'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
+        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'ComputerDetail' }
+        'src/UserRemoval.ps1'                              = @{ Unit = 'UserRemoval', 'Timeouts', 'ADFidelity'; UI = 'UserRemoval', 'UserPage', 'UserDetail' }
         'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare', 'SecurityRendering'; UI = 'UserPage' }
         'src/GroupPage.ps1'                                = @{ Unit = 'Groups'; UI = 'GroupPage' }
         'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
 
         # What the three pages share.
-        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage' }
+        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters', 'UserRemoval'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage' }
         'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter'; UI = 'Column' }
         'src/GridText.ps1'                                 = @{ Unit = @(); UI = 'Copy' }
 

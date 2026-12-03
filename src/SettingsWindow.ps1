@@ -98,11 +98,13 @@ $script:SettingsShortcuts = @(
     ,@((Tr 'Résultats'), (Tr 'Ctrl+Maj+C'), (Tr 'Copier les lignes sélectionnées'))
     ,@((Tr 'Résultats'), (Tr 'Glisser sur un texte'), (Tr 'Sélectionner ce texte, pour en copier une partie'))
     ,@((Tr 'Résultats'), (Tr 'Clic droit ou Maj+F10'), (Tr 'Toutes les actions'))
-    # Only the Ordinateurs grid has F2 and Suppr (ComputerActions.ps1); Utilisateurs and Groupes have neither.
+    # Only the Ordinateurs grid has F2 (ComputerActions.ps1); Suppr, Ordinateurs and Utilisateurs (UserPage.ps1); Groupes
+    # has neither.
     ,@((Tr 'Ordinateurs'), 'F2', (Tr 'Modifier la description…'))
     ,@((Tr 'Ordinateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
     ,@((Tr 'Ordinateurs'), (Tr 'Double-clic'), (Tr 'Caractéristiques…'))
     ,@((Tr 'Ordinateurs'), (Tr 'Alt+Entrée'), (Tr 'Propriétés…'))
+    ,@((Tr 'Utilisateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
     ,@((Tr 'Caractéristiques'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Caractéristiques'), 'Ctrl+C', (Tr 'Copier le rapport'))
     ,@((Tr 'Caractéristiques'), (Tr 'Échap'), (Tr 'Arrêter la lecture, puis fermer la fenêtre'))

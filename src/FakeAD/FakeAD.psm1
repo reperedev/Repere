@@ -23,6 +23,10 @@
 #   refuses this account (access denied).
 # - $env:REPERE_FAKEAD_WINRM_ON_ERROR: when set, turning WinRM on fails once it's on: deleting the task that turned it
 #   on throws, as Unregister-ScheduledTask -Confirm:$false did over DCOM (#316), for any other such failure.
+# - $env:REPERE_FAKEAD_RECYCLE_BIN: 'off' for a forest without AD's Recycle Bin: a deleted user becomes a tombstone,
+#   which keeps its SID and login but loses its groups and most attributes ([MS-ADTS] 3.1.1.5.5.6.1). On by default.
+# - $env:REPERE_FAKEAD_HOSTILE_USER: when set, demo.local also has « piege », a disabled account whose display name is
+#   markup, a binding and format placeholders, for what a window shows of a name: as text, never read.
 #
 # For trying large results (the main script's -ExtraFakeComputers sets it):
 # - $env:REPERE_FAKEAD_EXTRA_COMPUTERS: a number of extra computers in demo.local, PC-001, PC-002 and so on.
@@ -71,6 +75,13 @@ $script:Domains = [ordered]@{
 $script:DefaultDomain = 'demo.local'
 # Each domain's SID: its objects' SIDs start with it (Get-ADDomain's DomainSID).
 $script:DomainSids = @{ 'demo.local' = 'S-1-5-21-1111-2222-3333'; 'nord.demo.local' = 'S-1-5-21-4444-5555-6666' }
+# The forest's configuration partition, where its Recycle Bin and its objects' lifetimes are kept.
+$script:ConfigurationDN = 'CN=Configuration,DC=demo,DC=local'
+
+function New-FakeADGuid([string]$Seed) {
+    # An objectGUID that's the same at each start, from what names the object.
+    [guid]::new([System.Security.Cryptography.MD5]::HashData([System.Text.Encoding]::UTF8.GetBytes($Seed)))
+}
 
 # The Communs OUs cover what the Communs search must handle: one inside another, one elsewhere in the
 # tree, and Labo-Communs, which isn't one (its name doesn't start with "Communs"). nord has its own. The others are
@@ -306,6 +317,15 @@ function New-FakeADStore {
             'msFVE-VolumeGuid'       = $null
             DistinguishedName        = 'CN=RID Set,CN=DC1,OU=Domain Controllers,DC=demo,DC=local'
         }
+        # A user can hold objects too: Exchange keeps a mobile's ActiveSync partnership under its owner's account, which
+        # makes it no leaf object.
+        [pscustomobject]@{
+            Name                     = 'ExchangeActiveSyncDevices'
+            ObjectClass              = 'msExchActiveSyncDevices'
+            'msFVE-RecoveryPassword' = $null
+            'msFVE-VolumeGuid'       = $null
+            DistinguishedName        = 'CN=ExchangeActiveSyncDevices,CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'
+        }
     )
     # Groups, for Groupes…: each domain's Ordinateurs du domaine (the primary group of every computer but DC1 and
     # ORD-08, RID 515), software and GPO filtering groups, Labo-Principal (ORD-08's primary group, so it lists no member
@@ -344,25 +364,38 @@ function New-FakeADStore {
     # « bert » finds three), Marc Durand locked out, Sophie Rey disabled, Luc Lefebvre's password expired, Jean Bertrand's
     # about to (and his employee number, which the current user can't change: DenyAttributes), Nathalie Lévy, whose
     # password the current user can't reset (DenyWrite), and Hugo Tremblay, in enough groups for Groupes' filter (#322).
+    # For Supprimer de l'AD: Julie Bertrand has an Exchange mailbox, is synced to Entra ID (mS-DS-ConsistencyGuid) and
+    # holds an object (her ActiveSync devices, below); Luc Lefebvre is protected from accidental deletion; Hugo Tremblay
+    # was once in a protected group (adminCount, which AD doesn't clear); Sophie Rey was disabled 190 days ago.
     $people = @(
-        @{ Given = 'Julie'; Surname = 'Bertrand'; Login = 'jbertrand'; Title = "Agente d'accueil"; Department = 'Accueil'; Logon = -1; PasswordSet = -20; Domain = $demo }
+        @{ Given = 'Julie'; Surname = 'Bertrand'; Login = 'jbertrand'; Title = "Agente d'accueil"; Department = 'Accueil'; Logon = -1; PasswordSet = -20; Domain = $demo; Mailbox = 1; Synced = $true }
         @{ Given = 'Jean'; Surname = 'Bertrand'; Login = 'jebertrand'; Title = 'Technicien'; Department = 'Informatique'; Logon = 0; PasswordSet = -87; Domain = $demo; DenyAttributes = 'employeeID' }
         @{ Given = 'Marc'; Surname = 'Durand'; Login = 'mdurand'; Title = 'Représentant'; Department = 'Ventes'; Logon = -2; PasswordSet = -30; Domain = $demo; Locked = $true }
-        @{ Given = 'Sophie'; Surname = 'Rey'; Login = 'srey'; Title = 'Comptable'; Department = 'Finances'; Logon = -200; PasswordSet = -230; Domain = $demo; Disabled = $true }
-        @{ Given = 'Luc'; Surname = 'Lefebvre'; Login = 'llefebvre'; Title = 'Commis'; Department = 'Entretien'; Logon = -95; PasswordSet = -100; Domain = $demo }
+        @{ Given = 'Sophie'; Surname = 'Rey'; Login = 'srey'; Title = 'Comptable'; Department = 'Finances'; Logon = -200; PasswordSet = -230; Domain = $demo; Disabled = $true; UacChanged = -190 }
+        @{ Given = 'Luc'; Surname = 'Lefebvre'; Login = 'llefebvre'; Title = 'Commis'; Department = 'Entretien'; Logon = -95; PasswordSet = -100; Domain = $demo; Protected = $true }
         @{ Given = 'Nathalie'; Surname = 'Lévy'; Login = 'nlevy'; Title = 'Directrice'; Department = 'Direction'; Logon = -1; PasswordSet = -10; Domain = $demo; DenyWrite = $true }
         @{ Given = $null; Surname = $null; Name = 'Sauvegarde'; Login = 'svc-sauvegarde'; Description = 'Compte de service de la sauvegarde'; Logon = 0; PasswordSet = -400; Domain = $demo; NeverExpires = $true; Base = 'OU=Comptes de service'; DenyTokenGroups = $true }
         @{ Given = 'Nadia'; Surname = 'Moreau'; Login = 'nmoreau'; Title = "Agente d'accueil"; Department = 'Accueil Nord'; Logon = -2; PasswordSet = -15; Domain = $nord }
         @{ Given = 'Paul'; Surname = 'Bertrand'; Login = 'pbertrand'; Title = 'Magasinier'; Department = 'Entrepôt'; Logon = -6; PasswordSet = -40; Domain = $nord }
         @{ Given = 'Léa'; Surname = 'Perrin'; Login = 'lperrin'; Title = 'Stagiaire'; Department = 'Accueil'; Logon = -3; PasswordSet = -12; Domain = $demo; Expires = 20 }
-        @{ Given = 'Hugo'; Surname = 'Tremblay'; Login = 'htremblay'; Title = "Chef d'atelier"; Department = 'Atelier'; Logon = -1; PasswordSet = -25; Domain = $demo }
+        @{ Given = 'Hugo'; Surname = 'Tremblay'; Login = 'htremblay'; Title = "Chef d'atelier"; Department = 'Atelier'; Logon = -1; PasswordSet = -25; Domain = $demo; AdminCount = 1 }
     )
+    if ($env:REPERE_FAKEAD_HOSTILE_USER) {
+        $people += @{ Name = 'Compte piege'; Display = '<Bold>Pirate</Bold> {Binding Login} {0} &amp; "x"'; Login = 'piege'; Logon = -30; PasswordSet = -40; Domain = $demo; Disabled = $true }
+    }
+    $rid = 1300
     $users = foreach ($person in $people) {
         $name = if ($person.Name) { $person.Name } else { "$($person.Given) $($person.Surname)" }
         $dns = (($person.Domain -replace 'DC=', '') -split ',') -join '.'
         $passwordSet = $today.AddDays($person.PasswordSet) + [timespan]'09:00'
+        $rid++
         [pscustomobject]@{
-            Name = $name; DisplayName = $name; GivenName = $person.Given; Surname = $person.Surname; SamAccountName = $person.Login
+            ObjectClass = 'user'; ObjectGUID = New-FakeADGuid "user|$($person.Login)|$dns"; SID = "$($script:DomainSids[$dns])-$rid"
+            adminCount = $person.AdminCount; ProtectedFromAccidentalDeletion = [bool]$person.Protected
+            msExchRecipientTypeDetails = $person.Mailbox; 'mS-DS-ConsistencyGuid' = if ($person.Synced) { (New-FakeADGuid "anchor|$($person.Login)").ToByteArray() }
+            # When userAccountControl last changed (Enabled, here): msDS-ReplAttributeMetaData's date for it.
+            UacChanged = if ($person.UacChanged) { $today.AddDays($person.UacChanged) + [timespan]'16:45' } else { $today.AddYears(-2) + [timespan]'10:00' }
+            Name = $name; DisplayName = if ($person.Display) { $person.Display } else { $name }; GivenName = $person.Given; Surname = $person.Surname; SamAccountName = $person.Login
             UserPrincipalName = "$($person.Login)@$dns"; mail = if ($person.Given) { "$($person.Login)@$dns" }
             Title = $person.Title; Department = $person.Department; Description = $person.Description
             Enabled = -not $person.Disabled; LockedOut = [bool]$person.Locked; lockoutTime = if ($person.Locked) { $today.AddHours(-1).ToFileTime() } else { 0 }
@@ -437,8 +470,10 @@ function New-FakeADStore {
     }
     # The computers' scheduled tasks (by computer and name), where WinRM runs (ord-01 has it, ord-04 doesn't until
     # PowerShell à distance turns it on), and the firewall rules PowerShell à distance added (by computer, their names).
+    # The users deleted (Deleted: as CN=Deleted Objects has them), and whether the forest's Recycle Bin is on.
     [hashtable]::Synchronized(@{ Computers = $computers; ChildObjects = $childObjects; Groups = @($groups); Users = @($users); LogLock = [object]::new()
-                                 Tasks = [hashtable]::Synchronized(@{}); WinRM = [hashtable]::Synchronized(@{ 'ord-01.demo.local' = $true }); WinRMRules = [hashtable]::Synchronized(@{}) })
+                                 Tasks = [hashtable]::Synchronized(@{}); WinRM = [hashtable]::Synchronized(@{ 'ord-01.demo.local' = $true }); WinRMRules = [hashtable]::Synchronized(@{})
+                                 Deleted = @(); RecycleBin = $env:REPERE_FAKEAD_RECYCLE_BIN -ne 'off' })
 }
 
 # The first runspace to import the module creates the store; the others find it in the process's AppDomain.
@@ -679,6 +714,54 @@ function Remove-FakeADComputer([string]$Identity, [string]$DomainDN, [switch]$Re
     $script:Store.Computers = @($script:Store.Computers | Where-Object { $_ -ne $computer })
 }
 
+# What a tombstone keeps of a user when the Recycle Bin is off ([MS-ADTS] 3.1.1.5.5.6.1 and its list of attributes
+# always kept): its identity (objectGUID, objectSid, sAMAccountName), userAccountControl, name and when it was created.
+# Every link goes, both ways: its groups (memberOf), its manager and its reports.
+$script:TombstoneKept = 'Name', 'ObjectClass', 'ObjectGUID', 'SID', 'SamAccountName', 'userAccountControl', 'whenCreated'
+# What a reanimated tombstone comes back without: the user's attributes the fake has that a tombstone doesn't keep.
+$script:TombstoneLost = 'DisplayName', 'GivenName', 'Surname', 'mail', 'UserPrincipalName', 'Title', 'Department', 'Description', 'Company', 'Office',
+    'EmployeeID', 'OfficePhone', 'MobilePhone', 'HomeDirectory', 'HomeDrive', 'ProfilePath', 'ScriptPath', 'Manager', 'adminCount', 'msExchRecipientTypeDetails',
+    'mS-DS-ConsistencyGuid'
+
+function Remove-FakeADUser([string]$Identity, [string]$DomainDN, [switch]$Recursive) {
+    # As a DC deletes a user: refused when protected (the Deny ACEs the protection adds) or without the right, and,
+    # without -Recursive (the tree delete control), when it holds objects. Then it goes to CN=Deleted Objects, renamed
+    # « name\0ADEL:guid », with lastKnownParent: whole, its links kept (Recycle Bin on), or as a tombstone. Its groups no
+    # longer list it, and its reports have no manager: AD shows a deleted object's links to no one.
+    $user = Find-FakeADUser $Identity $DomainDN
+    if ($user.ProtectedFromAccidentalDeletion) { throw [System.UnauthorizedAccessException]::new('Access is denied') }
+    if ($user.DenyWrite) { throw [ADException]::new('Insufficient access rights to perform the operation', 8344) }
+    $dn = $user.DistinguishedName
+    $children = @(Get-FakeADChildObject $dn)
+    if ($children.Count -and -not $Recursive) {
+        throw [ADException]::new('The directory service can perform the requested operation only on a leaf object', 8213)
+    }
+    $groups = @($script:Store.Groups | Where-Object { $_.Members -contains $dn })
+    $reports = @($script:Store.Users | Where-Object { $_.Manager -eq $dn })
+    $copy = Add-FakeADUserComputed (Add-FakeADMembership ($user | Select-Object *) $DomainDN 513) @('*')
+    $copy.PSObject.Properties.Remove('tokenGroups')
+    if (-not $script:Store.RecycleBin) { $copy = $copy | Select-Object $script:TombstoneKept }
+    $parent = $dn.Substring($dn.IndexOf(',') + 1)
+    $copy | Add-Member DistinguishedName "CN=$($user.Name)\0ADEL:$($user.ObjectGUID),CN=Deleted Objects,$DomainDN" -Force
+    $copy | Add-Member Name "$($user.Name)`nDEL:$($user.ObjectGUID)" -Force
+    $copy | Add-Member isDeleted $true -Force
+    $copy | Add-Member lastKnownParent $parent -Force
+    if (-not $script:Store.RecycleBin) { $copy | Add-Member isRecycled $true -Force }
+    # What a restore puts back (Restore-ADObject), kept out of sight: the user, its groups and its reports.
+    $copy | Add-Member FakeSaved @{ User = $user; Groups = @($groups | ForEach-Object DistinguishedName); Reports = @($reports | ForEach-Object DistinguishedName) } -Force
+    foreach ($group in $groups) { $group.Members = @($group.Members | Where-Object { $_ -ne $dn }) }
+    foreach ($report in $reports) { $report.Manager = $null }
+    foreach ($group in @($script:Store.Groups | Where-Object { $_.ManagedBy -eq $dn })) { $group.ManagedBy = $null }
+    $script:Store.ChildObjects = @($script:Store.ChildObjects | Where-Object { $children -notcontains $_ })
+    $script:Store.Users = @($script:Store.Users | Where-Object { $_ -ne $user })
+    $script:Store.Deleted = @($script:Store.Deleted) + $copy
+}
+
+function Find-FakeADDeleted([string]$Identity, [string]$DomainDN) {
+    # A deleted object, by its objectGUID or its DN in CN=Deleted Objects (-IncludeDeletedObjects).
+    $script:Store.Deleted | Where-Object { ("$($_.ObjectGUID)" -eq $Identity -or $_.DistinguishedName -eq $Identity) -and (Test-FakeADInDomain $_.DistinguishedName $DomainDN) }
+}
+
 function Test-FakeLdapUser($User, [string]$Filter) {
     # The LDAP filters the Utilisateurs page builds: (&(objectCategory=person)(objectClass=user)…) with (anr=…),
     # (lockoutTime>=1), (userAccountControl:1.2.840.113556.1.4.803:=2) for disabled accounts, (description=*…*), and
@@ -718,9 +801,31 @@ function Test-FakeLdapUser($User, [string]$Filter) {
 }
 
 function Find-FakeADUser([string]$Identity, [string]$DomainDN) {
-    $user = $script:Store.Users | Where-Object { $_.DistinguishedName -eq $Identity -and (Test-FakeADInDomain $_.DistinguishedName $DomainDN) }
+    # By its DN, or its objectGUID (as Remove-UserFromAD looks for it once deleted).
+    $user = $script:Store.Users | Where-Object { ($_.DistinguishedName -eq $Identity -or "$($_.ObjectGUID)" -eq $Identity) -and (Test-FakeADInDomain $_.DistinguishedName $DomainDN) }
     if (-not $user) { throw "Cannot find an object with identity: '$Identity' under: '$DomainDN'." }
     $user
+}
+
+function Add-FakeADUserComputed($Copy, [string[]]$Properties) {
+    # What AD computes or links for a user, added to its copy: userAccountControl (from Enabled and whether the
+    # password expires), directReports (the users whose manager it is, a back link: with -Properties * or by name), and
+    # msDS-ReplAttributeMetaData when asked for (constructed: only by name), with when userAccountControl last changed.
+    # A real DC sends each metadata value as XML ending with a NUL character, which readers strip.
+    $uac = 0x200 -bor $(if (-not $Copy.Enabled) { 0x2 } else { 0 }) -bor $(if ($Copy.PasswordNeverExpires) { 0x10000 } else { 0 })
+    $Copy | Add-Member userAccountControl $uac -Force
+    if ($Properties -contains '*' -or $Properties -contains 'directReports') {
+        $dn = $Copy.DistinguishedName
+        $Copy | Add-Member directReports @($script:Store.Users | Where-Object { $_.Manager -eq $dn } | ForEach-Object DistinguishedName) -Force
+    }
+    if ($Properties -contains 'msDS-ReplAttributeMetaData') {
+        $changed = ([datetime]$Copy.UacChanged).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $Copy | Add-Member 'msDS-ReplAttributeMetaData' @(
+            "<DS_REPL_ATTR_META_DATA>`n`t<pszAttributeName>userAccountControl</pszAttributeName>`n`t<dwVersion>4</dwVersion>`n`t<ftimeLastOriginatingChange>$changed</ftimeLastOriginatingChange>`n</DS_REPL_ATTR_META_DATA>`n`0"
+            "<DS_REPL_ATTR_META_DATA>`n`t<pszAttributeName>description</pszAttributeName>`n`t<dwVersion>1</dwVersion>`n`t<ftimeLastOriginatingChange>2024-01-10T15:00:00Z</ftimeLastOriginatingChange>`n</DS_REPL_ATTR_META_DATA>`n`0"
+        ) -Force
+    }
+    $Copy
 }
 
 function Get-ADUser {
@@ -750,7 +855,7 @@ function Get-ADUser {
         $copy = Add-FakeADMembership ($user | Select-Object *) $domainDN 513
         # tokenGroups only when asked for, like the real cmdlet's constructed attributes.
         if ($Properties -notcontains 'tokenGroups') { $copy.PSObject.Properties.Remove('tokenGroups') }
-        return $copy
+        return Add-FakeADUserComputed $copy $Properties
     }
     Assert-FakeADBaseSearch $Properties
     $script:Store.Users | Where-Object { (Test-FakeADInDomain $_.DistinguishedName $domainDN) -and (Test-FakeLdapUser $_ $LDAPFilter) } |
@@ -1015,12 +1120,23 @@ function Get-ADObject {
         [string]$SearchScope,
         [string[]]$Properties,
         [int]$ResultSetSize = [int]::MaxValue,
+        # Deleted objects too (CN=Deleted Objects), as the Show Deleted control makes AD return them.
+        [switch]$IncludeDeletedObjects,
         [string]$Server
     )
 
     Write-FakeADLog @{ Command = 'Get-ADObject'; Identity = $Identity; Filter = $Filter; LDAPFilter = $LDAPFilter; SearchBase = $SearchBase; SearchScope = $SearchScope
-                       ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }); Server = $Server }
+                       ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }); IncludeDeletedObjects = [bool]$IncludeDeletedObjects; Server = $Server }
     $domainDN = Resolve-FakeADDomain $Server
+    # The forest's lifetimes: tombstoneLifetime set, as in a forest created since Windows Server 2003 SP1, and
+    # msDS-deletedObjectLifetime not, which then is the tombstone's ([MS-ADTS] 3.1.1.1.5.1).
+    if ($Identity -eq "CN=Directory Service,CN=Windows NT,CN=Services,$script:ConfigurationDN") {
+        return [pscustomobject]@{ Name = 'Directory Service'; DistinguishedName = $Identity; ObjectClass = 'nTDSService'; tombstoneLifetime = 180; 'msDS-deletedObjectLifetime' = $null }
+    }
+    if ($Identity -and $IncludeDeletedObjects) {
+        $deleted = Find-FakeADDeleted $Identity $domainDN
+        if ($deleted) { return $deleted | Select-Object * -ExcludeProperty FakeSaved }
+    }
     $globalCatalog = $Server -match ':3268$'
     if (-not $Identity) { Assert-FakeADBaseSearch $Properties }
     if ($LDAPFilter -match '^\(&\(objectClass=msFVE-RecoveryInformation\)\(name=\*\{([0-9A-F-]+)\*\)\)$') {
@@ -1048,9 +1164,9 @@ function Get-ADObject {
         }
     }
     if ($Identity) {
-        $user = $script:Store.Users | Where-Object { $_.DistinguishedName -eq $Identity -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) }
+        $user = $script:Store.Users | Where-Object { ($_.DistinguishedName -eq $Identity -or "$($_.ObjectGUID)" -eq $Identity) -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) }
         $group = $script:Store.Groups | Where-Object { $_.DistinguishedName -eq $Identity -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) }
-        if ($user) { return [pscustomobject]@{ Name = $user.Name; DistinguishedName = $user.DistinguishedName; ObjectClass = 'user'; sAMAccountName = $user.SamAccountName } }
+        if ($user) { return [pscustomobject]@{ Name = $user.Name; DistinguishedName = $user.DistinguishedName; ObjectClass = 'user'; ObjectGUID = $user.ObjectGUID; sAMAccountName = $user.SamAccountName } }
         if ($group) { return [pscustomobject]@{ Name = $group.Name; DistinguishedName = $group.DistinguishedName; ObjectClass = 'group'; sAMAccountName = $group.SamAccountName } }
         $computer = Find-FakeADComputer $Identity $domainDN
         return [pscustomobject]@{
@@ -1062,9 +1178,117 @@ function Get-ADObject {
             PrimaryGroupID                  = $computer.PrimaryGroupID
         }
     }
-    if ($SearchScope -ne 'OneLevel') { throw 'The fake AD only lists the objects directly under a computer (-SearchScope OneLevel).' }
-    $null = Find-FakeADComputer $SearchBase $domainDN
+    if ($SearchScope -ne 'OneLevel') { throw 'The fake AD only lists the objects directly under a computer or a user (-SearchScope OneLevel).' }
+    if (-not ($script:Store.Users | Where-Object { $_.DistinguishedName -eq $SearchBase -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) })) {
+        $null = Find-FakeADComputer $SearchBase $domainDN
+    }
     Select-FakeADObject @(Get-FakeADChildObject $SearchBase) $Filter
+}
+
+function Get-ADRootDSE {
+    # The naming contexts a DC serves: one forest, so one configuration partition.
+    [CmdletBinding()]
+    param([string]$Server)
+
+    Write-FakeADLog @{ Command = 'Get-ADRootDSE'; Server = $Server }
+    $domainDN = Resolve-FakeADDomain $Server
+    [pscustomobject]@{ defaultNamingContext = $domainDN; rootDomainNamingContext = 'DC=demo,DC=local'; configurationNamingContext = $script:ConfigurationDN }
+}
+
+function Get-ADOptionalFeature {
+    # The forest's Recycle Bin: EnabledScopes lists where it's on (none when off), as the real cmdlet's does.
+    [CmdletBinding()]
+    param([string]$Identity, [string]$Filter, [string]$Server)
+
+    Write-FakeADLog @{ Command = 'Get-ADOptionalFeature'; Identity = $Identity; Filter = $Filter; Server = $Server }
+    $null = Resolve-FakeADDomain $Server
+    $partitions = "CN=Partitions,$script:ConfigurationDN"
+    [pscustomobject]@{
+        Name = 'Recycle Bin Feature'; FeatureGUID = [guid]'766ddcd8-acd0-445e-f3b9-a7f9b6744f2a'; FeatureScope = @('ForestOrConfigurationSet')
+        DistinguishedName = "CN=Recycle Bin Feature,CN=Optional Features,CN=Directory Service,CN=Windows NT,CN=Services,$script:ConfigurationDN"
+        EnabledScopes = @(if ($script:Store.RecycleBin) { $partitions })
+    }
+}
+
+function Remove-ADUser {
+    # Without -Recursive, as the real cmdlet has none: a user that holds objects is refused (not a leaf).
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Identity,
+        [string]$Server
+    )
+
+    Write-FakeADLog @{ Command = 'Remove-ADUser'; Identity = $Identity; Server = $Server }
+    $domainDN = Resolve-FakeADDomain $Server
+    if ($PSCmdlet.ShouldProcess($Identity)) { Remove-FakeADUser $Identity $domainDN }
+}
+
+function Restore-ADObject {
+    # A deleted user put back where it was (lastKnownParent): with its groups and its reports while the Recycle Bin
+    # keeps it whole; a tombstone (Recycle Bin off) with only what it kept, no groups, manager or reports, and none of
+    # the other attributes it lost ([MS-ADTS] 3.1.1.5.3.7 and 3.1.1.5.3.7.2, Undelete).
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Identity,
+        [string]$Server
+    )
+
+    Write-FakeADLog @{ Command = 'Restore-ADObject'; Identity = $Identity; Server = $Server }
+    $domainDN = Resolve-FakeADDomain $Server
+    $deleted = Find-FakeADDeleted $Identity $domainDN
+    if (-not $deleted) { throw "Cannot find an object with identity: '$Identity' under: '$domainDN'." }
+    if (-not $PSCmdlet.ShouldProcess($Identity)) { return }
+    $saved = $deleted.FakeSaved
+    $user = $saved.User
+    $dn = $user.DistinguishedName
+    if ($deleted.isRecycled) {
+        # The account's own values, emptied of what a tombstone doesn't keep; its fake-only settings (DenyWrite…) stay.
+        $user = $user.PSObject.Copy()
+        foreach ($name in $script:TombstoneLost) { if ($user.PSObject.Properties[$name]) { $user.$name = $null } }
+    }
+    else {
+        foreach ($group in @($script:Store.Groups | Where-Object { $saved.Groups -contains $_.DistinguishedName })) { $group.Members = @($group.Members) + $dn }
+        foreach ($report in @($script:Store.Users | Where-Object { $saved.Reports -contains $_.DistinguishedName })) { $report.Manager = $dn }
+    }
+    $script:Store.Deleted = @($script:Store.Deleted | Where-Object { $_ -ne $deleted })
+    $script:Store.Users = @($script:Store.Users) + $user
+}
+
+function New-ADUser {
+    # A disabled account with only a name and a login, where -Path says: what tests\Test-RepereAD.ps1 makes for its
+    # deletion's round trip. Shaped as the other users, its values empty.
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Name,
+        [Parameter(Mandatory)]
+        [string]$SamAccountName,
+        [Parameter(Mandatory)]
+        [string]$Path,
+        [switch]$PassThru,
+        [string]$Server
+    )
+
+    Write-FakeADLog @{ Command = 'New-ADUser'; Name = $Name; SamAccountName = $SamAccountName; Path = $Path; Server = $Server }
+    $domainDN = Resolve-FakeADDomain $Server
+    $dn = "CN=$Name,$Path"
+    if (-not (Test-FakeADInDomain $dn $domainDN)) { throw "Directory object not found: '$Path'" }
+    if ($script:Store.Users | Where-Object { $_.SamAccountName -eq $SamAccountName -or $_.DistinguishedName -eq $dn }) {
+        throw [ADException]::new('The specified account already exists', 1316)
+    }
+    if (-not $PSCmdlet.ShouldProcess($dn)) { return }
+    $user = $script:Store.Users[0] | Select-Object *
+    foreach ($property in $user.PSObject.Properties) { $property.Value = $null }
+    $dns = (($domainDN -replace 'DC=', '') -split ',') -join '.'
+    $user.Name = $Name; $user.DisplayName = $Name; $user.SamAccountName = $SamAccountName; $user.UserPrincipalName = "$SamAccountName@$dns"
+    $user.DistinguishedName = $dn; $user.ObjectClass = 'user'; $user.ObjectGUID = [guid]::NewGuid(); $user.SID = "$($script:DomainSids[$dns])-$(Get-Random -Minimum 5000 -Maximum 99999)"
+    $user.Enabled = $false; $user.LockedOut = $false; $user.lockoutTime = 0; $user.PasswordNeverExpires = $false; $user.PasswordExpired = $true
+    $user.ProtectedFromAccidentalDeletion = $false; $user.DenyWrite = $false; $user.DenyAttributes = @(); $user.DenyTokenGroups = $false
+    $user.badPwdCount = 0; $user.whenCreated = Get-Date; $user.whenChanged = Get-Date; $user.UacChanged = Get-Date
+    $script:Store.Users = @($script:Store.Users) + $user
+    if ($PassThru) { $user | Select-Object * }
 }
 
 function Set-ADComputer {
@@ -1120,6 +1344,7 @@ function Enable-ADAccount {
     $account = Find-FakeADAccount $Identity (Resolve-FakeADDomain $Server)
     if ($account.DenyWrite) { throw [ADException]::new('Insufficient access rights to perform the operation', 8344) }
     $account.Enabled = $true
+    if ($account.PSObject.Properties['UacChanged']) { $account.UacChanged = Get-Date }
 }
 
 function Find-FakeADAccount([string]$Identity, [string]$DomainDN) {
@@ -1140,6 +1365,7 @@ function Disable-ADAccount {
     $account = Find-FakeADAccount $Identity (Resolve-FakeADDomain $Server)
     if ($account.DenyWrite) { throw [ADException]::new('Insufficient access rights to perform the operation', 8344) }
     $account.Enabled = $false
+    if ($account.PSObject.Properties['UacChanged']) { $account.UacChanged = Get-Date }
 }
 
 function Remove-ADComputer {
@@ -1175,6 +1401,9 @@ function Remove-ADObject {
     }
     elseif ($script:Store.ChildObjects | Where-Object DistinguishedName -eq $Identity) {
         throw "Cannot find an object with identity: '$Identity' under: '$domainDN'."
+    }
+    elseif ($script:Store.Users | Where-Object DistinguishedName -eq $Identity) {
+        Remove-FakeADUser $Identity $domainDN -Recursive:$Recursive
     }
     else {
         Remove-FakeADComputer $Identity $domainDN -Recursive:$Recursive
@@ -2076,4 +2305,4 @@ function Clear-ADAccountExpiration {
     $user.AccountExpirationDate = $null
 }
 
-Export-ModuleMember -Function Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
+Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance

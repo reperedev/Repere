@@ -1,5 +1,12 @@
 ﻿# Journal des versions
 
+## 0.16.1 — à venir
+
+### Utilisateurs
+- **Les utilisateurs se suppriment de l'AD** : **Supprimer de l'AD…**, au clic droit, dans la barre d'actions, avec Suppr ou dans **Propriétés**, pour un ou plusieurs comptes. La confirmation dit si la forêt peut rendre un compte supprimé (corbeille AD), et ce que chacun emporte ou laisse derrière lui : encore actif, groupes protégés, boîte aux lettres, Entra ID, subordonnés, dossier de base. **Annuler** est le bouton par défaut.
+  - Repère laisse de côté le compte qui l'ouvre, les comptes intégrés, les approbations entre domaines et les comptes protégés contre la suppression accidentelle ; le reste est votre décision.
+- **Avant chaque suppression, Repère enregistre la fiche du compte** (SID, groupes, responsable, dossiers…) en JSON dans `%APPDATA%\Repere\Suppressions`, pour le recréer ou remettre ce qu'une restauration sans la corbeille AD perd. Sans fiche, le compte n'est pas supprimé.
+
 ## 0.16.0 — 2026-12-01
 
 ### SCCM

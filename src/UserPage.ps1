@@ -1,8 +1,8 @@
 ﻿# Utilisateurs: the main window's second page (its tab in the title bar). Users are found by name, login or email (AD's
 # ambiguous name resolution) or from a pasted list of them, or listed when locked out or disabled, in one domain or all
 # of them, in the background like computers. Their actions: Déverrouiller, and Nouveau mot de passe… (a reset), whose
-# temporary password is generated (easy to dictate) or the one set in Paramètres › Mots de passe. Deleting users is
-# deliberately left out.
+# temporary password is generated (easy to dictate) or the one set in Paramètres › Mots de passe; and Supprimer de
+# l'AD… (UserRemoval.ps1), from the bar, the right-click menu and Suppr.
 # Its search, count, filter, Exporter, Copier, keys and columns are those of Groupes too (SearchPage.ps1): the page
 # hashtable says what's the users'. Dot-sourced by the main script, after Theme.ps1 and SearchPage.ps1; uses its
 # search runspaces ($searchPool), domains and dialogs.
@@ -288,6 +288,7 @@ $script:UserPageXaml = @'
       <Button x:Name="user_groups_add" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Ajouter à un groupe… (les utilisateurs sélectionnés)">{{icon:userplus}}</Button>
       <Button x:Name="user_groups_remove" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Retirer d'un groupe… (les utilisateurs sélectionnés)">{{icon:userminus}}</Button>
       <Button x:Name="user_copy" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'identifiant (Ctrl+C)">{{icon:copy}}</Button>
+      <Button x:Name="user_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Supprimer de l'AD… (Suppr)">{{icon:trash}}</Button>
     </StackPanel>
     <TextBlock x:Name="user_selection" Grid.Column="2" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Text="Aucune sélection"/>
   </Grid>
@@ -481,6 +482,7 @@ $script:UserPageXaml = @'
             <MenuItem x:Name="user_menu_reset" Header="Nouveau mot de passe…"><MenuItem.Icon>{{icon:password}}</MenuItem.Icon></MenuItem>
             <MenuItem x:Name="user_menu_enable" Header="Activer"><MenuItem.Icon>{{icon:checkcircle}}</MenuItem.Icon></MenuItem>
             <MenuItem x:Name="user_menu_disable" Header="Désactiver…"><MenuItem.Icon>{{icon:ban}}</MenuItem.Icon></MenuItem>
+            <MenuItem x:Name="user_menu_remove" Header="Supprimer de l'AD…"><MenuItem.InputGestureText>Suppr</MenuItem.InputGestureText><MenuItem.Icon>{{icon:trash}}</MenuItem.Icon></MenuItem>
             <Separator/>
             <MenuItem x:Name="user_menu_group_copy" Header="Copier" HeaderTemplate="{StaticResource Menu.GroupHeader}"><MenuItem.Icon>{{icon:copy}}</MenuItem.Icon>
               <MenuItem x:Name="user_menu_copy" Header="Copier l'identifiant" InputGestureText="Ctrl+C"><MenuItem.Icon>{{icon:copy}}</MenuItem.Icon></MenuItem>
@@ -534,11 +536,22 @@ function Initialize-UserPage($HostControl) {
     foreach ($name in 'user_groups_remove', 'user_menu_groups_remove') {
         $root.FindName($name).Add_Click({ Show-SelectionGroupRemove @(ConvertTo-GroupMember (Get-PageSelection $script:UserPage) 'User') })
     }
+    # Supprimer de l'AD…, for every user selected (UserRemoval.ps1): its button, its menu item, and Suppr on the grid, as on
+    # Ordinateurs (a cell's text being selected takes the key: GridText.ps1).
+    foreach ($name in 'user_remove', 'user_menu_remove') { $root.FindName($name).Add_Click({ Invoke-UserRemove }) }
+    $root.FindName('user_grid').Add_PreviewKeyDown({
+        $e = $args[1]
+        if ($e.Key -eq [System.Windows.Input.Key]::Delete -and [System.Windows.Input.Keyboard]::Modifiers -eq [System.Windows.Input.ModifierKeys]::None) {
+            $e.Handled = $true
+            Invoke-UserRemove
+        }
+    })
 }
 
 function Update-UserAction {
     # The actions follow the selection: Déverrouiller when a selected account is locked, Réinitialiser for one user,
-    # Activer and Désactiver… for those it applies to, Comparer les groupes… for two, the groups' changes for any.
+    # Activer and Désactiver… for those it applies to, Comparer les groupes… for two, the groups' changes and Supprimer de
+    # l'AD… for any.
     $root = $script:UserPage.Root
     $selected = Get-PageSelection $script:UserPage
     $locked = @($selected | Where-Object IsLocked).Count
@@ -553,7 +566,7 @@ function Update-UserAction {
     $root.FindName('user_toggle_text').Text = if ($offerEnable) { Tr 'Activer' } else { Tr 'Désactiver…' }
     foreach ($name in 'user_reset', 'user_menu_reset', 'user_details', 'user_menu_details', 'user_menu_computers') { $root.FindName($name).IsEnabled = $selected.Count -eq 1 }
     foreach ($name in 'user_compare', 'user_menu_compare') { $root.FindName($name).IsEnabled = $selected.Count -eq 2 }
-    foreach ($name in 'user_copy', 'user_menu_copy', 'user_menu_copy_name', 'user_menu_copy_rows', 'user_groups_add', 'user_menu_groups_add', 'user_groups_remove', 'user_menu_groups_remove', 'user_menu_group_groups', 'user_menu_group_copy') { $root.FindName($name).IsEnabled = $selected.Count -gt 0 }
+    foreach ($name in 'user_copy', 'user_menu_copy', 'user_menu_copy_name', 'user_menu_copy_rows', 'user_groups_add', 'user_menu_groups_add', 'user_groups_remove', 'user_menu_groups_remove', 'user_menu_group_groups', 'user_menu_group_copy', 'user_remove', 'user_menu_remove') { $root.FindName($name).IsEnabled = $selected.Count -gt 0 }
     # Copier le courriel once a selected user has one.
     $root.FindName('user_menu_copy_mail').IsEnabled = @($selected | Where-Object Mail).Count -gt 0
     $root.FindName('user_selection').Text = switch ($selected.Count) {

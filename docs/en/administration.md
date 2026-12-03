@@ -44,6 +44,7 @@ Repère needs no more rights than the console: each action works if your account
 | BitLocker keys | to read BitLocker recovery information; deleting it needs the right to delete those objects. |
 | LAPS password | to read these computers' LAPS password and, for encrypted Windows LAPS, to decrypt it. |
 | Users: unlock, new password, groups | the rights delegated to support on these accounts and groups. |
+| Users: delete from AD | *Delete* on these accounts, or *Delete User objects* on their OU; and *Delete subtree* for an account that holds objects (ActiveSync devices…). See [Deleting users](#deleting-users). |
 | Remote tools, Specifications, Restart | to be an administrator of the computer. Specifications and Remote PowerShell use WinRM, or DCOM. |
 | Next name with SCCM | the Configuration Manager console on the computer Repère runs on, and read access to SCCM. |
 
@@ -58,6 +59,12 @@ You need to be an administrator of the computer, and:
 - the policy *Set rules for remote control of Remote Desktop Services user sessions* (Computer Configuration › Administrative Templates › Windows Components › Remote Desktop Services › Remote Desktop Session Host › Connections);
 - `AllowRemoteRPC = 1` (DWORD) in `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server`, to list the sessions;
 - the *Remote Desktop - Shadow (TCP-In)* firewall rule.
+
+### Deleting users
+
+Repère reads each account and deletes it on its domain's PDC, as for its other user changes. To tell whether an account is in a protected group, nested ones included, it reads its `tokenGroups` attribute: a hardened domain may refuse it, and the confirmation then says the protected groups weren't read. That isn't an error.
+
+On the domain controller, each delete leaves event 4726 (*A user account was deleted*) in the Security log, and 5141 (*A directory service object was deleted*) when directory service changes auditing is on. The record Repère saves before each delete isn't an audit log: see the [guide](guide.md#delete-from-ad).
 
 ## Where Repère keeps its settings
 
@@ -74,6 +81,8 @@ In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its 
 | `fenetre.json` | the window's size and place, and the page shown |
 
 Deleting a file while Repère is closed puts its part back to the defaults. A file that can't be read is kept as it is, and set aside as `.illisible` at the next save.
+
+Next to them, the `Suppressions` folder keeps the record of each user deleted from AD, one JSON file per account: see the [guide](guide.md#delete-from-ad).
 
 ## Updates
 
