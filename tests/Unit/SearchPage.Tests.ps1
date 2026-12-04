@@ -285,7 +285,7 @@ Describe 'A change made during a search, or after it was stopped early, on the r
         # ComputerPage.ps1 and ComputerActions.ps1 load only with the window: what a change does to the computers' rows,
         # alone, from their source. Update-RowText needs the grid's columns: a row's text isn't what's tested here.
         $sources = @{
-            (Join-Path $script:RepereSource 'ComputerPage.ps1') = 'Save-RowChange', 'Sync-ShownRow', 'Set-RowDescription', 'Set-RowState'
+            (Join-Path $script:RepereSource 'ComputerPage.ps1') = 'Save-RowChange', 'Sync-ShownRow', 'Set-RowDescription', 'Set-RowState', 'Merge-RowChange'
             (Join-Path $script:RepereSource 'ComputerActions.ps1') = , 'Set-RowLocation'
         }
         foreach ($path in $sources.Keys) {
@@ -374,6 +374,38 @@ Describe 'A change made during a search, or after it was stopped early, on the r
         $script:search.Current = @{ Changes = @{} }
         Set-RowState (New-ComputerTestRow 'ORD-01') $false
         $script:search.Current.Changes['CN=ORD-01,OU=Postes,DC=demo,DC=local|Enabled'] | Should -BeFalse
+    }
+
+    It 'Ordinateurs › a search under way: its rows get the changes made meanwhile, through each move (<Case>)' -ForEach @(
+        @{ Case = 'edited, then moved'; Steps = 'Description', 'Communs'; Expected = 'CN=ORD-01,OU=Communs,OU=Postes,DC=demo,DC=local | Salle de réunion | True' }
+        @{ Case = 'moved, then edited'; Steps = 'Communs', 'Description'; Expected = 'CN=ORD-01,OU=Communs,OU=Postes,DC=demo,DC=local | Salle de réunion | True' }
+        @{ Case = 'disabled, moved twice'; Steps = 'Disable', 'Communs', 'Ateliers'; Expected = 'CN=ORD-01,OU=Ateliers,OU=Postes,DC=demo,DC=local | Accueil | False' }
+        @{ Case = 'moved, then back'; Steps = 'Communs', 'Postes', 'Description'; Expected = 'CN=ORD-01,OU=Postes,DC=demo,DC=local | Salle de réunion | True' }
+        @{ Case = 'moved, then deleted'; Steps = 'Communs', 'Remove'; Expected = 'Removed' }
+    ) {
+        # The changes as the actions make them on the rows they hold while the search runs; then the rows it read
+        # before, as Complete-Search gets them (each domain's), once it's no longer under way.
+        $script:search.Current = @{ Changes = @{} }
+        $asked = New-ComputerTestRow 'ORD-01'
+        $places = @{ Postes = 'OU=Postes,DC=demo,DC=local'; Communs = 'OU=Communs,OU=Postes,DC=demo,DC=local'; Ateliers = 'OU=Ateliers,OU=Postes,DC=demo,DC=local' }
+        foreach ($step in $Steps) {
+            switch ($step) {
+                'Description' { Set-RowDescription $asked 'Salle de réunion' }
+                'Disable' { Set-RowState $asked $false }
+                'Remove' { Save-RowChange $asked.DistinguishedName 'Removed' $true }
+                default { Set-RowLocation $asked "CN=ORD-01,$($places[$step])" }
+            }
+        }
+        $changes = $script:search.Current.Changes
+        $script:search.Current = $null
+        $read = New-ComputerTestRow 'ORD-01'
+        $found = [System.Collections.Generic.List[object]]::new()
+        $found.Add(@($read))
+        $found.Add(@(New-ComputerTestRow 'ORD-02'))
+        Merge-RowChange $changes $found
+        $result = if ($read.PSObject.Properties['Removed']) { 'Removed' } else { "$($read.DistinguishedName) | $($read.Description) | $($read.IsOn)" }
+        $result | Should -BeExactly $Expected
+        $found[1][0].PSObject.Properties['Removed'] | Should -BeNullOrEmpty
     }
 
     It 'Utilisateurs › Déverrouiller after Échap or F5: the rows shown since show the account unlocked' {

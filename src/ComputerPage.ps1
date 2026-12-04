@@ -1143,6 +1143,28 @@ function Show-SearchResult($Typed) {
     Set-ResultFocus $dataGrid (Get-ComputerSearchControl) $Typed
 }
 
+function Merge-RowChange($Changes, $Found) {
+    # The changes made from the window while a search ran (Save-RowChange: by DN and property), on the rows it read
+    # ($Found: each domain's), which may be from before them. A computer moved meanwhile is followed to each DN it had,
+    # in turn: what was changed before a move is under its DN of then, what was changed after it under the new one. One
+    # deleted is marked Removed, to be left out.
+    foreach ($domainRows in @($Found)) {
+        foreach ($row in @($domainRows)) {
+            $dn = $row.DistinguishedName
+            # Each DN once: moved back where it was, it would go round.
+            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            while ($seen.Add($dn)) {
+                if ($Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; break }
+                if ($Changes.ContainsKey("$dn|Description")) { Set-RowDescription $row $Changes["$dn|Description"] }
+                if ($Changes.ContainsKey("$dn|Enabled")) { Set-RowState $row ([bool]$Changes["$dn|Enabled"]) }
+                if (-not $Changes.ContainsKey("$dn|DistinguishedName")) { break }
+                $dn = $Changes["$dn|DistinguishedName"]
+                Set-RowLocation $row $dn
+            }
+        }
+    }
+}
+
 function Complete-Search {
     $current = $script:search.Current
     $script:searchTimer.Stop()
@@ -1191,22 +1213,7 @@ function Complete-Search {
     }
 
     # What was changed from the window during the search wins over what the search read (rarely anything).
-    if ($current.Changes.Count) {
-        foreach ($domainRows in @($found)) {
-            foreach ($row in @($domainRows)) {
-                $dn = $row.DistinguishedName
-                if ($current.Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; continue }
-                # Moved during the search: the changes made after the move are kept under its new DN.
-                if ($current.Changes.ContainsKey("$dn|DistinguishedName")) {
-                    $dn = $current.Changes["$dn|DistinguishedName"]
-                    Set-RowLocation $row $dn
-                    if ($current.Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; continue }
-                }
-                if ($current.Changes.ContainsKey("$dn|Description")) { Set-RowDescription $row $current.Changes["$dn|Description"] }
-                if ($current.Changes.ContainsKey("$dn|Enabled")) { Set-RowState $row ([bool]$current.Changes["$dn|Enabled"]) }
-            }
-        }
-    }
+    if ($current.Changes.Count) { Merge-RowChange $current.Changes $found }
 
     # No domain answered: cancelled before any did (or before the runspaces were ready), so the previous results stay,
     # and with them the search Tout afficher runs again.
