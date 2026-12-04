@@ -198,10 +198,12 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     }
 
     It 'Leaves WinRM on while an older Repère''s rule is left, and puts back what its task found' {
-        # As an older Repère left it: its rule and its task, both plain Repere-WinRM, which put everything back.
+        # As an older Repère left it: its rule and its task, both plain Repere-WinRM, which put everything back, run as
+        # SYSTEM as this one's.
         $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
         $old = '/c netsh.exe advfirewall firewall delete rule name=Repere-WinRM & net.exe start WinRM & cscript.exe //nologo %windir%\System32\winrm.vbs delete winrm/config/Listener?Address=*+Transport=HTTP & net.exe stop WinRM /y & schtasks.exe /Delete /TN \Repere-WinRM /F'
-        $null = Register-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $old) -Force
+        $null = Register-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $old) -Force `
+            -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest)
         $null = Register-ScheduledTask -CimSession $session -TaskName 'Repere-old-on' -Force -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c net.exe start WinRM && netsh.exe advfirewall firewall add rule name=Repere-WinRM dir=in')
         Start-ScheduledTask -CimSession $session -TaskName 'Repere-old-on'
         Get-ScheduledTask -CimSession $session -TaskName 'Repere-old-on' | Remove-CimInstance -CimSession $session

@@ -176,16 +176,22 @@ $script:RemoteAccessScript = {
         [bool]@(Get-CimInstance -CimSession $CimSession -Namespace 'root\StandardCimv2' -ClassName MSFT_NetFirewallRule -Filter "DisplayName = '$Name'" -ErrorAction Stop).Count
     }
 
+    function Test-WinRMRestoreTask($Task) {
+        # Whether a task that puts WinRM back is Repère's: in the root folder, run as a service account (SYSTEM, which
+        # only an administrator can register), with cmd.exe and the restore of the rule by its own name. Anyone may
+        # create a task by such a name in the root folder: one of a standard user's, run as themselves, would put
+        # nothing back, and what it says WinRM was before isn't to be believed.
+        $action = @($Task.Actions)[0]
+        $Task.TaskPath -eq '\' -and $Task.Principal -and "$($Task.Principal.LogonType)" -in 'ServiceAccount', '5' -and $action -and
+            "$($action.Execute)" -eq 'cmd.exe' -and "$($action.Arguments)".StartsWith("/c netsh.exe advfirewall firewall delete rule name=$($Task.TaskName) ")
+    }
+
     function Get-WinRMRestoreTask($CimSession, [string]$Name) {
-        # The task by this technician's name that puts WinRM back, when it's Repère's: run as a service account (SYSTEM,
-        # which only an administrator can register) with cmd.exe and this rule's restore. Anyone may create a task by that
-        # name in the root folder: one of a standard user's, run as themselves, would put nothing back, so it's left
-        # out, and Repère registers its own over it. Get-ScheduledTask's name is a pattern (WQL's LIKE): that very name.
-        Get-ScheduledTask -CimSession $CimSession -TaskName $Name -TaskPath '\' -ErrorAction Ignore | Where-Object {
-            $action = @($_.Actions)[0]
-            $_.TaskName -eq $Name -and $_.TaskPath -eq '\' -and "$($_.Principal.LogonType)" -in 'ServiceAccount', '5' -and
-                "$($action.Execute)" -eq 'cmd.exe' -and "$($action.Arguments)".StartsWith("/c netsh.exe advfirewall firewall delete rule name=$Name ")
-        } | Select-Object -First 1
+        # The task by this technician's name that puts WinRM back, when it's Repère's (Test-WinRMRestoreTask): one of a
+        # standard user's is left out, and Repère registers its own over it. Get-ScheduledTask's name is a pattern
+        # (WQL's LIKE): that very name.
+        Get-ScheduledTask -CimSession $CimSession -TaskName $Name -TaskPath '\' -ErrorAction Ignore |
+            Where-Object { $_.TaskName -eq $Name -and (Test-WinRMRestoreTask $_) } | Select-Object -First 1
     }
 
     function Enable-TemporaryWinRM([string]$HostName, [string[]]$Addresses, [int]$Hours = 4) {
@@ -205,9 +211,10 @@ $script:RemoteAccessScript = {
             else {
                 # Turned on by other technicians (or an older Repère, whose task is plain Repere-WinRM): what WinRM is now
                 # is their doing, and what to put back once the last of them is done is what their tasks found. Repère
-                # only turns things on, so whatever one of them found off was off.
+                # only turns things on, so whatever one of them found off was off. Only Repère's own tasks are read
+                # (Test-WinRMRestoreTask): one planted under such a name would have this SYSTEM task turn WinRM off.
                 $found = @($state) + @(Get-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM*' -TaskPath '\' -ErrorAction Ignore |
-                    Where-Object { "$(@($_.Actions)[0].Arguments)" -like '*firewall delete rule*' } | ForEach-Object { Get-WinRMRestoreState @($_.Actions)[0].Arguments })
+                    Where-Object { Test-WinRMRestoreTask $_ } | ForEach-Object { Get-WinRMRestoreState @($_.Actions)[0].Arguments })
                 $before = [pscustomobject]@{
                     StartMode = if ($found.StartMode -contains 'Disabled') { 'Disabled' } else { $state.StartMode }
                     Running   = $found.Running -notcontains $false
