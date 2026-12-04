@@ -54,6 +54,44 @@ Describe 'ConvertFrom-QuserOutput' {
         @(ConvertFrom-QuserOutput ' kiosque  console  2  Actif  .  17/11/2026 06:55')[0].Idle | Should -BeExactly ''
     }
 
+    It 'Tells active from disconnected by the session name, not by quser''s translated state' {
+        $german = @(
+            ' BENUTZERNAME          SITZUNGSNAME       ID  STATUS  LEERLAUF   ANMELDEZEIT'
+            '>hmueller              console             1  Aktiv       keine  17.11.2026 07:58'
+            ' kschmidt                                  3  Getr         1:05  16.11.2026 16:20'
+        )
+        $italian = @(
+            ' NOME UTENTE           NOME SESSIONE      ID  STATO   TEMPO INATT. ORA ACCESSO'
+            '>rossi                 console             1  Attivo     nessuno  17/11/2026 07:58'
+        )
+        $dutch = @(
+            ' GEBRUIKERSNAAM        SESSIENAAM         ID  STATUS  INACTIEF   AANMELDTIJD'
+            ' jjansen               rdp-tcp#2           2  Actief      geen   17-11-2026 07:58'
+        )
+        @(ConvertFrom-QuserOutput $german).Active | Should -Be $true, $false
+        @(ConvertFrom-QuserOutput $german)[0].SessionName | Should -BeExactly 'console'
+        @(ConvertFrom-QuserOutput $italian)[0].Active | Should -BeTrue
+        @(ConvertFrom-QuserOutput $dutch)[0].Active | Should -BeTrue
+        (Select-ShadowSession @(ConvertFrom-QuserOutput $german)).UserName | Should -BeExactly 'hmueller'
+        Format-SessionAbout @(ConvertFrom-QuserOutput $german)[1] | Should -BeExactly 'déconnectée, inactive depuis 1 h 5 min, ouverte le 16.11.2026 16:20'
+    }
+
+    It 'Keeps a logon name with a space' {
+        $sessions = @(ConvertFrom-QuserOutput @(
+            ' Jean Dupont           console             1  Actif           12  17/11/2026 07:58'
+            ' Marie Anne Roux                           3  Déco          1:05  16/11/2026 16:20'
+            '>Ann Lee               rdp-tcp#1           4  Active      none   11/15/2026 6:55 AM'
+        ))
+        $sessions | Should -HaveCount 3
+        $sessions[0].UserName | Should -BeExactly 'Jean Dupont'
+        $sessions[0].SessionName | Should -BeExactly 'console'
+        $sessions[1].UserName | Should -BeExactly 'Marie Anne Roux'
+        $sessions[1].SessionName | Should -BeExactly ''
+        $sessions[1].Active | Should -BeFalse
+        $sessions[2].UserName | Should -BeExactly 'Ann Lee'
+        $sessions[2].Id | Should -Be 4
+    }
+
     It 'Finds no session in an error or in « nobody »' {
         @(ConvertFrom-QuserOutput @("Erreur 0x00000005 lors de l'énumération des noms de sessions", 'Erreur [5]:Accès refusé.')) | Should -HaveCount 0
         @(ConvertFrom-QuserOutput 'Aucun utilisateur pour *') | Should -HaveCount 0

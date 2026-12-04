@@ -42,10 +42,13 @@ $script:SessionQueryScript = {
 
 function ConvertFrom-QuserOutput([string[]]$Lines) {
     # quser's lines, as sessions: UserName, SessionName (console, rdp-tcp#3, or empty for a disconnected one), Id,
-    # Active, State (as quser says it, in Windows' language: Active, Actif, Disc, Déco), Idle and LogonTime. The header
-    # and the error lines don't match: their third column isn't a number.
+    # Active, State (as quser says it, in Windows' language: Active, Actif, Aktiv, Disc, Déco), Idle and LogonTime. The
+    # header and the error lines don't match: their third column isn't a number. A logon name can hold single spaces
+    # (« Jean Dupont »): the columns are at least two spaces apart, so the name is read up to the first gap of two. A
+    # name that fills its column (20 characters) leaves one space only: it is then taken as one word.
+    $columns = '(?:(?<session>\S+)\s+)?(?<id>\d+)\s+(?<state>\S+)\s+(?<idle>\S+)\s+(?<logon>\S.*?)\s*$'
     foreach ($line in $Lines) {
-        if ($line -notmatch '^\s?>?(?<user>\S+)\s+(?:(?<session>\S+)\s+)?(?<id>\d+)\s+(?<state>\S+)\s+(?<idle>\S+)\s+(?<logon>\S.*?)\s*$') { continue }
+        if ($line -notmatch "^\s?>?(?<user>\S+(?: \S+)*)\s{2,}$columns" -and $line -notmatch "^\s?>?(?<user>\S+)\s+$columns") { continue }
         # Kept apart: the next -match replaces $Matches.
         $parts = $Matches.Clone()
         [pscustomobject]@{
@@ -53,7 +56,9 @@ function ConvertFrom-QuserOutput([string[]]$Lines) {
             # By key: a disconnected session has no name, nor its group in $Matches.
             SessionName = "$($parts['session'])"
             Id          = [int]$parts.id
-            Active      = $parts.state -match '^Acti[fv]'
+            # Active is what has a screen to join: a session with a name. quser's state is translated (Active, Actif,
+            # Aktiv, Attivo, Actief…), a disconnected session has no name in any language.
+            Active      = [bool]"$($parts['session'])"
             State       = $parts.state
             Idle        = if ($parts.idle -in 'none', 'aucun', '.') { '' } else { $parts.idle }
             LogonTime   = $parts.logon
@@ -241,7 +246,7 @@ function Format-SessionIdle([string]$Idle) {
 
 function Format-SessionAbout($Session) {
     # What the report says of a session, after its user: « active, console, inactive depuis 12 min, ouverte le … ».
-    $state = if ($Session.Active) { Tr 'active' } elseif ($Session.State -match '^(Disc|Déco)') { Tr 'déconnectée' } else { $Session.State }
+    $state = if ($Session.Active) { Tr 'active' } elseif (-not $Session.SessionName) { Tr 'déconnectée' } else { $Session.State }
     @(
         $state
         if ($Session.SessionName) { $Session.SessionName }
