@@ -6,8 +6,8 @@
 # PowerShell à distance turns WinRM on for the technician's session only: the service, its HTTP listener, and a firewall
 # rule that lets only this computer's addresses in. Before changing anything, it registers on the computer a task that
 # puts back what it changed (Repere-WinRM-<user>, as the rule): Repère runs it when its last terminal to that computer
-# closes, and the task runs on its own after a few hours or when the computer starts, should Repère not be there to
-# (closed, crashed, network lost). It deletes the technician's rule, and puts the service and its listener back only
+# closes, or as Repère closes when only its own windows used it, and the task runs on its own after a few hours or when
+# the computer starts, should Repère not be there to (a terminal left open, crashed, network lost). It deletes the technician's rule, and puts the service and its listener back only
 # once no other Repère rule is left (another technician's session), then deletes itself.
 #
 # With the fake AD, its module replaces the CIM, scheduled task and port commands used here.
@@ -296,15 +296,20 @@ $script:RemoteAccessScript = {
         catch { $false }
     }
 
-    function Restore-TemporaryWinRM([string]$HostName) {
+    function Restore-TemporaryWinRM([string]$HostName, [switch]$NoWait) {
         # Runs the technician's task on the computer now, and waits for it to end. Nothing to do when it's gone already
         # (it ran on its own). The task's exit code says nothing (its steps run whatever the others do), so its rule is
         # checked after: when it's still there, the task stayed, and the computer tries again at its time or next start.
+        # -NoWait (Repère closing): started, and left to end on its own.
         $session = New-RemoteCimSession $HostName -DcomOnly
         try {
             $name = Get-WinRMRuleName
             $restore = @{ CimSession = $session; TaskName = $name; TaskPath = '\' }
             if (-not (Get-WinRMRestoreTask $session $name)) { return }
+            if ($NoWait) {
+                Start-ScheduledTask @restore -ErrorAction Stop
+                return
+            }
             # A task that keeps its rule doesn't delete itself: it ended once it no longer runs and has run since.
             $lastRun = (Get-ScheduledTaskInfo @restore -ErrorAction Stop).LastRunTime
             Start-ScheduledTask @restore -ErrorAction Stop

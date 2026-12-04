@@ -1282,6 +1282,43 @@ function Update-WinRMLease {
 }
 $winrmTimer.Add_Tick({ Update-WinRMLease })
 
+# Repère closing: the task that puts WinRM back, started on the computer and left to end there.
+$winrmExitScript = {
+    param([string]$HostName, [string]$FakeModule, [string]$RemoteAccessScript)
+    $ErrorActionPreference = 'Stop'
+    if ($FakeModule) { Import-Module $FakeModule }
+    . ([scriptblock]::Create($RemoteAccessScript))
+    Restore-TemporaryWinRM $HostName -NoWait
+}.ToString()
+
+function Get-WinRMExitHost {
+    # As Repère closes, the computers where it puts WinRM back: those where nothing but its own windows uses it (they
+    # close with it), and those where putting it back was under way. Not where a terminal is still open: it goes on
+    # after Repère, and the computer puts WinRM back on its own at its time, or when it starts.
+    $hosts = foreach ($hostName in @($script:WinRMLeases.Keys)) {
+        $terminals = @($script:WinRMLeases[$hostName].Holders | Where-Object { $_ -is [System.Diagnostics.Process] -and -not $_.HasExited })
+        if (-not $terminals.Count) { $hostName }
+    }
+    @(@($hosts) + @($script:WinRMRestoring.Keys) | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Exit-WinRMLease([int]$Seconds = 5) {
+    # Repère closing (the main script's Closing): the task that puts WinRM back is started on each of those computers
+    # (Get-WinRMExitHost), all at once, and isn't waited for. Repère waits at most $Seconds in all for them to have
+    # started it, so that closing doesn't hang on a computer that no longer answers: the one not reached by then puts
+    # WinRM back on its own, at its time or when it starts.
+    $script:winrmTimer.Stop()
+    $hosts = @(Get-WinRMExitHost)
+    if (-not $hosts.Count) { return }
+    $started = foreach ($hostName in $hosts) {
+        $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+        $null = $shell.AddScript($script:winrmExitScript).AddParameters(@{ HostName = $hostName; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript })
+        $shell.BeginInvoke()
+    }
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    foreach ($handle in @($started)) { $null = $handle.AsyncWaitHandle.WaitOne([int][Math]::Max(0, $Seconds * 1000 - $watch.ElapsedMilliseconds)) }
+}
+
 function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Server) {
     # On a search runspace: the change, one computer at a time, each in its domain. Results, in their order: each one's
     # Problem ($null when it went well) and how many Children it held. $Server: the DC a Propriétés reads from (its

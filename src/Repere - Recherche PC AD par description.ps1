@@ -1523,11 +1523,13 @@ if (-not $useFakeAD) {
 }
 
 # Paramètres is built the first time it's opened (most launches never do). When Repère closes, it closes with it.
+# WinRM is put back where Repère turned it on and only its windows used it, a few seconds at most (Exit-WinRMLease).
 $win.Add_Closing({
     $script:Settings.Exiting = $true
     if ($script:Settings.Window) { $script:Settings.Window.Close() }
     Save-WindowSetting
     Clear-SecretClipboard -Closing
+    Exit-WinRMLease
 })
 
 function Save-WindowSetting {

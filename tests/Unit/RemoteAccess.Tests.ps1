@@ -364,6 +364,15 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
         { Restore-TemporaryWinRM 'ord-04.demo.local' } | Should -Not -Throw
         Get-TaskCall | Should -BeNullOrEmpty
     }
+
+    It 'Only starts the task with -NoWait (Repère closing), and leaves it to end on its own' {
+        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+        Clear-FakeADLog
+        Mock Get-ScheduledTaskInfo { throw 'waited for' }
+        Restore-TemporaryWinRM 'ord-04.demo.local' -NoWait
+        Get-TaskCall | Should -Be "Start-ScheduledTask $script:Rule"
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
+    }
 }
 
 Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.ps1 Start-RemotePowerShell, Update-WinRMLease)' {
@@ -430,6 +439,81 @@ Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.
         & $script:Started[1].OnDone $null 'pas de réponse après 90 secondes' $script:Started[1].State
         $script:Said[-1] | Should -BeLike 'REPORT: ✖ ORD-04 : WinRM pas encore remis comme avant (pas de réponse après 90 secondes)*'
         $script:Started[2].Script | Should -Be 'check'
+    }
+}
+
+Describe 'Repère closing puts WinRM back where only its windows used it (ComputerActions.ps1 Exit-WinRMLease)' {
+    BeforeAll {
+        # ComputerActions.ps1 loads only with the window: the functions and the background script alone, from its source.
+        $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        foreach ($name in 'Get-WinRMExitHost', 'Exit-WinRMLease') {
+            $definition = $source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $assignment = $source.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'winrmExitScript' }, $true)
+        $script:ExitScript = $assignment.Right.Find({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true).ScriptBlock.GetScriptBlock().ToString()
+        $script:winrmTimer = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Start -Value { } -PassThru | Add-Member -MemberType ScriptMethod -Name Stop -Value { } -PassThru
+        $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
+        function New-TestLease([object[]]$Holders) {
+            $lease = @{ Holders = [System.Collections.Generic.List[object]]::new(); Until = (Get-Date).AddHours(4); Title = 'Caractéristiques' }
+            foreach ($holder in $Holders) { $lease.Holders.Add($holder) }
+            $lease
+        }
+    }
+    BeforeEach {
+        $script:WinRMLeases = @{}
+        $script:WinRMRestoring = @{}
+        $script:winrmExitScript = $script:ExitScript
+    }
+
+    It 'Puts it back where only a window used it, a terminal had exited, or putting it back was under way; not under an open terminal' {
+        # A terminal that exited, which the timer hadn't let go yet.
+        $exited = [System.Diagnostics.Process]::Start([System.Diagnostics.ProcessStartInfo]@{ FileName = 'cmd.exe'; Arguments = '/c exit'; CreateNoWindow = $true; UseShellExecute = $false })
+        $exited.WaitForExit()
+        $script:WinRMLeases['ord-04.demo.local'] = New-TestLease @([pscustomobject]@{ Closed = $false })
+        $script:WinRMLeases['ord-05.demo.local'] = New-TestLease @((Get-Process -Id $PID), [pscustomobject]@{ Closed = $false })
+        $script:WinRMLeases['ord-07.demo.local'] = New-TestLease @($exited)
+        $script:WinRMRestoring['ord-08.demo.local'] = $null
+        @(Get-WinRMExitHost | Sort-Object) | Should -Be 'ord-04.demo.local', 'ord-07.demo.local', 'ord-08.demo.local'
+    }
+
+    It 'Starts the task that puts it back on the computer, which ends on its own' {
+        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeTrue
+        Clear-FakeADLog
+        $script:WinRMLeases['ord-04.demo.local'] = New-TestLease @([pscustomobject]@{ Closed = $false })
+        Exit-WinRMLease -Seconds 60
+        Get-TaskCall | Should -Be "Start-ScheduledTask $script:Rule"
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
+    }
+
+    It 'Waits no more than its few seconds for a computer that does not answer' {
+        # Each one slower than the time given, and over soon after, on its own.
+        $script:winrmExitScript = 'Start-Sleep -Seconds 4'
+        $script:WinRMLeases['ord-04.demo.local'] = New-TestLease @()
+        $script:WinRMLeases['ord-05.demo.local'] = New-TestLease @()
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Exit-WinRMLease -Seconds 1
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 3
+    }
+
+    It 'Starts nothing when Repère turned WinRM on nowhere, or only under an open terminal' {
+        # What would run notes itself in the process.
+        [System.AppDomain]::CurrentDomain.SetData('Repere.ExitTest', $null)
+        $script:winrmExitScript = "[System.AppDomain]::CurrentDomain.SetData('Repere.ExitTest', 'started')"
+        Exit-WinRMLease -Seconds 5
+        $script:WinRMLeases['ord-05.demo.local'] = New-TestLease @(Get-Process -Id $PID)
+        Exit-WinRMLease -Seconds 5
+        [System.AppDomain]::CurrentDomain.GetData('Repere.ExitTest') | Should -BeNullOrEmpty
+    }
+
+    It 'Is wired in the main window''s Closing' {
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        $closing = $main.Find({
+            param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '$win' -and "$($node.Member)" -eq 'Add_Closing' }, $true)
+        $closing.Arguments[0].Extent.Text | Should -Match '\bExit-WinRMLease\b'
     }
 }
 
