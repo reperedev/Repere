@@ -44,28 +44,57 @@ $script:UserSearchTypes = [ordered]@{
 }
 
 # The words of a generated password: short, common, without accents, so it reads and types easily on any keyboard.
-$script:PasswordWords = 'Pomme', 'Nuage', 'Soleil', 'Lune', 'Jardin', 'Bateau', 'Plage', 'Neige', 'Orange', 'Citron', 'Fleur', 'Arbre',
-    'Piano', 'Velo', 'Train', 'Avion', 'Lapin', 'Tigre', 'Cerise', 'Prune', 'Tomate', 'Melon', 'Olive', 'Biscuit', 'Gateau', 'Sucre',
-    'Cafe', 'Ocean', 'Vague', 'Sable', 'Roche', 'Colline', 'Pont', 'Route', 'Phare', 'Moulin', 'Ferme', 'Hibou', 'Renard', 'Castor',
-    'Canard', 'Mouton', 'Cheval', 'Panda', 'Koala', 'Tulipe', 'Violon', 'Guitare', 'Tambour', 'Fusee', 'Comete', 'Planete', 'Etoile',
-    'Montagne', 'Riviere', 'Prairie', 'Erable', 'Sapin', 'Bouleau', 'Cactus'
-# In English: as short and common, and spelled as they sound (no homophone, like Sun or Rose, nor silent letter).
-$script:PasswordWordsEnglish = 'Apple', 'Banana', 'Cherry', 'Lemon', 'Orange', 'Melon', 'Olive', 'Peach', 'Grape', 'Mango', 'Cookie', 'Sugar',
-    'Coffee', 'Honey', 'Pepper', 'Cloud', 'Snow', 'Ocean', 'River', 'Lake', 'Hill', 'Forest', 'Valley', 'Bridge', 'Garden', 'Farm',
-    'Beach', 'Sand', 'Rock', 'Planet', 'Comet', 'Rocket', 'Star', 'Moon', 'Piano', 'Guitar', 'Violin', 'Drum', 'Train', 'Boat', 'Bike',
-    'Tiger', 'Rabbit', 'Panda', 'Koala', 'Zebra', 'Lion', 'Duck', 'Turtle', 'Kitten', 'Tulip', 'Maple', 'Cactus', 'Candle', 'Pillow',
-    'Basket', 'Button', 'Pencil', 'Window', 'Silver'
+# Written as they're said: none whose accent was dropped (Vélo typed Velo would have to be spelled out), and none that
+# sounds like another (Phare and Fard, Lion and Lyon). About 200, for four words and a number: some 37 bits.
+$script:PasswordWords = 'Pomme', 'Nuage', 'Soleil', 'Lune', 'Jardin', 'Bateau', 'Plage', 'Neige', 'Orange', 'Citron', 'Fleur',
+    'Arbre', 'Piano', 'Train', 'Avion', 'Lapin', 'Tigre', 'Cerise', 'Prune', 'Tomate', 'Melon', 'Olive', 'Biscuit', 'Sucre',
+    'Vague', 'Sable', 'Roche', 'Colline', 'Pont', 'Route', 'Moulin', 'Ferme', 'Hibou', 'Renard', 'Castor', 'Canard', 'Mouton',
+    'Cheval', 'Panda', 'Koala', 'Tulipe', 'Violon', 'Guitare', 'Tambour', 'Montagne', 'Prairie', 'Sapin', 'Bouleau', 'Cactus',
+    'Abricot', 'Ananas', 'Fraise', 'Kiwi', 'Mangue', 'Papaye', 'Poivron', 'Carotte', 'Brioche', 'Gaufre', 'Tarte', 'Caramel',
+    'Chocolat', 'Vanille', 'Miel', 'Beurre', 'Fromage', 'Muffin', 'Bonbon', 'Noisette', 'Figue', 'Raisin', 'Avocat', 'Pizza',
+    'Salade', 'Soupe', 'Galette', 'Sorbet', 'Girafe', 'Loutre', 'Dauphin', 'Baleine', 'Tortue', 'Papillon', 'Abeille', 'Fourmi',
+    'Escargot', 'Chouette', 'Corbeau', 'Mouette', 'Pingouin', 'Poussin', 'Chaton', 'Chiot', 'Poney', 'Agneau', 'Taureau', 'Bison',
+    'Ours', 'Gorille', 'Moineau', 'Aigle', 'Colombe', 'Merle', 'Ourson', 'Truite', 'Saumon', 'Crabe', 'Crevette', 'Hamster',
+    'Gazelle', 'Licorne', 'Dragon', 'Volcan', 'Glacier', 'Cascade', 'Ruisseau', 'Rivage', 'Falaise', 'Plateau', 'Caillou', 'Galet',
+    'Orage', 'Pluie', 'Brume', 'Aurore', 'Horizon', 'Source', 'Torrent', 'Rocher', 'Grotte', 'Dune', 'Oasis', 'Savane', 'Jungle',
+    'Bambou', 'Palmier', 'Olivier', 'Lavande', 'Iris', 'Jasmin', 'Pivoine', 'Mimosa', 'Lierre', 'Tonnerre', 'Brise', 'Givre',
+    'Flocon', 'Lampe', 'Bougie', 'Miroir', 'Porte', 'Coussin', 'Horloge', 'Bureau', 'Crayon', 'Cahier', 'Livre', 'Stylo', 'Gomme',
+    'Pinceau', 'Palette', 'Ballon', 'Toupie', 'Domino', 'Voilier', 'Radeau', 'Camion', 'Tracteur', 'Moto', 'Taxi', 'Wagon',
+    'Tunnel', 'Village', 'Cabane', 'Chalet', 'Balcon', 'Terrasse', 'Boussole', 'Carte', 'Globe', 'Valise', 'Chapeau', 'Bonnet',
+    'Manteau', 'Botte', 'Sandale', 'Bracelet', 'Collier', 'Bijou', 'Perle', 'Ruban', 'Bouton', 'Panier', 'Arrosoir', 'Marteau',
+    'Tasse', 'Frigo', 'Tablier', 'Harpe', 'Banjo', 'Chanson', 'Rouge', 'Jaune', 'Violet', 'Indigo', 'Ivoire', 'Corail', 'Cristal',
+    'Bronze', 'Cuivre', 'Marbre', 'Jade'
+# In English: as short and common, and spelled as they sound (no homophone, like Sun, Rose or Beach, nor silent letter).
+$script:PasswordWordsEnglish = 'Apple', 'Banana', 'Cherry', 'Lemon', 'Orange', 'Melon', 'Olive', 'Peach', 'Grape', 'Mango',
+    'Cookie', 'Sugar', 'Coffee', 'Honey', 'Pepper', 'Cloud', 'Snow', 'Ocean', 'River', 'Lake', 'Hill', 'Forest', 'Valley', 'Bridge',
+    'Garden', 'Farm', 'Sand', 'Rock', 'Planet', 'Comet', 'Rocket', 'Star', 'Moon', 'Piano', 'Guitar', 'Violin', 'Drum', 'Train',
+    'Boat', 'Bike', 'Tiger', 'Rabbit', 'Panda', 'Koala', 'Zebra', 'Lion', 'Duck', 'Turtle', 'Kitten', 'Tulip', 'Maple', 'Cactus',
+    'Candle', 'Pillow', 'Basket', 'Button', 'Pencil', 'Window', 'Silver', 'Potato', 'Tomato', 'Pumpkin', 'Peanut', 'Muffin',
+    'Waffle', 'Pancake', 'Vanilla', 'Butter', 'Cheese', 'Noodle', 'Pasta', 'Pizza', 'Salad', 'Toast', 'Jelly', 'Candy', 'Lime',
+    'Kiwi', 'Coconut', 'Raisin', 'Ginger', 'Cupcake', 'Popcorn', 'Corn', 'Rice', 'Juice', 'Soda', 'Puppy', 'Pony', 'Camel',
+    'Giraffe', 'Hippo', 'Monkey', 'Otter', 'Hamster', 'Bison', 'Buffalo', 'Goat', 'Sheep', 'Goose', 'Swan', 'Eagle', 'Falcon',
+    'Parrot', 'Penguin', 'Robin', 'Octopus', 'Lobster', 'Crab', 'Frog', 'Lizard', 'Cricket', 'Bunny', 'Wolf', 'Mouse', 'Unicorn',
+    'Dragon', 'Shark', 'Meadow', 'Canyon', 'Lagoon', 'Volcano', 'Breeze', 'Thunder', 'Storm', 'Rainbow', 'Sunset', 'Frost', 'Pond',
+    'Stream', 'Coast', 'Shore', 'Cliff', 'Cave', 'Summit', 'Pebble', 'Stone', 'Crystal', 'Marble', 'Amber', 'Ruby', 'Jade',
+    'Copper', 'Bronze', 'Golden', 'Galaxy', 'Daisy', 'Lily', 'Violet', 'Iris', 'Poppy', 'Lotus', 'Bamboo', 'Willow', 'Pine',
+    'Lavender', 'Lamp', 'Lantern', 'Mirror', 'Ladder', 'Bucket', 'Blanket', 'Carpet', 'Sofa', 'Chair', 'Table', 'Desk', 'Shelf',
+    'Clock', 'Kettle', 'Spoon', 'Bottle', 'Glove', 'Scarf', 'Jacket', 'Sandal', 'Helmet', 'Wallet', 'Pocket', 'Ribbon', 'Crayon',
+    'Ruler', 'Paper', 'Magnet', 'Compass', 'Ticket', 'Puzzle', 'Kite', 'Domino', 'Robot', 'Wagon', 'Tractor', 'Truck', 'Taxi',
+    'Tunnel', 'Kayak', 'Scooter', 'Tent', 'Cabin', 'Tower', 'Igloo', 'Barn', 'Market', 'Hotel', 'Camera', 'Radio', 'Laptop',
+    'Tablet', 'Paint', 'Brush', 'Banjo', 'Trumpet', 'Harp', 'Purple', 'Yellow', 'Green'
 
 function New-TemporaryPassword {
-    # Three words and two digits, e.g. Pomme-Nuage-Lapin-47: 20 characters or so, with capitals, small letters, digits and
-    # a symbol, which Windows' complexity rules ask for, yet easy to dictate. Only a start: the person always changes it
-    # at the next logon (Show-UserResetDialog). Drawn with a cryptographic generator. The words are in this run's language.
+    # Four different words and two digits, e.g. Pomme-Nuage-Lapin-Piano-47: 25 characters or so, with capitals, small
+    # letters, digits and a symbol, which Windows' complexity rules ask for, yet easy to dictate. Only a start: the person
+    # always changes it at the next logon (Show-UserResetDialog). Drawn with a cryptographic generator. The words are in
+    # this run's language.
     $words = if ($script:UILanguage -eq 'en') { $script:PasswordWordsEnglish } else { $script:PasswordWords }
-    $pick = { $words[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($words.Count)] }
-    $first = & $pick
-    do { $second = & $pick } while ($second -eq $first)
-    do { $third = & $pick } while ($third -eq $first -or $third -eq $second)
-    "$first-$second-$third-$([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(10, 100))"
+    $picked = [System.Collections.Generic.List[string]]::new()
+    while ($picked.Count -lt 4) {
+        $word = $words[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($words.Count)]
+        if (-not $picked.Contains($word)) { $picked.Add($word) }
+    }
+    "$($picked -join '-')-$([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(10, 100))"
 }
 
 function Read-PasswordSetting {
@@ -136,9 +165,26 @@ function Get-UserPasswordState($User, [datetime]$Today, [hashtable]$Text) {
     @{ Password = $password; PasswordTone = $tone; PasswordTip = $tip; PasswordSort = $sort; PasswordState = $state }
 }
 
+function Get-UserStateText {
+    # The texts of Get-UserState, looked up once for a search's thousands of rows.
+    @{ Disabled = Tr 'Désactivé'; Expired = Tr 'Expiré'; Locked = Tr 'Verrouillé'; Active = Tr 'Actif' }
+}
+
+function Get-UserState([bool]$Enabled, [bool]$Locked, [bool]$Expired, [hashtable]$Text = (Get-UserStateText)) {
+    # État, for a row of the page: what keeps the account from signing in, the one to fix first said first. Disabled,
+    # then expired, then locked. Only shown (and sorted): what the code goes by is IsEnabled, IsExpired and IsLocked.
+    if (-not $Enabled) { $Text.Disabled } elseif ($Expired) { $Text.Expired } elseif ($Locked) { $Text.Locked } else { $Text.Active }
+}
+
+function Test-UserExpired($Expires, [datetime]$Now) {
+    # Whether an account's expiration (AccountExpirationDate: the start of the day after its last day; $null: never)
+    # has passed, as Propriétés says it.
+    [bool]$Expires -and [datetime]$Expires -le $Now
+}
+
 # A user search, in a search runspace: the users of one domain, as rows. The row builder's helpers (Format-Age,
-# Get-OUPath) come from ComputerPage.ps1's $rowBuilderScript; Get-UserPasswordText and Get-UserPasswordState are
-# written into it (where it says so), as the window has them too.
+# Get-OUPath) come from ComputerPage.ps1's $rowBuilderScript; Get-UserPasswordText, Get-UserPasswordState and the
+# state's functions are written into it (where it says so), as the window has them too.
 $script:UserSearchScript = {
     param([string]$Domain, [string]$LdapFilter, [bool]$LockedOnly, [string]$RowBuilder, [datetime]$Today, [int]$Limit, [string[]]$Entries, $Clock)
     # {{password functions}}
@@ -149,7 +195,8 @@ $script:UserSearchScript = {
         if ($Clock) { $Clock.Started = [datetime]::UtcNow }
         $heard = { process { if ($Clock -and -not $Clock.Answered) { $Clock.Answered = $true }; $_ } end { if ($Clock) { $Clock.Answered = $true } } }
         $properties = 'DisplayName', 'GivenName', 'Surname', 'mail', 'Title', 'Department', 'Description', 'Enabled', 'LockedOut', 'LastLogonDate',
-                      'PasswordExpired', 'PasswordNeverExpires', 'PasswordLastSet', 'msDS-UserPasswordExpiryTimeComputed', 'UserPrincipalName'
+                      'PasswordExpired', 'PasswordNeverExpires', 'PasswordLastSet', 'msDS-UserPasswordExpiryTimeComputed', 'UserPrincipalName',
+                      'AccountExpirationDate', 'SmartcardLogonRequired'
         # $Limit at most (none when 0): AD is asked for one more, to tell there are others. Not with LockedOnly: AD can't
         # tell who's still locked, and the limit counts only them.
         $bounded = if ($Limit -gt 0 -and -not $LockedOnly) { @{ ResultSetSize = $Limit + 1 } } else { @{} }
@@ -162,12 +209,18 @@ $script:UserSearchScript = {
         $truncated = $Limit -gt 0 -and $users.Count -gt $Limit
         if ($truncated) { $users = @($users | Select-Object -First $Limit) }
         # The rows' texts, looked up once rather than for each of thousands of rows.
-        $text = @{ Disabled = Tr 'Désactivé'; Locked = Tr 'Verrouillé'; Active = Tr 'Actif' }
+        $text = Get-UserStateText
         $passwordText = Get-UserPasswordText
+        $now = Get-Date
         $rows = foreach ($user in $users) {
             $name = if ($user.DisplayName) { [string]$user.DisplayName } else { [string]$user.Name }
-            # Only shown (and sorted): what the code goes by is IsEnabled and IsLocked.
-            $state = if (-not $user.Enabled) { $text.Disabled } elseif ($user.LockedOut) { $text.Locked } else { $text.Active }
+            # Expired: AD keeps when the account stops, the start of the day after its last day (none: never). Read by
+            # name: a user made elsewhere than in AD (the tests') may not have it.
+            $expires = $user.PSObject.Properties['AccountExpirationDate']
+            $expired = Test-UserExpired $(if ($expires) { $expires.Value }) $now
+            $state = Get-UserState ([bool]$user.Enabled) ([bool]$user.LockedOut) $expired $text
+            # Signs in only with a smart card (userAccountControl 0x40000): Nouveau mot de passe… asks to be sure. By name too.
+            $smartcard = $user.PSObject.Properties['SmartcardLogonRequired']
             $password = Get-UserPasswordState $user $Today $passwordText
             $lastLogon = $user.LastLogonDate
             $row = [pscustomobject]@{
@@ -183,6 +236,8 @@ $script:UserSearchScript = {
                 State             = $state
                 IsEnabled         = [bool]$user.Enabled
                 IsLocked          = [bool]$user.LockedOut
+                IsExpired         = $expired
+                RequiresSmartcard = [bool]($smartcard -and $smartcard.Value)
                 LastLogon         = if ($lastLogon) { $lastLogon.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
                 LastLogonAgo      = Format-Age $lastLogon $Today
                 LastLogonTip      = Format-TextDate $lastLogon
@@ -215,7 +270,7 @@ $script:UserSearchScript = {
     catch {
         [pscustomobject]@{ Domain = $Domain; Rows = @(); Error = $_.Exception.Message; Truncated = $false; Matched = @(); Timing = $null }
     }
-}.ToString().Replace('# {{password functions}}', (@(foreach ($name in 'Get-UserPasswordText', 'Get-UserPasswordState') {
+}.ToString().Replace('# {{password functions}}', (@(foreach ($name in 'Get-UserPasswordText', 'Get-UserPasswordState', 'Get-UserStateText', 'Get-UserState', 'Test-UserExpired') {
     "function $name {$([Environment]::NewLine)$((Get-Item "function:$name").Definition)$([Environment]::NewLine)}"
 }) -join [Environment]::NewLine))
 
@@ -393,8 +448,9 @@ $script:UserPageXaml = @'
                 Foreground="{DynamicResource R.Text}" BorderThickness="0" RowHeight="{DynamicResource R.RowHeight}" Margin="1"
                 RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
         <DataGrid.Columns>
-          <!-- État: grey text for an active account; a badge, amber when locked, red when disabled (the last trigger wins:
-               disabled and locked is red), by IsLocked and IsEnabled, the text being in this run's language. -->
+          <!-- État: grey text for an active account; a badge, amber when locked, red when expired or disabled (the last
+               trigger wins: disabled and locked is red), by IsLocked, IsExpired and IsEnabled, the text being in this
+               run's language. -->
           <!-- The columns share the width; their minimums (about 1040 in all) fit the narrowest window, Domaine shown. -->
           <DataGridTemplateColumn Header="État" SortMemberPath="State" Width="105" MinWidth="90">
             <DataGridTemplateColumn.CellTemplate>
@@ -408,6 +464,10 @@ $script:UserPageXaml = @'
                         <DataTrigger Binding="{Binding IsLocked}" Value="True">
                           <Setter Property="Background" Value="{DynamicResource R.WarnBg}"/><Setter Property="BorderBrush" Value="{DynamicResource R.WarnBorder}"/>
                           <Setter Property="TextElement.Foreground" Value="{DynamicResource R.WarnText}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsExpired}" Value="True">
+                          <Setter Property="Background" Value="{DynamicResource R.DangerBg}"/><Setter Property="BorderBrush" Value="{DynamicResource R.DangerBorder}"/>
+                          <Setter Property="TextElement.Foreground" Value="{DynamicResource R.DangerText}"/>
                         </DataTrigger>
                         <DataTrigger Binding="{Binding IsEnabled}" Value="False">
                           <Setter Property="Background" Value="{DynamicResource R.DangerBg}"/><Setter Property="BorderBrush" Value="{DynamicResource R.DangerBorder}"/>
@@ -591,7 +651,7 @@ function Sync-UserPageRow($Row) {
     $rows = $script:UserPage['Rows']
     if ($rows) {
         foreach ($shown in @($rows | Where-Object { $_.DistinguishedName -eq $Row.DistinguishedName -and $_.Domain -eq $Row.Domain })) {
-            foreach ($name in 'State', 'IsEnabled', 'IsLocked', 'Password', 'PasswordTone', 'PasswordTip', 'PasswordSort', 'PasswordState', 'PasswordNeverExpires',
+            foreach ($name in 'State', 'IsEnabled', 'IsLocked', 'IsExpired', 'Password', 'PasswordTone', 'PasswordTip', 'PasswordSort', 'PasswordState', 'PasswordNeverExpires',
                               'Name', 'Title', 'Department', 'Description', 'Mail', 'Text') {
                 $shown.$name = $Row.$name
             }
@@ -675,12 +735,12 @@ function Complete-UserAccountWrite($Write, $Outcome) {
         if (-not $answer.Problem -and -not $answer.Unsure) {
             if ($Write.Action -eq 'Unlock') {
                 $row.IsLocked = $false
-                # Verrouillé until now, unless disabled (which State says first).
-                if ($row.IsEnabled) { $row.State = Tr 'Actif' }
+                # Verrouillé until now, unless disabled or expired (which State says first).
+                $row.State = Get-UserState $row.IsEnabled $false $row.IsExpired
             }
             else {
                 $row.IsEnabled = $Write.Action -eq 'Enable'
-                $row.State = if (-not $row.IsEnabled) { Tr 'Désactivé' } elseif ($row.IsLocked) { Tr 'Verrouillé' } else { Tr 'Actif' }
+                $row.State = Get-UserState $row.IsEnabled $row.IsLocked $row.IsExpired
             }
         }
         Get-WriteLine $row.Login $answer $Outcome.Timeout
@@ -746,13 +806,15 @@ function Set-ResetMustChange($Box, [bool]$Forced) {
 
 function Register-ResetMustChange($Content) {
     # A generated password is only a start, and the default one is the same for every reset and known to every
-    # technician: either is always changed at the next logon, so « doit le changer » is held while one is chosen. Read
-    # from the three choices after each change, so it follows the one chosen whatever the order of their events.
+    # technician: either is always changed at the next logon, so « doit le changer » is held while one is chosen, and a
+    # line under it says why. Read from the three choices after each change, so it follows the one chosen whatever the
+    # order of their events.
     $update = {
         param($radio)
         $root = $radio.Parent
         $forced = [bool]$root.FindName('reset_generated').IsChecked -or [bool]$root.FindName('reset_default').IsChecked
         Set-ResetMustChange $root.FindName('reset_must_change') $forced
+        $root.FindName('reset_must_change_held').Visibility = if ($forced) { 'Visible' } else { 'Collapsed' }
     }
     foreach ($name in 'reset_generated', 'reset_default', 'reset_custom') {
         $choice = $Content.FindName($name)
@@ -771,6 +833,36 @@ function Set-ResetCustomUse($Eye, [bool]$Used, [switch]$Focus) {
     if ($Focus) { $null = $Eye.Box.Focus() }
 }
 
+function Get-ResetWarning($Row) {
+    # What Nouveau mot de passe… says before Réinitialiser: an account meant to sign in only with a smart card, which a
+    # known password still opens on the network (NTLM), so Réinitialiser waits for a tick (Register-ResetSmartcard);
+    # and an account the new password alone won't sign in to, disabled or expired. Said, not refused: the technician
+    # may well mean it, or fix that next, and Annuler stays the default.
+    @(
+        if ($Row.RequiresSmartcard) { Tr "Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît." }
+        if (-not $Row.IsEnabled) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
+        if ($Row.IsExpired) { Tr "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…)." }
+    )
+}
+
+function Update-ResetOk($Box) {
+    # Réinitialiser, for an account that signs in only with a smart card: enabled once its box ($Box) is ticked, from
+    # the moment the dialog shows it.
+    $dialog = [System.Windows.Window]::GetWindow($Box)
+    if (-not $dialog) { return }
+    $ok = [System.Windows.LogicalTreeHelper]::FindLogicalNode($dialog, 'dialog_ok')
+    if ($ok) { $ok.IsEnabled = [bool]$Box.IsChecked }
+}
+
+function Register-ResetSmartcard($Box) {
+    # The tick a smart-card account asks for before Réinitialiser (Get-ResetWarning): shown, unticked, and followed.
+    $Box.Visibility = 'Visible'
+    $Box.IsChecked = $false
+    $Box.Add_Loaded({ param($control) Update-ResetOk $control })
+    $Box.Add_Checked({ param($control) Update-ResetOk $control })
+    $Box.Add_Unchecked({ param($control) Update-ResetOk $control })
+}
+
 function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     # Nouveau mot de passe…, for one user: the new password (generated, the default one of Paramètres, or
     # typed), whether they must change it at their next logon, and unlocking the account at the same time. For the
@@ -785,12 +877,22 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     $generated = New-TemporaryPassword
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Border x:Name="reset_warning" Visibility="Collapsed" Margin="0,0,0,12" Padding="12,9" CornerRadius="8" BorderThickness="1"
+          Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}">
+    <StackPanel>
+      <TextBlock x:Name="reset_warning_text" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}"/>
+      <CheckBox x:Name="reset_smartcard_confirm" Visibility="Collapsed" Margin="0,8,0,0" Foreground="{DynamicResource R.WarnText}"
+                Content="Réinitialiser quand même le mot de passe de ce compte à carte à puce"/>
+    </StackPanel>
+  </Border>
   <TextBlock Style="{StaticResource Txt.Label}" Text="Nouveau mot de passe" Margin="0,0,0,6"/>
   <RadioButton x:Name="reset_generated" GroupName="reset" Content="Généré, facile à dicter"/>
   <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
     <Border Style="{StaticResource Field}" Padding="10,6" MinWidth="220">
       <TextBlock x:Name="reset_generated_value" FontFamily="Consolas" FontSize="14"/>
     </Border>
+    <Button x:Name="reset_generated_show" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
+    <Button x:Name="reset_generated_hide" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
     <Button x:Name="reset_regenerate" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Un autre" AutomationProperties.Name="Générer un autre mot de passe">{{icon:refresh:14}}</Button>
   </StackPanel>
   <RadioButton x:Name="reset_default" GroupName="reset" Margin="0,10,0,0"/>
@@ -804,12 +906,28 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     <Button x:Name="reset_custom_hide" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
   </StackPanel>
   <CheckBox x:Name="reset_must_change" Content="Doit le changer à sa prochaine connexion" Margin="0,16,0,0"/>
+  <TextBlock x:Name="reset_must_change_held" Style="{StaticResource Txt.Muted}" Margin="28,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+             Text="Toujours, pour un mot de passe généré ou celui par défaut : la personne doit en choisir un que vous ne connaissez pas."/>
   <TextBlock x:Name="reset_must_change_note" Style="{StaticResource Txt.Muted}" Margin="28,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"
              Text="Le mot de passe de ce compte n'expire jamais : AD ne permet pas de demander de le changer. Ni un mot de passe généré ni celui par défaut ne sont donc proposés."/>
   <CheckBox x:Name="reset_unlock" Content="Déverrouiller aussi le compte" Margin="0,8,0,0"/>
 </StackPanel>
 '@))
-    $content.FindName('reset_generated_value').Text = $generated
+    # « Généré »'s password hidden until its eye shows it, as Mot de passe réinitialisé has it (someone may be looking at
+    # the screen): one click to read it out. The eye's parts on the box (Tag), for Réinitialiser.
+    $eye = @{ Box = $content.FindName('reset_generated_value'); Show = $content.FindName('reset_generated_show'); Hide = $content.FindName('reset_generated_hide'); Password = $generated }
+    $eye.Box.Tag = $eye
+    foreach ($part in $eye.Show, $eye.Hide, $content.FindName('reset_regenerate')) { $part.CommandParameter = $eye }
+    $eye.Show.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $true })
+    $eye.Hide.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $false })
+    Set-NewPasswordShown $eye $false
+    # What the new password alone won't do, said before Réinitialiser (Get-ResetWarning).
+    $warnings = @(Get-ResetWarning $row)
+    if ($warnings.Count) {
+        $content.FindName('reset_warning_text').Text = $warnings -join "`n"
+        $content.FindName('reset_warning').Visibility = 'Visible'
+    }
+    if ($row.RequiresSmartcard) { Register-ResetSmartcard $content.FindName('reset_smartcard_confirm') }
     $default = $content.FindName('reset_default')
     $default.Content = if ($hasDefault) { Tr 'Le mot de passe par défaut (Paramètres)' } else { Tr 'Le mot de passe par défaut : aucun dans Paramètres › Mots de passe' }
     $default.IsEnabled = $hasDefault
@@ -828,7 +946,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     $unlock.Visibility = if ($row.IsLocked) { 'Visible' } else { 'Collapsed' }
     $content.FindName('reset_regenerate').Add_Click({
         param($button)
-        $button.Parent.FindName('reset_generated_value').Text = New-TemporaryPassword
+        Set-ResetGenerated $button.CommandParameter (New-TemporaryPassword)
     })
     # « Autre »: typed hidden, like every password, with an eye to check its spelling.
     $custom = $content.FindName('reset_custom')
@@ -842,6 +960,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     if ($row.PasswordNeverExpires) {
         $content.FindName('reset_generated').IsEnabled = $false
         $content.FindName('reset_regenerate').IsEnabled = $false
+        $content.FindName('reset_generated_show').IsEnabled = $false
         $default.IsEnabled = $false
         $custom.IsChecked = $true
     }
@@ -852,16 +971,24 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
         -OkText (Tr 'Réinitialiser') -CancelIsDefault -State @{ Row = $row; Content = $content; Default = $setting.Default; Owner = $Owner; Detail = $Detail } -OnOk {
         param($state)
         $content = $state.Content
+        # A smart-card account only once ticked, whatever enabled Réinitialiser.
+        if ($state.Row.RequiresSmartcard -and -not $content.FindName('reset_smartcard_confirm').IsChecked) { return }
         $password = if ($content.FindName('reset_default').IsChecked) { $state.Default }
                     elseif ($content.FindName('reset_custom').IsChecked) { $content.FindName('reset_custom_value').Password }
-                    else { $content.FindName('reset_generated_value').Text }
+                    else { $content.FindName('reset_generated_value').Tag.Password }
         Set-UserPassword $state.Row $password ([bool]$content.FindName('reset_must_change').IsChecked) ([bool]$content.FindName('reset_unlock').IsChecked) $state.Owner $state.Detail
     }
 }
 
+function Set-ResetGenerated($Eye, [string]$Password) {
+    # « Généré »'s password replaced by another (its Un autre button), still hidden or shown as its eye says.
+    $Eye.Password = $Password
+    Set-NewPasswordShown $Eye ($Eye.Hide.Visibility -eq 'Visible')
+}
+
 function Set-NewPasswordShown($Eye, [bool]$Shown) {
-    # Mot de passe réinitialisé's password: hidden, a row of dots the same length whatever the password (as Mot de passe
-    # LAPS); shown, the password itself, to read out or select.
+    # Mot de passe réinitialisé's password, and Nouveau mot de passe…'s generated one: hidden, a row of dots the same
+    # length whatever the password (as Mot de passe LAPS); shown, the password itself, to read out or select.
     if ($Shown) {
         $Eye.Box.Text = $Eye.Password
         $Eye.Box.ClearValue([System.Windows.Controls.Control]::ForegroundProperty)
@@ -963,8 +1090,8 @@ function Complete-UserPassword($Write, $Outcome) {
             elseif ($answer.Problem) { $problems.Add(((Tr 'compte non déverrouillé ({0})') -f $answer.Problem)) }
             else {
                 $row.IsLocked = $false
-                # Verrouillé until now, unless disabled (which State says first).
-                if ($row.IsEnabled) { $row.State = Tr 'Actif' }
+                # Verrouillé until now, unless disabled or expired (which State says first).
+                $row.State = Get-UserState $row.IsEnabled $false $row.IsExpired
             }
         }
     }

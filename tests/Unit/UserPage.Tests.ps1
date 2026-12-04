@@ -1,5 +1,6 @@
 ﻿# The Utilisateurs page without its window (UserPage.ps1): the Mot de passe column, from when AD says the password
-# expires (Get-UserPasswordState), and Paramètres › Mots de passe as it's saved (Read-PasswordSetting,
+# expires (Get-UserPasswordState), État (expired accounts), what Nouveau mot de passe… warns of (a smart card, a disabled
+# or expired account), and Paramètres › Mots de passe as it's saved (Read-PasswordSetting,
 # Save-PasswordSetting), the default password encrypted for the Windows account. The page itself is tested by
 # Test-RepereUI.ps1's UserPage session, the settings' page by its SettingsSave session.
 
@@ -72,6 +73,160 @@ Describe 'Get-UserPasswordState: the Mot de passe column' {
         $state.PasswordState | Should -BeExactly 'Expire dans plus de 14 jours'
         $state.PasswordSort | Should -Be $date.ToFileTime()
         (Get-TestState $script:Today.AddDays(20)).PasswordSort | Should -BeLessThan $state.PasswordSort
+    }
+}
+
+Describe "État: an expired account says so, in the page's search and in Nouveau mot de passe…" {
+    BeforeAll {
+        function Find-TestRow([string]$Login) {
+            # The row the page's own search script makes for this user of the fake AD.
+            $answer = & ([scriptblock]::Create($script:UserSearchScript)) -Domain 'demo.local' -LdapFilter "(sAMAccountName=$Login)" -LockedOnly $false -RowBuilder '' -Today (Get-Date).Date -Limit 10
+            $answer.Error | Should -BeNullOrEmpty
+            @($answer.Rows)[0]
+        }
+    }
+    BeforeEach { Import-RepereFakeAD }
+
+    It 'Says <Expected> for an account <Case>' -ForEach @(
+        @{ Case = 'enabled'; Enabled = $true; Locked = $false; Expired = $false; Expected = 'Actif' }
+        @{ Case = 'locked'; Enabled = $true; Locked = $true; Expired = $false; Expected = 'Verrouillé' }
+        @{ Case = 'expired'; Enabled = $true; Locked = $false; Expired = $true; Expected = 'Expiré' }
+        @{ Case = 'expired and locked: the expiration first, which an unlock leaves'; Enabled = $true; Locked = $true; Expired = $true; Expected = 'Expiré' }
+        @{ Case = 'disabled and expired: disabled first'; Enabled = $false; Locked = $false; Expired = $true; Expected = 'Désactivé' }
+    ) {
+        Get-UserState $Enabled $Locked $Expired | Should -BeExactly $Expected
+    }
+
+    It 'Counts an account expired from the start of the day after its last day, as AD keeps it' {
+        $now = Get-Date
+        Test-UserExpired $null $now | Should -BeFalse
+        Test-UserExpired $now.AddMinutes(-1) $now | Should -BeTrue
+        Test-UserExpired $now.AddDays(1) $now | Should -BeFalse
+    }
+
+    It 'Reads AccountExpirationDate in the search: an expired account is Expiré, IsExpired, its unexpired neighbour Actif' {
+        Set-ADAccountExpiration -Server 'demo.local' -Identity (Get-ADUser -Server 'demo.local' -LDAPFilter '(sAMAccountName=lperrin)').DistinguishedName -DateTime (Get-Date).Date.AddDays(-2)
+        $row = Find-TestRow 'lperrin'
+        $row.State | Should -BeExactly 'Expiré'
+        $row.IsExpired | Should -BeTrue
+        $row.IsEnabled | Should -BeTrue
+        $other = Find-TestRow 'jbertrand'
+        $other.State | Should -BeExactly 'Actif'
+        $other.IsExpired | Should -BeFalse
+    }
+
+    It 'Reads a user that has no AccountExpirationDate at all as not expired' {
+        Mock Get-ADUser { [pscustomobject]@{ Name = 'Julie Bertrand'; DisplayName = 'Julie Bertrand'; SamAccountName = 'jbertrand'; Enabled = $true; LockedOut = $false
+                                             PasswordNeverExpires = $false; 'msDS-UserPasswordExpiryTimeComputed' = (Get-Date).AddDays(40).ToFileTime(); LastLogonDate = $null
+                                             Title = $null; Department = $null; Description = $null; mail = $null; UserPrincipalName = $null
+                                             DistinguishedName = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local' } }
+        $row = Find-TestRow 'jbertrand'
+        Should -Invoke Get-ADUser -Times 1 -Exactly
+        $row.State | Should -BeExactly 'Actif'
+        $row.IsExpired | Should -BeFalse
+    }
+
+    It 'Warns, before Réinitialiser, that the new password alone won''t sign in to an account <Case>' -ForEach @(
+        @{ Case = 'disabled'; Enabled = $false; Expired = $false; Expected = @("Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer).") }
+        @{ Case = 'expired'; Enabled = $true; Expired = $true; Expected = @("Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…).") }
+        @{ Case = 'disabled and expired'; Enabled = $false; Expired = $true; Expected = @(
+            "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)."
+            "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…).") }
+    ) {
+        Get-ResetWarning ([pscustomobject]@{ IsEnabled = $Enabled; IsExpired = $Expired; RequiresSmartcard = $false }) | Should -Be $Expected
+    }
+
+    It 'Warns of nothing for an account enabled and not expired' {
+        @(Get-ResetWarning ([pscustomobject]@{ IsEnabled = $true; IsExpired = $false; RequiresSmartcard = $false })).Count | Should -Be 0
+    }
+}
+
+Describe 'Nouveau mot de passe…: the generated password hidden until its eye shows it, as after Réinitialiser (S9)' {
+    BeforeAll {
+        # The main script's (not loaded here), as it is there.
+        function ConvertTo-Visibility([bool]$Visible) { if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed } }
+    }
+    BeforeEach {
+        # « Généré »'s box and its eye, as Show-UserResetDialog has them.
+        $script:Eye = @{ Box = [System.Windows.Controls.TextBlock]::new(); Show = [System.Windows.Controls.Button]::new(); Password = 'Pomme-Nuage-Lapin-Piano-47'
+                         Hide = [System.Windows.Controls.Button]::new() }
+        $script:Eye.Hide.Visibility = 'Collapsed'
+        $script:Dots = [string]::new([char]0x25CF, 12)
+    }
+
+    It 'Shows dots at first, then the password with one click, then dots again' {
+        Set-NewPasswordShown $script:Eye $false
+        $script:Eye.Box.Text | Should -BeExactly $script:Dots
+        $script:Eye.Show.Visibility | Should -Be 'Visible'
+        Set-NewPasswordShown $script:Eye $true
+        $script:Eye.Box.Text | Should -BeExactly 'Pomme-Nuage-Lapin-Piano-47'
+        $script:Eye.Hide.Visibility | Should -Be 'Visible'
+        Set-NewPasswordShown $script:Eye $false
+        $script:Eye.Box.Text | Should -BeExactly $script:Dots
+    }
+
+    It 'Keeps another one hidden when it was, and shows it when it was shown' {
+        Set-NewPasswordShown $script:Eye $false
+        Set-ResetGenerated $script:Eye 'Tigre-Sapin-Moto-Jade-12'
+        $script:Eye.Password | Should -BeExactly 'Tigre-Sapin-Moto-Jade-12'
+        $script:Eye.Box.Text | Should -BeExactly $script:Dots
+        Set-NewPasswordShown $script:Eye $true
+        Set-ResetGenerated $script:Eye 'Ours-Miel-Pont-Dune-34'
+        $script:Eye.Box.Text | Should -BeExactly 'Ours-Miel-Pont-Dune-34'
+    }
+}
+
+Describe 'Nouveau mot de passe…: an account that signs in only with a smart card (S3)' {
+    BeforeAll {
+        function Find-TestRow([string]$Login) {
+            $answer = & ([scriptblock]::Create($script:UserSearchScript)) -Domain 'demo.local' -LdapFilter "(sAMAccountName=$Login)" -LockedOnly $false -RowBuilder '' -Today (Get-Date).Date -Limit 10
+            $answer.Error | Should -BeNullOrEmpty
+            @($answer.Rows)[0]
+        }
+        $script:Smartcard = "Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît."
+    }
+    BeforeEach { Import-RepereFakeAD }
+
+    It 'Asks AD for SmartcardLogonRequired, and makes it the row''s RequiresSmartcard' {
+        Mock Get-ADUser { [pscustomobject]@{ Name = 'Hugo Tremblay'; DisplayName = 'Hugo Tremblay'; SamAccountName = 'htremblay'; Enabled = $true; LockedOut = $false
+                                             PasswordNeverExpires = $false; 'msDS-UserPasswordExpiryTimeComputed' = (Get-Date).AddDays(40).ToFileTime(); LastLogonDate = $null
+                                             Title = $null; Department = $null; Description = $null; mail = $null; UserPrincipalName = $null; AccountExpirationDate = $null
+                                             SmartcardLogonRequired = $true; DistinguishedName = 'CN=Hugo Tremblay,OU=Utilisateurs,DC=demo,DC=local' } }
+        (Find-TestRow 'htremblay').RequiresSmartcard | Should -BeTrue
+        Should -Invoke Get-ADUser -Times 1 -Exactly -ParameterFilter { $Properties -contains 'SmartcardLogonRequired' }
+    }
+
+    It 'Reads an account without it (the fake AD has none) as not requiring one' {
+        (Find-TestRow 'jbertrand').RequiresSmartcard | Should -BeFalse
+    }
+
+    It 'Says it first, before what else the account lacks' {
+        $warnings = @(Get-ResetWarning ([pscustomobject]@{ IsEnabled = $false; IsExpired = $false; RequiresSmartcard = $true }))
+        $warnings.Count | Should -Be 2
+        $warnings[0] | Should -BeExactly $script:Smartcard
+    }
+
+    It 'Enables Réinitialiser only while its box is ticked' {
+        $window = [System.Windows.Window]::new()
+        $panel = [System.Windows.Controls.StackPanel]::new()
+        $box = [System.Windows.Controls.CheckBox]::new()
+        $ok = [System.Windows.Controls.Button]::new()
+        $ok.Name = 'dialog_ok'
+        $null = $panel.Children.Add($box)
+        $null = $panel.Children.Add($ok)
+        $window.Content = $panel
+        try {
+            Register-ResetSmartcard $box
+            $box.Visibility | Should -Be 'Visible'
+            # As the dialog shows it (Loaded): not ticked, so not enabled.
+            Update-ResetOk $box
+            $ok.IsEnabled | Should -BeFalse
+            $box.IsChecked = $true
+            $ok.IsEnabled | Should -BeTrue
+            $box.IsChecked = $false
+            $ok.IsEnabled | Should -BeFalse
+        }
+        finally { $window.Close() }
     }
 }
 

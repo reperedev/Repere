@@ -686,7 +686,8 @@ function Update-UserDetail($State, $Detail) {
     $row = $State.Row
     $row.IsLocked = [bool]$user.LockedOut
     $row.IsEnabled = [bool]$user.Enabled
-    $row.State = if (-not $user.Enabled) { Tr 'Désactivé' } elseif ($user.LockedOut) { Tr 'Verrouillé' } else { Tr 'Actif' }
+    $row.IsExpired = Test-UserExpired $user.AccountExpirationDate (Get-Date)
+    $row.State = Get-UserState $row.IsEnabled $row.IsLocked $row.IsExpired
     # Mot de passe as just read, as a search shows it: the window's copy of the row would be the page's old one (a
     # Nouveau mot de passe… there meanwhile).
     $password = Get-UserPasswordState $user (Get-Date).Date (Get-UserPasswordText)

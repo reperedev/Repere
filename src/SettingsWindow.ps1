@@ -211,7 +211,7 @@ function Get-SettingsWindowXaml {
                    Text="Ce que « Nouveau mot de passe… » propose. La personne devra le changer à sa prochaine connexion."/>
         <RadioButton x:Name="settings_password_generated" GroupName="password" Margin="0,16,0,0" Content="Générer un mot de passe facile à dicter"/>
         <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="28,2,0,0"
-                   Text="Ex. Pomme-Nuage-Lapin-47, conforme à la complexité de Windows."/>
+                   Text="Ex. Pomme-Nuage-Lapin-Piano-47, conforme à la complexité de Windows."/>
         <RadioButton x:Name="settings_password_default" GroupName="password" Margin="0,12,0,0" Content="Toujours le même mot de passe temporaire"/>
         <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
           <Grid Width="260">

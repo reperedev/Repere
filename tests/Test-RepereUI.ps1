@@ -4810,12 +4810,21 @@ function Test-UserPage {
         $generated = (Get-DialogPart $dialog 'reset_generated').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
         $mustChange = (Get-DialogPart $dialog 'reset_must_change').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
         if (-not $generated -or $mustChange -ne 'On') { $problems.Add("generated: $generated, must change: $mustChange") }
+        # The generated password hidden until its eye shows it, as after Réinitialiser (S9).
+        $before = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
+        if ($before -ne [string]::new([char]0x25CF, 12)) { $problems.Add("before its eye, the generated password reads '$before'") }
+        Invoke-Element (Get-DialogPart $dialog 'reset_generated_show')
+        Start-Sleep -Milliseconds 200
+        $offered = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
+        Invoke-Element (Get-DialogPart $dialog 'reset_generated_hide')
+        Start-Sleep -Milliseconds 200
         if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-reinitialiser' $dialog }
         Invoke-Element (Get-DialogPart $dialog 'dialog_ok')
         $shown = Wait-Dialog 'Mot de passe réinitialisé'
         Start-Sleep -Milliseconds 300
         $password = Read-NewPassword $shown $problems
-        if ($password -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$') { $problems.Add("the password shown is '$password'") }
+        if ($password -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$') { $problems.Add("the password shown is '$password'") }
+        if ($password -cne $offered) { $problems.Add("the dialog offered '$offered', but '$password' was set") }
         if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-mot-de-passe' $shown }
         Close-Dialog $shown 'dialog_cancel'
         $calls = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -match '^(Set-|Unlock-)')
@@ -4835,9 +4844,12 @@ function Test-UserPage {
         $box = Get-DialogPart $dialog 'reset_must_change'
         $toggle = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
         if ($toggle.Current.ToggleState -ne 'On' -or $box.Current.IsEnabled) { $problems.Add("generated, « Doit le changer » is $($toggle.Current.ToggleState), enabled: $($box.Current.IsEnabled)") }
+        $why = Get-DialogPart $dialog 'reset_must_change_held'
+        if (-not $why -or $why.Current.IsOffscreen) { $problems.Add("generated, the line saying why « Doit le changer » is held isn't shown") }
         (Get-DialogPart $dialog 'reset_custom').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Start-Sleep -Milliseconds 200
         if (-not $box.Current.IsEnabled) { $problems.Add('Autre leaves « Doit le changer » held') }
+        if (Get-DialogPart $dialog 'reset_must_change_held') { $problems.Add('Autre still says why « Doit le changer » is held') }
         $toggle.Toggle()
         (Get-DialogPart $dialog 'reset_generated').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Start-Sleep -Milliseconds 200
