@@ -963,7 +963,7 @@ function Invoke-Search([string]$ForUser) {
     Start-ComputerSearch @{
         Filter = $filter; Domains = $searchedDomains; CreatedBefore = $criteria.CreatedBefore
         SearchBase = if ($advanced.Scope -eq 'OU') { $advanced.OU } else { '' }; OUName = if ($advanced.Scope -eq 'OUName') { $advanced.OUName } else { '' }
-        Advanced = $advanced.Clone(); Address = $address; KeyId = $keyId; HasPrefix = $hasPrefix; Prefix = $prefixText.Trim(); Limit = $script:SearchLimit
+        Advanced = $advanced.Clone(); Address = $address; KeyId = $keyId; HasPrefix = $hasPrefix; Prefix = $prefixText.Trim(); Limit = Get-SearchLimit
         Names = $names; ForUser = $ForUser; Entry = $entry
         # OU dont le nom commence par: the OUs the name finds, by domain, looked up by this search (Complete-Search) and
         # kept with it for Tout afficher. A new search looks them up again: one created or renamed since is found.
@@ -1530,10 +1530,10 @@ function Export-ShownRow {
     # Exporter: the rows shown (after the filter, in the grid's order) and the columns shown (Get-ComputerExportField)
     # as CSV, ready for French Excel: UTF-8 with a BOM so the accents show, and the culture's list separator (« ; » in
     # French).
-    # $env:REPERE_EXPORT_PATH, for the UI tests, saves there without asking.
+    # $env:REPERE_EXPORT_PATH, for the UI tests, saves there without asking (with the fake AD only: Get-TestHook).
     $rows = @(if ($results.View) { foreach ($row in $results.View) { $row } })
     if (-not $rows.Count) { return }
-    $path = $env:REPERE_EXPORT_PATH
+    $path = Get-TestHook EXPORT_PATH
     if (-not $path) {
         $dialog = [Microsoft.Win32.SaveFileDialog]::new()
         $dialog.Title = Tr 'Exporter les ordinateurs'

@@ -534,3 +534,59 @@ Describe 'Get-SettingsWindowXaml: the titles put into Paramètres'' XAML' {
         @($xaml.SelectNodes('//w:TextBlock', $names) | ForEach-Object { $_.GetAttribute('Text') }) | Should -Contain $(if ($Title.StartsWith('{')) { "{}$Title" } else { $Title })
     }
 }
+
+Describe 'Get-TestHook: the UI tests'' environment variables count with the fake AD only' {
+    BeforeAll {
+        $script:SavedUseFakeAD = Get-Variable -Name useFakeAD -Scope Script -ValueOnly -ErrorAction Ignore
+        $script:SavedHook = $env:REPERE_EXPORT_PATH
+    }
+    AfterAll {
+        $script:useFakeAD = $script:SavedUseFakeAD
+        $env:REPERE_EXPORT_PATH = $script:SavedHook
+    }
+
+    It 'Gives the variable''s value with the fake AD' {
+        $script:useFakeAD = $true
+        $env:REPERE_EXPORT_PATH = 'C:\temp\export.csv'
+        Get-TestHook EXPORT_PATH | Should -BeExactly 'C:\temp\export.csv'
+    }
+
+    It 'Gives nothing on a real domain, whatever the variable holds' {
+        $script:useFakeAD = $false
+        $env:REPERE_EXPORT_PATH = 'C:\temp\export.csv'
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+    }
+
+    It 'Gives nothing before the main script has said whether the fake AD is used' {
+        Remove-Variable -Name useFakeAD -Scope Script -ErrorAction Ignore
+        $env:REPERE_EXPORT_PATH = 'C:\temp\export.csv'
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+    }
+
+    It 'Gives nothing for a variable that is not set or is empty, with the fake AD' {
+        $script:useFakeAD = $true
+        $env:REPERE_EXPORT_PATH = $null
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+        $env:REPERE_EXPORT_PATH = ''
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps the defaults of the limits and timeouts on a real domain' {
+        $script:useFakeAD = $false
+        $saved = @{ SEARCH_LIMIT = $env:REPERE_SEARCH_LIMIT; SESSION_TIMEOUT = $env:REPERE_SESSION_TIMEOUT }
+        try {
+            $env:REPERE_SEARCH_LIMIT = '1'
+            $env:REPERE_SESSION_TIMEOUT = '1'
+            Get-SearchLimit | Should -Be 2000
+            Get-SessionQueryTimeout | Should -Be 25
+            $script:useFakeAD = $true
+            Get-SearchLimit | Should -Be 1
+            Get-SessionQueryTimeout | Should -Be 1
+        }
+        finally {
+            $env:REPERE_SEARCH_LIMIT = $saved.SEARCH_LIMIT
+            $env:REPERE_SESSION_TIMEOUT = $saved.SESSION_TIMEOUT
+        }
+    }
+
+}

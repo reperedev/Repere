@@ -37,7 +37,8 @@ param(
 $script:RepereVersion = '0.16.0'
 
 # For the UI tests' -Strict: a variable never set, or a property an object doesn't have, is an error instead of a
-# silent $null.
+# silent $null. Read as the script starts, so on a real domain too (not through Get-TestHook): it only makes Repère
+# stricter, it changes no result and no file.
 if ($env:REPERE_STRICT) {
     Set-StrictMode -Version Latest
     # Room for every error of a session in $Error, written as they come (Write-StrictError).
@@ -998,9 +999,8 @@ function Show-Dialog {
     # -WithTextBox). Without it, there's only a Fermer button. -AltText: a second way to go on, between OK and
     # Annuler, which closes the dialog and runs -OnAlt with -State (Lire par DCOM, rather than Activer WinRM); -OtherText,
     # a third, after it, which runs -OnOther (Lire depuis SCCM).
-    # -Names: the computers concerned, as chips. -Details: a read-only box (BitLocker keys), so it can be selected and
-    # copied, under -DetailsLabel; with -SecretDetails, a Copier button by the label, and the box's own copy, copy it
-    # as every other secret (Register-SecretCopy). -Content: any element of the caller's (a report's rows).
+    # -Names: the computers concerned, as chips. -Details: a read-only box, so it can be selected and copied, under
+    # -DetailsLabel. -Content: any element of the caller's (a report's rows).
     # -TypeToConfirm: OK only once that's typed (a box to type it in, dialog_confirm), for what touches many objects at
     # once. -PickFrom: a list of -Content's whose ticks OK acts on, so OK waits for one (and for the number, with
     # -TypeToConfirm).
@@ -1023,7 +1023,6 @@ function Show-Dialog {
         [string]$Text,
         [string]$Details,
         [string]$DetailsLabel,
-        [switch]$SecretDetails,
         [System.Windows.UIElement]$Content,
         [string]$MessageName,
         [switch]$CancelIsDefault,
@@ -1110,7 +1109,7 @@ function Show-Dialog {
         $null = $body.Children.Add($Content)
     }
     if ($Details) {
-        if ($DetailsLabel -or $SecretDetails) {
+        if ($DetailsLabel) {
             $label = [System.Windows.Controls.TextBlock]::new()
             $label.Text = $DetailsLabel
             $label.SetResourceReference([System.Windows.FrameworkElement]::StyleProperty, 'Txt.Label')
@@ -1118,18 +1117,6 @@ function Show-Dialog {
             $label.VerticalAlignment = 'Center'
             $labelRow = [System.Windows.Controls.DockPanel]::new()
             $labelRow.Margin = '0,14,0,6'
-            if ($SecretDetails) {
-                # By the label, so copying the keys first is the obvious thing to do.
-                $copyButton = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
-<Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Name="dialog_details_copy" Style="{StaticResource Btn.Ghost}" Padding="8,2" MinHeight="0" FontSize="12" Margin="8,-4,0,-4"
-        ToolTip="Tout, hors de l'historique du Presse-papiers et effacé après une minute" AutomationProperties.Name="Copier">
-  <StackPanel Orientation="Horizontal">{{icon:copy:14}}<TextBlock Text="Copier" Margin="6,0,0,0"/></StackPanel>
-</Button>
-'@))
-                [System.Windows.Controls.DockPanel]::SetDock($copyButton, 'Right')
-                $null = $labelRow.Children.Add($copyButton)
-            }
             $null = $labelRow.Children.Add($label)
             $null = $body.Children.Add($labelRow)
         }
@@ -1144,9 +1131,8 @@ function Show-Dialog {
         $detailsBox.Padding = '10,8'
         $detailsBox.VerticalContentAlignment = 'Top'
         $detailsBox.VerticalScrollBarVisibility = 'Auto'
-        $detailsBox.Margin = if ($DetailsLabel -or $SecretDetails) { '0' } else { '0,14,0,0' }
+        $detailsBox.Margin = if ($DetailsLabel) { '0' } else { '0,14,0,0' }
         $null = $body.Children.Add($detailsBox)
-        if ($SecretDetails) { Register-SecretCopy $detailsBox $copyButton }
     }
     if ($WithTextBox) {
         $textBox = [System.Windows.Controls.TextBox]::new()
@@ -1555,23 +1541,25 @@ function Save-WindowSetting {
 # answer kept in version.json: GitHub limits how often an address may ask, and a team often shares one). Nothing is
 # said when there's none, or when GitHub can't be reached (no Internet, a proxy): it's asked again at the next start.
 # Not with the fake AD (a demo, the tests), unless $env:REPERE_UPDATE_RELEASE gives GitHub's answer (the UI tests', not
-# kept); never with -NoUpdateCheck.
+# kept); never with -NoUpdateCheck. That variable counts with the fake AD only (Get-TestHook): on a real domain it can't
+# point the check, and the notice with its link, at an answer of its own.
 $updateCheckScript = {
     param([string]$Answer)
     if ($Answer) { return $Answer | ConvertFrom-Json }
     Invoke-RestMethod -Uri 'https://api.github.com/repos/reperedev/Repere/releases/latest' -Headers @{ 'User-Agent' = 'Repere' } -TimeoutSec 10 -ErrorAction Stop
 }.ToString()
 $releaseCheckPath = Get-SettingPath 'version.json'
-if (-not $NoUpdateCheck -and (-not $useFakeAD -or $env:REPERE_UPDATE_RELEASE)) {
-    $lastCheck = if (-not $env:REPERE_UPDATE_RELEASE) { Read-ReleaseCheck $releaseCheckPath ([datetime]::UtcNow) }
+$script:updateAnswer = Get-TestHook UPDATE_RELEASE
+if (-not $NoUpdateCheck -and (-not $useFakeAD -or $script:updateAnswer)) {
+    $lastCheck = if (-not $script:updateAnswer) { Read-ReleaseCheck $releaseCheckPath ([datetime]::UtcNow) }
     if ($lastCheck) { Update-ReleaseNotice (Get-NewerRelease $lastCheck $script:RepereVersion) }
     else {
         $win.Add_ContentRendered({
-            Start-BackgroundAction $script:updateCheckScript @{ Answer = "$env:REPERE_UPDATE_RELEASE" } 20 {
+            Start-BackgroundAction $script:updateCheckScript @{ Answer = "$script:updateAnswer" } 20 {
                 param($output, $failure)
                 if ($failure) { Write-Verbose "Nouvelle version non vérifiée : $failure"; return }
                 $release = @($output)[0]
-                if (-not $env:REPERE_UPDATE_RELEASE) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
+                if (-not $script:updateAnswer) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
                 Update-ReleaseNotice (Get-NewerRelease $release $script:RepereVersion)
             }
         })

@@ -149,4 +149,14 @@ Describe "The repo's files: parameters" {
     It '<Name> keeps no data in a button''s Tag, its corner radius' -ForEach @($script:SourceFiles | Where-Object { $_.Path -notlike '*.psd1' }) {
         Find-ButtonTagData (Get-ParsedScript $Path) | Should -BeNullOrEmpty
     }
+
+    # The UI tests' variables (Get-TestHook) count with the fake AD only: a file that read one itself would honour it on a
+    # real domain. REPERE_STRICT (only makes Repère stricter) and the fake AD's own (REPERE_FAKEAD_*, in modules that load
+    # only with it) are read directly.
+    It '<Name> reads no REPERE_ variable of the UI tests but through Get-TestHook' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\*.ps1' -and $_.Path -notlike '*\FakeAD\*' }) {
+        $direct = foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+            if ($line -notmatch '^\s*#' -and $line -match '\$env:REPERE_(?!FAKEAD_|STRICT\b)\w+') { $line.Trim() }
+        }
+        @($direct) | Should -BeNullOrEmpty
+    }
 }

@@ -533,6 +533,7 @@ Describe 'Get-SpecsCheckWhy: why the computer wasn''t read, over SCCM''s invento
         @{ Case = 'access is denied'; Answer = @{ State = 'Failed'; Causes = @([System.UnauthorizedAccessException]::new('Access is denied.')) }; Failure = ''; Why = 'ne peut pas être lu : accès refusé' }
         @{ Case = 'access is denied, by the text alone'; Answer = @{ State = 'Failed'; WinRMError = $null; DcomError = 'Access is denied.' }; Failure = ''; Why = 'ne peut pas être lu : accès refusé' }
         @{ Case = 'it fails otherwise'; Answer = @{ State = 'Failed'; Causes = @([System.Exception]::new('Other')) }; Failure = ''; Why = 'ne peut pas être lu' }
+        @{ Case = 'another computer answered to the name'; Answer = @{ State = 'Failed'; Causes = @([System.Runtime.InteropServices.COMException]::new('Der Zielprinzipalname ist falsch.', 0x80090322)) }; Failure = ''; Why = 'ne peut pas être lu : son adresse dans le DNS est sans doute périmée' }
     ) {
         $given = if ($Answer) { [pscustomobject]$Answer }
         Get-SpecsCheckWhy $given $Failure | Should -BeExactly $Why
@@ -788,6 +789,10 @@ Describe 'Get-ErrorKind: an error known by its codes, whatever Windows'' languag
             $both = [System.Exception]::new('WinRM : Zugriff verweigert | DCOM : Der RPC-Server ist nicht verfügbar.', [System.ComponentModel.Win32Exception]::new(1722))
             $both.Data['Repere.Causes'] = @([System.UnauthorizedAccessException]::new('Zugriff verweigert'))
             $script:Both = Add-ErrorKind $both.Message $both
+            $script:Wrong = Add-ErrorKind 'Der Zielprinzipalname ist falsch.' ([System.Runtime.InteropServices.COMException]::new('Der Zielprinzipalname ist falsch.', 0x80090322))
+            $wrongAndRpc = [System.Exception]::new('WinRM : Der Zielprinzipalname ist falsch. | DCOM : Der RPC-Server ist nicht verfügbar.', [System.ComponentModel.Win32Exception]::new(1722))
+            $wrongAndRpc.Data['Repere.Causes'] = @([System.Runtime.InteropServices.COMException]::new('Der Zielprinzipalname ist falsch.', 0x80090322))
+            $script:WrongAndRpc = Add-ErrorKind $wrongAndRpc.Message $wrongAndRpc
             $script:Namespace = Add-ErrorKind 'Ungültiger Namespace' ([System.Runtime.InteropServices.COMException]::new('Ungültiger Namespace', 0x8004100E))
         }
 
@@ -797,6 +802,8 @@ Describe 'Get-ErrorKind: an error known by its codes, whatever Windows'' languag
             Test-RemoteUnreachable $WinRM | Should -BeFalse
             Test-RemoteUnreachable $Both | Should -BeFalse
             Test-RemoteUnreachable $Namespace | Should -BeFalse
+            Test-RemoteUnreachable $script:Wrong | Should -BeFalse
+            Test-RemoteUnreachable $script:WrongAndRpc | Should -BeFalse
         }
 
         It 'Says why in French: <Case>' -ForEach @(
@@ -805,6 +812,8 @@ Describe 'Get-ErrorKind: an error known by its codes, whatever Windows'' languag
             @{ Case = 'WinRM'; Name = 'WinRM'; Expected = 'ordinateur injoignable (Der Client kann keine Verbindung herstellen.)' }
             @{ Case = 'access denied over WinRM, RPC over DCOM'; Name = 'Both'; Expected = "accès refusé (il faut être administrateur de l'ordinateur)" }
             @{ Case = 'another code'; Name = 'Namespace'; Expected = 'Ungültiger Namespace' }
+            @{ Case = 'another computer answered to the name'; Name = 'Wrong'; Expected = 'un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée (Der Zielprinzipalname ist falsch.)' }
+            @{ Case = 'another computer answered over WinRM, RPC over DCOM'; Name = 'WrongAndRpc'; Expected = 'un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée (WinRM : Der Zielprinzipalname ist falsch. | DCOM : Der RPC-Server ist nicht verfügbar.)' }
         ) {
             Get-RemoteFailureReason (Get-Variable -Scope Script -Name $Name -ValueOnly) | Should -BeExactly $Expected
         }
@@ -812,6 +821,7 @@ Describe 'Get-ErrorKind: an error known by its codes, whatever Windows'' languag
         It 'Says Caractéristiques'' access denied by the errors'' codes: <Case>' -ForEach @(
             @{ Case = 'denied over DCOM'; Dcom = { [System.ComponentModel.Win32Exception]::new(5, 'Zugriff verweigert') }; Message = "Accès refusé : il faut être administrateur de l'ordinateur."; Icon = 'lock' }
             @{ Case = 'RPC over DCOM'; Dcom = { [System.ComponentModel.Win32Exception]::new(1722, 'Der RPC-Server ist nicht verfügbar.') }; Message = 'WinRM est fermé, et la connexion par DCOM a échoué.'; Icon = 'info' }
+            @{ Case = 'the wrong principal over DCOM (a stale DNS record)'; Dcom = { [System.Runtime.InteropServices.COMException]::new('Der Zielprinzipalname ist falsch.', 0x80090322) }; Message = 'Un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée.'; Icon = 'info' }
         ) {
             $cause = & $Dcom
             $answer = [pscustomobject]@{ State = 'Failed'; WinRMError = $null; DcomError = $cause.Message; Causes = @($null, $cause) }

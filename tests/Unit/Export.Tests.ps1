@@ -141,11 +141,14 @@ Describe 'The Utilisateurs and Groupes pages'' Exporter and Copier les lignes' {
                               'LastLogon=Dernière connexion', 'PasswordSort=Mot de passe', 'Domain=Domaine', 'OUPath=Emplacement'
         $script:expiry = [datetime]::new(2026, 12, 4, 17, 45, 0, [System.DateTimeKind]::Local)
         $script:exportFile = Join-Path ([System.IO.Path]::GetTempPath()) "repere-export-test-$PID.csv"
+        # REPERE_EXPORT_PATH counts with the fake AD only (Get-TestHook).
+        $script:useFakeAD = $true
     }
 
     AfterAll {
         Remove-Item -LiteralPath $script:exportFile -ErrorAction SilentlyContinue
         $env:REPERE_EXPORT_PATH = $null
+        $script:useFakeAD = $false
     }
 
     It 'Users: Mot de passe writes what it shows, then when it expires; Courriel hidden, left out' {

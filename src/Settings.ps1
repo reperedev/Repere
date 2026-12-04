@@ -17,6 +17,17 @@ function Get-SettingPath([string]$Name) {
     Join-Path $script:SettingsFolder $Name
 }
 
+function Get-TestHook([string]$Name) {
+    # What the UI tests set in $env:REPERE_<Name> to change how Repère behaves (a lower limit, a file to export to without
+    # asking, a shorter timeout, a canned answer): its value, or $null when it isn't set, and always $null unless the
+    # fake AD is in use ($useFakeAD, the main script's). On a real domain a variable left in the environment, by a
+    # script or by someone, changes nothing: it can't make an export write where it wants, or turn off a confirmation.
+    # So read when it is needed, not as a file loads: $useFakeAD is set after the first ones have.
+    if (-not (Get-Variable -Name useFakeAD -Scope Script -ValueOnly -ErrorAction Ignore)) { return $null }
+    $value = [Environment]::GetEnvironmentVariable("REPERE_$Name")
+    if ($value) { $value }
+}
+
 function Read-JsonSetting([string]$Path, [string[]]$Property, [ref]$Unreadable) {
     # The file's settings: only $Property, each $null when the file doesn't have it (an older or newer Repère wrote it),
     # strict mode or not; all of them without $Property. $null when the file is missing or empty: its defaults. A file
