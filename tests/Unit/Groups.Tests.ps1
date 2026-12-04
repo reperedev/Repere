@@ -260,6 +260,21 @@ Describe 'Read-GroupMember' {
     }
 }
 
+Describe "A group's Propriétés read again while its members are searched" {
+    It 'Keeps the members of a search that started after the read and has answered' {
+        $read = @{ Members = @{ Filter = ''; List = @('tous') } }
+        $searched = @{ Members = @{ Filter = 'bert'; List = @('Julie Bertrand') } }
+        (Get-GroupDetailMember $searched $read 'bert').List | Should -Be @('Julie Bertrand')
+    }
+
+    It "Takes the read's members when the search has not answered yet, or there was none since" {
+        $read = @{ Members = @{ Filter = ''; List = @('tous') } }
+        (Get-GroupDetailMember @{ Members = @{ Filter = ''; List = @('avant') } } $read 'bert').List | Should -Be @('tous')
+        (Get-GroupDetailMember @{ Members = @{ Filter = 'bert'; List = @('avant') } } @{ Members = @{ Filter = 'bert'; List = @('relu') } } 'bert').List | Should -Be @('relu')
+        (Get-GroupDetailMember $null $read '').List | Should -Be @('tous')
+    }
+}
+
 Describe 'Get-ObjectGroup' {
     BeforeEach { Reset-TestSession }
     AfterEach { Clear-TestSession }

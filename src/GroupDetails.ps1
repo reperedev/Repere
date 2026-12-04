@@ -307,6 +307,13 @@ function Update-GroupDetail($State, $Detail) {
     # Reads the group again in the background (Start-DetailRead), its members by the name searched, unless $Detail was
     # just read: then rebuilds the cards.
     if (-not $Detail) { Start-DetailRead $State; return }
+    # What's typed in the search box stays: a read started before it was typed would empty it.
+    $typed = $null
+    if ($State.Body.Content -is [System.Windows.FrameworkElement]) {
+        $box = $State.Body.Content.FindName('group_member_filter')
+        if ($box) { $typed = [string]$box.Text }
+    }
+    $Detail.Members = Get-GroupDetailMember $State.Detail $Detail $State.MemberFilter
     $State.Detail = $Detail
     Save-GlobalCatalog $Detail.Members
     # The PDC didn't answer the read: kept as down, and the changes go where it read instead.
@@ -322,8 +329,9 @@ function Update-GroupDetail($State, $Detail) {
     $State.Body.Content = $body
     $body.FindName('group_member_add').Add_Click({ param($button) Show-GroupMemberAddDialog ([System.Windows.Window]::GetWindow($button).Tag) })
     $body.FindName('group_member_remove').Add_Click({ param($button) Remove-GroupMember ([System.Windows.Window]::GetWindow($button).Tag) })
-    # The search: once the typing pauses, or at Entrée.
+    # The search: once the typing pauses, or at Entrée. Its text put back first, without searching again.
     $filter = $body.FindName('group_member_filter')
+    if ($null -ne $typed) { $filter.Text = $typed }
     $filter.Add_TextChanged({ param($box) $state = [System.Windows.Window]::GetWindow($box).Tag; $state.FilterTimer.Stop(); $state.FilterTimer.Start() })
     $filter.Add_KeyDown({
         param($box, $e)
@@ -333,6 +341,14 @@ function Update-GroupDetail($State, $Detail) {
     Register-DetailOpen $body 'group_parent' $State.Detail.Parents
     Register-DetailFilter $body 'group_parent' $State
     Register-DetailSection $body
+}
+
+function Get-GroupDetailMember($Current, $Detail, [string]$Searched) {
+    # The members a read of the whole window ($Detail) shows: its own, unless a search for another text ($Searched,
+    # Update-GroupMemberSearch's) started after the read did and has answered: that one's ($Current, the window's), the
+    # newer. One that hasn't answered yet shows its own when it does.
+    if ($Current -and $Detail.Members.Filter -ne $Searched -and $Current.Members.Filter -eq $Searched) { return $Current.Members }
+    $Detail.Members
 }
 
 function Update-GroupMemberSearch($State) {
