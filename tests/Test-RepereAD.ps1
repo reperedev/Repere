@@ -1,14 +1,19 @@
 ﻿# Runs, against a real domain, the Active Directory commands Repère's Utilisateurs and Groupes use, and a computer's
 # groups, LAPS and BitLocker reads, with the same parameters, and says for each whether it works and how long it took:
 # what the UI tests can't check, as they run on the fake AD. Read only, unless -Write is given with a test account and
-# a test group (unlock, disable and enable, expiration, membership, and with -ResetPassword a new password).
+# a test group (unlock, disable and enable, expiration, membership, and with -ResetPassword a new password). With
+# -TestOU too, Supprimer de l'AD end to end: a throwaway account created in that OU and put in the test group, deleted
+# by Repère's own code, found among the deleted objects, and when the forest's Recycle Bin is on, restored and checked,
+# then deleted again.
 #
 # Nothing secret is shown or saved: no password (the one -ResetPassword sets is random and never printed), no LAPS
 # password, no BitLocker key: only whether one exists and can be read. Names and paths of AD objects are shown: remove what you don't want to share before
-# pasting the report.
+# pasting the report. The record Repère saves of the throwaway account before deleting it goes to a temporary folder,
+# removed at the end.
 #
 #   .\tests\Test-RepereAD.ps1 -User jbertrand -Group GG-Accueil
 #   .\tests\Test-RepereAD.ps1 -User jbertrand -Group GG-Accueil -Write -TestUser test.repere -TestGroup GG-Test-Repere
+#   .\tests\Test-RepereAD.ps1 -User jbertrand -Group GG-Accueil -Write -TestUser test.repere -TestGroup GG-Test-Repere -TestOU 'OU=Tests,DC=corp,DC=local'
 #   .\tests\Test-RepereAD.ps1 -FakeAD          (the same checks on the fake AD, to try the script itself)
 [CmdletBinding()]
 param(
@@ -25,6 +30,10 @@ param(
     [string]$TestGroup,
     # With -Write: also resets the test account's password (random, never shown; to be changed at the next logon).
     [switch]$ResetPassword,
+    # With -Write: an OU (its DN, in the domain searched) where a throwaway account may be created, disabled and named
+    # repere-test-<random>, to delete it as Repère does; it's removed at the end, whatever happens. Without it, that
+    # check is skipped.
+    [string]$TestOU,
     # The fake AD instead of a real domain.
     [switch]$FakeAD,
     # Where the report is also saved, as text.
@@ -33,6 +42,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($Write -and (-not $TestUser -or -not $TestGroup)) { throw '-Write needs -TestUser and -TestGroup: an account and a group made for testing.' }
+if ($TestOU -and -not $Write) { throw '-TestOU needs -Write: the throwaway account it creates there is a change.' }
 if ($FakeAD) { Import-Module (Join-Path $PSScriptRoot '..\src\FakeAD\FakeAD.psm1') -Force } else { Import-Module ActiveDirectory }
 
 $lines = [System.Collections.Generic.List[string]]::new()
@@ -66,6 +76,31 @@ function Get-LdapText([string]$Text) {
 
 function Get-DomainOfDN([string]$DistinguishedName) {
     (@($DistinguishedName -split '(?<!\\),' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) })) -join '.'
+}
+
+function Import-RepereCode([string[]]$FunctionName, [string[]]$VariableName) {
+    # Repère's own functions and script variables, taken from its files in src without running them (the main script
+    # would open its window, the others need what it loads before them), and defined in this script's scope: the
+    # variables in the order given. Get-DomainOfDN replaces this script's copy above, the same. One not found is an error.
+    $statements = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\src') -Filter *.ps1) {
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+        if ($errors) { throw "$($file.Name) ne se lit pas : $($errors[0].Message)" }
+        $ast.EndBlock.Statements
+    }
+    foreach ($name in $FunctionName) {
+        $definition = $statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq $name } | Select-Object -First 1
+        if (-not $definition) { throw "fonction $name introuvable dans src" }
+        & ([scriptblock]::Create(($definition.Extent.Text -replace '^function\s+', 'function script:')))
+    }
+    foreach ($name in $VariableName) {
+        $assignment = $statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $_.Left.VariablePath.UserPath -eq "script:$name"
+        } | Select-Object -First 1
+        if (-not $assignment) { throw "`$script:$name introuvable dans src" }
+        & ([scriptblock]::Create($assignment.Extent.Text))
+    }
 }
 
 # What Repère reads, as in UserPage.ps1 (the search) and UserDetails.ps1 (Propriétés).
@@ -322,8 +357,134 @@ if ($Write -and $testAccount -and $testList) {
     }
 }
 
+# Supprimer de l'AD end to end, on an account made for it: deleted by Repère's own code (Remove-UserFromAD,
+# UserRemoval.ps1), and every step on the PDC, so no replication delay comes between them. Only that account is
+# touched: created here, then found by its objectGUID, and removed in the finally if it's still there.
+if ($Write) {
+    Write-Line ''
+    Write-Line "Suppression d'un compte (Supprimer de l'AD)$(if ($TestOU) { ", sur un compte jetable créé dans $TestOU seulement" })" 'Yellow'
+    if (-not $TestOU) { Write-Line "INFO              -TestOU absent : la suppression n'est pas essayée (elle crée un compte jetable dans cette OU)" 'Yellow' }
+}
+if ($Write -and $TestOU) {
+    $throwaway = 'repere-test-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
+    $removal = @{ Name = $throwaway; Folder = Join-Path ([System.IO.Path]::GetTempPath()) $throwaway; Ready = $false; Recovery = $null; Account = $null
+                  Group = $null; Deleted = $false; Restored = $false }
+    try {
+        Invoke-Step 'Les fonctions de Repère pour la suppression, lues dans src' {
+            # What Start-UserRemovalWrite gives its runspace, Get-UserRecovery, and Tr and ConvertTo-FrenchError.
+            Import-RepereCode -FunctionName 'Tr', 'ConvertTo-FrenchError', 'Get-DomainOfDN', 'Test-GroupRefusal', 'Test-SelfAccount', 'Get-ADEntryValue',
+                'Get-UserRemovalRefusal', 'Get-UserRecovery', 'Save-UserRemovalRecord', 'Test-UserNotFound', 'Remove-UserFromAD' `
+                -VariableName 'FrenchErrorList', 'FrenchErrors', 'UserNotLeaf'
+            # The account running the script, as the main script names it ($script:Self): Remove-UserFromAD refuses that
+            # one, and refuses every account without it.
+            $script:Self = if ($FakeAD) { $named = "$env:REPERE_FAKEAD_USER" -split '@', 2; @{ User = $named[0]; UserDomain = $named[-1] } }
+                           else { @{ User = [string]$env:USERNAME; UserDomain = [string]$env:USERDNSDOMAIN } }
+            $removal.Ready = $true
+            'Remove-UserFromAD, Get-UserRecovery et ce qu''elles appellent'
+        }
+        if ($removal.Ready) {
+            Invoke-Step "Get-UserRecovery sur $pdc : la corbeille AD de la forêt, et combien de temps un compte supprimé y reste" {
+                $removal.Recovery = Get-UserRecovery $pdc
+                if ($removal.Recovery.Problem) { throw "non lue : $($removal.Recovery.Problem)" }
+                if ($removal.Recovery.RecycleBin) { "activée : un compte supprimé se restaure pendant $($removal.Recovery.Days) jours, avec ses groupes et ses attributs" }
+                else { "désactivée : un compte supprimé n'est plus qu'un tombstone, gardé $($removal.Recovery.Days) jours, sans ses groupes ni la plupart de ses attributs" }
+            }
+            Invoke-Step "New-ADUser : $($removal.Name), désactivé, dans $TestOU" {
+                if ((Get-DomainOfDN $TestOU) -ne $Domain) { throw "$TestOU n'est pas dans $Domain" }
+                # Without a password, New-ADUser leaves the account disabled: no one can sign in with it while it exists.
+                $made = New-ADUser -Server $pdc -Name $removal.Name -SamAccountName $removal.Name -Path $TestOU -PassThru
+                $removal.Account = @{ DistinguishedName = [string]$made.DistinguishedName; Guid = [string]$made.ObjectGUID; Sid = [string]$made.SID }
+                $read = Get-ADUser -Server $pdc -Identity $removal.Account.Guid
+                $removal.Account.Sid = [string]$read.SID
+                "$($read.DistinguishedName), $(if ($read.Enabled) { 'activé' } else { 'désactivé' })"
+            }
+        }
+        if ($removal.Account) {
+            if ($testList) {
+                Invoke-Step "Add-ADGroupMember : $($removal.Name) dans $TestGroup" {
+                    Add-ADGroupMember -Server $pdc -Identity $testList.DistinguishedName -Members $removal.Account.DistinguishedName
+                    $memberOf = @((Get-ADUser -Server $pdc -Identity $removal.Account.Guid -Properties MemberOf).MemberOf)
+                    if ($memberOf -notcontains $testList.DistinguishedName) { throw "$TestGroup absent de son MemberOf, lu sur $pdc" }
+                    $removal.Group = [string]$testList.DistinguishedName
+                    'ajouté (MemberOf relu)'
+                }
+            }
+            else { Write-Line "INFO              $TestGroup introuvable : l'appartenance à un groupe, puis son retour, ne sont pas vérifiés" 'Yellow' }
+            Invoke-Step "Remove-UserFromAD (le code de Repère) sur $pdc, sa fiche dans un dossier temporaire" {
+                $done = Remove-UserFromAD $removal.Account.DistinguishedName $pdc $removal.Folder
+                $removal.Deleted = $true
+                if ($done.Unconfirmed) { throw $done.Unconfirmed }
+                if (-not (Test-Path -LiteralPath $done.Record)) { throw "fiche absente : $($done.Record)" }
+                $saved = Get-Content -LiteralPath $done.Record -Raw | ConvertFrom-Json
+                if ([string]$saved.SID -ne $removal.Account.Sid) { throw "la fiche n'a pas son SID : « $($saved.SID) »" }
+                if ($removal.Group -and @($saved.MemberOf) -notcontains $removal.Group) { throw "la fiche n'a pas son groupe $TestGroup" }
+                "supprimé ; fiche enregistrée avec son SID et $(@($saved.MemberOf).Count) groupe(s)$(if ($done.Children) { " ; $($done.Children) objet(s) qu'il contenait supprimé(s) avec lui" })"
+            }
+        }
+        if ($removal.Deleted) {
+            $tombstone = $removal.Recovery -and $removal.Recovery.RecycleBin -eq $false
+            Invoke-Step "Get-ADObject -IncludeDeletedObjects : le compte parmi les objets supprimés, par son objectGUID$(if ($tombstone) { ' (tombstone, sans groupes)' })" {
+                $found = Get-ADObject -Server $pdc -Identity $removal.Account.Guid -IncludeDeletedObjects -Properties isDeleted, lastKnownParent, objectSid, 'msDS-LastKnownRDN', memberOf
+                if (-not (Get-ADEntryValue $found 'isDeleted')) { throw "trouvé, mais pas supprimé : $($found.DistinguishedName)" }
+                # The fake AD names objectSid SID, as Get-ADUser does.
+                $sid = Get-ADEntryValue $found 'objectSid'
+                if (-not $sid) { $sid = Get-ADEntryValue $found 'SID' }
+                if ([string]$sid -ne $removal.Account.Sid) { throw "pas le même SID : « $sid »" }
+                $parent = $removal.Account.DistinguishedName -replace '^CN=[^,]+,', ''
+                $lastParent = [string](Get-ADEntryValue $found 'lastKnownParent')
+                if ($lastParent -ne $parent) { throw "lastKnownParent « $lastParent », et non $parent" }
+                # A tombstone keeps none of its links. With the Recycle Bin, a deleted account keeps them, deactivated
+                # ([MS-ADTS] 3.1.1.3.4.1.25; -IncludeDeletedObjects shows them): they're checked once it's restored,
+                # where they count.
+                $groups = @(Get-ADEntryValue $found 'memberOf' | Where-Object { $_ })
+                if ($tombstone -and $groups.Count) { throw "tombstone encore membre de $($groups.Count) groupe(s)" }
+                $rdn = Get-ADEntryValue $found 'msDS-LastKnownRDN'
+                if (-not $rdn) { $rdn = ([string]$found.Name -split "`n")[0] }
+                "isDeleted, même SID, nom $rdn, lastKnownParent $lastParent$(if ($tombstone) { ', aucun groupe' })"
+            }
+            if ($removal.Recovery -and $removal.Recovery.RecycleBin) {
+                Invoke-Step 'Restore-ADObject : le compte revient, avec le même objectSid, le même objectGUID et ses groupes' {
+                    Restore-ADObject -Server $pdc -Identity $removal.Account.Guid -Confirm:$false
+                    $removal.Restored = $true
+                    $back = Get-ADUser -Server $pdc -Identity $removal.Account.Guid -Properties MemberOf
+                    if ([string]$back.SID -ne $removal.Account.Sid) { throw "revenu avec un autre SID : $($back.SID)" }
+                    if ([string]$back.ObjectGUID -ne $removal.Account.Guid) { throw "revenu avec un autre objectGUID : $($back.ObjectGUID)" }
+                    if ($removal.Group -and @($back.MemberOf) -notcontains $removal.Group) { throw "revenu sans son groupe $TestGroup" }
+                    "revenu à $($back.DistinguishedName)$(if ($removal.Group) { ", membre de $TestGroup" })"
+                }
+            }
+            elseif ($tombstone) { Write-Line "INFO              corbeille AD désactivée : la restauration n'est pas essayée ; rien d'autre à nettoyer, le tombstone disparaît de lui-même" 'Yellow' }
+            else { Write-Line "INFO              corbeille AD non lue : la restauration n'est pas essayée" 'Yellow' }
+            if ($removal.Restored) {
+                # Deleted again, for good as far as this script goes: it then sits among the deleted objects until its
+                # lifetime ends, as any deleted account does. Purging it from there isn't this script's to do.
+                Invoke-Step "Remove-ADUser : le compte jetable supprimé de nouveau (il reste parmi les objets supprimés $($removal.Recovery.Days) jours)" {
+                    Remove-ADUser -Server $pdc -Identity $removal.Account.Guid -Confirm:$false
+                    'fait'
+                }
+            }
+        }
+    }
+    finally {
+        # Whatever happened above: the throwaway account, if it's still there (not deleted, or restored and not deleted
+        # again), deleted by its objectGUID, its own and no other's; then the temporary folder of its record.
+        if ($removal.Account -and $removal.Account.Guid) {
+            Invoke-Step "Nettoyage : $($removal.Name) ne reste pas dans $TestOU" {
+                try {
+                    $left = try { Get-ADObject -Server $pdc -Identity $removal.Account.Guid } catch { if (-not (Test-UserNotFound $_.Exception)) { throw }; $null }
+                    if (-not $left) { return 'rien à supprimer' }
+                    Remove-ADUser -Server $pdc -Identity $removal.Account.Guid -Confirm:$false
+                    'il y était encore : supprimé'
+                }
+                catch { throw "$($_.Exception.Message) ; à supprimer à la main : $($removal.Account.DistinguishedName)" }
+            }
+        }
+        Remove-Item -LiteralPath $removal.Folder -Recurse -Force -ErrorAction Ignore
+    }
+}
+
 Write-Line ''
-$failures = @($results | Where-Object { -not $_.Ok }).Count
+$failures =@($results | Where-Object { -not $_.Ok }).Count
 Write-Line "$($results.Count - $failures)/$($results.Count) commandes réussies" $(if ($failures) { 'Red' } else { 'Green' })
 try {
     Set-Content -LiteralPath $Report -Value $lines -Encoding utf8BOM

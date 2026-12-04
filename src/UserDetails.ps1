@@ -1,10 +1,10 @@
 ﻿# Propriétés… of a user (the Utilisateurs page): everything about the account, in a window of its own, a card per
-# subject. What can be changed there: the account's state (Activer, Désactiver…) and expiration, its password
-# (Nouveau mot de passe…), its groups (added or removed), a lockout (Déverrouiller, with its details read on the
-# PDC), and the values of Identité, Organisation and Profil (Modifier… in the card, #138); the login, the UPN and the
-# dates stay read only. Each card folds by its header. The window, its cards, chips and lists serve a group's
-# Propriétés too (GroupDetails.ps1). Dot-sourced by the main script, after Theme.ps1, GroupsDialog.ps1 (Get-ObjectGroup) and
-# UserPage.ps1.
+# subject. What can be changed there: the account's state (Activer, Désactiver…) and expiration, the account itself
+# (Supprimer de l'AD…, UserRemoval.ps1), its password (Nouveau mot de passe…), its groups (added or removed), a
+# lockout (Déverrouiller, with its details read on the PDC), and the values of Identité, Organisation and Profil
+# (Modifier… in the card, #138); the login, the UPN and the dates stay read only. Each card folds by its header. The
+# window, its cards, chips and lists serve a group's Propriétés too (GroupDetails.ps1). Dot-sourced by the main script,
+# after Theme.ps1, GroupsDialog.ps1 (Get-ObjectGroup) and UserPage.ps1.
 #
 # Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
 
@@ -262,9 +262,9 @@ function ConvertTo-DetailChipXaml($Chips) {
 }
 
 function Get-UserDetailXaml($Detail) {
-    # The cards: Compte (with Activer or Désactiver…, and the expiration's Modifier…), Verrouillage (with Déverrouiller),
-    # Mot de passe (with Nouveau mot de passe…), Groupes (with Ajouter à un groupe… and Retirer… for the direct ones
-    # ticked), then Identité, Organisation and Profil, each with Modifier… (its values as text until then, and its
+    # The cards: Compte (with Activer or Désactiver…, the expiration's Modifier…, and Supprimer de l'AD…),
+    # Verrouillage (with Déverrouiller), Mot de passe (with Nouveau mot de passe…), Groupes (with Ajouter à un groupe…
+    # and Retirer… for the direct ones ticked), then Identité, Organisation and Profil, each with Modifier… (its values as text until then, and its
     # fields after, Get-UserEditXaml).
     # Each folds by its header (FoldedSections, kept in apparence.json).
     $sections = Get-UserDetailSection $Detail
@@ -280,7 +280,8 @@ function Get-UserDetailXaml($Detail) {
         $action = switch ($title) {
             'Compte' {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">$toggle" +
-                '<Button x:Name="user_detail_expiry_edit" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button></StackPanel>'
+                '<Button x:Name="user_detail_expiry_edit" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button>' +
+                '<Button x:Name="user_detail_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l''AD…">{{icon:trash:14}}</Button></StackPanel>'
             }
             'Mot de passe' { '<Button x:Name="user_detail_reset" Grid.Column="2" ToolTip="Un mot de passe généré, celui par défaut ou un autre"><StackPanel Orientation="Horizontal">{{icon:password:14}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel></Button>' }
             # Déverrouiller is the one accent button, while there's something to unlock.
@@ -712,6 +713,7 @@ function Update-UserDetail($State, $Detail) {
     $State.Body.Content = $body
     $body.FindName('user_detail_expiry_edit').Add_Click({ param($button) Show-UserExpiryDialog ([System.Windows.Window]::GetWindow($button).Tag) })
     $body.FindName('user_detail_toggle').Add_Click({ param($button) Invoke-UserDetailToggle ([System.Windows.Window]::GetWindow($button).Tag) })
+    $body.FindName('user_detail_remove').Add_Click({ param($button) Invoke-UserDetailRemove ([System.Windows.Window]::GetWindow($button).Tag) })
     $body.FindName('user_detail_reset').Add_Click({
         param($button)
         $state = [System.Windows.Window]::GetWindow($button).Tag

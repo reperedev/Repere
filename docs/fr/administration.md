@@ -44,6 +44,7 @@ Repère ne demande aucun droit de plus que la console : chaque action réussit s
 | Clés BitLocker | lire les informations de récupération BitLocker ; les supprimer demande le droit de supprimer ces objets. |
 | Mot de passe LAPS | lire le mot de passe LAPS de ces ordinateurs, et, pour Windows LAPS chiffré, le déchiffrer. |
 | Utilisateurs : déverrouiller, nouveau mot de passe, groupes | les droits délégués au soutien sur ces comptes et ces groupes. |
+| Utilisateurs : supprimer de l'AD | *Supprimer* sur ces comptes, ou *Supprimer des objets Utilisateur* sur leur OU ; et *Supprimer la sous-arborescence* pour un compte qui contient des objets (appareils ActiveSync…). Voir [Supprimer des utilisateurs](#supprimer-des-utilisateurs). |
 | Outils à distance, Caractéristiques, Redémarrer | être administrateur de l'ordinateur. Caractéristiques et PowerShell à distance utilisent WinRM, ou DCOM. |
 | Prochain nom avec SCCM | la console Configuration Manager sur l'ordinateur où Repère est ouvert, et des droits de lecture sur SCCM. |
 
@@ -58,6 +59,14 @@ Il faut être administrateur de l'ordinateur, et :
 - la stratégie *Définir les règles de contrôle à distance des sessions utilisateur des services Bureau à distance* (Configuration ordinateur › Modèles d'administration › Composants Windows › Services Bureau à distance › Hôte de la session Bureau à distance › Connexions) ;
 - `AllowRemoteRPC = 1` (DWORD) dans `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server`, pour lister les sessions ;
 - la règle de pare-feu *Remote Desktop - Shadow (TCP-In)*.
+
+### Supprimer des utilisateurs
+
+Repère lit chaque compte et le supprime sur le PDC de son domaine, comme ses autres modifications d'utilisateurs. Pour savoir si un compte est dans un groupe protégé, même par un groupe imbriqué, il lit son attribut `tokenGroups` : un domaine durci peut le refuser, et la confirmation dit alors que les groupes protégés n'ont pas été lus. Ce n'est pas une erreur.
+
+Restaurer un compte supprimé demande plus que le supprimer : par défaut, seuls les administrateurs du domaine voient le conteneur **Deleted Objects** et ont le droit *Reanimate Tombstones* sur le domaine. Ces droits peuvent se déléguer (`dsacls`), mais Repère ne le suppose pas : la confirmation dit qu'un administrateur du domaine peut récupérer le compte, pas celui qui le supprime.
+
+Sur le contrôleur de domaine, chaque suppression laisse l'événement 4726 (*Un compte d'utilisateur a été supprimé*) dans le journal Sécurité, et 5141 (*Un objet du service d'annuaire a été supprimé*) quand l'audit des modifications du service d'annuaire est activé. La fiche que Repère enregistre avant chaque suppression n'est pas un journal d'audit : voir le [guide](guide.md#supprimer-de-lad).
 
 ## Où Repère garde ses paramètres
 
@@ -74,6 +83,8 @@ Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fa
 | `fenetre.json` | la taille et la place de la fenêtre, et la page affichée |
 
 Supprimer un fichier, Repère fermé, remet sa partie par défaut. Un fichier illisible est gardé tel quel et mis de côté sous `.illisible` au prochain enregistrement.
+
+À côté, le dossier `Suppressions` garde la fiche de chaque utilisateur supprimé de l'AD, un fichier JSON par compte : voir le [guide](guide.md#supprimer-de-lad).
 
 ## Mises à jour
 

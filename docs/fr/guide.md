@@ -12,6 +12,7 @@
   - [Prendre la main](#prendre-la-main)
   - [Prochain nom](#prochain-nom)
 - [Utilisateurs](#utilisateurs)
+  - [Supprimer de l'AD](#supprimer-de-lad)
 - [Groupes](#groupes)
 - [Paramètres](#paramètres)
 - [Raccourcis clavier](#raccourcis-clavier)
@@ -123,6 +124,7 @@ Tapez le début du prénom, du nom, de l'identifiant ou du courriel : `bert` tro
 - **Déverrouiller**, sans toucher au mot de passe.
 - **Nouveau mot de passe…** : un mot de passe généré et facile à dicter (`Pomme-Nuage-Lapin-47`), celui par défaut de **Paramètres**, ou un autre. Il s'affiche une fois et n'est enregistré nulle part.
 - **Désactiver…** et **Activer**.
+- **Supprimer de l'AD…**, après une confirmation qui dit ce que chaque compte emporte ou laisse derrière lui : voir [plus bas](#supprimer-de-lad).
 - **Propriétés…** : depuis quand le compte est verrouillé et pourquoi, l'expiration du compte et du mot de passe, et ses groupes, directs ou hérités, à ajouter ou retirer.
 - **Ajouter à un groupe…** et **Retirer d'un groupe…** : plusieurs comptes à la fois. **Comparer les groupes…** met ceux de deux utilisateurs côte à côte.
 - **Ordinateurs de l'utilisateur** : les ordinateurs dont la description contient son nom.
@@ -130,6 +132,44 @@ Tapez le début du prénom, du nom, de l'identifiant ou du courriel : `bert` tro
 ![Nouveau mot de passe pour Luc Lefebvre](images/reinitialiser.png)
 
 ![Les propriétés de Marc Durand, verrouillé après 5 mauvais mots de passe](images/proprietes.png)
+
+### Supprimer de l'AD
+
+**Supprimer de l'AD…** supprime un ou plusieurs utilisateurs : au clic droit (après **Désactiver…**), avec la corbeille au bout de la barre d'actions, ou avec Suppr dans la grille. **Propriétés…** a le même bouton, dans sa carte **Compte**.
+
+Repère lit d'abord chaque compte, en arrière-plan, sur le contrôleur de domaine où il sera supprimé (le PDC du domaine, comme pour les autres modifications d'utilisateurs) ; la fenêtre reste utilisable. La décision vous revient : ce qui mérite attention est signalé, jamais refusé. Repère ne refuse que ces comptes, nommés sous **Laissés de côté** :
+
+- le compte qui ouvre Repère ;
+- les comptes intégrés du domaine (RID sous 1000, `krbtgt` et le `krbtgt_<n>` d'un contrôleur en lecture seule) ;
+- les comptes d'approbation entre domaines ;
+- les comptes protégés contre la suppression accidentelle : Repère le dit, et ne retire jamais cette protection.
+
+La confirmation dit d'abord si la forêt peut rendre un compte supprimé. Elle lit la corbeille AD de la forêt (`EnabledScopes` du *Recycle Bin Feature* contient `CN=Partitions`) :
+
+- corbeille AD activée : un administrateur du domaine peut le récupérer pendant N jours (`msDS-deletedObjectLifetime`, sinon `tombstoneLifetime`, sinon 60), avec ses groupes et ses attributs ;
+- désactivée : il ne peut le récupérer que sans ses groupes, son responsable ni la plupart de ses attributs ;
+- illisible : elle dit que Repère n'a pas pu le savoir.
+
+Avec plusieurs comptes, elle compte ce qu'il faut vérifier (« À vérifier : 2 encore actifs, 1 avec une boîte aux lettres… »). Elle dit aussi où la fiche de chaque compte sera enregistrée. Ses détails donnent, pour chaque compte, en commençant par ceux qui ont quelque chose à peser :
+
+- son nom, son identifiant, son domaine et son OU ;
+- encore actif (⚠), avec sa dernière connexion, ou désactivé, et depuis quand : le dernier changement de son état, d'après les métadonnées de réplication. La dernière connexion vient de `lastLogonTimestamp`, qui peut avoir jusqu'à 14 jours de retard ;
+- expiré, avec son dernier jour : la veille de son `AccountExpirationDate`, comme dans **Propriétés** ;
+- membre d'un groupe protégé (privilégié), même par un groupe imbriqué (⚠), ou `adminCount = 1`, qui dit qu'il l'a été (⚠) ;
+- une boîte aux lettres Exchange, que la suppression déconnecte (⚠), ou dans Exchange Online (⚠) ;
+- synchronisé avec Entra ID : le compte cloud sera supprimé à la prochaine synchronisation (⚠) ;
+- ses subordonnés, qui perdent leur responsable (⚠) ;
+- les objets qu'il contient, supprimés avec lui (`ExchangeActiveSyncDevices`, par exemple) ;
+- son dossier de base et son profil itinérant, qui restent derrière ;
+- son nombre de groupes.
+
+**Annuler** est le bouton par défaut. Au-delà de 25 comptes, il faut taper leur nombre pour confirmer, comme pour les ordinateurs.
+
+Juste avant de supprimer chaque compte, Repère enregistre sa fiche en JSON dans `%APPDATA%\Repere\Suppressions`, un fichier par compte (`2026-12-02_143005_srey_demo.local.json`) : son DN, son objectGUID, son SID, son identifiant et son UPN, son nom affiché, ses prénom et nom, son courriel, sa fonction, son service, sa société, son bureau, sa description, son matricule, son responsable et ses subordonnés, ses groupes (`memberOf`) et son groupe principal, son dossier de base et son lecteur, son profil itinérant, son script d'ouverture de session, s'il était activé, sa date de création et son expiration ; et quand, par qui et sur quel contrôleur il a été supprimé. Rien de secret. Ce n'est pas un journal d'audit : c'est ce qu'il faut pour recréer le compte, ou remettre ce qu'une restauration sans la corbeille AD perd. Si la fiche ne peut pas être enregistrée, le compte n'est pas supprimé ; si l'AD refuse la suppression, la fiche est retirée.
+
+Pour supprimer, Repère relit le compte sur ce contrôleur, et le refuse de nouveau s'il est de ceux qu'il laisse de côté. Si l'AD refuse la suppression parce que le compte contient des objets (des appareils ActiveSync…), Repère supprime ces objets, avec tout ce qu'ils contiennent, puis le compte. Il le cherche enfin sur ce contrôleur : la ligne ne quitte la grille qu'une fois le compte introuvable ; si le contrôleur ne peut pas le confirmer, le rapport le dit (⚠) et la ligne reste. Le rapport donne ✔, ✖ ou ⚠ pour chaque compte, et les **Propriétés** ouvertes des comptes supprimés se ferment.
+
+Repère ne restaure pas un compte : avec la corbeille AD, `Restore-ADObject` ou le Centre d'administration Active Directory (**Deleted Objects**) le rend, et par défaut seul un administrateur du domaine peut l'y voir et le restaurer. Les droits qu'il faut pour supprimer et pour restaurer : voir [Administration](administration.md#supprimer-des-utilisateurs).
 
 ## Groupes
 
@@ -177,6 +217,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | Caractéristiques | F5 | Lire de nouveau |
 | | Ctrl+C | Copier le rapport |
 | | Échap | Arrêter la lecture, puis fermer la fenêtre |
+| Utilisateurs | Suppr | Supprimer de l'AD… (avec confirmation) |
 | Utilisateurs et Groupes | Double-clic | Propriétés… |
 | Propriétés | F5 | Lire de nouveau |
 | | Échap | Annuler la modification en cours, puis fermer la fenêtre |

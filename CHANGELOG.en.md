@@ -2,6 +2,13 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
+## 0.16.1 — coming soon
+
+### Users
+- **Users can be deleted from AD**: **Delete from AD…**, from the right-click menu, the action bar, Del or **Properties**, for one or more accounts. The confirmation says whether the forest can give a deleted account back (AD Recycle Bin), and what each one takes with it or leaves behind: still enabled, protected groups, mailbox, Entra ID, direct reports, home folder. **Cancel** is the default button.
+  - Repère leaves out the account it runs as, built-in accounts, trusts between domains and accounts protected from accidental deletion; the rest is your call.
+- **Before each delete, Repère saves the account's record** (SID, groups, manager, folders…) as JSON in `%APPDATA%\Repere\Suppressions`, to recreate it or put back what a restore without the AD Recycle Bin loses. Without a record, the account isn't deleted.
+
 ## 0.16.0 — 2026-12-01
 
 ### SCCM

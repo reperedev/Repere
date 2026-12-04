@@ -12,6 +12,7 @@
   - [Take control](#take-control)
   - [Next name](#next-name)
 - [Users](#users)
+  - [Delete from AD](#delete-from-ad)
 - [Groups](#groups)
 - [Settings](#settings)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -125,6 +126,7 @@ Type the start of the first name, last name, logon name or email: `bert` finds J
 - **Unlock**, without touching the password.
 - **New password…**: a generated password that's easy to dictate (`Apple-Cloud-Rabbit-47`), the default one from **Settings**, or another. It shows once and is saved nowhere.
 - **Disable…** and **Enable**.
+- **Delete from AD…**, after a confirmation that says what each account takes with it or leaves behind: see [below](#delete-from-ad).
 - **Properties…**: since when the account is locked out and why, when the account and the password expire, and its groups, direct or inherited, to add or remove.
 - **Add to a group…** and **Remove from a group…**: several accounts at once. **Compare groups…** puts two users' groups side by side.
 - **User's computers**: the computers whose description holds their name.
@@ -132,6 +134,44 @@ Type the start of the first name, last name, logon name or email: `bert` finds J
 ![New password for Luc Lefebvre](images/reinitialiser.png)
 
 ![The properties of Marc Durand, locked out after 5 bad passwords](images/proprietes.png)
+
+### Delete from AD
+
+**Delete from AD…** deletes one or more users: from the right-click menu (after **Disable…**), with the trash button at the end of the action bar, or with Del in the grid. **Properties…** has the same button, in its **Account** card.
+
+Repère first reads each account, in the background, on the domain controller it will be deleted on (the domain's PDC, as for the other user changes); the window stays usable. The decision is yours: what needs attention is flagged, never refused. Repère only refuses these accounts, named under **Left out**:
+
+- the account Repère runs as;
+- the domain's built-in accounts (RID under 1000, `krbtgt` and a read-only domain controller's `krbtgt_<n>`);
+- trust accounts between domains;
+- accounts protected from accidental deletion: Repère says so, and never removes the protection.
+
+The confirmation first says whether the forest can give a deleted account back. It reads the forest's AD Recycle Bin (the *Recycle Bin Feature*'s `EnabledScopes` holds `CN=Partitions`):
+
+- AD Recycle Bin enabled: a domain admin can restore it for N days (`msDS-deletedObjectLifetime`, else `tombstoneLifetime`, else 60), with its groups and attributes;
+- disabled: they can restore it only without its groups, its manager or most of its attributes;
+- unreadable: it says Repère couldn't tell.
+
+With several accounts, it counts what to check ("To check: 2 still enabled, 1 with a mailbox…"). It also says where each account's record will be saved. Its details give, for each account, starting with those that have something to weigh:
+
+- its name, logon name, domain and OU;
+- still enabled (⚠), with its last logon, or disabled, and since when: when its state last changed, from replication metadata. The last logon comes from `lastLogonTimestamp`, which can be up to 14 days behind;
+- expired, with its last day: the day before its `AccountExpirationDate`, as in **Properties**;
+- member of a protected (privileged) group, nested ones included (⚠), or `adminCount = 1`, which says it once was (⚠);
+- an Exchange mailbox, which the delete disconnects (⚠), or one in Exchange Online (⚠);
+- synced with Entra ID: the cloud account will be deleted at the next sync (⚠);
+- its direct reports, who lose their manager (⚠);
+- the objects it holds, deleted with it (`ExchangeActiveSyncDevices`, for example);
+- its home folder and profile path, which stay behind;
+- how many groups it's in.
+
+**Cancel** is the default button. Past 25 accounts, you type their number to confirm, as for computers.
+
+Just before deleting each account, Repère saves its record as JSON in `%APPDATA%\Repere\Suppressions`, one file per account (`2026-12-02_143005_srey_demo.local.json`): its DN, objectGUID, SID, logon name and UPN, display name, first and last name, email, title, department, company, office, description, employee ID, manager and direct reports, groups (`memberOf`) and primary group, home folder and drive, profile path, logon script, whether it was enabled, when it was created and when it expires; and when, by whom and on which domain controller it was deleted. Nothing secret. It isn't an audit log: it's what you need to recreate the account, or to put back what a restore without the AD Recycle Bin loses. If the record can't be saved, the account isn't deleted; if AD refuses the delete, the record is removed.
+
+To delete, Repère reads the account again on that domain controller, and refuses it again if it's one it leaves out. If AD refuses the delete because the account holds objects (ActiveSync devices…), Repère deletes those objects, with everything under them, then the account. It then looks for it on that domain controller: a row only leaves the grid once the account can't be found there; if the domain controller can't confirm it, the report says so (⚠) and the row stays. The report gives ✔, ✖ or ⚠ for each account, and the open **Properties** of deleted accounts close.
+
+Repère doesn't restore accounts: with the AD Recycle Bin, `Restore-ADObject` or the Active Directory Administrative Center (**Deleted Objects**) brings one back, and by default only a domain admin can see it there and restore it. The rights deleting and restoring need: see [Administration](administration.md#deleting-users).
 
 ## Groups
 
@@ -179,6 +219,7 @@ Under the version number, **What's new** shows what the version brought. That wi
 | Specifications | F5 | Read again |
 | | Ctrl+C | Copy the report |
 | | Esc | Stop reading, then close the window |
+| Users | Del | Delete from AD… (with confirmation) |
 | Users and Groups | Double-click | Properties… |
 | Properties | F5 | Read again |
 | | Esc | Cancel the edit in progress, then close the window |

@@ -145,6 +145,8 @@ Initialize-Theme
 . "$PSScriptRoot\SearchPage.ps1"
 . "$PSScriptRoot\UserPage.ps1"
 . "$PSScriptRoot\UserDetails.ps1"
+# Supprimer de l'AD… for users, from the Utilisateurs page and a user's Propriétés.
+. "$PSScriptRoot\UserRemoval.ps1"
 . "$PSScriptRoot\GroupPage.ps1"
 . "$PSScriptRoot\GroupDetails.ps1"
 # Propriétés… of a computer (the Ordinateurs page), in the same window.
