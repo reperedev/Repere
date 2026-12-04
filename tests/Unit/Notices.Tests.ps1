@@ -70,6 +70,8 @@ BeforeAll {
 
 Describe 'What the bar keeps, and gives back' {
     BeforeEach { Reset-Notice }
+    # A restore the last test left waiting, run while its functions are still here: the next file's tests would run it.
+    AfterAll { Invoke-Idle }
 
     It 'Is wired in the window: × closes through Close-ActionNotice, and ComputerActions.ps1''s tick comes after the one that hides' {
         # The tick that brings back what's kept must run after the one that hides the notice: registered later, from
