@@ -921,8 +921,7 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
         # Turning it on takes up to a minute: « ORD-05 : activation de WinRM… » stays in the bar at the bottom, and the
         # pointer says something runs, until the terminal or the window opens, or the failure is said.
         Show-ActionNotice $state.Title ((Tr '{0} : activation de WinRM…') -f $state.Computer.ComputerName) (Tr "Repère active WinRM, puis attend qu'il réponde : jusqu'à une minute.") -Persist -Owner 'WinRM'
-        $null = $script:WinRMEnabling.Add($state.Computer.HostName)
-        $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
+        if ($script:WinRMEnabling.Add($state.Computer.HostName)) { Enter-BusyWindow $script:win }
         $parameters = @{ HostName = $state.Computer.HostName; Hours = $state.Hours; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
         Start-BackgroundAction $script:winrmEnableScript $parameters 150 {
             param($output, $failure, $state)
@@ -955,15 +954,15 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
     }
 }
 
-# The computers where WinRM is being turned on, for the pointer: it says something runs until the last one is done.
+# The computers where WinRM is being turned on, each one more thing the main window's pointer waits on
+# (Enter-BusyWindow), and its notice until the last one is done.
 $script:WinRMEnabling = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 function Complete-WinRMEnable($Computer) {
-    # Turning WinRM on is over there: its notice goes, and the pointer once no other computer is left.
-    $null = $script:WinRMEnabling.Remove($Computer.HostName)
+    # Turning WinRM on is over there: one thing less for the pointer, and its notice goes once no other computer is left.
+    if ($script:WinRMEnabling.Remove($Computer.HostName)) { Exit-BusyWindow $script:win }
     if ($script:WinRMEnabling.Count) { return }
     Hide-ActionNotice -Owner 'WinRM'
-    if (-not $script:SpecsChecks.Count) { $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty) }
 }
 
 function Add-WinRMLease($Computer, $Until, [string]$Title) {
@@ -1055,8 +1054,8 @@ function Start-SpecsCheck($Computer) {
     # (Start-SpecsSccmFallback); reached but unreadable, or without WinRM, Lire depuis SCCM.
     if (Show-OpenSpecsWindow $Computer) { return }
     if (-not $script:SpecsChecks.Add($Computer.HostName)) { return }
+    Enter-BusyWindow $script:win
     Show-SpecsCheckNotice $Computer.HostName ((Tr 'Connexion à {0}…') -f $Computer.ComputerName)
-    $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
         Exit-SpecsCheck $computer.HostName
@@ -1122,16 +1121,15 @@ function Show-SpecsCheckNotice([string]$HostName, [string]$Text, [switch]$Quiet)
 }
 
 function Exit-SpecsCheck([string]$HostName) {
-    # A check of Caractéristiques, or its read of SCCM, that ended: the computer can be clicked again, and once none
-    # runs, the pointer goes. The toast goes only while it still says a check's: another's shown since (enabling WinRM)
-    # stays; once none runs, the kept toast a check replaced comes back (Hide-ActionNotice). While another check runs, a
-    # toast still saying this one's gives way to the other's.
-    $null = $script:SpecsChecks.Remove($HostName)
+    # A check of Caractéristiques, or its read of SCCM, that ended: the computer can be clicked again, and the pointer
+    # waits on one thing less (Exit-BusyWindow). The toast goes only while it still says a check's: another's shown
+    # since (enabling WinRM) stays; once none runs, the kept toast a check replaced comes back (Hide-ActionNotice).
+    # While another check runs, a toast still saying this one's gives way to the other's.
+    if ($script:SpecsChecks.Remove($HostName)) { Exit-BusyWindow $script:win }
     $script:SpecsCheckNotices.Remove($HostName)
     $shown = $script:SpecsCheckNoticeShown
     $checkShown = $script:noticePersists -and $shown.Text -and $script:toastText.Text -ceq $shown.Text
     if (-not $script:SpecsChecks.Count) {
-        $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
         if ($checkShown) { Hide-ActionNotice -Check }
         return
     }
@@ -1166,9 +1164,8 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
     # then says so too, after $Short when it has one (« hors ligne », without the details). The toast says the inventory is being read, and the pointer that something runs, until then;
     # a second click meanwhile doesn't read it again. No SID: the results don't read it, and Select-SccmDevice does
     # without.
-    $null = $script:SpecsChecks.Add($Computer.HostName)
+    if ($script:SpecsChecks.Add($Computer.HostName)) { Enter-BusyWindow $script:win }
     Show-SpecsCheckNotice $Computer.HostName ((Tr '{0} : lecture de son inventaire SCCM…') -f $Computer.ComputerName)
-    $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
     $lead = if ($Short) { $Short } else { $Notice }
     $context = @{ Computer = $Computer; Notice = $Notice; Lead = $lead; Why = $Why; Watch = [System.Diagnostics.Stopwatch]::StartNew() }
     try {

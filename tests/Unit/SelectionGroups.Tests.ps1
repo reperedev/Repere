@@ -181,9 +181,14 @@ Describe 'Show-SelectionGroupRemove, when the groups can''t be read' {
             [pscustomobject]@{ Label = 'Jean Bertrand'; Domain = 'demo.local' }
             [pscustomobject]@{ Label = 'Julie Bertrand'; Domain = 'demo.local' }
         )
+        # Something else the window waits on meanwhile keeps its pointer (Enter-BusyWindow).
+        Enter-BusyWindow $script:win
         Show-SelectionGroupRemove $members
         $script:Reported | Should -Be @('✖ Jean Bertrand : groupes non lus (Le serveur est indisponible)', '✖ Julie Bertrand : groupes non lus (Le serveur est indisponible)')
         $script:SelectionGroupReading | Should -BeFalse
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        Exit-BusyWindow $script:win
+        $script:win.Cursor | Should -BeNullOrEmpty
     }
 }
 

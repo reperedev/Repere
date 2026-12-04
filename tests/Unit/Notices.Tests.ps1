@@ -8,7 +8,7 @@ BeforeAll {
     # The main script and ComputerActions.ps1 load only with the window: their functions alone, from their source.
     $sources = @(
         @{ Path = $script:RepereMainScript; Names = 'Set-NoticeState', 'Remove-ReplacedNotice', 'Hide-ActionNotice', 'Show-KeptNoticeSince', 'Close-ActionNotice', 'Restore-ReplacedNotice' }
-        @{ Path = (Join-Path $script:RepereSource 'ComputerActions.ps1'); Names = 'Show-SpecsCheckNotice', 'Exit-SpecsCheck', 'Show-RunningSpecsCheckNotice', 'Show-KeptNotice' }
+        @{ Path = (Join-Path $script:RepereSource 'ComputerActions.ps1'); Names = 'Show-SpecsCheckNotice', 'Exit-SpecsCheck', 'Show-RunningSpecsCheckNotice', 'Show-KeptNotice', 'Complete-WinRMEnable' }
     )
     foreach ($source in $sources) {
         $ast = Get-RepereScriptAst $source.Path
@@ -34,6 +34,7 @@ BeforeAll {
         $script:noticeShown, $script:noticeIsCheck, $script:noticeIsRestored, $script:noticeCount = $null, $false, $false, 0
         $script:noticeReplaced = [System.Collections.Generic.List[object]]::new()
         $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $script:WinRMEnabling = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $script:SpecsCheckNotices = @{}
         $script:SpecsCheckNoticeShown = @{ HostName = ''; Text = '' }
         $script:toast = [pscustomobject]@{ Visibility = 'Collapsed' }
@@ -192,5 +193,25 @@ Describe 'What the bar keeps, and gives back' {
         Invoke-Idle
         Get-Bar | Should -BeExactly 'Connexion à ORD-01…'
         (Get-LastShown).Quiet | Should -BeTrue
+    }
+
+    It 'Leaves the pointer busy while something else the window waits on still runs (B15)' {
+        # A LAPS read under way (Start-WindowRead), then a check and WinRM being turned on, each counted as they start.
+        Enter-BusyWindow $script:win
+        Start-Check 'ORD-01'
+        Enter-BusyWindow $script:win
+        $null = $script:WinRMEnabling.Add('ORD-02')
+        Enter-BusyWindow $script:win
+        Exit-SpecsCheck 'ORD-01'
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        Complete-WinRMEnable @{ HostName = 'ORD-02' }
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        # Ended twice, or a computer not being turned on: counted once.
+        Exit-SpecsCheck 'ORD-01'
+        Complete-WinRMEnable @{ HostName = 'ORD-02' }
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        # The LAPS read ends: the pointer goes.
+        Exit-BusyWindow $script:win
+        $script:win.Cursor | Should -BeNullOrEmpty
     }
 }

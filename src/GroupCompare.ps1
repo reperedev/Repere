@@ -184,7 +184,7 @@ function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
         return
     }
     $script:GroupCompareWindows[$key] = $true
-    $Owner.Cursor = [System.Windows.Input.Cursors]::AppStarting
+    Enter-BusyWindow $Owner
     try {
         $sent = $script:DomainCache.Clone()
         Start-BackgroundRead -Command 'Read-UserGroupCompare' -Arguments @($RowA, $RowB) `
@@ -193,7 +193,7 @@ function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
             -Variables ((Get-DetailReadVariable) + @{ DomainCache = $sent.Clone() }) -Context @{ A = $RowA; B = $RowB; Owner = $Owner; Key = $key; Sent = $sent } -OnDone {
             param($context, $result, $problem)
             $owner = $context.Owner
-            $owner.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+            Exit-BusyWindow $owner
             $null = $script:GroupCompareWindows.Remove($context.Key)
             if ($result) { Merge-DomainCache $context.Sent $result.Cache }
             # Closed meanwhile (a Propriétés): over the main window.
@@ -207,7 +207,7 @@ function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
         }
     }
     catch {
-        $Owner.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+        Exit-BusyWindow $Owner
         $null = $script:GroupCompareWindows.Remove($key)
         Show-Dialog -Title (Tr 'Comparer les groupes') -Message ((Tr '✖ Groupes de {0} et de {1} non lus ({2})') -f $RowA.Name, $RowB.Name, $_.Exception.Message) -Owner $Owner
     }
