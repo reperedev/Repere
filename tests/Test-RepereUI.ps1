@@ -4448,6 +4448,20 @@ function Test-SearchMemory {
         if (($names -join ' | ') -ne 'Nom contient « vpn »  —  demo.local | Effacer les recherches récentes') { $problems.Add("Groupes' recent searches: $($names -join ' | ')") }
         Send-Key 0x1B
     }
+
+    Invoke-Check 'Closed while reduced from maximized, it opens maximized again' {
+        param($problems)
+        Set-WindowState 'Maximized'
+        Set-WindowState 'Minimized'
+        Stop-App
+        $saved = Read-SavedSetting 'fenetre.json'
+        if (-not $saved -or $saved.Maximized -ne $true) { $problems.Add("fenetre.json holds Maximized = $(if ($saved) { $saved.Maximized })") }
+        Start-App -KeepSettings
+        Start-Sleep -Milliseconds 500
+        $state = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Current.WindowVisualState
+        if ($state -ne 'Maximized') { $problems.Add("it opened $state") }
+        Set-WindowState 'Normal'
+    }
 }
 
 function Set-WindowState([string]$State, [int]$Width, [int]$Height) {
@@ -7592,6 +7606,11 @@ function Test-SettingsSaving {
             if ($problem -notlike 'Le serveur est un nom*') { $problems.Add("under the server: '$problem'") }
             $status = Get-DialogPartName $settingsWindow 'settings_sccm_status'
             if ($status -notlike 'Pas enregistré*') { $problems.Add("kept open, it says '$status'") }
+            # Kept open, it keeps the keyboard: the next Échap is its own, not the main window's.
+            $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+            $at = $AE::FocusedElement
+            while ($at -and $at.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) { $at = $walker.GetParent($at) }
+            if (-not $at -or $at.Current.Name -ne 'Paramètres') { $problems.Add("kept open, the keyboard is in '$(if ($at) { $at.Current.Name })'") }
             Close-SettingsWindow $settingsWindow
             if (Test-SettingsOpen) { $problems.Add('the second close didn''t close Paramètres') }
         }

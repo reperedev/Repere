@@ -20,7 +20,7 @@ BeforeAll {
         # (SettingsWindow.ps1, Set-MoveRoot) changes them.
         'moverootlist'
         # The language chosen in Paramètres: Language.ps1 reads it as Repère starts, Paramètres › Apparence (Theme.ps1)
-        # changes it, and SettingsWindow.ps1 saves it.
+        # changes it.
         'languagechoice'
     )
 

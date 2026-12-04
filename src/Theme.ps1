@@ -1556,14 +1556,29 @@ function Set-UiDensity {
 function Set-WindowMinSize($Window) {
     # A larger text needs a larger window: its minimum size grows with it (within the screen), which widens it when it's
     # narrower, so the action bar or a dialog's buttons aren't cut off. A wider font too: the width its content was
-    # measured to need, when it's more.
+    # measured to need, when it's more. Within the work area of the screen it's on (Get-ScreenWorkArea), not only the
+    # main screen's: a window that grows past that screen's right or bottom edge is moved back in first.
     $base = $script:BaseMinSize[$Window]
     if (-not $base) { return }
-    $area = [System.Windows.SystemParameters]::WorkArea
-    $width = $base.Width * $script:Appearance.TextScale
-    if ($script:ContentMinWidth.ContainsKey($Window)) { $width = [Math]::Max($width, $script:ContentMinWidth[$Window]) }
-    $Window.MinWidth = [Math]::Min($width, $area.Width)
-    $Window.MinHeight = [Math]::Min($base.Height * $script:Appearance.TextScale, $area.Height)
+    $width = if ($Window.ActualWidth -gt 0) { $Window.ActualWidth } else { $Window.Width }
+    $height = if ($Window.ActualHeight -gt 0) { $Window.ActualHeight } else { $Window.Height }
+    $placed = -not ([double]::IsNaN($Window.Left) -or [double]::IsNaN($Window.Top) -or [double]::IsNaN($width) -or [double]::IsNaN($height))
+    $place = if ($placed) { [System.Windows.Rect]::new($Window.Left, $Window.Top, $width, $height) } else { [System.Windows.Rect]::Empty }
+    $area = Get-ScreenWorkArea $place
+    $minWidth = $base.Width * $script:Appearance.TextScale
+    if ($script:ContentMinWidth.ContainsKey($Window)) { $minWidth = [Math]::Max($minWidth, $script:ContentMinWidth[$Window]) }
+    $minWidth = [Math]::Min($minWidth, $area.Width)
+    $minHeight = [Math]::Min($base.Height * $script:Appearance.TextScale, $area.Height)
+    # Only when it grows: one moved off its screen's edge by hand stays there otherwise. Maximized or minimized, Windows
+    # places it.
+    if ($placed -and $Window.WindowState -eq 'Normal' -and ($minWidth -gt $width -or $minHeight -gt $height)) {
+        $grown = [System.Windows.Rect]::new($Window.Left, $Window.Top, [Math]::Max($width, $minWidth), [Math]::Max($height, $minHeight))
+        $fit = Get-RectInArea $grown $area
+        if ($fit.Left -ne $Window.Left) { $Window.Left = $fit.Left }
+        if ($fit.Top -ne $Window.Top) { $Window.Top = $fit.Top }
+    }
+    $Window.MinWidth = $minWidth
+    $Window.MinHeight = $minHeight
 }
 
 function Set-WindowContentWidth($Window, [double]$Width) {
@@ -1577,7 +1592,8 @@ function Set-WindowContentWidth($Window, [double]$Width) {
 function Get-WindowPlacement($Saved, [System.Windows.Rect]$Area, [double]$Width, [double]$Height, [double]$MinWidth, [double]$MinHeight) {
     # The main window's size and place as it opens: always centered on $Area, the work area of the screen Repère was
     # launched on (Get-CursorWorkArea), wherever it was closed. Its size as saved (fenetre.json), or $Width by $Height
-    # without a usable one; at least its minimum size, at most $Area's. Maximized if it was closed maximized.
+    # without a usable one; at least its minimum size (at the text size chosen: Set-WindowMinSize), at most $Area's,
+    # even when that minimum is larger. Maximized if it was closed maximized.
     $size = @{ Width = $Width; Height = $Height }
     if ($Saved) {
         $Saved = $Saved | Select-Object Width, Height, Maximized
@@ -1590,8 +1606,8 @@ function Get-WindowPlacement($Saved, [System.Windows.Rect]$Area, [double]$Width,
         if ($read.Count -eq 2) { $size = $read }
     }
     $placement = @{
-        Width = [Math]::Max($MinWidth, [Math]::Min($size.Width, $Area.Width))
-        Height = [Math]::Max($MinHeight, [Math]::Min($size.Height, $Area.Height))
+        Width = [Math]::Min($Area.Width, [Math]::Max($MinWidth, $size.Width))
+        Height = [Math]::Min($Area.Height, [Math]::Max($MinHeight, $size.Height))
         Maximized = [bool]($Saved -and $Saved.Maximized -eq $true)
     }
     $placement.Left = $Area.Left + ($Area.Width - $placement.Width) / 2
@@ -1809,18 +1825,22 @@ function Register-WindowHeightCap([System.Windows.Window]$Window) {
 }
 
 function Register-OwnerFocus([System.Windows.Window]$Window) {
-    # A window that leaves its owner usable (Propriétés, Caractéristiques, Comparer les groupes, Paramètres): when it
+    # A window that leaves its owner usable (Propriétés, Caractéristiques, Comparer les groupes; Paramètres calls
+    # Set-OwnerFocus itself): when it
     # closes, or hides, while it's the active window, Windows gives the focus to the next window in its own order, which
     # can be another application's: Repère then goes behind it, as if minimized. The window it was opened from is
     # activated first: its Tag's ReturnTo (a group's Propriétés opened from Comparer les groupes is owned by the main
     # window, so it outlives the comparison), while that's shown, otherwise its owner. Not while Repère closes.
-    $Window.Add_Closing({
-        param($window)
-        if (-not $window.IsActive -or $script:Settings.Exiting) { return }
-        $back = if ($window.Tag -is [hashtable] -and $window.Tag['ReturnTo'] -is [System.Windows.Window]) { $window.Tag['ReturnTo'] }
-        if (-not $back -or -not $back.IsVisible) { $back = $window.Owner }
-        if ($back -and $back.IsVisible -and $back.WindowState -ne 'Minimized') { $null = $back.Activate() }
-    })
+    $Window.Add_Closing({ param($window) Set-OwnerFocus $window })
+}
+
+function Set-OwnerFocus($Window) {
+    # Register-OwnerFocus's part, for a window that may refuse to close: called once it's sure to close or hide, just
+    # before (Paramètres hides itself, or stays on what it can't save, and then keeps the keyboard).
+    if (-not $Window.IsActive -or $script:Settings.Exiting) { return }
+    $back = if ($Window.Tag -is [hashtable] -and $Window.Tag['ReturnTo'] -is [System.Windows.Window]) { $Window.Tag['ReturnTo'] }
+    if (-not $back -or -not $back.IsVisible) { $back = $Window.Owner }
+    if ($back -and $back.IsVisible -and $back.WindowState -ne 'Minimized') { $null = $back.Activate() }
 }
 
 function Update-WindowCaption($Window) {
@@ -2411,7 +2431,8 @@ function Connect-AppearancePanel($Root) {
             Save-Appearance
         })
     }
-    # Langue: saved with Paramètres' other settings (SettingsWindow.ps1), for the next launch.
+    # Langue: saved with Paramètres' other settings (Save-LanguageChoice), for the next launch. Only the language: the
+    # rest of the file stays as another Repère open meanwhile may have saved it.
     $languageBox = $Root.FindName('language_list')
     foreach ($name in $script:LanguageChoices.Keys) { $languageBox.Items.Add($name) | Out-Null }
     $languageBox.Add_SelectionChanged({
@@ -2420,7 +2441,7 @@ function Connect-AppearancePanel($Root) {
         $choice = $script:LanguageChoices[[string]$box.SelectedItem]
         if ($choice -eq $script:LanguageChoice) { return }
         $script:LanguageChoice = $choice
-        Save-SettingFile
+        Save-LanguageChoice $choice
     })
     $Root.FindName('text_reset').Add_Click({
         $script:Appearance.FontFamily = 'Segoe UI'

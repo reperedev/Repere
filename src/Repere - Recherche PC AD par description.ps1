@@ -866,7 +866,10 @@ $win.MinWidth = if ($showDomains) { 1142 } else { 1122 }
 # splash was: not where it was closed.
 $windowSettingPath = Get-SettingPath 'fenetre.json'
 $windowSetting = Read-JsonSetting $windowSettingPath Width, Height, Maximized, Page
-$placement = Get-WindowPlacement $windowSetting (Get-CursorWorkArea (Get-RepereLaunchCursor)) $win.Width $win.Height $win.MinWidth $win.MinHeight
+# Centered at the size its minimum will have at the text size chosen (Set-WindowMinSize, once it's loaded): centered
+# at 100 %'s, a larger text would then widen it past its screen's right edge.
+$placement = Get-WindowPlacement $windowSetting (Get-CursorWorkArea (Get-RepereLaunchCursor)) $win.Width $win.Height `
+    ($win.MinWidth * $script:Appearance.TextScale) ($win.MinHeight * $script:Appearance.TextScale)
 $win.WindowStartupLocation = 'Manual'
 $win.Left = $placement.Left
 $win.Top = $placement.Top
@@ -1530,13 +1533,18 @@ $win.Add_Closing({
     Clear-SecretClipboard -Closing
 })
 
+# Whether the window was maximized before it was reduced: closed from the taskbar while reduced, it opens again as it
+# was shown (Save-WindowSetting).
+$windowMaximized = [bool]$placement.Maximized
+$win.Add_StateChanged({ if ($script:win.WindowState -ne 'Minimized') { $script:windowMaximized = $script:win.WindowState -eq 'Maximized' } })
+
 function Save-WindowSetting {
-    # The window's size (its normal one when it's maximized or reduced), and the page shown. Not its place: it opens
-    # centered on the screen it's launched on.
+    # The window's size (its normal one when it's maximized or reduced), whether it's maximized (or was, before it was
+    # reduced), and the page shown. Not its place: it opens centered on the screen it's launched on.
     $bounds = if ($script:win.WindowState -eq 'Normal') { [System.Windows.Rect]::new($script:win.Left, $script:win.Top, $script:win.ActualWidth, $script:win.ActualHeight) } else { $script:win.RestoreBounds }
     $setting = [ordered]@{}
     if (-not $bounds.IsEmpty) { $setting.Width = [Math]::Round($bounds.Width); $setting.Height = [Math]::Round($bounds.Height) }
-    $setting.Maximized = $script:win.WindowState -eq 'Maximized'
+    $setting.Maximized = if ($script:win.WindowState -eq 'Minimized') { $script:windowMaximized } else { $script:win.WindowState -eq 'Maximized' }
     $setting.Page = if ($script:UserPage.Shown) { 'users' } elseif ($script:GroupPage.Shown) { 'groups' } else { 'computers' }
     Save-JsonSetting $script:windowSettingPath $setting
 }

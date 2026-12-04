@@ -24,7 +24,7 @@ function Read-SavedLanguage([ref]$Unreadable) {
 }
 
 function Save-LanguageChoice([string]$Choice) {
-    # $Choice in parametres.json, the rest of the file as it is (SettingsWindow.ps1's Save-SettingFile writes the same).
+    # $Choice in parametres.json, the rest of the file as it is (Paramètres › Apparence saves it so, Theme.ps1).
     Save-JsonSetting $script:LanguageSettingPath @{ Language = $Choice } -Merge
 }
 

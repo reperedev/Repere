@@ -45,6 +45,9 @@ function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Mer
     # $Setting (a hashtable, ordered for a file that reads well) as the file, its folder made first. -Merge: the file's
     # other settings are kept as they are (parametres.json, which Paramètres and the language both write). Not being able
     # to save (a read-only profile) mustn't get in the way: said in the console.
+    # Written beside it first, under a name of this write's own: two Repère open at once, or two saves, don't write the
+    # same file halfway.
+    $temporary = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         # A file that's there but can't be read has settings this save can't keep: it's moved aside, as it is, to
         # <name>.illisible (the last one kept), rather than written over (#243), as the toast at start says. Read again
@@ -67,11 +70,11 @@ function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Mer
         }
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $Path) -ErrorAction Stop
         # Beside it first: stopped halfway, the file stays whole.
-        $Setting | ConvertTo-Json -Depth $Depth | Set-Content -LiteralPath "$Path.tmp" -Encoding utf8 -ErrorAction Stop
-        Move-Item -LiteralPath "$Path.tmp" -Destination $Path -Force -ErrorAction Stop
+        $Setting | ConvertTo-Json -Depth $Depth | Set-Content -LiteralPath $temporary -Encoding utf8 -ErrorAction Stop
+        Move-Item -LiteralPath $temporary -Destination $Path -Force -ErrorAction Stop
     }
     catch {
         Write-Host ((Tr '{0} non enregistré : {1}') -f (Split-Path $Path -Leaf), $_)
-        Remove-Item -LiteralPath "$Path.tmp" -ErrorAction Ignore
+        Remove-Item -LiteralPath $temporary -ErrorAction Ignore
     }
 }

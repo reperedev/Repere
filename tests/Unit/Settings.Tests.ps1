@@ -31,6 +31,12 @@ Describe 'Get-WindowPlacement' {
         Get-Placed ([pscustomobject]@{ Width = 600; Height = 5000 }) | Should -BeExactly '2330 0 1100 1032 False'
     }
 
+    It 'Is at most the work area even when its minimum is larger (a large text on a small screen)' {
+        # The minimum at 200 %: 2200 × 1040.
+        $placement = Get-WindowPlacement ([pscustomobject]@{ Width = 1300; Height = 800 }) $Area 1180 760 2200 1040
+        "$($placement.Left) $($placement.Top) $($placement.Width) $($placement.Height)" | Should -BeExactly '1920 0 1920 1032'
+    }
+
     It 'Reads the numbers as JSON writes them, whatever the culture' {
         Get-Placed ('{"Width":1300.5,"Height":800}' | ConvertFrom-Json) | Should -BeExactly '2229.75 116 1300.5 800 False'
     }
@@ -65,6 +71,70 @@ Describe 'Get-RectInArea: a window kept above the taskbar' {
     It 'Keeps to a second screen, left of the main one or above it' {
         $fit = Get-RectInArea ([System.Windows.Rect]::new(-1000, -500, 880, 800)) ([System.Windows.Rect]::new(-1280, -1024, 1280, 984))
         "$($fit.Left) $($fit.Top)" | Should -BeExactly '-1000 -840'
+    }
+}
+
+Describe 'Set-WindowMinSize: a larger text widens a window, within its screen' {
+    BeforeAll {
+        $script:Main = [System.Windows.SystemParameters]::WorkArea
+        $script:SavedScale = $script:Appearance.TextScale
+    }
+    AfterAll { $script:Appearance.TextScale = $script:SavedScale }
+    BeforeEach {
+        # A window near the main screen's right edge, its minimum 800 × 500 at 100 %.
+        $script:Window = [System.Windows.Window]::new()
+        $Window.Width = 900
+        $Window.Height = 600
+        $Window.Left = $Main.Right - 1000
+        $Window.Top = $Main.Top + 20
+        $script:BaseMinSize[$Window] = @{ Width = 800; Height = 500 }
+    }
+    AfterEach { $script:BaseMinSize.Remove($Window) }
+
+    It 'Moves it left as its minimum grows past the right edge of its screen' {
+        $script:Appearance.TextScale = 1.5
+        Set-WindowMinSize $Window
+        $Window.MinWidth | Should -Be ([Math]::Min(1200, $Main.Width))
+        $Window.Left + $Window.MinWidth | Should -BeLessOrEqual $Main.Right
+        $Window.Left | Should -BeGreaterOrEqual $Main.Left
+    }
+
+    It 'Leaves it where it is when it doesn''t grow, even past the edge' {
+        $script:Appearance.TextScale = 1.0
+        $Window.Left = $Main.Right - 300
+        Set-WindowMinSize $Window
+        $Window.Left | Should -Be ($Main.Right - 300)
+        $Window.MinWidth | Should -Be 800
+    }
+}
+
+Describe 'Set-OwnerFocus: the window it was opened from takes the keyboard back' {
+    BeforeAll {
+        function New-FakeWindow([bool]$Active = $false, [bool]$Visible = $true, [string]$State = 'Normal', $Owner = $null, $Tag = $null) {
+            # What Set-OwnerFocus reads of a window, and how many times it was activated.
+            $window = [pscustomobject]@{ IsActive = $Active; IsVisible = $Visible; WindowState = $State; Owner = $Owner; Tag = $Tag; Activated = 0 }
+            $window | Add-Member ScriptMethod Activate { $this.Activated++; $true }
+            $window
+        }
+    }
+    BeforeEach { $script:Settings.Exiting = $false }
+    AfterAll { $script:Settings.Exiting = $false }
+
+    It 'Activates the owner of the active window' {
+        $owner = New-FakeWindow
+        Set-OwnerFocus (New-FakeWindow -Active $true -Owner $owner)
+        $owner.Activated | Should -Be 1
+    }
+
+    It 'Leaves the owner alone when <Case>' -ForEach @(
+        @{ Case = 'the window isn''t the active one'; Active = $false; State = 'Normal'; Exiting = $false }
+        @{ Case = 'the owner is minimized'; Active = $true; State = 'Minimized'; Exiting = $false }
+        @{ Case = 'Repère is closing'; Active = $true; State = 'Normal'; Exiting = $true }
+    ) {
+        $owner = New-FakeWindow -State $State
+        $script:Settings.Exiting = $Exiting
+        Set-OwnerFocus (New-FakeWindow -Active $Active -Owner $owner)
+        $owner.Activated | Should -Be 0
     }
 }
 
@@ -412,6 +482,16 @@ Describe 'Read-JsonSetting and Save-JsonSetting: every settings file read and wr
         "$($saved.Language) $(@($saved.MoveRoots) -join ',')" | Should -BeExactly 'fr OU=Postes,DC=demo,DC=local'
     }
 
+    It 'Writes through a temporary file of its own, so another Repère''s left beside it doesn''t stop it, and leaves none' {
+        # Two Repère open at once used the same <name>.tmp: here one the other holds (a folder, which can't be written).
+        $null = New-Item -ItemType Directory -Force -Path "$File.tmp"
+        Mock Write-Host { }
+        Save-JsonSetting $File ([ordered]@{ A = 1 })
+        (Read-JsonSetting $File A).A | Should -Be 1
+        Should -Invoke Write-Host -Times 0
+        @(Get-ChildItem -LiteralPath (Split-Path $File) -Filter '*.tmp' -File).Count | Should -Be 0
+    }
+
     It 'Says so, without stopping, when the file can''t be written' {
         # The folder's place is a file: no folder can be made there.
         $null = New-Item -ItemType Directory -Force -Path $Folder
@@ -424,5 +504,31 @@ Describe 'Read-JsonSetting and Save-JsonSetting: every settings file read and wr
     It 'Every settings file is in the same folder' {
         @($AppearancePath, $PasswordSettingPath, $RestartSettingsPath, $SettingsPath, $LanguageSettingPath) | ForEach-Object { Split-Path $_ } |
             Select-Object -Unique | Should -BeExactly $SettingsFolder
+    }
+}
+
+Describe 'Get-SettingsWindowXaml: the titles put into Paramètres'' XAML' {
+    BeforeAll {
+        $script:SavedSections = $script:SettingsSections
+        $script:SavedShortcuts = $script:SettingsShortcuts
+        if (-not (Get-Variable RepereVersion -Scope Script -ErrorAction Ignore)) { $script:RepereVersion = '0.0.0' }
+    }
+    AfterAll {
+        $script:SettingsSections = $script:SavedSections
+        $script:SettingsShortcuts = $script:SavedShortcuts
+    }
+
+    It 'Escapes a section''s or a group''s title that holds what XAML reads otherwise: <Title>' -ForEach @(
+        @{ Title = 'Raccourcis & touches' }
+        @{ Title = 'Les "touches" <clavier>' }
+        @{ Title = '{Temporaire}' }
+    ) {
+        $script:SettingsSections = [ordered]@{ shortcuts = @{ Title = $Title; Icon = 'keyboard' } }
+        $script:SettingsShortcuts = @(, @($Title, 'F5', 'Lire de nouveau'))
+        $xaml = [xml](Get-SettingsWindowXaml).Replace('{{APPEARANCE}}', '')
+        $names = [System.Xml.XmlNamespaceManager]::new($xaml.NameTable)
+        $names.AddNamespace('w', 'http://schemas.microsoft.com/winfx/2006/xaml/presentation')
+        $xaml.SelectSingleNode('//w:ListBoxItem', $names).GetAttribute('AutomationProperties.Name') | Should -BeExactly $(if ($Title.StartsWith('{')) { "{}$Title" } else { $Title })
+        @($xaml.SelectNodes('//w:TextBlock', $names) | ForEach-Object { $_.GetAttribute('Text') }) | Should -Contain $(if ($Title.StartsWith('{')) { "{}$Title" } else { $Title })
     }
 }
