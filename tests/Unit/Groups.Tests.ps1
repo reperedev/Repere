@@ -503,6 +503,16 @@ Describe 'The add dialogs, searched at each pause in the typing' {
         @(Get-LoggedQuery 'Get-ADGroup').ResultSetSize | Should -Be 52
     }
 
+    It 'Ajouter des membres leaves out the members of the group, by the search itself, listed or not' {
+        # GG-Accueil holds Julie Bertrand, not Jean Bertrand; GG-Logiciel-Office holds ORD-01; DL-Partage-Accueil holds GG-Accueil.
+        @((Get-GroupMemberChoice 'demo.local' 'bert' @() 'CN=GG-Accueil,OU=Groupes,DC=demo,DC=local').Items).Name | Should -Be @('Jean Bertrand')
+        (Get-LoggedQuery 'Get-ADUser')[0].LDAPFilter | Should -BeExactly '(&(objectCategory=person)(objectClass=user)(anr=bert)(!(memberOf=CN=GG-Accueil,OU=Groupes,DC=demo,DC=local)))'
+        @((Get-GroupMemberChoice 'demo.local' 'ORD-0' @() 'CN=GG-Logiciel-Office,OU=Groupes,DC=demo,DC=local').Items).Name | Should -Not -Contain 'ORD-01'
+        @((Get-GroupMemberChoice 'demo.local' 'ORD-0' @()).Items).Name | Should -Contain 'ORD-01'
+        @((Get-GroupMemberChoice 'demo.local' 'GG-Acc' @() 'CN=DL-Partage-Accueil,OU=Groupes,DC=demo,DC=local').Items) | Should -BeNullOrEmpty
+        @((Get-GroupMemberChoice 'demo.local' 'GG-Acc' @()).Items).Name | Should -Be @('GG-Accueil')
+    }
+
     It 'Ajouter à un groupe asks AD for no more than it shows: 50, and the groups the user is in' {
         $found = Get-UserGroupChoice 'demo.local' 'accueil' @('CN=GG-Accueil,OU=Groupes,DC=demo,DC=local')
         @($found.Items).Name | Should -Be @('DL-Imprimantes-Accueil', 'DL-Partage-Accueil', 'GG-Postes-Accueil')
@@ -819,6 +829,21 @@ Describe "A group's Propriétés reads and changes its members on its domain's P
         Clear-FakeADLog
         { Read-GroupDetail $row '' 'dc1.demo.local' } | Should -Throw
         @(Get-LoggedQuery 'Get-ADGroup' | ForEach-Object Server) | Should -Be @('dc1.demo.local')
+    }
+
+    It 'Adds members on the PDC, one already in the group counted as added rather than failed' {
+        $test = Get-TestGroup 'GG-Accueil'
+        $julie = [pscustomobject]@{ Name = 'Julie Bertrand'; DistinguishedName = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local' }
+        $jean = [pscustomobject]@{ Name = 'Jean Bertrand'; DistinguishedName = (Get-TestUser 'Jean Bertrand').DistinguishedName }
+        Clear-FakeADLog
+        $result = Add-GroupMemberList $test.Row @($julie, $jean)
+        @($result.Added) | Should -Be @('Julie Bertrand', 'Jean Bertrand')
+        $result.Failed | Should -BeNullOrEmpty
+        @(Get-LoggedQuery 'Add-ADGroupMember' | ForEach-Object Server | Sort-Object -Unique) | Should -BeExactly 'dc1.demo.local'
+        (Get-ADGroup -Server demo.local -Identity $test.Row.DistinguishedName -Properties member).member | Should -Contain $jean.DistinguishedName
+        # Any other refusal still fails: an account of another domain, which a global group refuses.
+        $nadia = [pscustomobject]@{ Name = 'Nadia Moreau'; DistinguishedName = 'CN=Nadia Moreau,OU=Utilisateurs,DC=nord,DC=demo,DC=local' }
+        @((Add-GroupMemberList $test.Row @($nadia)).Failed) | Should -HaveCount 1
     }
 
     It 'Removes a member of its own domain on the PDC, and on another DC when the PDC does not answer' {

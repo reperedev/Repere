@@ -766,12 +766,16 @@ function Test-FakeLdapUser($User, [string]$Filter) {
     # The LDAP filters the Utilisateurs page builds: (&(objectCategory=person)(objectClass=user)…) with (anr=…),
     # (lockoutTime>=1), (userAccountControl:1.2.840.113556.1.4.803:=2) for disabled accounts, (description=*…*), and
     # (distinguishedName=…) for one user opened from a group's members, and an OR of logins, UPNs, emails and names
-    # (Liste d'identifiants).
+    # (Liste d'identifiants), and (!(memberOf=<group DN>)) for the accounts not in a group (Ajouter des membres…).
     # anr matches the start of the first name, last name, display name or login, or of « first last »: not the email,
     # which a real DC's default ANR attributes leave out (mail and userPrincipalName are searched for themselves).
-    # An OR inside the AND: whether one of its clauses matches, then taken out of it.
+    # An OR inside the AND: whether one of its clauses matches, then taken out of it; a NOT: whether it doesn't.
     foreach ($inner in [regex]::Matches($Filter, '\(\|(?:\([^()]+\))+\)')) {
         if (-not @([regex]::Matches($inner.Value, '\([^()|]+\)') | Where-Object { Test-FakeLdapUser $User $_.Value }).Count) { return $false }
+        $Filter = $Filter.Replace($inner.Value, '')
+    }
+    foreach ($inner in [regex]::Matches($Filter, '\(!(\([^()]+\))\)')) {
+        if (Test-FakeLdapUser $User $inner.Groups[1].Value) { return $false }
         $Filter = $Filter.Replace($inner.Value, '')
     }
     foreach ($clause in [regex]::Matches($Filter, '\(([^()&|!]+)\)')) {
@@ -793,6 +797,7 @@ function Test-FakeLdapUser($User, [string]$Filter) {
             '^mail=' { Test-FakeADLike $User.mail $value }
             '^displayName=' { $User.DisplayName -and $User.DisplayName -eq $value }
             '^name=' { $User.Name -eq $value }
+            '^memberOf=' { [bool]@($script:Store.Groups | Where-Object { $_.DistinguishedName -eq $value -and $_.Members -contains $User.DistinguishedName }).Count }
             default { throw "Error parsing query: '$Filter'" }
         }
         if (-not $matched) { return $false }
@@ -981,8 +986,8 @@ function Get-ADDomain {
 }
 
 function Get-ADComputer {
-    # A search with -Filter, one with -LDAPFilter (the computers a selection names by DN: Test-FakeLdapMember), or one
-    # computer by its DN (-Identity).
+    # A search with -Filter, one with -LDAPFilter (the computers a selection names by DN, or Ajouter des membres…'s,
+    # by the start of their name and not in the group: Test-FakeLdapMember), or one computer by its DN (-Identity).
     [CmdletBinding(DefaultParameterSetName = 'Filter')]
     param(
         [Parameter(Mandatory, ParameterSetName = 'Filter')]
@@ -1000,6 +1005,7 @@ function Get-ADComputer {
 
         # A search's results at most (logged, for the tests that check a search is bounded).
         [Parameter(ParameterSetName = 'Filter')]
+        [Parameter(ParameterSetName = 'LDAPFilter')]
         [int]$ResultSetSize = [int]::MaxValue,
 
         # Accepted for compatibility: the fake computers already have every property.
@@ -1014,7 +1020,7 @@ function Get-ADComputer {
     if ($LDAPFilter) {
         return $script:Store.Computers | Where-Object {
             (Test-FakeADInDomain $_.DistinguishedName $domainDN) -and (Test-FakeLdapMember ([pscustomobject]@{ DistinguishedName = $_.DistinguishedName; ObjectClass = 'computer'; Name = $_.Name; sAMAccountName = $_.SamAccountName; PrimaryGroupID = $_.PrimaryGroupID }) $LDAPFilter $domainDN)
-        } | Select-Object *
+        } | Select-Object -First $ResultSetSize | Select-Object *
     }
     if ($Identity) {
         # A copy, with what Groupes… reads: its direct groups (MemberOf), its primary group, and the SIDs of every
@@ -2139,6 +2145,8 @@ function Test-FakeLdapGroup($Group, [string]$Filter) {
             '^description=' { Test-FakeADLike $Group.Description $value }
             '^anr=' { [bool]@($Group.Name, $Group.SamAccountName | Where-Object { $_ -and $_.StartsWith($value, [System.StringComparison]::OrdinalIgnoreCase) }).Count }
             '^member=' { $Group.Members -contains $value }
+            # The groups in a group (Ajouter des membres… leaves its members out: (!(memberOf=<DN>))).
+            '^memberOf=' { [bool]@($script:Store.Groups | Where-Object { $_.DistinguishedName -eq $value -and $_.Members -contains $Group.DistinguishedName }).Count }
             # groupType's bits: 4 domain local, 8 universal (tests\Test-RepereAD.ps1 picks one of each).
             '^groupType:1\.2\.840\.113556\.1\.4\.803:=4$' { $Group.GroupScope -eq 'DomainLocal' }
             '^groupType:1\.2\.840\.113556\.1\.4\.803:=8$' { $Group.GroupScope -eq 'Universal' }

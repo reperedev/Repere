@@ -466,9 +466,10 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
   </Border>
 </StackPanel>
 '@))
-    # Those listed are left out of the choices (one not listed is refused by AD, and said).
+    # Its members are left out of the choices by the search itself (Get-GroupMemberChoice), those listed and the group
+    # by their DN.
     $already = @($Listed) + $Row.DistinguishedName
-    $content.Tag = @{ Domain = $Row.Domain; Already = $already; Timer = $null }
+    $content.Tag = @{ Domain = $Row.Domain; Group = [string]$Row.DistinguishedName; Already = $already; Timer = $null }
     $timer = [System.Windows.Threading.DispatcherTimer]::new()
     $timer.Interval = [timespan]::FromMilliseconds(300)
     $timer.Tag = $content
@@ -502,7 +503,8 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
 
 function Add-GroupMemberList($Row, $Members) {
     # The members ($Members: the picker's items) into the group, one by one, as Added (their names) and Failed (a line
-    # for each AD refused). On a search runspace (Start-GroupMemberWrite): each one's Problem as it goes too
+    # for each AD refused). One already in it (Test-GroupRefusal: $GroupAlreadyIn) is as wanted: added, as Ajouter à
+    # un groupe says it. On a search runspace (Start-GroupMemberWrite): each one's Problem as it goes too
     # (Add-WriteProgress, by index).
     $added = [System.Collections.Generic.List[string]]::new()
     $Members = @($Members)
@@ -510,7 +512,8 @@ function Add-GroupMemberList($Row, $Members) {
         $member = $Members[$i]
         try {
             # On the DC the window reads again (Invoke-UserChange: the PDC), so the member shows at once (#256).
-            $null = Invoke-UserChange $Row.Domain { param($server) Add-ADGroupMember -Server $server -Identity $Row.DistinguishedName -Members $member.DistinguishedName -ErrorAction Stop }
+            try { $null = Invoke-UserChange $Row.Domain { param($server) Add-ADGroupMember -Server $server -Identity $Row.DistinguishedName -Members $member.DistinguishedName -ErrorAction Stop } }
+            catch { if (-not (Test-GroupRefusal $_.Exception $script:GroupAlreadyIn)) { throw } }
             $added.Add($member.Name)
             Add-WriteProgress $i @{ Problem = $null }
         }
@@ -541,7 +544,7 @@ function Start-GroupMemberWrite([bool]$Add, $Row, $Members, $Window, $Context, [
     })
     $group = [pscustomobject]@{ Name = [string]$Row.Name; Domain = [string]$Row.Domain; DistinguishedName = [string]$Row.DistinguishedName }
     $null = Start-ADWrite -Keys @($pending | ForEach-Object { & $key $_ }) -Command $(if ($Add) { 'Add-GroupMemberList' } else { 'Remove-GroupMemberList' }) `
-        -Arguments @($group, $copies) -Functions 'Get-GroupMemberObject' -Variables @{ MemberReadKinds = $script:MemberReadKinds } -Count $copies.Count -Window $Window `
+        -Arguments @($group, $copies) -Functions 'Get-GroupMemberObject', 'Test-GroupRefusal' -Variables @{ MemberReadKinds = $script:MemberReadKinds; GroupAlreadyIn = $script:GroupAlreadyIn } -Count $copies.Count -Window $Window `
         -Context @{ Add = $Add; Group = $group; Members = $copies; Context = $Context; OnDone = $OnDone } -OnDone {
         param($write, $outcome)
         Complete-GroupMemberWrite $write $outcome
@@ -578,7 +581,7 @@ function Find-GroupMemberChoice($Content) {
         return
     }
     if (-not $Content.FindName('member_results').Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
-    Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already) -Functions 'Get-LdapText', 'Get-ADFilterText' `
+    Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $Content.Tag.Group) -Functions 'Get-LdapText' `
         -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
         $content = $context.Content
@@ -604,18 +607,21 @@ function Show-GroupMemberChoice($Content, $Items) {
     foreach ($item in $Items) { if ($keptNames -notcontains $item.DistinguishedName) { $null = $list.Items.Add($item) } }
 }
 
-function Get-GroupMemberChoice([string]$Domain, [string]$Text, [string[]]$Already) {
+function Get-GroupMemberChoice([string]$Domain, [string]$Text, [string[]]$Already, [string]$Group) {
     # The users, computers and groups of $Domain whose name starts with $Text, those in $Already left out: as Items.
+    # $Group's members are left out by the searches themselves (memberOf, which its domain's DCs know): a group of
+    # thousands, or one whose list was searched, doesn't offer an account already in it, which AD would refuse.
     # It runs at each pause in the typing, from the first letter: each search asks AD for no more than can be shown (50,
     # and those in $Already, left out after), so « a » doesn't make the DC send every account that starts with it.
     $ldap = Get-LdapText $Text
+    $notIn = if ($Group) { "(!(memberOf=$(Get-LdapText $Group)))" } else { '' }
     $size = 50 + @($Already).Count
     $found = @(
-        Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(anr=$ldap))" -ResultSetSize $size -ErrorAction Stop |
+        Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(anr=$ldap)$notIn)" -ResultSetSize $size -ErrorAction Stop |
             ForEach-Object { @{ Object = $_; Kind = Tr 'Utilisateur'; Login = $_.SamAccountName } }
-        Get-ADComputer -Server $Domain -Filter "Name -like '$(Get-ADFilterText $Text -Wildcard)*'" -ResultSetSize $size -ErrorAction Stop |
+        Get-ADComputer -Server $Domain -LDAPFilter "(&(name=$ldap*)$notIn)" -ResultSetSize $size -ErrorAction Stop |
             ForEach-Object { @{ Object = $_; Kind = Tr 'Ordinateur'; Login = '' } }
-        Get-ADGroup -Server $Domain -LDAPFilter "(&(objectCategory=group)(anr=$ldap))" -ResultSetSize $size -ErrorAction Stop |
+        Get-ADGroup -Server $Domain -LDAPFilter "(&(objectCategory=group)(anr=$ldap)$notIn)" -ResultSetSize $size -ErrorAction Stop |
             ForEach-Object { @{ Object = $_; Kind = Tr 'Groupe'; Login = '' } }
     ) | Where-Object { $Already -notcontains [string]$_.Object.DistinguishedName } | Select-Object -First 50
     @{ Items = @(foreach ($entry in $found) {
