@@ -353,7 +353,7 @@ function Get-RestartWarning([string]$Name, $Guard, [string]$Problem) {
 function Invoke-ComputerRestart($Computer, $Owner, $Icon) {
     # Redémarrer…: what the computer is is read first, in the background (the pointer says so): a domain controller, a
     # server or the computer Repère runs on is warned of in the dialog, never refused. Then Confirm-ComputerRestart.
-    Start-WindowRead -Kind 'RestartGuard' -Command 'Read-RestartGuard' -Arguments @(, @(ConvertTo-ReadComputer @($Computer))) `
+    Start-WindowRead -Kind 'RestartGuard' -Target (Get-WindowReadTarget @($Computer)) -Owner $Owner -Command 'Read-RestartGuard' -Arguments @(, @(ConvertTo-ReadComputer @($Computer))) `
         -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText' `
         -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout 1) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon } -OnDone {
         param($context, $guard, $problem)

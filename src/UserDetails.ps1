@@ -647,6 +647,9 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
     }
 }
 
+# The windows reading a user listed in one of their cards (Open-DetailTarget), by reference.
+$script:DetailTargetReads = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+
 function Open-DetailTarget($Control) {
     # Propriétés of a group or a user listed in a window's card, in a window of its own (Show-DetailWindow); the window
     # it was opened from reads itself again once that one closes (the other window may have changed a membership). A
@@ -658,19 +661,22 @@ function Open-DetailTarget($Control) {
     # A member has a Kind (an id, in French); a group of Membre de or of a user's Groupes (Get-ObjectGroup) has none.
     $kind = $target.PSObject.Properties['Kind']
     # While a user is read, the window waits: another click, on a user or a group, is ignored.
-    if ($window.Cursor -eq [System.Windows.Input.Cursors]::Wait) { return }
+    if ($script:DetailTargetReads.Contains($window)) { return }
     if ($kind -and $kind.Value -eq 'Utilisateur') {
         # Already open, or no room for it: not read for nothing.
         if (Show-OpenDetailWindow (Get-DetailWindowKey 'user_detail' $target)) { return }
         if (-not (Test-DetailWindowRoom ([string]$target.Name) $window)) { return }
-        # Read in the background, the window waiting meanwhile.
-        $window.Cursor = [System.Windows.Input.Cursors]::Wait
+        # Read in the background, the window's pointer saying so meanwhile (Enter-BusyWindow: counted, so a change of
+        # the window that ends first doesn't take it away).
+        $null = $script:DetailTargetReads.Add($window)
+        Enter-BusyWindow $window
         $filter = "(&(objectCategory=person)(objectClass=user)(distinguishedName=$(Get-LdapText ([string]$target.DistinguishedName))))"
         try {
             Start-UserRowRead $filter @([string]$target.Domain) -Context @{ Window = $window; Target = $target } -OnDone {
                 param($context, $row, $problem)
                 $window = $context.Window
-                $window.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+                $null = $script:DetailTargetReads.Remove($window)
+                Exit-BusyWindow $window
                 # Closed meanwhile: nothing to open from.
                 if (-not $window.IsVisible) { return }
                 if (-not $row) {
@@ -683,7 +689,8 @@ function Open-DetailTarget($Control) {
         }
         catch {
             # Not started: the window doesn't wait for it.
-            $window.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+            $null = $script:DetailTargetReads.Remove($window)
+            Exit-BusyWindow $window
             Show-Dialog -Title (Tr 'Propriétés') -Message ((Tr '✖ {0} : propriétés non lues ({1})') -f $target.Name, $_.Exception.Message) -Owner $window
         }
         return

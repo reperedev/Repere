@@ -175,7 +175,7 @@ function Show-LapsDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
     # Reads every computer's password in the background (nothing is written to AD), then the window. $Detail: the
     # computer's Propriétés it was asked from, which the window opens over, or the main one once it has closed
     # meanwhile (Get-DetailOwner): a closed window can't own another, and the password would be lost.
-    Start-WindowRead -Kind 'Laps' -Command 'Get-LapsEntryList' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) `
+    Start-WindowRead -Kind 'Laps' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Get-LapsEntryList' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) `
         -Functions 'Get-LapsEntry', 'Get-LapsPassword', 'Format-LapsDate' -Variables @{ hasLapsCommand = $hasLapsCommand } -Timeout (Get-ReadTimeout @($Computers).Count) `
         -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
         param($context, $read, $problem)

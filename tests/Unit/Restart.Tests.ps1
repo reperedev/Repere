@@ -206,7 +206,7 @@ Describe 'Get-RestartWarning: what Redémarrer… warns of (S6)' {
 Describe 'Invoke-ComputerRestart: what the computer is is read before the dialog (S6)' {
     BeforeAll {
         $script:Computer = [pscustomobject]@{ ComputerName = 'DC-01'; HostName = 'DC-01.demo.local'; DistinguishedName = 'CN=DC-01,OU=Domain Controllers,DC=demo,DC=local'; Domain = 'demo.local' }
-        function Start-WindowRead { param($Kind, $Command, $Arguments, $Functions, $Variables, $OnDone, $Context, $Timeout) $script:Read = @{ Kind = $Kind; Command = $Command; Arguments = $Arguments; Functions = $Functions }; & $OnDone $Context $script:Guard $script:Problem }
+        function Start-WindowRead { param($Kind, $Command, $Arguments, $Functions, $Variables, $OnDone, $Context, $Timeout, $Target, $Owner) $script:Read = @{ Kind = $Kind; Command = $Command; Arguments = $Arguments; Functions = $Functions; Target = $Target; Owner = $Owner }; & $OnDone $Context $script:Guard $script:Problem }
         function Confirm-ComputerRestart { param($Computer, $Owner, $Icon, [string[]]$Warnings) $script:Confirmed = $Warnings }
         # ComputerActions.ps1's: it loads only with the window.
         function ConvertTo-ReadComputer($Computers) { foreach ($computer in $Computers) { @{ ComputerName = $computer.ComputerName; DistinguishedName = $computer.DistinguishedName; Domain = $computer.Domain } } }
@@ -218,6 +218,8 @@ Describe 'Invoke-ComputerRestart: what the computer is is read before the dialog
         $script:Problem = $null
         Invoke-ComputerRestart $script:Computer $null $null
         $script:Read.Command | Should -BeExactly 'Read-RestartGuard'
+        # One at a time for this computer, not for every computer (B5).
+        $script:Read.Target | Should -BeExactly $script:Computer.DistinguishedName
         @($script:Read.Arguments[0]) | Should -HaveCount 1
         $script:Read.Arguments[0][0].DistinguishedName | Should -BeExactly $script:Computer.DistinguishedName
         $script:Read.Functions | Should -Contain 'Get-ComputerGuard'

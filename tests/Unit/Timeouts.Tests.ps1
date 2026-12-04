@@ -103,6 +103,59 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         $done.TimedOut | Should -BeFalse
     }
 
+    It 'Says an OnDone that fails in the toast, not only in the hidden console, and still runs the next' {
+        $script:Shown.Clear()
+        $done = @{}
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { throw 'Owner est une fenêtre fermée' }
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { param($context, $read) $done.Read = $read }.GetNewClosure()
+        Wait-Read
+        $done.Read | Should -BeExactly 'lu'
+        $script:Shown | Should -HaveCount 1
+        $script:Shown[0] | Should -BeExactly "Notice: Erreur ✖ Le résultat n'a pas pu être affiché : Owner est une fenêtre fermée Owner est une fenêtre fermée"
+    }
+
+    It 'Never throws from what says an OnDone failed, even without the toast' {
+        function Show-ActionNotice { throw 'pas de fenêtre' }
+        { Show-BackgroundError ([System.Management.Automation.ErrorRecord]::new([exception]::new('raté'), 'Test', 'NotSpecified', $null)) } | Should -Not -Throw
+    }
+
+    It "Reads another computer's LAPS while one reads, not the same one twice, the pointer on the window that asked" {
+        # PC-A's slow read doesn't make Mot de passe LAPS… do nothing in PC-B's Propriétés.
+        $first = [pscustomobject]@{ Cursor = $null }
+        $second = [pscustomobject]@{ Cursor = $null }
+        $done = [System.Collections.Generic.List[string]]::new()
+        $pcA = @{ DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $pcB = @{ DistinguishedName = 'CN=ORD-02,OU=Postes,DC=demo,DC=local' }
+        $reads = $script:BackgroundReadList.Count
+        foreach ($ask in @(@{ Computer = $pcA; Owner = $first; Name = 'A' }, @{ Computer = $pcA; Owner = $first; Name = 'A again' }, @{ Computer = $pcB; Owner = $second; Name = 'B' })) {
+            Start-WindowRead -Kind 'Laps' -Target (Get-WindowReadTarget @($ask.Computer)) -Owner $ask.Owner -Command 'Get-QuickRead' -Context $ask.Name -OnDone {
+                param($context) $done.Add($context)
+            }.GetNewClosure()
+        }
+        $script:BackgroundReadList.Count - $reads | Should -Be 2
+        $first.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        $second.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        $script:win.Cursor | Should -BeNullOrEmpty
+        Wait-Read
+        @($done | Sort-Object) | Should -Be @('A', 'B')
+        $first.Cursor | Should -BeNullOrEmpty
+        $second.Cursor | Should -BeNullOrEmpty
+        $script:WindowReadList.Count | Should -Be 0
+    }
+
+    It 'Knows a read of the same computers whatever their order, and the main window without an owner' {
+        $pcA = @{ DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $pcB = @{ DistinguishedName = 'cn=ORD-02,OU=Postes,DC=demo,DC=local' }
+        Get-WindowReadTarget @($pcB, $pcA) | Should -BeExactly (Get-WindowReadTarget @($pcA, $pcB))
+        $reads = $script:BackgroundReadList.Count
+        Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget @($pcA, $pcB)) -Command 'Get-QuickRead' -OnDone {}
+        Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget @($pcB, $pcA)) -Command 'Get-QuickRead' -OnDone {}
+        $script:BackgroundReadList.Count - $reads | Should -Be 1
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        Wait-Read
+        $script:win.Cursor | Should -BeNullOrEmpty
+    }
+
     It 'Never starts a read waiting for the runspaces that an OnDone stopped earlier in the same tick' {
         # Both wait for runspaces still to open; the first, stopped, stops the second from its OnDone, in the tick
         # that finds them open.
@@ -213,6 +266,33 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         Test-ReadTimedOut @{ Timeout = 120; Handle = $null; Clock = @{ Started = $now.AddHours(-1) } } $now | Should -BeFalse
         Test-ReadTimedOut @{ Timeout = 0; Handle = $handle; Clock = @{ Started = $now.AddHours(-1) } } $now | Should -BeFalse
         Test-ReadTimedOut @{ Timeout = 120; Handle = [pscustomobject]@{ IsCompleted = $true }; Clock = @{ Started = $now.AddHours(-1) } } $now | Should -BeFalse
+    }
+}
+
+Describe 'The search runspaces: enough for searches, reads and changes, whatever the number of domains (P1)' {
+    BeforeAll {
+        # The main script's sizing, from its source: it runs only with the window.
+        $ast = Get-RepereScriptAst $script:RepereMainScript
+        $script:PoolCount = $ast.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'searchThreadCount'
+        }, $true)
+        $script:PoolCall = $ast.Find({
+            param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'CreateRunspacePool'
+        }, $true)
+    }
+
+    It 'Opens <Opened> and allows up to <Most> for <Domains> domain(s)' -ForEach @(
+        # A forest of one domain no longer runs a search, a Propriétés read and a change one after the other.
+        @{ Domains = 1; Opened = 2; Most = 8 }
+        @{ Domains = 3; Opened = 3; Most = 8 }
+        @{ Domains = 6; Opened = 4; Most = 8 }
+    ) {
+        $domainList = @(1..$Domains | ForEach-Object { "d$_.local" })
+        $searchThreadCount = & ([scriptblock]::Create($script:PoolCount.Right.Extent.Text))
+        $searchThreadCount | Should -Be $Opened
+        $script:PoolCall.Arguments[0].Extent.Text | Should -BeExactly '$searchThreadCount'
+        & ([scriptblock]::Create($script:PoolCall.Arguments[1].Extent.Text)) | Should -Be $Most
     }
 }
 

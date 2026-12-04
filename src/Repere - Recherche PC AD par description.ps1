@@ -250,15 +250,18 @@ $showDomains = $domainList.Count -gt 1
 Write-Host ((Tr 'Domaines : {0}') -f ($domainList -join ', '))
 
 # Searches run in background runspaces, so the window stays responsive and can cancel them, and each domain is
-# searched on its own runspace, in parallel (up to 4 at once). The runspaces load the AD module once, in the
-# background, while the window opens. They follow the process's execution policy as it is, without being given it:
-# Get-ExecutionPolicy would load its module first, a tenth of a second of the start.
+# searched on its own runspace, in parallel. The runspaces load the AD module once, in the background, while the
+# window opens. They follow the process's execution policy as it is, without being given it: Get-ExecutionPolicy would
+# load its module first, a tenth of a second of the start.
 $searchModule = if ($useFakeAD) { "$PSScriptRoot\FakeAD\FakeAD.psm1" } else { 'ActiveDirectory' }
 $searchSessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
 $searchSessionState.ImportPSModule($searchModule)
-# Spare runspaces (up to twice as many) for the next searches while a cancelled query stuck on a DC ends on its own.
-$searchThreadCount = [Math]::Min([Math]::Max($domainList.Count, 1), 4)
-$searchPool = [runspacefactory]::CreateRunspacePool($searchThreadCount, 2 * $searchThreadCount, $searchSessionState, $Host)
+# The reads and changes in the background (Background.ps1) run on them too, so their number doesn't follow the domains':
+# opened at once, one per domain, at least 2 and at most 4; up to 8 as needed. A forest of one domain then doesn't run
+# a search, a Propriétés read and a change one after the other, and a cancelled query stuck on a DC ends on its own
+# while the next searches go on.
+$searchThreadCount = [Math]::Min([Math]::Max($domainList.Count, 2), 4)
+$searchPool = [runspacefactory]::CreateRunspacePool($searchThreadCount, 8, $searchSessionState, $Host)
 $null = $searchPool.BeginOpen($null, $null)
 
 # The window: an app bar, the actions on the selected computers, the search, then the results.

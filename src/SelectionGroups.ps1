@@ -387,7 +387,7 @@ function Show-SelectionGroupRemove($Members) {
     $Members = @($Members)
     if (-not $Members.Count -or $script:SelectionGroupReading) { return }
     $script:SelectionGroupReading = $true
-    $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
+    Enter-BusyWindow $script:win
     try {
         # Read where the changes go (Get-GroupServerMap), so a group just left isn't offered again.
         $servers = @{ GroupServers = Get-GroupServerMap @($Members | ForEach-Object { $_.Domain }); GroupServersDown = @{} }
@@ -395,7 +395,7 @@ function Show-SelectionGroupRemove($Members) {
             -Variables ((Get-DetailReadVariable) + $servers) -Context @{ Members = $Members } -OnDone {
             param($context, $read, $problem)
             $script:SelectionGroupReading = $false
-            $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+            Exit-BusyWindow $script:win
             if ($problem -or -not $read) {
                 $why = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
                 Show-ActionReport @($context.Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $why }) (Tr "Retirer d'un groupe")
@@ -410,7 +410,7 @@ function Show-SelectionGroupRemove($Members) {
         # The error kept before the pipeline: there, $_ is the member.
         $why = $_.Exception.Message
         $script:SelectionGroupReading = $false
-        $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+        Exit-BusyWindow $script:win
         Show-ActionReport @($Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $why }) (Tr "Retirer d'un groupe")
     }
 }
