@@ -1,6 +1,6 @@
 ﻿# Journal des versions
 
-## 0.16.1 — à venir
+## 0.16.1 — 2026-12-03
 
 ### Utilisateurs
 - **Les utilisateurs se suppriment de l'AD** : **Supprimer de l'AD…**, au clic droit, dans la barre d'actions, avec Suppr ou dans **Propriétés**, pour un ou plusieurs comptes. La confirmation dit si la forêt peut rendre un compte supprimé (corbeille AD), et ce que chacun emporte ou laisse derrière lui : encore actif, groupes protégés, boîte aux lettres, Entra ID, subordonnés, dossier de base. **Annuler** est le bouton par défaut.
