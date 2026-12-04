@@ -4448,6 +4448,20 @@ function Test-SearchMemory {
         if (($names -join ' | ') -ne 'Nom contient « vpn »  —  demo.local | Effacer les recherches récentes') { $problems.Add("Groupes' recent searches: $($names -join ' | ')") }
         Send-Key 0x1B
     }
+
+    Invoke-Check 'Closed while reduced from maximized, it opens maximized again' {
+        param($problems)
+        Set-WindowState 'Maximized'
+        Set-WindowState 'Minimized'
+        Stop-App
+        $saved = Read-SavedSetting 'fenetre.json'
+        if (-not $saved -or $saved.Maximized -ne $true) { $problems.Add("fenetre.json holds Maximized = $(if ($saved) { $saved.Maximized })") }
+        Start-App -KeepSettings
+        Start-Sleep -Milliseconds 500
+        $state = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Current.WindowVisualState
+        if ($state -ne 'Maximized') { $problems.Add("it opened $state") }
+        Set-WindowState 'Normal'
+    }
 }
 
 function Set-WindowState([string]$State, [int]$Width, [int]$Height) {
