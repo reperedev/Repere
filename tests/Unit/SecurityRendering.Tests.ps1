@@ -27,7 +27,7 @@ BeforeAll {
 
     # Show-Dialog is the main script's (loaded only with the window): what it was given.
     function Show-Dialog {
-        param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $DetailsLabel, [switch]$SecretDetails, $OkText,
+        param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $DetailsLabel, $OkText,
               [switch]$CancelIsDefault, $Owner, $State, $OnOk)
         $script:Dialog = @{ Title = $Title; Message = $Message; Content = $Content; Details = $Details }
     }

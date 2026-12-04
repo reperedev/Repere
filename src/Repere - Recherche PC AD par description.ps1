@@ -998,9 +998,8 @@ function Show-Dialog {
     # -WithTextBox). Without it, there's only a Fermer button. -AltText: a second way to go on, between OK and
     # Annuler, which closes the dialog and runs -OnAlt with -State (Lire par DCOM, rather than Activer WinRM); -OtherText,
     # a third, after it, which runs -OnOther (Lire depuis SCCM).
-    # -Names: the computers concerned, as chips. -Details: a read-only box (BitLocker keys), so it can be selected and
-    # copied, under -DetailsLabel; with -SecretDetails, a Copier button by the label, and the box's own copy, copy it
-    # as every other secret (Register-SecretCopy). -Content: any element of the caller's (a report's rows).
+    # -Names: the computers concerned, as chips. -Details: a read-only box, so it can be selected and copied, under
+    # -DetailsLabel. -Content: any element of the caller's (a report's rows).
     # -TypeToConfirm: OK only once that's typed (a box to type it in, dialog_confirm), for what touches many objects at
     # once. -PickFrom: a list of -Content's whose ticks OK acts on, so OK waits for one (and for the number, with
     # -TypeToConfirm).
@@ -1023,7 +1022,6 @@ function Show-Dialog {
         [string]$Text,
         [string]$Details,
         [string]$DetailsLabel,
-        [switch]$SecretDetails,
         [System.Windows.UIElement]$Content,
         [string]$MessageName,
         [switch]$CancelIsDefault,
@@ -1110,7 +1108,7 @@ function Show-Dialog {
         $null = $body.Children.Add($Content)
     }
     if ($Details) {
-        if ($DetailsLabel -or $SecretDetails) {
+        if ($DetailsLabel) {
             $label = [System.Windows.Controls.TextBlock]::new()
             $label.Text = $DetailsLabel
             $label.SetResourceReference([System.Windows.FrameworkElement]::StyleProperty, 'Txt.Label')
@@ -1118,18 +1116,6 @@ function Show-Dialog {
             $label.VerticalAlignment = 'Center'
             $labelRow = [System.Windows.Controls.DockPanel]::new()
             $labelRow.Margin = '0,14,0,6'
-            if ($SecretDetails) {
-                # By the label, so copying the keys first is the obvious thing to do.
-                $copyButton = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
-<Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Name="dialog_details_copy" Style="{StaticResource Btn.Ghost}" Padding="8,2" MinHeight="0" FontSize="12" Margin="8,-4,0,-4"
-        ToolTip="Tout, hors de l'historique du Presse-papiers et effacé après une minute" AutomationProperties.Name="Copier">
-  <StackPanel Orientation="Horizontal">{{icon:copy:14}}<TextBlock Text="Copier" Margin="6,0,0,0"/></StackPanel>
-</Button>
-'@))
-                [System.Windows.Controls.DockPanel]::SetDock($copyButton, 'Right')
-                $null = $labelRow.Children.Add($copyButton)
-            }
             $null = $labelRow.Children.Add($label)
             $null = $body.Children.Add($labelRow)
         }
@@ -1144,9 +1130,8 @@ function Show-Dialog {
         $detailsBox.Padding = '10,8'
         $detailsBox.VerticalContentAlignment = 'Top'
         $detailsBox.VerticalScrollBarVisibility = 'Auto'
-        $detailsBox.Margin = if ($DetailsLabel -or $SecretDetails) { '0' } else { '0,14,0,0' }
+        $detailsBox.Margin = if ($DetailsLabel) { '0' } else { '0,14,0,0' }
         $null = $body.Children.Add($detailsBox)
-        if ($SecretDetails) { Register-SecretCopy $detailsBox $copyButton }
     }
     if ($WithTextBox) {
         $textBox = [System.Windows.Controls.TextBox]::new()

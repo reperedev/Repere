@@ -86,7 +86,6 @@
         @('Arrêter la recherche (Échap)', 'Stop the search (Esc)'),
         @('Résultats', 'Results'),
         @('Pour confirmer, tapez {0} :', 'To confirm, type {0}:'),
-        @('Tout, hors de l''historique du Presse-papiers et effacé après une minute', 'All of it, kept out of the clipboard history and cleared after a minute'),
         @('Enregistrer les ordinateurs affichés en CSV (pour Excel)', 'Save the computers shown as CSV (for Excel)'),
         @('Exporter', 'Export'),
         @('Afficher ou masquer des colonnes (ou clic droit sur un en-tête)', 'Show or hide columns (or right-click a header)'),
