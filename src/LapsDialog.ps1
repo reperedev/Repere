@@ -171,15 +171,18 @@ function Get-LapsEntryList($Computers) {
     @{ Entries = @(foreach ($computer in $Computers) { Get-LapsEntry $computer }) }
 }
 
-function Show-LapsDialog($Computers, $Owner, $Icon) {
-    # Reads every computer's password in the background (nothing is written to AD), then the window.
+function Show-LapsDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
+    # Reads every computer's password in the background (nothing is written to AD), then the window. $Detail: the
+    # computer's Propriétés it was asked from, which the window opens over, or the main one once it has closed
+    # meanwhile (Get-DetailOwner): a closed window can't own another, and the password would be lost.
     Start-WindowRead -Kind 'Laps' -Command 'Get-LapsEntryList' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) `
         -Functions 'Get-LapsEntry', 'Get-LapsPassword', 'Format-LapsDate' -Variables @{ hasLapsCommand = $hasLapsCommand } -Timeout (Get-ReadTimeout @($Computers).Count) `
-        -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon } -OnDone {
+        -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
         param($context, $read, $problem)
+        $owner = if ($context.Detail) { Get-DetailOwner $context.Detail } else { $context.Owner }
         if ($problem -or -not $read) {
             $reason = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
-            Show-ActionReport @($context.Computers | ForEach-Object { (Tr '✖ {0} : {1}') -f $_.ComputerName, $reason }) -Title (Tr 'Mot de passe LAPS')
+            Show-ActionReport @($context.Computers | ForEach-Object { (Tr '✖ {0} : {1}') -f $_.ComputerName, $reason }) -Title (Tr 'Mot de passe LAPS') -Owner $owner
             return
         }
         # No LAPS at all on any of them: nothing for a window to show. A toast says so, or the report of an action
@@ -187,21 +190,21 @@ function Show-LapsDialog($Computers, $Owner, $Icon) {
         $entries = @($read.Entries)
         if (-not @($entries | Where-Object Laps).Count) {
             $lines = @(foreach ($entry in $entries) { if ($entry.Error) { "✖ $($entry.Text)" } else { $entry.Text } })
-            Show-ActionReport $lines (Tr 'Mot de passe LAPS') -Owner $context.Owner -Many (Tr 'Aucun mot de passe LAPS pour {0} ordinateurs')
+            Show-ActionReport $lines (Tr 'Mot de passe LAPS') -Owner $owner -Many (Tr 'Aucun mot de passe LAPS pour {0} ordinateurs')
             return
         }
-        Show-LapsWindow $entries $context.Owner $context.Icon
+        Show-LapsWindow $entries $owner $context.Icon
     }
 }
 
 function Show-LapsWindow($LapsEntries, $Owner, $Icon) {
-    # A card per computer's entry (Get-LapsEntry).
+    # A card per computer's entry (Get-LapsEntry), over $Owner, or the main window without one.
     $entries = @($LapsEntries)
     $root = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $script:LapsDialogXaml))
     $dialog = [System.Windows.Window]::new()
     $dialog.Title = Tr 'Mot de passe LAPS'
     $dialog.Icon = $Icon
-    $dialog.Owner = $Owner
+    $dialog.Owner = if ($Owner) { $Owner } else { $script:win }
     $dialog.Width = 620
     $dialog.MinWidth = 520
     $dialog.SizeToContent = 'Height'

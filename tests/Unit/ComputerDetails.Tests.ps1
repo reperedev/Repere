@@ -124,6 +124,42 @@ Describe 'Get-ComputerDetailSection and its chips' {
     }
 }
 
+Describe 'Mot de passe LAPS… and Clés BitLocker… from Propriétés: their window over it, or over the main one once it has closed' {
+    # A closed window can't own another: setting it as Owner throws, and what was read would be lost, nothing shown.
+    BeforeAll {
+        # ComputerActions.ps1's, which loads only with the window: the computers as they are.
+        function ConvertTo-ReadComputer($Computers) { $Computers }
+        $script:hasLapsCommand = $true
+    }
+
+    BeforeEach {
+        $script:Read = $null
+        $script:Owner = 'not shown'
+        Mock Start-WindowRead { $script:Read = @{ OnDone = $OnDone; Context = $Context } }
+        Mock Show-LapsWindow { $script:Owner = $Owner }
+        Mock Show-BitLockerWindow { $script:Owner = $Owner }
+        Mock Get-ComputerDetailTarget { [pscustomobject]@{ ComputerName = 'ORD-09'; DistinguishedName = 'CN=ORD-09,OU=Postes,DC=demo,DC=local'; Domain = 'demo.local' } }
+        $script:Properties = [System.Windows.Window]::new()
+        $script:State = @{ Window = $script:Properties; Detail = @{ Computer = $null } }
+    }
+
+    It '<Action>: <Case>' -ForEach @(
+        @{ Action = 'Laps'; Case = 'still open'; Closed = $false }
+        @{ Action = 'Laps'; Case = 'closed while it read'; Closed = $true }
+        @{ Action = 'BitLocker'; Case = 'still open'; Closed = $false }
+        @{ Action = 'BitLocker'; Case = 'closed while it read'; Closed = $true }
+    ) {
+        Invoke-ComputerDetailAction $script:State $Action
+        if ($Closed) { $script:State.Closed = $true }
+        $read = if ($Action -eq 'Laps') { @{ Entries = @([pscustomobject]@{ Name = 'ORD-09'; Laps = [pscustomobject]@{ Password = 'x' }; Error = $null; Text = 'ORD-09' }) } }
+                else { @{ Rows = [System.Collections.Generic.List[object]]@([pscustomobject]@{ ComputerName = 'ORD-09' }); Missing = @(); Failed = @() } }
+        & $script:Read.OnDone $script:Read.Context $read $null
+        # $null: Show-LapsWindow and Show-BitLockerWindow then open over the main window.
+        if ($Closed) { $script:Owner | Should -BeNullOrEmpty }
+        else { [object]::ReferenceEquals($script:Owner, $script:Properties) | Should -BeTrue }
+    }
+}
+
 Describe 'Sync-ComputerDetailRow' {
     It 'brings the row the window acts on up to what was read' {
         $detail = Read-TestComputer 'ORD-02'

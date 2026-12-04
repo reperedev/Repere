@@ -430,17 +430,20 @@ function Complete-BitLockerRemoval($State, $Keys, $Outcome) {
     Show-ActionReport @($report) (Tr 'Supprimer des clés BitLocker') -Owner $(if ($open) { $State.Window }) -Many (Tr '✔ {0} clés') -Outcome (Tr 'Clé supprimée'), (Tr 'Clés supprimées')
 }
 
-function Show-BitLockerDialog($Computers, $Owner, $Icon) {
-    # Reads every computer's keys in the background, then the window.
+function Show-BitLockerDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
+    # Reads every computer's keys in the background, then the window. $Detail: the computer's Propriétés it was asked
+    # from, which the window opens over, or the main one once it has closed meanwhile (Get-DetailOwner): a closed window
+    # can't own another, and the keys would be lost.
     Start-WindowRead -Kind 'BitLocker' -Command 'Read-BitLockerRow' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Get-BitLockerKey' -Timeout (Get-ReadTimeout @($Computers).Count) `
-        -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon } -OnDone {
+        -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
         param($context, $read, $problem)
         if ($problem -or -not $read) {
             $reason = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
             $failed = @($context.Computers | ForEach-Object { (Tr '{0} : clés BitLocker non lues ({1})') -f $_.ComputerName, $reason })
             $read = @{ Rows = [System.Collections.Generic.List[object]]::new(); Missing = @(); Failed = $failed }
         }
-        Show-BitLockerWindow $context.Computers $read $context.Owner $context.Icon
+        $owner = if ($context.Detail) { Get-DetailOwner $context.Detail } else { $context.Owner }
+        Show-BitLockerWindow $context.Computers $read $owner $context.Icon
     }
 }
 
@@ -503,7 +506,8 @@ function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {
     $dialog = [System.Windows.Window]::new()
     $dialog.Title = Tr 'Clés BitLocker'
     $dialog.Icon = $Icon
-    $dialog.Owner = $Owner
+    # Over the main window without $Owner.
+    $dialog.Owner = if ($Owner) { $Owner } else { $script:win }
     $dialog.Width = 900
     $dialog.MinWidth = 760
     $dialog.SizeToContent = 'Height'

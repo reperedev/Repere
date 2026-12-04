@@ -297,15 +297,16 @@ function Sync-ComputerDetailRow($State) {
 function Invoke-ComputerDetailAction($State, [string]$Action) {
     # The window's buttons: the page's actions on its computer, their dialogs over the window, their report in its toast
     # (or a dialog over it for a failure: Complete-ComputerDetailChange), with the page's checks (a domain controller or
-    # the computer Repère runs on are left alone). Mot de passe LAPS… and Clés BitLocker… open their window over it.
+    # the computer Repère runs on are left alone). Mot de passe LAPS… and Clés BitLocker… open their window over it, or
+    # over the main one when it closed while they read.
     if (-not $State.Detail) { return }
     $target = Get-ComputerDetailTarget $State
     switch ($Action) {
         'Toggle' { if ($State.Detail.Computer.Enabled) { Request-ComputerDisable @($target) $State } else { Set-ComputerEnabled @($target) $true $State } }
         'Description' { Show-ComputerDescriptionDialog @($target) $State }
         'Move' { Request-ComputerMove @($target) $State }
-        'Laps' { Show-LapsDialog @($target) $State.Window $State.Window.Icon }
-        'BitLocker' { Show-BitLockerDialog @($target) $State.Window $State.Window.Icon }
+        'Laps' { Show-LapsDialog @($target) $State.Window $State.Window.Icon -Detail $State }
+        'BitLocker' { Show-BitLockerDialog @($target) $State.Window $State.Window.Icon -Detail $State }
     }
 }
 
