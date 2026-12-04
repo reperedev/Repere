@@ -806,13 +806,15 @@ function Set-ResetMustChange($Box, [bool]$Forced) {
 
 function Register-ResetMustChange($Content) {
     # A generated password is only a start, and the default one is the same for every reset and known to every
-    # technician: either is always changed at the next logon, so « doit le changer » is held while one is chosen. Read
-    # from the three choices after each change, so it follows the one chosen whatever the order of their events.
+    # technician: either is always changed at the next logon, so « doit le changer » is held while one is chosen, and a
+    # line under it says why. Read from the three choices after each change, so it follows the one chosen whatever the
+    # order of their events.
     $update = {
         param($radio)
         $root = $radio.Parent
         $forced = [bool]$root.FindName('reset_generated').IsChecked -or [bool]$root.FindName('reset_default').IsChecked
         Set-ResetMustChange $root.FindName('reset_must_change') $forced
+        $root.FindName('reset_must_change_held').Visibility = if ($forced) { 'Visible' } else { 'Collapsed' }
     }
     foreach ($name in 'reset_generated', 'reset_default', 'reset_custom') {
         $choice = $Content.FindName($name)
@@ -904,6 +906,8 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     <Button x:Name="reset_custom_hide" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
   </StackPanel>
   <CheckBox x:Name="reset_must_change" Content="Doit le changer à sa prochaine connexion" Margin="0,16,0,0"/>
+  <TextBlock x:Name="reset_must_change_held" Style="{StaticResource Txt.Muted}" Margin="28,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+             Text="Toujours, pour un mot de passe généré ou celui par défaut : la personne doit en choisir un que vous ne connaissez pas."/>
   <TextBlock x:Name="reset_must_change_note" Style="{StaticResource Txt.Muted}" Margin="28,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"
              Text="Le mot de passe de ce compte n'expire jamais : AD ne permet pas de demander de le changer. Ni un mot de passe généré ni celui par défaut ne sont donc proposés."/>
   <CheckBox x:Name="reset_unlock" Content="Déverrouiller aussi le compte" Margin="0,8,0,0"/>

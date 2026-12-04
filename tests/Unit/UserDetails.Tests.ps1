@@ -493,12 +493,19 @@ Describe 'Nouveau mot de passe…: « doit le changer » held for a generated pa
   <RadioButton x:Name="reset_default" GroupName="reset234"/>
   <RadioButton x:Name="reset_custom" GroupName="reset234"/>
   <CheckBox x:Name="reset_must_change"/>
+  <TextBlock x:Name="reset_must_change_held" Visibility="Collapsed"/>
 </StackPanel>
 "@)
         $script:Box = $script:Content.FindName('reset_must_change')
         $script:Box.IsChecked = $false
         function Select-Choice([string]$Name) { $script:Content.FindName("reset_$Name").IsChecked = $true }
-        function Get-BoxState { "$($script:Box.IsChecked) $(if ($script:Box.IsEnabled) { 'enabled' } else { 'held' })" }
+        # Held, with the line saying why under it (U6); enabled, without it.
+        function Get-BoxState {
+            $why = $script:Content.FindName('reset_must_change_held').Visibility -eq 'Visible'
+            $state = "$($script:Box.IsChecked) $(if ($script:Box.IsEnabled) { 'enabled' } else { 'held' })"
+            if ($why -eq $script:Box.IsEnabled) { $state += ' (why shown: ' + $why + ')' }
+            $state
+        }
     }
 
     It 'Holds it ticked when the dialog opens on <Choice>' -ForEach @(

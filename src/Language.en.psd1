@@ -834,6 +834,7 @@
         @('Autre mot de passe', 'Other password'),
         @('Choisissez « Autre » pour taper le mot de passe.', 'Choose "Other" to type the password.'),
         @('Doit le changer à sa prochaine connexion', 'Must change it at next logon'),
+        @('Toujours, pour un mot de passe généré ou celui par défaut : la personne doit en choisir un que vous ne connaissez pas.', 'Always, for a generated password or the default one: the person must choose one you don''t know.'),
         @('Le mot de passe de ce compte n''expire jamais : AD ne permet pas de demander de le changer. Ni un mot de passe généré ni celui par défaut ne sont donc proposés.', 'This account''s password never expires: AD doesn''t allow asking for it to be changed. Neither a generated password nor the default one is offered for it.'),
         @('Déverrouiller aussi le compte', 'Also unlock the account'),
         @('Réinitialiser quand même le mot de passe de ce compte à carte à puce', 'Reset this smart card account''s password anyway'),

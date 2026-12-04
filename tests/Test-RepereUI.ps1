@@ -4805,9 +4805,12 @@ function Test-UserPage {
         $box = Get-DialogPart $dialog 'reset_must_change'
         $toggle = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
         if ($toggle.Current.ToggleState -ne 'On' -or $box.Current.IsEnabled) { $problems.Add("generated, « Doit le changer » is $($toggle.Current.ToggleState), enabled: $($box.Current.IsEnabled)") }
+        $why = Get-DialogPart $dialog 'reset_must_change_held'
+        if (-not $why -or $why.Current.IsOffscreen) { $problems.Add("generated, the line saying why « Doit le changer » is held isn't shown") }
         (Get-DialogPart $dialog 'reset_custom').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Start-Sleep -Milliseconds 200
         if (-not $box.Current.IsEnabled) { $problems.Add('Autre leaves « Doit le changer » held') }
+        if (Get-DialogPart $dialog 'reset_must_change_held') { $problems.Add('Autre still says why « Doit le changer » is held') }
         $toggle.Toggle()
         (Get-DialogPart $dialog 'reset_generated').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
         Start-Sleep -Milliseconds 200
