@@ -1,7 +1,9 @@
 ﻿# Repère in the taskbar as itself, not as PowerShell. Repère runs in pwsh.exe, so Windows groups its windows with
 # PowerShell's, under pwsh's icon, and a pin would start a bare PowerShell. An AppUserModelID of its own, set before any
 # window opens (Set-RepereAppId), gives it its own button with its own icon; and its main window tells Windows what a pin
-# starts (Set-RepereRelaunch): Repère, with the options it was started with, under its name and compass.ico.
+# starts (Set-RepereRelaunch): Repère, with the options it was started with, under its name and compass.ico. Every other
+# window that has a button of its own (Propriétés, Spécifications) is told the same as it loads, or it would show
+# PowerShell's icon (Register-RepereTaskbarWindows).
 #
 # Both are Windows calls that PowerShell can't make by itself. Add-Type would compile them, a quarter to half a second
 # at every start: Reflection.Emit defines them in a few milliseconds instead. Neither ever stops Repère: without them,
@@ -12,6 +14,10 @@ $script:RepereAppId = 'Repere.App'
 # The Windows calls' types, defined at the first Get-RepereNativeType. Set here so that reading it before then is no
 # error under strict mode, where a variable never set is one.
 $script:RepereNative = $null
+# What every window with a taskbar button is given (Command and IconPath, as Set-RepereRelaunch has them), and whether
+# Register-RepereTaskbarWindows has run: it registers once for the whole application.
+$script:RepereRelaunch = $null
+$script:RepereTaskbarWindowsRegistered = $false
 
 function Get-RepereNativeType {
     # The Windows calls, defined once: Shell, the static methods of shell32.dll; PropertyStore, the COM interface
@@ -74,8 +80,9 @@ function Get-RepereTaskbarIcon([string]$IconPath, [string]$Folder = (Join-Path $
 }
 
 function Get-RepereRelaunchCommand([string]$PwshPath, [string]$ScriptPath, [System.Collections.IDictionary]$Options) {
-    # What a pin starts: Repère as Repère.cmd starts it, without a console (conhost --headless), with the options it was
-    # started with ($Options: the script's bound parameters, as PowerShell has them).
+    # What a pin starts: Repère as Repère.cmd starts it, without a console (conhost --headless) and with the execution
+    # policy bypassed (a marked script would be refused, unseen, with no console), and the options it was started with
+    # ($Options: the script's bound parameters, as PowerShell has them).
     $arguments = foreach ($name in 'FakeAD', 'ExtraFakeComputers', 'Domains', 'MoveRoots', 'Language', 'NoUpdateCheck') {
         # By its keys: $PSBoundParameters, a Dictionary, has no Contains of its own.
         if ($Options.Keys -notcontains $name) { continue }
@@ -89,13 +96,16 @@ function Get-RepereRelaunchCommand([string]$PwshPath, [string]$ScriptPath, [Syst
     # which follows it.
     $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
     if ($PwshPath -like '*\WindowsApps\*' -and (Test-Path -LiteralPath $alias)) { $PwshPath = $alias }
-    $command = "`"$env:windir\System32\conhost.exe`" --headless `"$PwshPath`" -NoProfile -File `"$ScriptPath`""
+    $command = "`"$env:windir\System32\conhost.exe`" --headless `"$PwshPath`" -NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
     (@($command) + @($arguments)) -join ' '
 }
 
 function Set-RepereRelaunch([System.Windows.Window]$Window, [string]$Command, [string]$IconPath) {
     # A pin of $Window starts $Command, named Repère, with $IconPath's icon. Windows reads the three together from the
     # window's property store, under the AppUserModelID that Set-RepereAppId gave the process, set on the window too.
+    # The windows opened after this one, that have a button of their own, are given the same.
+    $script:RepereRelaunch = @{ Command = $Command; IconPath = $IconPath }
+    Register-RepereTaskbarWindows
     $handle = [System.Windows.Interop.WindowInteropHelper]::new($Window).EnsureHandle()
     $native = Get-RepereNativeType
     $iid = [guid]'886d8eeb-8cf2-4446-8d02-cdba1dbdcf99'
@@ -134,4 +144,22 @@ function Set-RepereRelaunch([System.Windows.Window]$Window, [string]$Command, [s
         [System.Runtime.InteropServices.Marshal]::FreeHGlobal($variant)
         [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($store)
     }
+}
+
+function Set-RepereTaskbarWindow([System.Windows.Window]$Window) {
+    # A window with a button of its own in the taskbar (Propriétés, Spécifications) is given what the main window was
+    # (Set-RepereRelaunch): its button then has Repère's icon and groups with Repère's. A dialog without a button
+    # doesn't need it. Nothing is given before the main window's: a pin then has nothing to start.
+    if (-not $script:RepereRelaunch -or -not $Window.ShowInTaskbar) { return }
+    try { Set-RepereRelaunch $Window $script:RepereRelaunch.Command $script:RepereRelaunch.IconPath }
+    catch { Write-Verbose "Épinglage non configuré pour $($Window.Title) : $_" }
+}
+
+function Register-RepereTaskbarWindows {
+    # Registered once for the whole application, as the windows load: windows built anywhere follow, with nothing in
+    # their own files.
+    if ($script:RepereTaskbarWindowsRegistered) { return }
+    $script:RepereTaskbarWindowsRegistered = $true
+    $follow = { param($window) Set-RepereTaskbarWindow $window }
+    [System.Windows.EventManager]::RegisterClassHandler([System.Windows.Window], [System.Windows.FrameworkElement]::LoadedEvent, [System.Windows.RoutedEventHandler]$follow)
 }

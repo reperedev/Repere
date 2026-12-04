@@ -476,7 +476,7 @@ Describe 'What a pin of the taskbar button starts (Get-RepereRelaunchCommand)' {
     It 'Starts Repère without a console, with the options it was started with, its lists as the script reads them' {
         $options = @{ Domains = @('a.local', 'b.local'); MoveRoots = @('OU=Postes,DC=x', 'OU=Kiosques,DC=x'); NoUpdateCheck = [switch]$true }
         Get-RepereRelaunchCommand 'C:\pwsh\pwsh.exe' 'C:\Repère\src\Repere.ps1' $options |
-            Should -BeExactly "`"$env:windir\System32\conhost.exe`" --headless `"C:\pwsh\pwsh.exe`" -NoProfile -File `"C:\Repère\src\Repere.ps1`" -Domains `"a.local,b.local`" -MoveRoots `"OU=Postes,DC=x;OU=Kiosques,DC=x`" -NoUpdateCheck"
+            Should -BeExactly "`"$env:windir\System32\conhost.exe`" --headless `"C:\pwsh\pwsh.exe`" -NoProfile -ExecutionPolicy Bypass -File `"C:\Repère\src\Repere.ps1`" -Domains `"a.local,b.local`" -MoveRoots `"OU=Postes,DC=x;OU=Kiosques,DC=x`" -NoUpdateCheck"
     }
 
     It 'Leaves out a switch that is off and an empty value, and a quote that would end the value' {
@@ -505,6 +505,40 @@ Describe 'What a pin of the taskbar button starts (Get-RepereRelaunchCommand)' {
     It 'Takes the script''s $PSBoundParameters as the main script passes them' {
         function Get-Bound { param([string[]]$Domains, [switch]$NoUpdateCheck) $PSBoundParameters }
         Get-RepereRelaunchCommand 'p.exe' 's.ps1' (Get-Bound -Domains 'a.local' -NoUpdateCheck) | Should -BeLike '* -Domains "a.local" -NoUpdateCheck'
+    }
+}
+
+Describe 'Every window with a taskbar button gets Repère''s icon and ID (Set-RepereTaskbarWindow)' {
+    BeforeEach {
+        Mock Set-RepereRelaunch {}
+        $script:window = [System.Windows.Window]::new()
+    }
+    AfterEach { $script:RepereRelaunch = $null }
+
+    It 'Gives the window what the main window was given, when it has a button of its own' {
+        $script:RepereRelaunch = @{ Command = 'cmd /c repere'; IconPath = 'C:\i\compass-1.ico' }
+        $script:window.ShowInTaskbar = $true
+        Set-RepereTaskbarWindow $script:window
+        Should -Invoke Set-RepereRelaunch -Times 1 -Exactly -ParameterFilter { $Command -eq 'cmd /c repere' -and $IconPath -eq 'C:\i\compass-1.ico' }
+    }
+
+    It 'Leaves a dialog without a button alone' {
+        $script:RepereRelaunch = @{ Command = 'c'; IconPath = 'i' }
+        $script:window.ShowInTaskbar = $false
+        Set-RepereTaskbarWindow $script:window
+        Should -Invoke Set-RepereRelaunch -Times 0 -Exactly
+    }
+
+    It 'Gives nothing before the main window has its own' {
+        $script:RepereRelaunch = $null
+        Set-RepereTaskbarWindow $script:window
+        Should -Invoke Set-RepereRelaunch -Times 0 -Exactly
+    }
+
+    It 'Never raises: a window whose properties can''t be set opens all the same' {
+        Mock Set-RepereRelaunch { throw 'SHGetPropertyStoreForWindow : 0x80004005' }
+        $script:RepereRelaunch = @{ Command = 'c'; IconPath = 'i' }
+        { Set-RepereTaskbarWindow $script:window } | Should -Not -Throw
     }
 }
 
