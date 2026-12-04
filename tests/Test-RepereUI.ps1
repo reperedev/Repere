@@ -1463,7 +1463,9 @@ function Test-ResultMenu {
         @{ Name = 'ORD-02'; Report = "Supprimé de l'AD : ✔ ORD-02"; Count = '8 ordinateurs'; Removed = $true
            Calls = 'Remove-ADComputer CN=ORD-02,*' }
         @{ Name = 'ORD-09'; Report = "Supprimé de l'AD : ✔ ORD-09 (avec 2 objets enfants)"; Count = '7 ordinateurs'; Removed = $true
-           KeysShown = '*ID 6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*418649-302104-655721-128930-583011-472560-090288-361757*'
+           KeysShown = '*ORD-09 : 2 clés BitLocker*ID 6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*'
+           # Its recovery password isn't read for the confirmation: only Copier les clés reads it (the BitLocker session).
+           KeyHidden = '*418649-302104-655721-128930-583011-472560-090288-361757*'
            Calls = 'Remove-ADComputer CN=ORD-09,*', 'Remove-ADObject CN=2026-01-15T09:30:00*,CN=ORD-09,*', 'Remove-ADObject CN=2025-06-20T16:40:00*,CN=ORD-09,*', 'Remove-ADComputer CN=ORD-09,*' }
         @{ Name = 'ORD-07'; Report = '✖ ORD-07 : protégé contre la suppression accidentelle, non supprimé'; Count = '7 ordinateurs'; Removed = $false
            Calls = @() }
@@ -1474,6 +1476,7 @@ function Test-ResultMenu {
             $queriesBefore = @(Get-LoggedQuery).Count
             $dialog = Open-ActionDialog $removal.Name $menuItems[6] "Supprimer de l'AD" "Supprimer $($removal.Name) de l'AD ?*"
             if ($removal.KeysShown -and (Get-DialogText $dialog) -notlike $removal.KeysShown) { $problems.Add("the confirmation doesn't show the BitLocker key: '$(Get-DialogText $dialog)'") }
+            if ($removal.KeyHidden -and (Get-DialogText $dialog) -like $removal.KeyHidden) { $problems.Add("the confirmation shows the BitLocker recovery password: '$(Get-DialogText $dialog)'") }
             (Get-DialogPart $dialog 'dialog_ok').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             if ($removal.Removed) {
                 # Removed: said in the status bar, without a window.
@@ -8056,13 +8059,17 @@ function Test-SettingsWindow {
                           'Caractéristiques…', 'Propriétés…', 'Annuler la modification en cours, puis fermer la fenêtre') {
             if (-not $settingsWindow.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $text))) { $problems.Add("'$text' isn't listed") }
         }
-        # F2 and Suppr only under Ordinateurs, the one page that has them: after its title, before the next group's.
+        # F2 only under Ordinateurs, the one page that has it; Suppr under Ordinateurs and Utilisateurs, the two pages that
+        # delete (Supprimer de l'AD…), and nowhere else: each after its group's title, before the next group's.
         $texts = @($settingsWindow.FindAll($Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
         $computers = [array]::LastIndexOf([string[]]$texts, 'Ordinateurs')
+        $users = [array]::LastIndexOf([string[]]$texts, 'Utilisateurs')
         $specs = [array]::LastIndexOf([string[]]$texts, 'Caractéristiques')
-        foreach ($key in 'F2', 'Suppr') {
-            $at = [array]::IndexOf([string[]]$texts, $key)
-            if (-not ($at -gt $computers -and $at -lt $specs) -or [array]::LastIndexOf([string[]]$texts, $key) -ne $at) { $problems.Add("'$key' isn't listed under Ordinateurs alone") }
+        $f2 = @(for ($i = 0; $i -lt $texts.Count; $i++) { if ($texts[$i] -eq 'F2') { $i } })
+        if ($f2.Count -ne 1 -or -not ($f2[0] -gt $computers -and $f2[0] -lt $users)) { $problems.Add("'F2' isn't listed under Ordinateurs alone") }
+        $delete = @(for ($i = 0; $i -lt $texts.Count; $i++) { if ($texts[$i] -eq 'Suppr') { $i } })
+        if ($delete.Count -ne 2 -or -not ($delete[0] -gt $computers -and $delete[0] -lt $users -and $delete[1] -gt $users -and $delete[1] -lt $specs)) {
+            $problems.Add("'Suppr' isn't listed under Ordinateurs and Utilisateurs alone")
         }
         if ([array]::IndexOf([string[]]$texts, 'Propriétés') -lt 0) { $problems.Add("there's no Propriétés group") }
         $settingsWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
