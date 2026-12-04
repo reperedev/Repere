@@ -2083,6 +2083,15 @@ function Start-ScheduledTask {
     if ($command -match 'schtasks\.exe /Delete' -and -not ($command -match 'show rule name=(\S+) >nul \|\|' -and $rules -contains $Matches[1])) { $script:Store.Tasks.Remove($key) }
 }
 
+function Stop-ScheduledTask {
+    # Nothing to stop: a fake task does all it does as it starts. Noted, so the tests see a task that didn't end stopped.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Same parameters as the real one.')]
+    [CmdletBinding()]
+    param($CimSession, [string]$TaskName, [string]$TaskPath = '\')
+    $null = Get-FakeTaskKey $CimSession $TaskPath $TaskName
+    Write-FakeADLog @{ Command = 'Stop-ScheduledTask'; Server = $CimSession.FakeHost; TaskName = $TaskName }
+}
+
 function Unregister-ScheduledTask {
     # As the real one: it asks first (ConfirmImpact High), and a DCOM session refuses -Confirm, which PowerShell 7.6 and
     # later report as a disposed CancellationTokenSource, whatever -ErrorAction says (#316).
@@ -2341,4 +2350,4 @@ function Clear-ADAccountExpiration {
     $user.AccountExpirationDate = $null
 }
 
-Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
+Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Stop-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance

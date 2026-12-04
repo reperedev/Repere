@@ -153,4 +153,25 @@ Describe 'a task by the technician''s name, planted by anyone, stands in for the
         }
         finally { Import-RepereFakeAD }
     }
+
+    It 'Does not take what WinRM was before from a task a standard user planted under another Repère name' {
+        # WinRM runs on ord-04, with its listener; only the firewall keeps it closed. A standard user creates
+        # Repere-WinRM-eleve, run as themselves, whose command reads as WinRM found disabled, stopped and without its
+        # listener: believed, Repère's SYSTEM task would stop WinRM, delete its listener and disable it.
+        $running = [pscustomobject]@{ StartMode = 'Auto'; Running = $true; Listener = $true }
+        Mock Get-WinRMState { $running }
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        $planted = '/c netsh.exe advfirewall firewall delete rule name=Repere-WinRM-eleve & net.exe stop WinRM /y & cscript.exe //nologo %windir%\System32\winrm.vbs delete winrm/config/Listener?Address=*+Transport=HTTP & sc.exe config WinRM start= disabled'
+        $null = Register-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM-eleve' -TaskPath '\' -Force `
+            -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $planted) -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)) `
+            -Principal (New-ScheduledTaskPrincipal -UserId 'DEMO\eleve' -LogonType Interactive -RunLevel Limited)
+        Clear-FakeADLog
+        try {
+            $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+            $restore = @(Read-FakeADLog | Where-Object { $_.Command -eq 'Register-ScheduledTask' -and $_.TaskName -eq 'Repere-WinRM-technicien' })
+            $restore | Should -HaveCount 1
+            $restore[0].Arguments | Should -BeExactly (Get-WinRMRestoreArgument $running 'Repere-WinRM-technicien') -Because 'only the rule is Repère''s doing'
+        }
+        finally { Import-RepereFakeAD }
+    }
 }

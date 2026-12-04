@@ -92,6 +92,10 @@ Describe 'Invoke-PolicyUpdateTask' {
         $session = New-RemoteCimSession 'ord-01.demo.local'
         { Invoke-RemoteTask -CimSession $session -Name 'Repere-test' -Execute 'cmd.exe' -Argument '/c rem' -TimeoutSeconds 0 } | Should -Throw "*n'a pas fini*"
         Get-TaskCall | Should -Contain 'Remove-CimInstance Repere-test'
+        # Stopped first: deleting it may leave it running.
+        $calls = @(Get-TaskCall)
+        [array]::IndexOf($calls, 'Stop-ScheduledTask Repere-test') | Should -BeGreaterThan 0
+        [array]::IndexOf($calls, 'Stop-ScheduledTask Repere-test') | Should -BeLessThan ([array]::IndexOf($calls, 'Remove-CimInstance Repere-test'))
     }
 
     It 'Deletes the task over DCOM too, without the -Confirm a DCOM session refuses (#316)' {
@@ -198,10 +202,12 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     }
 
     It 'Leaves WinRM on while an older Repère''s rule is left, and puts back what its task found' {
-        # As an older Repère left it: its rule and its task, both plain Repere-WinRM, which put everything back.
+        # As an older Repère left it: its rule and its task, both plain Repere-WinRM, which put everything back, run as
+        # SYSTEM as this one's.
         $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
         $old = '/c netsh.exe advfirewall firewall delete rule name=Repere-WinRM & net.exe start WinRM & cscript.exe //nologo %windir%\System32\winrm.vbs delete winrm/config/Listener?Address=*+Transport=HTTP & net.exe stop WinRM /y & schtasks.exe /Delete /TN \Repere-WinRM /F'
-        $null = Register-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $old) -Force
+        $null = Register-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $old) -Force `
+            -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest)
         $null = Register-ScheduledTask -CimSession $session -TaskName 'Repere-old-on' -Force -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c net.exe start WinRM && netsh.exe advfirewall firewall add rule name=Repere-WinRM dir=in')
         Start-ScheduledTask -CimSession $session -TaskName 'Repere-old-on'
         Get-ScheduledTask -CimSession $session -TaskName 'Repere-old-on' | Remove-CimInstance -CimSession $session
@@ -249,6 +255,72 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
         Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
     }
 
+    It 'Puts back what it may have changed when turning WinRM on gives no exit code, and says so' {
+        # Its task didn't end in time: it got nowhere here, so WinRM's port stays closed.
+        Mock Invoke-RemoteTask { throw "la tâche planifiée n'a pas fini après 60 secondes" } -ParameterFilter { $Name -like 'Repere-WinRM-on-*' }
+        Mock Start-Sleep {}
+        { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé en partie : il a été remis comme avant."
+        (Get-TaskCall)[-1] | Should -Be "Start-ScheduledTask $script:Rule"
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        Get-ScheduledTask -CimSession $session -TaskName $script:Rule -ErrorAction Ignore | Should -BeNullOrEmpty
+    }
+
+    It 'Stops the task that turns WinRM on when the connection is lost while it runs, then puts back what it may have changed' {
+        # Its task never ran here: WinRM's port stays closed.
+        Mock Start-ScheduledTask { } -ParameterFilter { $TaskName -like 'Repere-WinRM-on-*' }
+        Mock Get-ScheduledTaskInfo { throw 'The RPC server is unavailable.' } -ParameterFilter { $TaskName -like 'Repere-WinRM-on-*' }
+        Mock Start-Sleep {}
+        { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw 'The RPC server is unavailable. WinRM a peut-être été activé en partie : il a été remis comme avant.'
+        Get-TaskCall | Should -Be "Register-ScheduledTask $script:Rule", 'Register-ScheduledTask Repere-WinRM-on', 'Stop-ScheduledTask Repere-WinRM-on', 'Remove-CimInstance Repere-WinRM-on', "Start-ScheduledTask $script:Rule"
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
+    }
+
+    It 'Says when the computer puts WinRM back when it cannot be reached to do it now' {
+        Mock Invoke-RemoteTask { throw 'The RPC server is unavailable.' } -ParameterFilter { $Name -like 'Repere-WinRM-on-*' }
+        Mock Restore-TemporaryWinRM { throw 'The RPC server is unavailable.' }
+        Mock Start-Sleep {}
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        try {
+            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "The RPC server is unavailable. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers *, ou à son prochain démarrage."
+            # Its task stays, and does it at its time.
+            Get-ScheduledTask -CimSession $session -TaskName $script:Rule -ErrorAction Ignore | Should -Not -BeNullOrEmpty
+        }
+        finally { Start-ScheduledTask -CimSession $session -TaskName $script:Rule }
+    }
+
+    It 'Leaves it to the task there before when turning WinRM on gives no exit code' {
+        # Left by an earlier try (what turned WinRM on then may still use it): it isn't run now, and the computer runs it
+        # at its time.
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        $later = New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(2)
+        $null = Register-ScheduledTask -CimSession $session -TaskName $script:Rule -TaskPath '\' -Force -Trigger $later, (New-ScheduledTaskTrigger -AtStartup) `
+            -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument (Get-WinRMRestoreArgument (Get-WinRMState $session) $script:Rule)) `
+            -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest)
+        Mock Invoke-RemoteTask { throw "la tâche planifiée n'a pas fini après 60 secondes" } -ParameterFilter { $Name -like 'Repere-WinRM-on-*' }
+        Mock Start-Sleep {}
+        Clear-FakeADLog
+        try {
+            $at = ([datetimeoffset]$later.StartBoundary).LocalDateTime.ToString('HH:mm')
+            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers $at, ou à son prochain démarrage."
+            Get-TaskCall | Should -BeNullOrEmpty
+        }
+        finally { Start-ScheduledTask -CimSession $session -TaskName $script:Rule }
+    }
+
+    It 'Goes on when turning WinRM on gives no exit code but WinRM is on (a step after it failed, #316)' {
+        $env:REPERE_FAKEAD_WINRM_ON_ERROR = '1'
+        try {
+            $until = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+            $until | Should -BeGreaterThan (Get-Date).AddHours(3.9)
+            Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeTrue
+            Get-TaskCall | Should -Not -Contain "Start-ScheduledTask $script:Rule"
+        }
+        finally {
+            $env:REPERE_FAKEAD_WINRM_ON_ERROR = $null
+            Restore-TemporaryWinRM 'ord-04.demo.local'
+        }
+    }
+
     It 'Turns WinRM on after a try that failed and left its task' {
         $script:FailWinRM = $true
         Mock Get-ScheduledTaskInfo { [pscustomobject]@{ LastTaskResult = [uint32]5 } } -ParameterFilter { $script:FailWinRM -and $TaskName -like 'Repere-WinRM-on-*' }
@@ -291,6 +363,157 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     It 'Has nothing to put back once the task ran on its own' {
         { Restore-TemporaryWinRM 'ord-04.demo.local' } | Should -Not -Throw
         Get-TaskCall | Should -BeNullOrEmpty
+    }
+
+    It 'Only starts the task with -NoWait (Repère closing), and leaves it to end on its own' {
+        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+        Clear-FakeADLog
+        Mock Get-ScheduledTaskInfo { throw 'waited for' }
+        Restore-TemporaryWinRM 'ord-04.demo.local' -NoWait
+        Get-TaskCall | Should -Be "Start-ScheduledTask $script:Rule"
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
+    }
+}
+
+Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.ps1 Start-RemotePowerShell, Update-WinRMLease)' {
+    BeforeAll {
+        # ComputerActions.ps1 loads only with the window: the functions alone, from its source. The background actions,
+        # the bar, the reports and the terminal stand in, noting what they were given.
+        $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        foreach ($name in 'Start-RemotePowerShell', 'Update-WinRMLease', 'Test-WinRMHolderDone') {
+            $definition = $source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $script:Started = [System.Collections.Generic.List[object]]::new()
+        $script:Said = [System.Collections.Generic.List[string]]::new()
+        function Start-BackgroundAction { param([string]$Script, [hashtable]$Parameters, [int]$TimeoutSeconds, [scriptblock]$OnDone, $State) $script:Started.Add(@{ Script = $Script; OnDone = $OnDone; State = $State }) }
+        function Show-ActionNotice { param($Title, $Text, $Details, [switch]$Persist) $script:Said.Add("NOTICE: $Text") }
+        function Show-ActionReport { param([string[]]$Lines, [string]$Title) $script:Said.Add("REPORT: $($Lines -join ' ')") }
+        function Get-RemoteFailureReason($Failure) { "$Failure" }
+        function Open-RemoteTerminal($Computer) { $script:Said.Add("TERMINAL: $($Computer.ComputerName)") }
+        $script:winrmTimer = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Start -Value { } -PassThru | Add-Member -MemberType ScriptMethod -Name Stop -Value { } -PassThru
+        $script:winrmCheckScript = 'check'
+        $script:winrmRestoreScript = 'restore'
+        $script:fakeADModule = ''
+        $script:Computer = [pscustomobject]@{ ComputerName = 'ORD-04'; HostName = 'ord-04.demo.local' }
+        function Add-TestLease {
+            # Turned on by Repère, its last terminal closed.
+            $script:WinRMLeases[$script:Computer.HostName] = @{ Computer = $script:Computer; Holders = [System.Collections.Generic.List[object]]::new(); Until = (Get-Date).AddHours(4); Title = 'PowerShell à distance' }
+        }
+    }
+    BeforeEach {
+        $script:Started.Clear()
+        $script:Said.Clear()
+        $script:WinRMLeases = @{}
+        $script:WinRMRestoring = @{}
+    }
+
+    It 'Asks again for a terminal asked for while WinRM is being put back, once that is done' {
+        Add-TestLease
+        Update-WinRMLease
+        $script:Started | Should -HaveCount 1
+        $restore = $script:Started[0]
+        $restore.Script | Should -Be 'restore'
+        # Asked for meanwhile: neither opened on a WinRM about to go, nor turned on again under the restore.
+        Start-RemotePowerShell $script:Computer
+        $script:Started | Should -HaveCount 1
+        $script:Said | Should -Be "NOTICE: ORD-04 : WinRM est en train d'être remis comme avant. PowerShell à distance reprend ensuite."
+        # Put back: asked again, as for any computer (its check first, which offers to turn WinRM on).
+        & $restore.OnDone $null $null $restore.State
+        $script:Said[-1] | Should -Be 'REPORT: ✔ ORD-04 : WinRM remis comme avant'
+        $script:Started | Should -HaveCount 2
+        $script:Started[1].Script | Should -Be 'check'
+        $script:WinRMRestoring.Count | Should -Be 0
+    }
+
+    It 'Asks again even when putting WinRM back failed, and asks nothing when no terminal was asked for' {
+        Add-TestLease
+        Update-WinRMLease
+        & $script:Started[0].OnDone $null $null $script:Started[0].State
+        $script:Started | Should -HaveCount 1
+        $script:WinRMRestoring.Count | Should -Be 0
+
+        Add-TestLease
+        Update-WinRMLease
+        Start-RemotePowerShell $script:Computer
+        & $script:Started[1].OnDone $null 'pas de réponse après 90 secondes' $script:Started[1].State
+        $script:Said[-1] | Should -BeLike 'REPORT: ✖ ORD-04 : WinRM pas encore remis comme avant (pas de réponse après 90 secondes)*'
+        $script:Started[2].Script | Should -Be 'check'
+    }
+}
+
+Describe 'Repère closing puts WinRM back where only its windows used it (ComputerActions.ps1 Exit-WinRMLease)' {
+    BeforeAll {
+        # ComputerActions.ps1 loads only with the window: the functions and the background script alone, from its source.
+        $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        foreach ($name in 'Get-WinRMExitHost', 'Exit-WinRMLease') {
+            $definition = $source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $assignment = $source.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'winrmExitScript' }, $true)
+        $script:ExitScript = $assignment.Right.Find({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true).ScriptBlock.GetScriptBlock().ToString()
+        $script:winrmTimer = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Start -Value { } -PassThru | Add-Member -MemberType ScriptMethod -Name Stop -Value { } -PassThru
+        $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
+        function New-TestLease([object[]]$Holders) {
+            $lease = @{ Holders = [System.Collections.Generic.List[object]]::new(); Until = (Get-Date).AddHours(4); Title = 'Caractéristiques' }
+            foreach ($holder in $Holders) { $lease.Holders.Add($holder) }
+            $lease
+        }
+    }
+    BeforeEach {
+        $script:WinRMLeases = @{}
+        $script:WinRMRestoring = @{}
+        $script:winrmExitScript = $script:ExitScript
+    }
+
+    It 'Puts it back where only a window used it, a terminal had exited, or putting it back was under way; not under an open terminal' {
+        # A terminal that exited, which the timer hadn't let go yet.
+        $exited = [System.Diagnostics.Process]::Start([System.Diagnostics.ProcessStartInfo]@{ FileName = 'cmd.exe'; Arguments = '/c exit'; CreateNoWindow = $true; UseShellExecute = $false })
+        $exited.WaitForExit()
+        $script:WinRMLeases['ord-04.demo.local'] = New-TestLease @([pscustomobject]@{ Closed = $false })
+        $script:WinRMLeases['ord-05.demo.local'] = New-TestLease @((Get-Process -Id $PID), [pscustomobject]@{ Closed = $false })
+        $script:WinRMLeases['ord-07.demo.local'] = New-TestLease @($exited)
+        $script:WinRMRestoring['ord-08.demo.local'] = $null
+        @(Get-WinRMExitHost | Sort-Object) | Should -Be 'ord-04.demo.local', 'ord-07.demo.local', 'ord-08.demo.local'
+    }
+
+    It 'Starts the task that puts it back on the computer, which ends on its own' {
+        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeTrue
+        Clear-FakeADLog
+        $script:WinRMLeases['ord-04.demo.local'] = New-TestLease @([pscustomobject]@{ Closed = $false })
+        Exit-WinRMLease -Seconds 60
+        Get-TaskCall | Should -Be "Start-ScheduledTask $script:Rule"
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
+    }
+
+    It 'Waits no more than its few seconds for a computer that does not answer' {
+        # Each one slower than the time given, and over soon after, on its own.
+        $script:winrmExitScript = 'Start-Sleep -Seconds 4'
+        $script:WinRMLeases['ord-04.demo.local'] = New-TestLease @()
+        $script:WinRMLeases['ord-05.demo.local'] = New-TestLease @()
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Exit-WinRMLease -Seconds 1
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 3
+    }
+
+    It 'Starts nothing when Repère turned WinRM on nowhere, or only under an open terminal' {
+        # What would run notes itself in the process.
+        [System.AppDomain]::CurrentDomain.SetData('Repere.ExitTest', $null)
+        $script:winrmExitScript = "[System.AppDomain]::CurrentDomain.SetData('Repere.ExitTest', 'started')"
+        Exit-WinRMLease -Seconds 5
+        $script:WinRMLeases['ord-05.demo.local'] = New-TestLease @(Get-Process -Id $PID)
+        Exit-WinRMLease -Seconds 5
+        [System.AppDomain]::CurrentDomain.GetData('Repere.ExitTest') | Should -BeNullOrEmpty
+    }
+
+    It 'Is wired in the main window''s Closing' {
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        $closing = $main.Find({
+            param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '$win' -and "$($node.Member)" -eq 'Add_Closing' }, $true)
+        $closing.Arguments[0].Extent.Text | Should -Match '\bExit-WinRMLease\b'
     }
 }
 
