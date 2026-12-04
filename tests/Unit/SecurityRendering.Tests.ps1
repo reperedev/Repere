@@ -29,7 +29,7 @@ BeforeAll {
     function Show-Dialog {
         param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $DetailsLabel, [switch]$SecretDetails, $OkText,
               [switch]$CancelIsDefault, $Owner, $State, $OnOk)
-        $script:Dialog = @{ Title = $Title; Message = $Message; Content = $Content }
+        $script:Dialog = @{ Title = $Title; Message = $Message; Content = $Content; Details = $Details }
     }
 }
 
@@ -69,7 +69,23 @@ Describe 'Remove-BitLockerKey: the warning about a disk''s newest key' {
         $row = [pscustomobject]@{ Selected = $true; Latest = $true; ComputerName = 'PC{{icon:key}}'; DateLabel = '2026-11-01'; KeyId = 'ABCD1234'; Password = '111111-222222' }
         $state = @{ Rows = [System.Collections.Generic.List[object]]@($row); Window = $null; Removing = $false }
         { Remove-BitLockerKey $state } | Should -Not -Throw
-        $script:Dialog.Content.Child.Text | Should -BeLike '*PC{{icon:key}}*'
+        # The warning first, then the keys' label with Copier les clés.
+        $script:Dialog.Content.Children[0].Child.Text | Should -BeLike '*PC{{icon:key}}*'
+    }
+
+    It 'Shows the keys by their date and ID, never their recovery password, which Copier les clés copies' {
+        $script:Dialog = $null
+        $row = [pscustomobject]@{ Selected = $true; Latest = $false; ComputerName = 'ORD-09'; DateLabel = '2024-03-02'; KeyId = 'A2E47C19-5D3B'; Password = '207152-660011' }
+        $state = @{ Rows = [System.Collections.Generic.List[object]]@($row); Window = $null; Removing = $false }
+        Remove-BitLockerKey $state
+        $script:Dialog.Details | Should -BeExactly 'ORD-09  2024-03-02  ID A2E47C19-5D3B'
+        $script:Copied = $null
+        Mock Set-SecretClipboard { $script:Copied = $Text; $true }
+        Mock Show-CopyFeedback { }
+        $button = $script:Dialog.Content.FindName('dialog_keys_copy')
+        $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+        $script:Copied | Should -BeExactly "ORD-09  2024-03-02  ID A2E47C19-5D3B`n  207152-660011"
+        $script:Dialog.Content.FindName('dialog_keys_status').Text | Should -BeExactly '1 clé copiée'
     }
 }
 
