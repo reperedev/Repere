@@ -141,6 +141,41 @@ Describe "État: an expired account says so, in the page's search and in Nouveau
     }
 }
 
+Describe 'Nouveau mot de passe…: the generated password hidden until its eye shows it, as after Réinitialiser (S9)' {
+    BeforeAll {
+        # The main script's (not loaded here), as it is there.
+        function ConvertTo-Visibility([bool]$Visible) { if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed } }
+    }
+    BeforeEach {
+        # « Généré »'s box and its eye, as Show-UserResetDialog has them.
+        $script:Eye = @{ Box = [System.Windows.Controls.TextBlock]::new(); Show = [System.Windows.Controls.Button]::new(); Password = 'Pomme-Nuage-Lapin-Piano-47'
+                         Hide = [System.Windows.Controls.Button]::new() }
+        $script:Eye.Hide.Visibility = 'Collapsed'
+        $script:Dots = [string]::new([char]0x25CF, 12)
+    }
+
+    It 'Shows dots at first, then the password with one click, then dots again' {
+        Set-NewPasswordShown $script:Eye $false
+        $script:Eye.Box.Text | Should -BeExactly $script:Dots
+        $script:Eye.Show.Visibility | Should -Be 'Visible'
+        Set-NewPasswordShown $script:Eye $true
+        $script:Eye.Box.Text | Should -BeExactly 'Pomme-Nuage-Lapin-Piano-47'
+        $script:Eye.Hide.Visibility | Should -Be 'Visible'
+        Set-NewPasswordShown $script:Eye $false
+        $script:Eye.Box.Text | Should -BeExactly $script:Dots
+    }
+
+    It 'Keeps another one hidden when it was, and shows it when it was shown' {
+        Set-NewPasswordShown $script:Eye $false
+        Set-ResetGenerated $script:Eye 'Tigre-Sapin-Moto-Jade-12'
+        $script:Eye.Password | Should -BeExactly 'Tigre-Sapin-Moto-Jade-12'
+        $script:Eye.Box.Text | Should -BeExactly $script:Dots
+        Set-NewPasswordShown $script:Eye $true
+        Set-ResetGenerated $script:Eye 'Ours-Miel-Pont-Dune-34'
+        $script:Eye.Box.Text | Should -BeExactly 'Ours-Miel-Pont-Dune-34'
+    }
+}
+
 Describe 'Nouveau mot de passe…: an account that signs in only with a smart card (S3)' {
     BeforeAll {
         function Find-TestRow([string]$Login) {

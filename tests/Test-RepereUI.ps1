@@ -4771,12 +4771,21 @@ function Test-UserPage {
         $generated = (Get-DialogPart $dialog 'reset_generated').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
         $mustChange = (Get-DialogPart $dialog 'reset_must_change').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
         if (-not $generated -or $mustChange -ne 'On') { $problems.Add("generated: $generated, must change: $mustChange") }
+        # The generated password hidden until its eye shows it, as after Réinitialiser (S9).
+        $before = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
+        if ($before -ne [string]::new([char]0x25CF, 12)) { $problems.Add("before its eye, the generated password reads '$before'") }
+        Invoke-Element (Get-DialogPart $dialog 'reset_generated_show')
+        Start-Sleep -Milliseconds 200
+        $offered = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
+        Invoke-Element (Get-DialogPart $dialog 'reset_generated_hide')
+        Start-Sleep -Milliseconds 200
         if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-reinitialiser' $dialog }
         Invoke-Element (Get-DialogPart $dialog 'dialog_ok')
         $shown = Wait-Dialog 'Mot de passe réinitialisé'
         Start-Sleep -Milliseconds 300
         $password = Read-NewPassword $shown $problems
         if ($password -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$') { $problems.Add("the password shown is '$password'") }
+        if ($password -cne $offered) { $problems.Add("the dialog offered '$offered', but '$password' was set") }
         if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-mot-de-passe' $shown }
         Close-Dialog $shown 'dialog_cancel'
         $calls = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -match '^(Set-|Unlock-)')

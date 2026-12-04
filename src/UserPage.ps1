@@ -889,6 +889,8 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     <Border Style="{StaticResource Field}" Padding="10,6" MinWidth="220">
       <TextBlock x:Name="reset_generated_value" FontFamily="Consolas" FontSize="14"/>
     </Border>
+    <Button x:Name="reset_generated_show" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
+    <Button x:Name="reset_generated_hide" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
     <Button x:Name="reset_regenerate" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Un autre" AutomationProperties.Name="Générer un autre mot de passe">{{icon:refresh:14}}</Button>
   </StackPanel>
   <RadioButton x:Name="reset_default" GroupName="reset" Margin="0,10,0,0"/>
@@ -907,7 +909,14 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
   <CheckBox x:Name="reset_unlock" Content="Déverrouiller aussi le compte" Margin="0,8,0,0"/>
 </StackPanel>
 '@))
-    $content.FindName('reset_generated_value').Text = $generated
+    # « Généré »'s password hidden until its eye shows it, as Mot de passe réinitialisé has it (someone may be looking at
+    # the screen): one click to read it out. The eye's parts on the box (Tag), for Réinitialiser.
+    $eye = @{ Box = $content.FindName('reset_generated_value'); Show = $content.FindName('reset_generated_show'); Hide = $content.FindName('reset_generated_hide'); Password = $generated }
+    $eye.Box.Tag = $eye
+    foreach ($part in $eye.Show, $eye.Hide, $content.FindName('reset_regenerate')) { $part.CommandParameter = $eye }
+    $eye.Show.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $true })
+    $eye.Hide.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $false })
+    Set-NewPasswordShown $eye $false
     # What the new password alone won't do, said before Réinitialiser (Get-ResetWarning).
     $warnings = @(Get-ResetWarning $row)
     if ($warnings.Count) {
@@ -933,7 +942,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     $unlock.Visibility = if ($row.IsLocked) { 'Visible' } else { 'Collapsed' }
     $content.FindName('reset_regenerate').Add_Click({
         param($button)
-        $button.Parent.FindName('reset_generated_value').Text = New-TemporaryPassword
+        Set-ResetGenerated $button.CommandParameter (New-TemporaryPassword)
     })
     # « Autre »: typed hidden, like every password, with an eye to check its spelling.
     $custom = $content.FindName('reset_custom')
@@ -947,6 +956,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     if ($row.PasswordNeverExpires) {
         $content.FindName('reset_generated').IsEnabled = $false
         $content.FindName('reset_regenerate').IsEnabled = $false
+        $content.FindName('reset_generated_show').IsEnabled = $false
         $default.IsEnabled = $false
         $custom.IsChecked = $true
     }
@@ -961,14 +971,20 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
         if ($state.Row.RequiresSmartcard -and -not $content.FindName('reset_smartcard_confirm').IsChecked) { return }
         $password = if ($content.FindName('reset_default').IsChecked) { $state.Default }
                     elseif ($content.FindName('reset_custom').IsChecked) { $content.FindName('reset_custom_value').Password }
-                    else { $content.FindName('reset_generated_value').Text }
+                    else { $content.FindName('reset_generated_value').Tag.Password }
         Set-UserPassword $state.Row $password ([bool]$content.FindName('reset_must_change').IsChecked) ([bool]$content.FindName('reset_unlock').IsChecked) $state.Owner $state.Detail
     }
 }
 
+function Set-ResetGenerated($Eye, [string]$Password) {
+    # « Généré »'s password replaced by another (its Un autre button), still hidden or shown as its eye says.
+    $Eye.Password = $Password
+    Set-NewPasswordShown $Eye ($Eye.Hide.Visibility -eq 'Visible')
+}
+
 function Set-NewPasswordShown($Eye, [bool]$Shown) {
-    # Mot de passe réinitialisé's password: hidden, a row of dots the same length whatever the password (as Mot de passe
-    # LAPS); shown, the password itself, to read out or select.
+    # Mot de passe réinitialisé's password, and Nouveau mot de passe…'s generated one: hidden, a row of dots the same
+    # length whatever the password (as Mot de passe LAPS); shown, the password itself, to read out or select.
     if ($Shown) {
         $Eye.Box.Text = $Eye.Password
         $Eye.Box.ClearValue([System.Windows.Controls.Control]::ForegroundProperty)
