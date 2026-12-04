@@ -799,8 +799,36 @@ function Set-Searching([bool]$Searching) {
 }
 
 function Save-RowChange([string]$DistinguishedName, [string]$Property, $Value) {
-    # A change made to a row while a search runs: the search may have read that computer before it.
+    # A change made to a row (a change's result, its Propriétés read again): a search under way gets it, as it may have
+    # read that computer before; so do the rows shown of the same computer (Sync-ShownRow).
     if ($script:search.Current) { $script:search.Current.Changes["$DistinguishedName|$Property"] = $Value }
+    Sync-ShownRow $DistinguishedName $Property $Value
+}
+
+function Sync-ShownRow([string]$DistinguishedName, [string]$Property, $Value) {
+    # A change's result, on the rows shown of that computer, whichever search read them. Annuler (Échap) or a new search
+    # while Désactiver runs on 40 computers shows rows read before the change: other objects than those it changes, which
+    # would otherwise show them still enabled under a report saying they're disabled. Set here, not with Set-RowState and
+    # the others, which come back to this function. Description: as Set-RowDescription leaves it; Enabled: a [bool];
+    # DistinguishedName: where it was moved; Removed: deleted from AD. A plain loop: it runs once per computer changed,
+    # over every row shown.
+    $same = @(foreach ($row in $script:results.Rows) { if ($row.DistinguishedName -eq $DistinguishedName) { $row } })
+    foreach ($row in $same) {
+        switch ($Property) {
+            'Description' { $row.Description = $Value; Update-RowText $row }
+            'Enabled' {
+                $row.Disabled = if ($Value) { $null } else { Tr 'Désactivé' }
+                $row.IsOn = [bool]$Value
+            }
+            'DistinguishedName' {
+                $row.DistinguishedName = $Value
+                $row.ShortPath = Get-ShortPath $Value
+                $row.OUPath = Get-OUPath $Value
+                Update-RowText $row
+            }
+            'Removed' { $null = $script:results.Rows.Remove($row) }
+        }
+    }
 }
 
 function Invoke-Search([string]$ForUser) {

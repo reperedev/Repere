@@ -879,6 +879,13 @@ function Complete-PageSearch($Page) {
     if (-not $search.KeepFilters -and $Page.ColumnFilter.Active.Count) { Clear-ColumnFilter $Page.ColumnFilter }
     # The accounts deleted while it ran (Remove-UserPageRow): a domain may have answered before their delete.
     if ($search['Removed']) { $found = @($found | Where-Object { -not $search.Removed.Contains("$($_.Domain)|$($_.DistinguishedName)") }) }
+    # And the rows changed while it ran (Sync-PageRow), for the same reason: what was changed wins over what was read.
+    if ($search['Changes']) {
+        foreach ($row in $found) {
+            $changes = $search.Changes["$($row.Domain)|$($row.DistinguishedName)"]
+            if ($changes) { foreach ($name in $changes.Keys) { $row.$name = $changes[$name] } }
+        }
+    }
     Set-PageRow $Page @($found | Sort-Object Name)
     $Page.MultiDomain = $search.Domains.Count -gt 1
     Update-PageColumn $Page
@@ -920,6 +927,26 @@ function Set-PageRow($Page, [object[]]$Rows) {
             if ($column.SortMemberPath -eq $sort.PropertyName) { $column.SortDirection = $sort.Direction }
         }
     }
+}
+
+function Sync-PageRow($Page, $Row, [string[]]$Properties) {
+    # A change made to a copy of a row (Déverrouiller's result, its Propriétés read again): its $Properties, on the
+    # page's rows of the same object, whichever search showed them, and on those of a search under way, which may have
+    # read it before the change (Complete-PageSearch). Échap or F5 during Déverrouiller otherwise showed the account still
+    # locked under a report saying it was unlocked. Not before the page is built: it has no rows yet.
+    $key = "$($Row.Domain)|$($Row.DistinguishedName)"
+    $values = [ordered]@{}
+    foreach ($name in $Properties) { $values[$name] = $Row.$name }
+    if ($Page['Rows']) {
+        foreach ($shown in @(foreach ($other in $Page.Rows) { if ("$($other.Domain)|$($other.DistinguishedName)" -eq $key) { $other } })) {
+            foreach ($name in $values.Keys) { $shown.$name = $values[$name] }
+        }
+    }
+    $search = $Page['Search']
+    if (-not $search) { return }
+    if (-not $search['Changes']) { $search.Changes = @{} }
+    if (-not $search.Changes[$key]) { $search.Changes[$key] = [ordered]@{} }
+    foreach ($name in $values.Keys) { $search.Changes[$key][$name] = $values[$name] }
 }
 
 function Get-SearchLimitText($Truncated) {
