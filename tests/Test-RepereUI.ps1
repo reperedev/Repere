@@ -5856,6 +5856,11 @@ function Test-UserDetail {
         Start-Sleep -Milliseconds 300
         $groups = (Get-UserDetailGroup $details) -join ', '
         if ($groups -ne 'Atelier-Bois | Directe') { $problems.Add("for « MENUISERIE » (its description), the groups: $groups") }
+        # What the box matches is each row's name and detail, not the group it opens (« DC= » is in each one's DN).
+        $value.SetValue('DC=')
+        Start-Sleep -Milliseconds 300
+        $groups = (Get-UserDetailGroup $details) -join ', '
+        if ($groups) { $problems.Add("for « DC= », the groups: $groups") }
         $value.SetValue('zzz')
         Start-Sleep -Milliseconds 300
         $none = Get-DialogPart $details 'user_group_filter_none'

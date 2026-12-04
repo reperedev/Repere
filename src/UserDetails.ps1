@@ -598,7 +598,8 @@ function Update-DetailFilter($Box) {
 function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
     # The groups and users of a card's list ($Targets, in its order: each with a Name, DistinguishedName and Domain,
     # and Kind « Utilisateur » for a user; $null for an item that doesn't open): their button, a right-click on their row
-    # (Propriétés…) and a double-click open them.
+    # (Propriétés…) and a double-click open them. The row's Tag stays what its list's box matches (Get-DetailListXaml):
+    # a double-click opens what the row's button holds.
     for ($i = 0; $i -lt @($Targets).Count; $i++) {
         $target = @($Targets)[$i]
         $button = $Root.FindName("$($Prefix)_open_$i")
@@ -606,7 +607,6 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
         $button.CommandParameter = $target
         $button.Add_Click({ param($control) Open-DetailTarget $control })
         $row = $Root.FindName("$($Prefix)_row_$i")
-        $row.Tag = $target
         $menu = [System.Windows.Controls.ContextMenu]::new()
         $item = [System.Windows.Controls.MenuItem]::new()
         $item.Header = Tr 'Propriétés…'
@@ -615,7 +615,10 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
         $null = $menu.Items.Add($item)
         $row.ContextMenu = $menu
         # A double-click on a box ticks it twice, and stays there.
-        $row.Add_MouseLeftButtonDown({ param($control, $e) if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget $control } })
+        $row.Add_MouseLeftButtonDown({
+            param($control, $e)
+            if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget $control.FindName(($control.Name -replace '_row_', '_open_')) }
+        })
     }
 }
 

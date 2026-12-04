@@ -256,6 +256,36 @@ Describe "Groupes' filter (#322)" {
         $list.FindName('user_group_row_1').BorderThickness.Top | Should -Be 1
         $list.FindName('user_group_pick_0').IsChecked | Should -BeTrue
     }
+
+    It 'Still matches the name and detail once the rows open their group, not the group object' {
+        # The styles the list's XAML names (StaticResource), as Initialize-Theme gives them to the application.
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+        $groups = @(1..11 | ForEach-Object {
+            [pscustomobject]@{ Name = "Atelier-$_"; DistinguishedName = "CN=Atelier-$_,OU=Groupes,DC=demo,DC=local"; Domain = 'demo.local'; Type = 'Sécurité' }
+        })
+        $groups[4].Name = 'Atelier-Métal'
+        $items = @($groups | ForEach-Object { @{ Name = $_.Name; Badge = 'Directe'; Automation = $_.Name; Target = $_; Detail = 'Sécurité, Globale'; Tone = 'accent' } })
+        $xaml = "<StackPanel xmlns=`"http://schemas.microsoft.com/winfx/2006/xaml/presentation`" xmlns:x=`"http://schemas.microsoft.com/winfx/2006/xaml`">$(Get-DetailListXaml $items 'user_group' '' -FilterTip 'Filtrer' -NoMatch 'Aucun')</StackPanel>"
+        $list = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $xaml))
+        Register-DetailOpen $list 'user_group' $groups
+        $box = $list.FindName('user_group_filter')
+        $shown = { @(0..10 | Where-Object { $list.FindName("user_group_row_$_").Visibility -eq 'Visible' }) -join ',' }
+        # What a group object reads as (@{Name=…; DistinguishedName=…}) holds « DC », « Name » and the domain.
+        foreach ($text in 'DC=demo', 'DistinguishedName', 'demo.local') {
+            $box.Text = $text
+            Update-DetailFilter $box
+            & $shown | Should -BeExactly '' -Because "« $text » is in no row's name or detail"
+        }
+        $box.Text = 'metal'
+        Update-DetailFilter $box
+        & $shown | Should -BeExactly '4'
+        # The row still opens its group: its button holds it, and a double-click finds that button by the row's name.
+        $row = $list.FindName('user_group_row_4')
+        $row.FindName(($row.Name -replace '_row_', '_open_')).CommandParameter | Should -Be $groups[4]
+        $row.ContextMenu.Items[0].Tag | Should -Be $groups[4]
+    }
 }
 
 Describe "A user's changes go to the DC its Propriétés read from" {
