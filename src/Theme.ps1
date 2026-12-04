@@ -2411,7 +2411,8 @@ function Connect-AppearancePanel($Root) {
             Save-Appearance
         })
     }
-    # Langue: saved with Paramètres' other settings (SettingsWindow.ps1), for the next launch.
+    # Langue: saved with Paramètres' other settings (Save-LanguageChoice), for the next launch. Only the language: the
+    # rest of the file stays as another Repère open meanwhile may have saved it.
     $languageBox = $Root.FindName('language_list')
     foreach ($name in $script:LanguageChoices.Keys) { $languageBox.Items.Add($name) | Out-Null }
     $languageBox.Add_SelectionChanged({
@@ -2420,7 +2421,7 @@ function Connect-AppearancePanel($Root) {
         $choice = $script:LanguageChoices[[string]$box.SelectedItem]
         if ($choice -eq $script:LanguageChoice) { return }
         $script:LanguageChoice = $choice
-        Save-SettingFile
+        Save-LanguageChoice $choice
     })
     $Root.FindName('text_reset').Add_Click({
         $script:Appearance.FontFamily = 'Segoe UI'

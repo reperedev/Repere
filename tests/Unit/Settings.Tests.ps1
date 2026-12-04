@@ -412,6 +412,16 @@ Describe 'Read-JsonSetting and Save-JsonSetting: every settings file read and wr
         "$($saved.Language) $(@($saved.MoveRoots) -join ',')" | Should -BeExactly 'fr OU=Postes,DC=demo,DC=local'
     }
 
+    It 'Writes through a temporary file of its own, so another Repère''s left beside it doesn''t stop it, and leaves none' {
+        # Two Repère open at once used the same <name>.tmp: here one the other holds (a folder, which can't be written).
+        $null = New-Item -ItemType Directory -Force -Path "$File.tmp"
+        Mock Write-Host { }
+        Save-JsonSetting $File ([ordered]@{ A = 1 })
+        (Read-JsonSetting $File A).A | Should -Be 1
+        Should -Invoke Write-Host -Times 0
+        @(Get-ChildItem -LiteralPath (Split-Path $File) -Filter '*.tmp' -File).Count | Should -Be 0
+    }
+
     It 'Says so, without stopping, when the file can''t be written' {
         # The folder's place is a file: no folder can be made there.
         $null = New-Item -ItemType Directory -Force -Path $Folder

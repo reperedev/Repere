@@ -64,12 +64,20 @@ function Read-SavedMoveRoot {
     @(if ($saved) { $saved.MoveRoots | Where-Object { $_ } | ForEach-Object { [string]$_ } })
 }
 
-function Save-SettingFile {
-    # Language: the choice of Paramètres (Language.ps1), '' for Windows's. OUs imposed by -MoveRoots aren't saved: those
-    # saved stay as they were.
-    $roots = @($script:moveRootList)
-    if ($script:Settings.Imposed) { $roots = @(Read-SavedMoveRoot) }
-    Save-JsonSetting $script:SettingsPath ([ordered]@{ MoveRoots = $roots; Language = $script:LanguageChoice }) -Merge
+function Save-MoveRoot([string[]]$DistinguishedName, [bool]$Chosen) {
+    # Adds OUs to those saved (the chosen ones under each are then redundant), or removes them, and gives the OUs saved
+    # then. Applied to the OUs the file holds now, not to those this Repère read: another one open meanwhile keeps its
+    # changes, which show here too. A file that can't be read: to the OUs this Repère has (Save-JsonSetting moves the
+    # file aside). The rest of the file stays as it is.
+    $unreadable = $false
+    $saved = Read-JsonSetting $script:SettingsPath MoveRoots -Unreadable ([ref]$unreadable)
+    $roots = if ($unreadable) { @($script:moveRootList) } else { @(if ($saved) { $saved.MoveRoots | Where-Object { $_ } | ForEach-Object { [string]$_ } }) }
+    foreach ($dn in $DistinguishedName) {
+        $roots = @($roots | Where-Object { $_ -ne $dn })
+        if ($Chosen) { $roots = @($roots | Where-Object { -not (Test-UnderDN $_ $dn) }) + $dn }
+    }
+    Save-JsonSetting $script:SettingsPath ([ordered]@{ MoveRoots = $roots }) -Merge
+    $roots
 }
 
 # The sections, in order: their key, title and icon.
@@ -376,8 +384,8 @@ function Initialize-SettingsWindow {
     $domainBox.Add_SelectionChanged({ Show-MoveRootDomain ([string]$script:Settings.Root.FindName('move_roots_domain').SelectedItem) })
     $root.FindName('move_roots_filter').Add_TextChanged({ Update-MoveRootFilter })
     $root.FindName('move_roots_clear').Add_Click({
-        $script:moveRootList = @()
-        Save-SettingFile
+        # The OUs shown here: one another Repère saved meanwhile stays, and shows.
+        $script:moveRootList = @(Save-MoveRoot @($script:moveRootList) $false)
         Update-MoveRootCheck
         Set-MoveRootFocus 0
     })
@@ -907,11 +915,8 @@ function Set-MoveRootFocus([int]$Index) {
 }
 
 function Set-MoveRoot([string]$DistinguishedName, [bool]$Chosen) {
-    # Adds an OU (the chosen ones under it are then redundant) or removes it, saves, and redraws the boxes.
+    # Adds an OU or removes it, saves (Save-MoveRoot), and redraws the boxes.
     if ($script:Settings.Imposed) { return }
-    $roots = @($script:moveRootList | Where-Object { $_ -ne $DistinguishedName })
-    if ($Chosen) { $roots = @($roots | Where-Object { -not (Test-UnderDN $_ $DistinguishedName) }) + $DistinguishedName }
-    $script:moveRootList = $roots
-    Save-SettingFile
+    $script:moveRootList = @(Save-MoveRoot $DistinguishedName $Chosen)
     Update-MoveRootCheck
 }
