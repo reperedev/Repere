@@ -160,6 +160,8 @@ Describe 'ConvertTo-ComputerNameList' {
         @{ Text = 'ORD-01 ord-01 ORD-01'; Expected = 'ORD-01' }
         # A domain or the account's $ left out.
         @{ Text = 'DEMO\ORD-01 ord-04.demo.local ORD-07$'; Expected = 'ORD-01|ord-04|ORD-07' }
+        # An IP address stays whole: not found, it's said as it was given, not as « 10 ».
+        @{ Text = 'ORD-01, 10.0.1.14, 10.0.1.15'; Expected = 'ORD-01|10.0.1.14|10.0.1.15' }
     ) {
         (ConvertTo-ComputerNameList $Text) -join '|' | Should -BeExactly $Expected
     }

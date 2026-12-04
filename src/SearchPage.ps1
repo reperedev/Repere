@@ -111,11 +111,12 @@ function Get-ADFilterText([string]$Text, [switch]$Wildcard) {
 function ConvertTo-ComputerNameList([string]$Text) {
     # Computer names as pasted from a ticket or a spreadsheet (Ordinateurs › Liste de noms): separated by spaces, commas,
     # semicolons or line breaks, each once whatever its case, without a domain (DEMO\ORD-01, ord-01.demo.local) or the
-    # account's trailing $.
+    # account's trailing $. An IP address pasted among them stays whole, to be said not found as it was given: cut at
+    # its first dot as a domain is, 10.0.1.14 became « 10 ».
     $names = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($part in $Text -split '[\s,;]+') {
-        $name = $part -replace '^.*\\', '' -replace '\..*$', '' -replace '\$$', ''
+        $name = if ($part -match '^[\d.]+$') { $part } else { $part -replace '^.*\\', '' -replace '\..*$', '' -replace '\$$', '' }
         if ($name -and $seen.Add($name)) { $names.Add($name) }
     }
     # Each name on its own: @() around the call makes the list, empty when there's none.
