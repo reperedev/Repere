@@ -407,9 +407,11 @@ function Show-SelectionGroupRemove($Members) {
         }
     }
     catch {
+        # The error kept before the pipeline: there, $_ is the member.
+        $why = $_.Exception.Message
         $script:SelectionGroupReading = $false
         $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
-        Show-ActionReport @($Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $_.Exception.Message }) (Tr "Retirer d'un groupe")
+        Show-ActionReport @($Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $why }) (Tr "Retirer d'un groupe")
     }
 }
 
