@@ -269,6 +269,33 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
     }
 }
 
+Describe 'The search runspaces: enough for searches, reads and changes, whatever the number of domains (P1)' {
+    BeforeAll {
+        # The main script's sizing, from its source: it runs only with the window.
+        $ast = Get-RepereScriptAst $script:RepereMainScript
+        $script:PoolCount = $ast.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'searchThreadCount'
+        }, $true)
+        $script:PoolCall = $ast.Find({
+            param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'CreateRunspacePool'
+        }, $true)
+    }
+
+    It 'Opens <Opened> and allows up to <Most> for <Domains> domain(s)' -ForEach @(
+        # A forest of one domain no longer runs a search, a Propriétés read and a change one after the other.
+        @{ Domains = 1; Opened = 2; Most = 8 }
+        @{ Domains = 3; Opened = 3; Most = 8 }
+        @{ Domains = 6; Opened = 4; Most = 8 }
+    ) {
+        $domainList = @(1..$Domains | ForEach-Object { "d$_.local" })
+        $searchThreadCount = & ([scriptblock]::Create($script:PoolCount.Right.Extent.Text))
+        $searchThreadCount | Should -Be $Opened
+        $script:PoolCall.Arguments[0].Extent.Text | Should -BeExactly '$searchThreadCount'
+        & ([scriptblock]::Create($script:PoolCall.Arguments[1].Extent.Text)) | Should -Be $Most
+    }
+}
+
 Describe "A domain's search: stopped while AD hasn't answered in time" {
     BeforeAll {
         $script:search = @{ Current = $null; Stopping = [System.Collections.Generic.List[object]]::new(); Dialogs = 0 }

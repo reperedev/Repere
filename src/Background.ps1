@@ -55,7 +55,7 @@ function Test-ReadTimedOut($Read, [datetime]$Now = [datetime]::UtcNow) {
 
 function Get-SccmReadPool {
     # The runspaces SCCM's reads run on (Start-BackgroundRead -Sccm), opened at the first: one can wait minutes for
-    # SCCM, and two on the search runspaces would hold all of a single domain's, its searches then waiting. Two: SCCM
+    # SCCM, and on the search runspaces it would hold one that searches and reads wait for. Two: SCCM
     # answers one at a time anyway (Sccm.ps1's gate), and a second lets one stuck after its time limit end on its own
     # while the next goes on. Without the AD module, which no read of SCCM uses and which would take its time to load
     # first; with the fake AD, its module, as the search runspaces have it. One that broke is disposed of for a new one.
