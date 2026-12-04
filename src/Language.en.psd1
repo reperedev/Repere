@@ -1654,6 +1654,8 @@
         @('Inventaire SCCM', 'SCCM inventory'),
         # Said in the console (Write-Host), by every file
         @('Lecture en arrière-plan : {0}', 'Background read: {0}'),
+        # And in the toast, as the console is hidden (Show-BackgroundError)
+        @('Le résultat n''a pas pu être affiché : {0}', 'The result couldn''t be shown: {0}'),
         @('Clés BitLocker non supprimées : {0}', 'BitLocker keys not deleted: {0}'),
         @('Nouveautés non affichées : {0}', 'What''s new not shown: {0}'),
         @('Compte de cet ordinateur non lu dans AD, reconnu par son DN et son nom : {0}', 'This computer''s account not read from AD, recognized by its DN and name: {0}'),

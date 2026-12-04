@@ -112,14 +112,26 @@ $($definitions -join [Environment]::NewLine)
     $script:BackgroundReadTimer.Start()
 }
 
+function Show-BackgroundError($ErrorRecord) {
+    # An OnDone that failed: in the console, and in the toast too, as Repère's console is hidden (Repère.cmd): the
+    # result would otherwise just never show. Never throws: the timer goes on with the other reads.
+    Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $ErrorRecord)
+    try {
+        $message = $ErrorRecord.Exception.Message
+        Show-ActionNotice (Tr 'Erreur') ('✖ ' + ((Tr 'Le résultat n''a pas pu être affiché : {0}') -f $message)) $message
+    }
+    catch { Write-Host ((Tr 'Erreur : {0}') -f $_) }
+}
+
 function Complete-BackgroundRead {
-    # The reads that ran out of time: stopped without waiting for them, and their OnDone told why at once.
+    # The reads that ran out of time: stopped without waiting for them, and their OnDone told why at once. An OnDone
+    # that fails is said (Show-BackgroundError), and the others still run.
     foreach ($read in @($script:BackgroundReadList | Where-Object { Test-ReadTimedOut $_ })) {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
         $null = $read.Shell.BeginStop($null, $null)
         $script:BackgroundStopping.Add($read)
         try { & $read.OnDone $read.Context $null (Get-ReadTimeoutProblem $read.Timeout) $true }
-        catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+        catch { Show-BackgroundError $_ }
     }
     foreach ($read in @($script:BackgroundStopping | Where-Object { $_.Handle.IsCompleted })) {
         if ($script:BackgroundStopping.Remove($read)) { $read.Shell.Dispose() }
@@ -130,7 +142,7 @@ function Complete-BackgroundRead {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
         $read.Shell.Dispose()
         try { & $read.OnDone $read.Context $null ([System.Management.Automation.PipelineStoppedException]::new().Message) $false }
-        catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+        catch { Show-BackgroundError $_ }
     }
     # Those that waited for their runspaces, which have opened or never will: the error then goes to their OnDone. Not
     # one an OnDone above stopped: the next tick drops it.
@@ -142,7 +154,7 @@ function Complete-BackgroundRead {
             $null = $script:BackgroundReadList.Remove($read)
             $read.Shell.Dispose()
             try { & $read.OnDone $read.Context $null $why $false }
-            catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+            catch { Show-BackgroundError $_ }
         }
     }
     # The reads that ended: their result (the last object written), or their error, to their OnDone.
@@ -158,7 +170,7 @@ function Complete-BackgroundRead {
         catch { $problem = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message } }
         finally { $read.Shell.Dispose() }
         try { & $read.OnDone $read.Context $result $problem $false }
-        catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+        catch { Show-BackgroundError $_ }
     }
     # Going on while a read stopped hasn't ended, so it's disposed of.
     if (-not $script:BackgroundReadList.Count -and -not $script:BackgroundStopping.Count) { $script:BackgroundReadTimer.Stop() }

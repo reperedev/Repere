@@ -103,6 +103,22 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         $done.TimedOut | Should -BeFalse
     }
 
+    It 'Says an OnDone that fails in the toast, not only in the hidden console, and still runs the next' {
+        $script:Shown.Clear()
+        $done = @{}
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { throw 'Owner est une fenêtre fermée' }
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { param($context, $read) $done.Read = $read }.GetNewClosure()
+        Wait-Read
+        $done.Read | Should -BeExactly 'lu'
+        $script:Shown | Should -HaveCount 1
+        $script:Shown[0] | Should -BeExactly "Notice: Erreur ✖ Le résultat n'a pas pu être affiché : Owner est une fenêtre fermée Owner est une fenêtre fermée"
+    }
+
+    It 'Never throws from what says an OnDone failed, even without the toast' {
+        function Show-ActionNotice { throw 'pas de fenêtre' }
+        { Show-BackgroundError ([System.Management.Automation.ErrorRecord]::new([exception]::new('raté'), 'Test', 'NotSpecified', $null)) } | Should -Not -Throw
+    }
+
     It "Reads another computer's LAPS while one reads, not the same one twice, the pointer on the window that asked" {
         # PC-A's slow read doesn't make Mot de passe LAPS… do nothing in PC-B's Propriétés.
         $first = [pscustomobject]@{ Cursor = $null }
