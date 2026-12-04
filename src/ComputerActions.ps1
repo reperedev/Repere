@@ -765,6 +765,9 @@ function Start-PolicyUpdate($Computer) {
 # computer puts WinRM back on its own (Until), and the title its report has (Title). Once the last one is done, Repère
 # puts it back.
 $script:WinRMLeases = @{}
+# The computers where Repère is putting WinRM back, each with the computer whose terminal was asked for meanwhile
+# ($null when none was): it opens once WinRM is back as it was, rather than on a WinRM about to go.
+$script:WinRMRestoring = @{}
 $winrmTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $winrmTimer.Interval = [timespan]::FromSeconds(2)
 
@@ -810,6 +813,13 @@ function Start-RemotePowerShell($Computer) {
     # command line: only what a host name can hold gets there.
     if ($Computer.HostName -notmatch '^[A-Za-z0-9._-]+\z') {
         Show-ActionReport @((Tr '✖ {0} : {1}') -f $Computer.ComputerName, ((Tr "nom d'ordinateur invalide : '{0}'") -f $Computer.HostName)) -Title (Tr 'PowerShell à distance')
+        return
+    }
+    # WinRM being put back there (its last terminal just closed): asked again once that's done (Update-WinRMLease),
+    # when it may be turned on again, rather than opened on a WinRM about to go.
+    if ($script:WinRMRestoring.ContainsKey($Computer.HostName)) {
+        $script:WinRMRestoring[$Computer.HostName] = $Computer
+        Show-ActionNotice (Tr 'PowerShell à distance') ((Tr '{0} : WinRM est en train d''être remis comme avant. PowerShell à distance reprend ensuite.') -f $Computer.ComputerName)
         return
     }
     if ($script:WinRMLeases.ContainsKey($Computer.HostName)) {
@@ -1253,14 +1263,19 @@ function Update-WinRMLease {
         foreach ($holder in @($lease.Holders)) { if (Test-WinRMHolderDone $holder) { $null = $lease.Holders.Remove($holder) } }
         if ($lease.Holders.Count) { continue }
         $script:WinRMLeases.Remove($hostName)
+        $script:WinRMRestoring[$hostName] = $null
         $parameters = @{ HostName = $hostName; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
         Start-BackgroundAction $script:winrmRestoreScript $parameters 90 {
             param($output, $failure, $lease)
             $name = $lease.Computer.ComputerName
+            $waiting = $script:WinRMRestoring[$lease.Computer.HostName]
+            $script:WinRMRestoring.Remove($lease.Computer.HostName)
             $line = if (-not $failure) { (Tr '✔ {0} : WinRM remis comme avant') -f $name }
                     elseif ($lease.Until) { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera vers {2}, ou à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure), $lease.Until.ToString('HH:mm') }
                     else { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera de lui-même, au plus tard à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure) }
             Show-ActionReport @($line) -Title $lease.Title
+            # A terminal asked for meanwhile: asked again, now that WinRM is as it was.
+            if ($waiting) { Start-RemotePowerShell $waiting }
         } $lease
     }
     if ($script:WinRMLeases.Count) { $script:winrmTimer.Start() } else { $script:winrmTimer.Stop() }

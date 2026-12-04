@@ -1333,6 +1333,7 @@
         @('Repère active WinRM, puis attend qu''il réponde : jusqu''à une minute.', 'Repère enables WinRM, then waits for it to answer: up to a minute.'),
         @('✖ {0} : WinRM non activé ({1})', '✖ {0}: WinRM not enabled ({1})'),
         @('✔ {0} : WinRM remis comme avant', '✔ {0}: WinRM put back as it was'),
+        @('{0} : WinRM est en train d''être remis comme avant. PowerShell à distance reprend ensuite.', '{0}: WinRM is being put back as it was. Remote PowerShell carries on after that.'),
         @('✖ {0} : WinRM pas encore remis comme avant ({1}). L''ordinateur le fera vers {2}, ou à son prochain démarrage.', '✖ {0}: WinRM not put back yet ({1}). The computer will do it around {2}, or at its next startup.'),
         @('✖ {0} : WinRM pas encore remis comme avant ({1}). L''ordinateur le fera de lui-même, au plus tard à son prochain démarrage.', '✖ {0}: WinRM not put back yet ({1}). The computer will do it on its own, at its next startup at the latest.'),
         @('Impossible de lire {0}', 'Can''t read {0}'),

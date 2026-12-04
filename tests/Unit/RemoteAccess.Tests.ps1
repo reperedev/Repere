@@ -366,6 +366,73 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     }
 }
 
+Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.ps1 Start-RemotePowerShell, Update-WinRMLease)' {
+    BeforeAll {
+        # ComputerActions.ps1 loads only with the window: the functions alone, from its source. The background actions,
+        # the bar, the reports and the terminal stand in, noting what they were given.
+        $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        foreach ($name in 'Start-RemotePowerShell', 'Update-WinRMLease', 'Test-WinRMHolderDone') {
+            $definition = $source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $script:Started = [System.Collections.Generic.List[object]]::new()
+        $script:Said = [System.Collections.Generic.List[string]]::new()
+        function Start-BackgroundAction { param([string]$Script, [hashtable]$Parameters, [int]$TimeoutSeconds, [scriptblock]$OnDone, $State) $script:Started.Add(@{ Script = $Script; OnDone = $OnDone; State = $State }) }
+        function Show-ActionNotice { param($Title, $Text, $Details, [switch]$Persist) $script:Said.Add("NOTICE: $Text") }
+        function Show-ActionReport { param([string[]]$Lines, [string]$Title) $script:Said.Add("REPORT: $($Lines -join ' ')") }
+        function Get-RemoteFailureReason($Failure) { "$Failure" }
+        function Open-RemoteTerminal($Computer) { $script:Said.Add("TERMINAL: $($Computer.ComputerName)") }
+        $script:winrmTimer = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Start -Value { } -PassThru | Add-Member -MemberType ScriptMethod -Name Stop -Value { } -PassThru
+        $script:winrmCheckScript = 'check'
+        $script:winrmRestoreScript = 'restore'
+        $script:fakeADModule = ''
+        $script:Computer = [pscustomobject]@{ ComputerName = 'ORD-04'; HostName = 'ord-04.demo.local' }
+        function Add-TestLease {
+            # Turned on by Repère, its last terminal closed.
+            $script:WinRMLeases[$script:Computer.HostName] = @{ Computer = $script:Computer; Holders = [System.Collections.Generic.List[object]]::new(); Until = (Get-Date).AddHours(4); Title = 'PowerShell à distance' }
+        }
+    }
+    BeforeEach {
+        $script:Started.Clear()
+        $script:Said.Clear()
+        $script:WinRMLeases = @{}
+        $script:WinRMRestoring = @{}
+    }
+
+    It 'Asks again for a terminal asked for while WinRM is being put back, once that is done' {
+        Add-TestLease
+        Update-WinRMLease
+        $script:Started | Should -HaveCount 1
+        $restore = $script:Started[0]
+        $restore.Script | Should -Be 'restore'
+        # Asked for meanwhile: neither opened on a WinRM about to go, nor turned on again under the restore.
+        Start-RemotePowerShell $script:Computer
+        $script:Started | Should -HaveCount 1
+        $script:Said | Should -Be "NOTICE: ORD-04 : WinRM est en train d'être remis comme avant. PowerShell à distance reprend ensuite."
+        # Put back: asked again, as for any computer (its check first, which offers to turn WinRM on).
+        & $restore.OnDone $null $null $restore.State
+        $script:Said[-1] | Should -Be 'REPORT: ✔ ORD-04 : WinRM remis comme avant'
+        $script:Started | Should -HaveCount 2
+        $script:Started[1].Script | Should -Be 'check'
+        $script:WinRMRestoring.Count | Should -Be 0
+    }
+
+    It 'Asks again even when putting WinRM back failed, and asks nothing when no terminal was asked for' {
+        Add-TestLease
+        Update-WinRMLease
+        & $script:Started[0].OnDone $null $null $script:Started[0].State
+        $script:Started | Should -HaveCount 1
+        $script:WinRMRestoring.Count | Should -Be 0
+
+        Add-TestLease
+        Update-WinRMLease
+        Start-RemotePowerShell $script:Computer
+        & $script:Started[1].OnDone $null 'pas de réponse après 90 secondes' $script:Started[1].State
+        $script:Said[-1] | Should -BeLike 'REPORT: ✖ ORD-04 : WinRM pas encore remis comme avant (pas de réponse après 90 secondes)*'
+        $script:Started[2].Script | Should -Be 'check'
+    }
+}
+
 Describe 'Get-SpecsCheckWhy: why the computer wasn''t read, over SCCM''s inventory' {
     BeforeAll {
         $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
