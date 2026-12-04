@@ -434,7 +434,7 @@ function Show-BitLockerDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
     # Reads every computer's keys in the background, then the window. $Detail: the computer's Propriétés it was asked
     # from, which the window opens over, or the main one once it has closed meanwhile (Get-DetailOwner): a closed window
     # can't own another, and the keys would be lost.
-    Start-WindowRead -Kind 'BitLocker' -Command 'Read-BitLockerRow' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Get-BitLockerKey' -Timeout (Get-ReadTimeout @($Computers).Count) `
+    Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-BitLockerRow' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Get-BitLockerKey' -Timeout (Get-ReadTimeout @($Computers).Count) `
         -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
         param($context, $read, $problem)
         if ($problem -or -not $read) {

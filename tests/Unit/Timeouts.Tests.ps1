@@ -103,6 +103,43 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         $done.TimedOut | Should -BeFalse
     }
 
+    It "Reads another computer's LAPS while one reads, not the same one twice, the pointer on the window that asked" {
+        # PC-A's slow read doesn't make Mot de passe LAPS… do nothing in PC-B's Propriétés.
+        $first = [pscustomobject]@{ Cursor = $null }
+        $second = [pscustomobject]@{ Cursor = $null }
+        $done = [System.Collections.Generic.List[string]]::new()
+        $pcA = @{ DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $pcB = @{ DistinguishedName = 'CN=ORD-02,OU=Postes,DC=demo,DC=local' }
+        $reads = $script:BackgroundReadList.Count
+        foreach ($ask in @(@{ Computer = $pcA; Owner = $first; Name = 'A' }, @{ Computer = $pcA; Owner = $first; Name = 'A again' }, @{ Computer = $pcB; Owner = $second; Name = 'B' })) {
+            Start-WindowRead -Kind 'Laps' -Target (Get-WindowReadTarget @($ask.Computer)) -Owner $ask.Owner -Command 'Get-QuickRead' -Context $ask.Name -OnDone {
+                param($context) $done.Add($context)
+            }.GetNewClosure()
+        }
+        $script:BackgroundReadList.Count - $reads | Should -Be 2
+        $first.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        $second.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        $script:win.Cursor | Should -BeNullOrEmpty
+        Wait-Read
+        @($done | Sort-Object) | Should -Be @('A', 'B')
+        $first.Cursor | Should -BeNullOrEmpty
+        $second.Cursor | Should -BeNullOrEmpty
+        $script:WindowReadList.Count | Should -Be 0
+    }
+
+    It 'Knows a read of the same computers whatever their order, and the main window without an owner' {
+        $pcA = @{ DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $pcB = @{ DistinguishedName = 'cn=ORD-02,OU=Postes,DC=demo,DC=local' }
+        Get-WindowReadTarget @($pcB, $pcA) | Should -BeExactly (Get-WindowReadTarget @($pcA, $pcB))
+        $reads = $script:BackgroundReadList.Count
+        Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget @($pcA, $pcB)) -Command 'Get-QuickRead' -OnDone {}
+        Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget @($pcB, $pcA)) -Command 'Get-QuickRead' -OnDone {}
+        $script:BackgroundReadList.Count - $reads | Should -Be 1
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        Wait-Read
+        $script:win.Cursor | Should -BeNullOrEmpty
+    }
+
     It 'Never starts a read waiting for the runspaces that an OnDone stopped earlier in the same tick' {
         # Both wait for runspaces still to open; the first, stopped, stops the second from its OnDone, in the tick
         # that finds them open.

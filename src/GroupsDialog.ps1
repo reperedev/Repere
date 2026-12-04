@@ -269,7 +269,7 @@ function Read-ComputerGroup($Computer) {
 function Show-GroupsDialog($Computer, $Owner, $Icon) {
     # Reads the groups first, in the background: a slow domain doesn't freeze the window, and an error is reported like
     # the other actions instead of an empty window.
-    Start-WindowRead -Kind 'Groups' -Command 'Read-ComputerGroup' -Arguments @(ConvertTo-ReadComputer $Computer) `
+    Start-WindowRead -Kind 'Groups' -Target (Get-WindowReadTarget @($Computer)) -Owner $Owner -Command 'Read-ComputerGroup' -Arguments @(ConvertTo-ReadComputer $Computer) `
         -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown' `
         -Variables (Get-DetailReadVariable) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon } -OnDone {
         param($context, $read, $problem)

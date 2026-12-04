@@ -338,13 +338,13 @@ function Read-ComputerGuard($Computers, [bool]$WithContents) {
 function Start-ComputerGuard([string]$Title, [string]$Icon, $Computers, [scriptblock]$OnAllowed, [switch]$WithContents, [System.Windows.Window]$Owner, $Context) {
     # Désactiver, Supprimer de l'AD and Déplacer vers: their guard read in the background (Read-ComputerGuard), the
     # window usable meanwhile, then on the window's thread & $OnAllowed $allowed $skipped $contents $Context, or
-    # Show-ComputerGuard when every computer is left alone. One at a time: another click on any of the three while it
-    # reads is ignored (Start-WindowRead), so a double click asks once. A read that fails allows nothing: each computer
-    # is said not done, as a domain AD can't say the controllers of is refused. $Owner: the window what it says opens
-    # over (a computer's Propriétés), the main one without.
+    # Show-ComputerGuard when every computer is left alone. One at a time for the same computers: another click on any
+    # of the three while it reads them is ignored (Start-WindowRead), so a double click asks once. A read that fails
+    # allows nothing: each computer is said not done, as a domain AD can't say the controllers of is refused. $Owner:
+    # the window what it says opens over (a computer's Propriétés), and whose pointer says it reads; the main one without.
     $Computers = @($Computers)
     if (-not $Computers.Count) { return }
-    Start-WindowRead -Kind 'ComputerGuard' -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
+    Start-WindowRead -Kind 'ComputerGuard' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
         -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey' `
         -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout $Computers.Count) -Context @{ Computers = $Computers; Title = $Title; Icon = $Icon; OnAllowed = $OnAllowed; Owner = $Owner; Context = $Context } -OnDone {
         param($context, $guard, $problem)
