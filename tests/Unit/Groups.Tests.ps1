@@ -83,6 +83,24 @@ Describe 'Read-GroupMember' {
         (Read-GroupMember $test.Row $test.Group '').Truncated | Should -BeTrue
     }
 
+    It 'Is not truncated when its direct members fill the list exactly, and is when one more comes after' {
+        # GG-Accueil: 2 direct members, no account whose primary group it is.
+        $test = Get-TestGroup 'GG-Accueil'
+        $script:MemberListMax = 2
+        Clear-FakeADLog
+        $members = Read-GroupMember $test.Row $test.Group ''
+        $members.List.Count | Should -Be 2
+        $members.Truncated | Should -BeFalse
+        # The list full, the primary group's search asks for one only, to tell.
+        (Get-LoggedQuery 'Get-ADObject')[-1].ResultSetSize | Should -Be 1
+        # DL-Partage-Accueil: GG-Accueil, then Nadia Moreau of nord.demo.local, who no longer fits.
+        $test = Get-TestGroup 'DL-Partage-Accueil'
+        $script:MemberListMax = 1
+        $members = Read-GroupMember $test.Row $test.Group ''
+        Get-MemberText $members | Should -Be @('Directe Groupe: GG-Accueil (demo.local)')
+        $members.Truncated | Should -BeTrue
+    }
+
     It 'Lists the accounts whose primary group it is, after the direct members' {
         $test = Get-TestGroup 'Utilisateurs du domaine'
         Clear-FakeADLog

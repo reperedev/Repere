@@ -110,11 +110,12 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
     $search = {
         param([string]$Server, [string]$LdapFilter, [string]$Membership, [bool]$Forest)
         $left = $max - $found.Count
-        if ($left -le 0) { $state.Truncated = $true; return }
+        # The list full: one more asked for, only to tell whether there are others (a group of exactly $max isn't cut).
+        if ($left -le 0 -and $state.Truncated) { return }
         $where = if ($Forest) { @{ SearchBase = '' } } else { @{} }
         try {
             $objects = @(Get-ADObject -Server $Server -LDAPFilter $LdapFilter -Properties sAMAccountName -ResultSetSize ($left + 1) @where -ErrorAction Stop)
-            if ($objects.Count -gt $left) { $state.Truncated = $true; $objects = $objects[0..($left - 1)] }
+            if ($objects.Count -gt $left) { $state.Truncated = $true; $objects = @($objects | Select-Object -First $left) }
             foreach ($object in $objects) { & $add $object $Membership }
         }
         catch {
@@ -149,7 +150,7 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
     }
     else { & $search $at $memberOf 'Directe' $false }
 
-    if ($scope -eq 'DomainLocal' -and $others.Count -and $found.Count -lt $max) {
+    if ($scope -eq 'DomainLocal' -and $others.Count -and -not $state.Truncated) {
         try {
             $foreign = @((Get-ADGroup -Server $at -Identity $Group.DistinguishedName -Properties member -ErrorAction Stop).member | Where-Object {
                 (Get-DomainOfDN $_) -ne $Row.Domain -and (-not $Filter -or (Get-DnName $_).StartsWith($Filter, [System.StringComparison]::OrdinalIgnoreCase))
