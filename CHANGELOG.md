@@ -1,5 +1,60 @@
 ﻿# Journal des versions
 
+## 0.16.2 — à venir
+
+### Sécurité
+- **Supprimer de l'AD… n'affiche plus les mots de passe de récupération BitLocker** : la confirmation donne le nombre de clés, leur ID et leur date, et **Copier les clés** ne lit les mots de passe qu'à la demande.
+- **Clés BitLocker masque les mots de passe de récupération** jusqu'au clic sur l'œil, comme **Mot de passe LAPS**, et le Narrateur ne les lit plus dans le nom de chaque clé.
+- **Les mots de passe générés sont plus solides** : quatre mots au lieu de trois, tirés de listes d'environ 200 mots faciles à dicter (Pomme-Nuage-Lapin-Piano-47).
+- **Nouveau mot de passe… masque le mot de passe généré** jusqu'au clic sur l'œil, comme après la réinitialisation.
+- **Nouveau mot de passe… reconnaît les comptes à carte à puce** : il prévient qu'un mot de passe connu donne quand même accès au réseau, et **Réinitialiser** attend une case cochée.
+- **PowerShell à distance ne se fie plus qu'à ses propres tâches pour savoir comment était WinRM** : une tâche créée sous un nom de Repère par un utilisateur de l'ordinateur pouvait faire arrêter et désactiver WinRM quand Repère le remettait comme avant.
+- **Redémarrer… prévient pour un contrôleur de domaine, un serveur ou l'ordinateur où Repère est ouvert**, sans empêcher le redémarrage.
+- **Les variables d'environnement des tests de l'interface ne comptent qu'avec l'AD fictif** : sur un vrai domaine, elles ne changent ni le dossier d'export, ni les limites, ni les délais, ni la réponse de la mise à jour.
+
+### Utilisateurs
+- **Enregistrer ne remet plus dans l'AD une valeur changée entre-temps** : seules les valeurs modifiées dans la carte sont envoyées. Une valeur changée des deux côtés n'est pas écrasée : la carte la montre en rouge avec celle de l'AD, et **Enregistrer** de nouveau écrit la vôtre.
+- **Un compte expiré n'apparaît plus « Actif »** : la colonne **État** dit « Expiré », en rouge, et **Nouveau mot de passe…** prévient quand le compte est expiré ou désactivé, car le nouveau mot de passe ne suffira pas pour ouvrir une session.
+- **Le verrouillage tient compte des stratégies de mot de passe affinées** : quand l'une s'applique au compte, la carte la nomme et compte les mauvais mots de passe selon son seuil, sa durée et sa fenêtre. Si elle ne peut pas être lue, elle est nommée sans seuil.
+- **Nouveau mot de passe… dit pourquoi « Doit le changer » est imposé** pour un mot de passe généré ou celui par défaut.
+
+### Groupes
+- **Les groupes de domaine local d'un autre domaine, atteints par imbrication (AGDLP), sont listés comme hérités** dans **Groupes**, **Propriétés** et **Comparer les groupes**.
+- **Un domaine qui ne répond pas n'est plus redemandé pendant 3 minutes par les lectures de groupes** : elles ne l'attendent plus et disent jusqu'à quand.
+- **Comparer les groupes lit chaque utilisateur sur le contrôleur principal de son domaine** : un groupe tout juste ajouté y apparaît.
+- **Ajouter des membres… ne propose plus les membres du groupe**, et un compte déjà membre compte comme ajouté au lieu d'un échec.
+- **Les Propriétés d'un groupe gardent la recherche de membres en cours** quand elles sont relues.
+- **Un groupe d'exactement 200 membres ne s'affiche plus comme tronqué**.
+
+### Ordinateurs
+- **La lecture lente d'un ordinateur n'empêche plus de lire un autre** : mot de passe LAPS, clés BitLocker, groupes.
+- **Mot de passe LAPS et Clés BitLocker ouverts depuis Propriétés s'affichent même si cette fenêtre a été fermée pendant la lecture**, au lieu d'être perdus sans rien dire.
+- **Prendre la main fonctionne sur un Windows dans toutes les langues** (allemand, italien, néerlandais…), et avec un nom de connexion qui contient une espace.
+- **Un enregistrement DNS périmé est dit comme tel** : quand un autre ordinateur répond au nom (erreur Kerberos 0x80090322), Caractéristiques et les actions à distance le disent, au lieu d'un ordinateur éteint ou d'un pare-feu.
+- **Caractéristiques s'arrête quand la connexion à l'ordinateur est perdue en cours de lecture** : les sections restantes n'attendent plus chacune leur délai, et la fenêtre le dit.
+- **WinRM est remis comme avant quand son activation ne répond pas à temps** : il pouvait rester activé jusqu'à 4 heures alors que Repère disait le contraire. Le rapport dit qu'il a peut-être été activé, et qu'il a été remis comme avant ou quand l'ordinateur le fera.
+- **Fermer Repère remet WinRM comme avant** là où seules ses fenêtres l'utilisaient (Caractéristiques), en quelques secondes au plus. Un terminal encore ouvert le garde ; l'ordinateur le remet de lui-même après 4 heures ou à son démarrage.
+- **Un terminal rouvert pendant que WinRM est remis comme avant attend la fin** au lieu d'être coupé : PowerShell à distance reprend ensuite et propose de réactiver WinRM.
+- **Une description modifiée avant un déplacement n'est plus perdue** par la recherche en cours.
+- **Liste de noms garde entière une adresse IP collée**, au lieu d'en faire « 10 ».
+- **Recherche avancée relit les OU à chaque recherche** : une OU créée ou renommée est trouvée par **Nom commence par** sans redémarrer Repère.
+
+### Ordinateurs, Utilisateurs et Groupes
+- **Échap ou une nouvelle recherche pendant une modification ne remet plus les lignes d'avant** : un ordinateur désactivé ne s'affiche plus actif, ni un compte déverrouillé encore verrouillé.
+- **Quand les filtres masquent toutes les lignes, la grille le dit**, au lieu de « Aucun … trouvé » (Utilisateurs, Groupes).
+- **Le filtre des listes de Propriétés ne cherche plus que dans le nom et le détail** : « dc », « name » ou le nom du domaine gardaient toutes les lignes (**Groupes** d'un utilisateur ou d'un ordinateur, **Membre de** d'un groupe).
+- **Retirer d'un groupe… dit pourquoi** quand les groupes ne peuvent pas être lus.
+- **Quand le résultat d'une lecture en arrière-plan ne peut pas s'afficher, une notification le dit**, au lieu de rien.
+- **Le pointeur occupé ne disparaît plus** quand une tâche se termine alors qu'une autre est encore en cours.
+- **Recherches, lectures et modifications ne s'attendent plus les unes les autres** dans une forêt d'un seul domaine.
+- **Propriétés et Caractéristiques ont l'icône de Repère dans la barre des tâches**, et Repère épinglé démarre même quand la stratégie d'exécution bloque les scripts.
+- **La fenêtre principale ne dépasse plus de son écran** avec un texte plus grand.
+- **La fenêtre principale se rouvre agrandie** quand elle a été fermée réduite après avoir été agrandie.
+
+### Paramètres
+- **Deux Repère ouverts en même temps ne s'écrasent plus leurs réglages** : les OU de **Déplacer vers…** et la langue.
+- **Paramètres, gardé ouvert sur ce qu'il ne peut pas enregistrer, garde le clavier** : Échap ne va plus à la fenêtre principale.
+
 ## 0.16.1 — 2026-12-03
 
 ### Utilisateurs

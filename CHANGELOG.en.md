@@ -2,6 +2,61 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
+## 0.16.2 — coming soon
+
+### Security
+- **Delete from AD… no longer shows BitLocker recovery passwords**: the confirmation gives the number of keys, their IDs and dates, and **Copy keys** reads the passwords only on request.
+- **BitLocker keys hides the recovery passwords** until you click the eye, as **LAPS password** does, and Narrator no longer reads them in each key's name.
+- **Generated passwords are stronger**: four words instead of three, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-Piano-47).
+- **New password… hides the generated password** until you click the eye, as it does after the reset.
+- **New password… recognizes smart card accounts**: it warns that a known password still gives network access, and **Reset** waits for a ticked box.
+- **Remote PowerShell only trusts its own tasks to know how WinRM was**: a task created under a Repère name by a user of the computer could have WinRM stopped and disabled when Repère put it back.
+- **Restart… warns for a domain controller, a server or the computer Repère runs on**, without preventing the restart.
+- **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
+
+### Users
+- **Save no longer writes back to AD a value changed meanwhile**: only the values changed in the card are sent. A value changed on both sides isn't overwritten: the card shows it in red with AD's, and **Save** again writes yours.
+- **An expired account no longer shows "Active"**: the **Status** column says "Expired", in red, and **New password…** warns when the account is expired or disabled, since the new password alone won't let them sign in.
+- **Lockout takes fine-grained password policies into account**: when one applies to the account, the card names it and counts bad passwords against its threshold, duration and window. If it can't be read, it's named without a threshold.
+- **New password… says why "Must change it at next logon" is forced** for a generated or default password.
+
+### Groups
+- **Another domain's domain local groups, reached through nesting (AGDLP), are listed as inherited** in **Groups**, **Properties** and **Compare groups**.
+- **A domain that doesn't answer is no longer asked again for 3 minutes by group reads**: they don't wait for it and say until when.
+- **Compare groups reads each user on their domain's primary DC**: a group just added shows.
+- **Add members… no longer offers the group's members**, and an account already in it counts as added instead of a failure.
+- **A group's Properties keep the member search under way** when they're read again.
+- **A group of exactly 200 members no longer shows as cut**.
+
+### Computers
+- **A slow read of one computer no longer holds up another's**: LAPS password, BitLocker keys, groups.
+- **LAPS password and BitLocker keys opened from Properties show even if that window was closed while they were read**, instead of being lost without a word.
+- **Take control works on Windows in any language** (German, Italian, Dutch…), and with a logon name that contains a space.
+- **A stale DNS record is said as such**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
+- **Specifications stops when the connection to the computer is lost during the read**: the remaining sections no longer each wait out their timeout, and the window says so.
+- **WinRM is put back when turning it on doesn't answer in time**: it could stay on for up to 4 hours while Repère said it wasn't. The report says it may have been turned on, and that it was put back, or when the computer will do it.
+- **Closing Repère puts WinRM back** where only its windows used it (Specifications), within a few seconds at most. A terminal still open keeps it; the computer puts it back on its own after 4 hours or when it starts.
+- **A terminal reopened while WinRM is being put back waits for it to finish** instead of being cut: Remote PowerShell then carries on and offers to turn WinRM on again.
+- **A description edited before a move is no longer lost** by the search under way.
+- **List of names keeps a pasted IP address whole**, instead of turning it into "10".
+- **Advanced search reads the OUs again at each search**: a new or renamed OU is found by **Name starts with** without restarting Repère.
+
+### Computers, Users and Groups
+- **Esc or a new search during a change no longer brings back the rows from before it**: a disabled computer no longer shows as enabled, nor an unlocked account as still locked.
+- **When the filters hide every row, the grid says so**, instead of "No … found" (Users, Groups).
+- **The filter on Properties lists only searches the name and detail**: "dc", "name" or the domain name kept every row (a user's or computer's **Groups**, a group's **Member of**).
+- **Remove from a group… says why** when the groups can't be read.
+- **When a background read's result can't be shown, a notification says so**, instead of nothing.
+- **The busy pointer no longer goes away** when one task ends while another is still running.
+- **Searches, reads and changes no longer wait on each other** in a single-domain forest.
+- **Properties and Specifications have Repère's icon in the taskbar**, and a pinned Repère starts even when the execution policy blocks scripts.
+- **The main window no longer runs off its screen** with a larger text size.
+- **The main window opens maximized again** when it was closed minimized after being maximized.
+
+### Settings
+- **Two copies of Repère open at once no longer overwrite each other's settings**: the **Move to…** OUs and the language.
+- **Settings, kept open on what it can't save, keeps the keyboard**: Esc no longer goes to the main window.
+
 ## 0.16.1 — 2026-12-03
 
 ### Users
