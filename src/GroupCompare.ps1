@@ -334,12 +334,12 @@ function Open-GroupCompareItem($List) {
 function Export-GroupCompare([System.Windows.Window]$Window) {
     # Exporter: the groups shown as CSV, as the pages export (UTF-8 with a BOM, the culture's list separator): the group,
     # its domain, then how each user belongs to it (empty when not). $env:REPERE_EXPORT_PATH, for the UI tests, saves
-    # there without asking.
+    # there without asking (with the fake AD only: Get-TestHook).
     $state = $Window.Tag
     $shown = @(Get-GroupCompareShown $state)
     if (-not $shown.Count) { return }
     $title = Tr 'Exporter la comparaison'
-    $path = $env:REPERE_EXPORT_PATH
+    $path = Get-TestHook EXPORT_PATH
     if (-not $path) {
         $dialog = [Microsoft.Win32.SaveFileDialog]::new()
         $dialog.Title = $title

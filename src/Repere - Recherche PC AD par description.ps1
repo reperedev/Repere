@@ -37,7 +37,8 @@ param(
 $script:RepereVersion = '0.16.0'
 
 # For the UI tests' -Strict: a variable never set, or a property an object doesn't have, is an error instead of a
-# silent $null.
+# silent $null. Read as the script starts, so on a real domain too (not through Get-TestHook): it only makes Repère
+# stricter, it changes no result and no file.
 if ($env:REPERE_STRICT) {
     Set-StrictMode -Version Latest
     # Room for every error of a session in $Error, written as they come (Write-StrictError).
@@ -1540,23 +1541,25 @@ function Save-WindowSetting {
 # answer kept in version.json: GitHub limits how often an address may ask, and a team often shares one). Nothing is
 # said when there's none, or when GitHub can't be reached (no Internet, a proxy): it's asked again at the next start.
 # Not with the fake AD (a demo, the tests), unless $env:REPERE_UPDATE_RELEASE gives GitHub's answer (the UI tests', not
-# kept); never with -NoUpdateCheck.
+# kept); never with -NoUpdateCheck. That variable counts with the fake AD only (Get-TestHook): on a real domain it can't
+# point the check, and the notice with its link, at an answer of its own.
 $updateCheckScript = {
     param([string]$Answer)
     if ($Answer) { return $Answer | ConvertFrom-Json }
     Invoke-RestMethod -Uri 'https://api.github.com/repos/reperedev/Repere/releases/latest' -Headers @{ 'User-Agent' = 'Repere' } -TimeoutSec 10 -ErrorAction Stop
 }.ToString()
 $releaseCheckPath = Get-SettingPath 'version.json'
-if (-not $NoUpdateCheck -and (-not $useFakeAD -or $env:REPERE_UPDATE_RELEASE)) {
-    $lastCheck = if (-not $env:REPERE_UPDATE_RELEASE) { Read-ReleaseCheck $releaseCheckPath ([datetime]::UtcNow) }
+$script:updateAnswer = Get-TestHook UPDATE_RELEASE
+if (-not $NoUpdateCheck -and (-not $useFakeAD -or $script:updateAnswer)) {
+    $lastCheck = if (-not $script:updateAnswer) { Read-ReleaseCheck $releaseCheckPath ([datetime]::UtcNow) }
     if ($lastCheck) { Update-ReleaseNotice (Get-NewerRelease $lastCheck $script:RepereVersion) }
     else {
         $win.Add_ContentRendered({
-            Start-BackgroundAction $script:updateCheckScript @{ Answer = "$env:REPERE_UPDATE_RELEASE" } 20 {
+            Start-BackgroundAction $script:updateCheckScript @{ Answer = "$script:updateAnswer" } 20 {
                 param($output, $failure)
                 if ($failure) { Write-Verbose "Nouvelle version non vérifiée : $failure"; return }
                 $release = @($output)[0]
-                if (-not $env:REPERE_UPDATE_RELEASE) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
+                if (-not $script:updateAnswer) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
                 Update-ReleaseNotice (Get-NewerRelease $release $script:RepereVersion)
             }
         })

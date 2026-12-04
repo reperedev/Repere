@@ -31,8 +31,11 @@
 $script:SearchPages = @{}
 # The rows a search shows per domain at most, every page's (the computers' too): a search that finds more says so, and
 # Tout afficher runs it again without the limit. A one-letter prefix or « Description contient e » would otherwise make
-# a DC send a whole domain. $env:REPERE_SEARCH_LIMIT, for the UI tests, sets another (the sample data is small).
-$script:SearchLimit = if ($env:REPERE_SEARCH_LIMIT) { [int]$env:REPERE_SEARCH_LIMIT } else { 2000 }
+# a DC send a whole domain. $env:REPERE_SEARCH_LIMIT, for the UI tests, sets another (the sample data is small), with the
+# fake AD only (Get-TestHook).
+function Get-SearchLimit {
+    [int]((Get-TestHook SEARCH_LIMIT) ?? 2000)
+}
 # How long a domain's search may go without AD sending anything back, in seconds, counted from when it starts on a
 # runspace (one waiting for a free runspace isn't counted). Past it, the domain is stopped as Annuler stops it, and the
 # other domains' rows show. Only until it answers: once AD sends its first object (or ends a query that found none), the
@@ -477,7 +480,7 @@ function Invoke-PageSearch($Page) {
     if ($type['List']) { $extra.Entries = [string[]]$entries }
     # Kept as it was asked, for Tout afficher: the boxes may have changed by then. It becomes the page's LastRequest once
     # a domain has answered (Complete-PageSearch).
-    Start-PageSearch $Page @{ Filter = $filter; Domains = $domains; Extra = $extra; Type = $typeName; Text = $text; Limit = $script:SearchLimit }
+    Start-PageSearch $Page @{ Filter = $filter; Domains = $domains; Extra = $extra; Type = $typeName; Text = $text; Limit = Get-SearchLimit }
 }
 
 function ConvertFrom-SavedPageSearch($Saved) {
@@ -1152,11 +1155,11 @@ function Copy-PageRow($Page) {
 function Export-PageRow($Page) {
     # Exporter: the rows shown (after the filter, in the grid's order) as CSV for French Excel, like the computers': UTF-8
     # with a BOM, the culture's list separator, the columns shown (Get-ExportField), exact dates.
-    # $env:REPERE_EXPORT_PATH, for the UI tests, saves there without asking.
+    # $env:REPERE_EXPORT_PATH, for the UI tests, saves there without asking (with the fake AD only: Get-TestHook).
     $rows = @(foreach ($row in $Page.View) { $row })
     if (-not $rows.Count) { return }
     $export = $Page.Export
-    $path = $env:REPERE_EXPORT_PATH
+    $path = Get-TestHook EXPORT_PATH
     if (-not $path) {
         $dialog = [Microsoft.Win32.SaveFileDialog]::new()
         $dialog.Title = $export.Title

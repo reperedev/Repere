@@ -119,10 +119,12 @@ Describe 'Export-GroupCompare: a user whose login is a column''s header' {
             RowA = [pscustomobject]@{ Login = 'groupe' }; RowB = [pscustomobject]@{ Login = 'jbertrand' }; LabelA = 'groupe'; LabelB = 'jbertrand'
             Status = [pscustomobject]@{ Text = ''; ToolTip = $null }
         }
+        # REPERE_EXPORT_PATH counts with the fake AD only (Get-TestHook).
         $saved = $env:REPERE_EXPORT_PATH
         $env:REPERE_EXPORT_PATH = $path
+        $script:useFakeAD = $true
         try { Export-GroupCompare $window }
-        finally { $env:REPERE_EXPORT_PATH = $saved }
+        finally { $env:REPERE_EXPORT_PATH = $saved; $script:useFakeAD = $false }
         $(if ($script:Dialog) { $script:Dialog.Message }) | Should -BeNullOrEmpty
         Test-Path -LiteralPath $path | Should -BeTrue
     }

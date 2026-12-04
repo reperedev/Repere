@@ -260,8 +260,9 @@ function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dial
     Copy-BitLockerKeyText $Button $Read.Text $Read.Keys
 }
 # Supprimer de l'AD for more computers than this asks for their number to be typed: one OK can't delete a whole search.
-# $env:REPERE_TYPE_TO_CONFIRM_ABOVE, for the UI tests, sets another (the sample data is small).
-$script:TypeToConfirmAbove = if ($env:REPERE_TYPE_TO_CONFIRM_ABOVE) { [int]$env:REPERE_TYPE_TO_CONFIRM_ABOVE } else { 25 }
+# $env:REPERE_TYPE_TO_CONFIRM_ABOVE, for the UI tests, sets another (the sample data is small), with the fake AD only
+# (Get-TestHook): this file loads once the main script knows whether it is in use.
+$script:TypeToConfirmAbove = [int]((Get-TestHook TYPE_TO_CONFIRM_ABOVE) ?? 25)
 
 function Get-DomainControllerDN([string]$Domain) {
     # The DNs of a domain's controllers: its computers whose primary group is Domain Controllers (516), or Read-only

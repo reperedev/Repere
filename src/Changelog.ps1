@@ -480,8 +480,9 @@ function Start-Changelog {
         if ($unreadable) { return }
         $hadSettings = [bool]$script:windowSetting
         if ($script:useFakeAD) {
-            if (-not $env:REPERE_CHANGELOG_SEEN) { return }
-            $saved = [pscustomobject]@{ SeenVersion = $env:REPERE_CHANGELOG_SEEN }
+            $seenHook = Get-TestHook CHANGELOG_SEEN
+            if (-not $seenHook) { return }
+            $saved = [pscustomobject]@{ SeenVersion = $seenHook }
             $hadSettings = $true
         }
         $show = Test-ChangelogStart $saved $hadSettings $script:RepereVersion
