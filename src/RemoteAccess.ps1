@@ -69,6 +69,7 @@ $script:RemoteAccessScript = {
         $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
         $action = New-ScheduledTaskAction -Execute $Execute -Argument $Argument
         $null = Register-ScheduledTask @task -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $Description -Force -ErrorAction Stop
+        $ended = $false
         try {
             Start-ScheduledTask @task -ErrorAction Stop
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -76,11 +77,17 @@ $script:RemoteAccessScript = {
                 Start-Sleep -Milliseconds 500
                 $info = Get-ScheduledTaskInfo @task -ErrorAction Stop
                 # 0x41301: still running; 0x41303: not started yet.
-                if ($info.LastTaskResult -notin 0x41301, 0x41303 -and (Get-ScheduledTask @task -ErrorAction Stop).State -ne 'Running') { return [long]$info.LastTaskResult }
+                if ($info.LastTaskResult -notin 0x41301, 0x41303 -and (Get-ScheduledTask @task -ErrorAction Stop).State -ne 'Running') {
+                    $ended = $true
+                    return [long]$info.LastTaskResult
+                }
                 if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw (Tr "la tâche planifiée n'a pas fini après {0} secondes") -f $TimeoutSeconds }
             }
         }
         finally {
+            # One that hasn't ended (no answer in time, or the connection lost meanwhile) is stopped first: deleting it
+            # may leave it running, and the caller may then put back what it does (Enable-TemporaryWinRM).
+            if (-not $ended) { try { Stop-ScheduledTask @task -ErrorAction Ignore } catch { $null } }
             # Deleted as Unregister-ScheduledTask does it (cim:DeleteInstance), without its confirmation: it asks (there's
             # no one to answer here) unless given -Confirm:$false, which a DCOM session refuses (« does not support the
             # -Confirm switch »). PowerShell 7.6 and later report that as « The CancellationTokenSource has been
@@ -199,6 +206,9 @@ $script:RemoteAccessScript = {
         # answer. Returns when the computer puts it back on its own (local time).
         $session = New-RemoteCimSession $HostName -DcomOnly
         $name = Get-WinRMRuleName
+        # Turning it on that gave no exit code: its task didn't end in time, or the connection was lost while it ran, or
+        # a step after it failed (#316). What it changed isn't known.
+        $unknown = $null
         try {
             $restore = @{ CimSession = $session; TaskName = $name; TaskPath = '\' }
             $existing = Get-WinRMRestoreTask $session $name
@@ -232,9 +242,12 @@ $script:RemoteAccessScript = {
                 $null = Register-ScheduledTask @restore -Action $action -Trigger $later, $boot -Settings $settings -Principal $principal `
                     -Description (Get-RemoteTaskDescription (Tr 'remet WinRM comme avant PowerShell à distance')) -Force -ErrorAction Stop
             }
-            $code = Invoke-RemoteTask -CimSession $session -Name "Repere-WinRM-on-$([guid]::NewGuid().ToString('N').Substring(0, 8))" -Execute 'cmd.exe' `
-                -Argument (Get-WinRMEnableArgument $state $Addresses $name) -Description (Get-RemoteTaskDescription (Tr 'active WinRM pour PowerShell à distance')) -TimeoutSeconds 60
-            if ($code -ne 0) {
+            try {
+                $code = Invoke-RemoteTask -CimSession $session -Name "Repere-WinRM-on-$([guid]::NewGuid().ToString('N').Substring(0, 8))" -Execute 'cmd.exe' `
+                    -Argument (Get-WinRMEnableArgument $state $Addresses $name) -Description (Get-RemoteTaskDescription (Tr 'active WinRM pour PowerShell à distance')) -TimeoutSeconds 60
+            }
+            catch { $unknown = $_ }
+            if (-not $unknown -and $code -ne 0) {
                 if (-not $existing) { Start-ScheduledTask @restore -ErrorAction Ignore }
                 throw (Tr "WinRM n'a pas pu être activé (code {0})") -f $code
             }
@@ -245,6 +258,22 @@ $script:RemoteAccessScript = {
         for ($i = 0; $i -lt 15 -and -not $open; $i++) {
             $open = Test-RemotePort $HostName 5985 1000
             if (-not $open) { Start-Sleep -Milliseconds 500 }
+        }
+        if (-not $open -and $unknown) {
+            # Without an exit code, WinRM's port says whether it was turned on: open, it was, and Repère goes on as below.
+            # Closed, what it may have changed is put back now, as for a failure; not when its task was there before
+            # (what turned WinRM on then may still use it): that task does it at its time.
+            $why = $unknown.Exception.Message.Trim().TrimEnd('.')
+            $restored = $false
+            if (-not $existing) {
+                try { Restore-TemporaryWinRM $HostName; $restored = $true }
+                catch { $restored = $false }
+            }
+            $message = if ($restored) { (Tr '{0}. WinRM a peut-être été activé en partie : il a été remis comme avant.') -f $why }
+                       elseif ($until) { (Tr "{0}. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers {1}, ou à son prochain démarrage.") -f $why, $until.ToString('HH:mm') }
+                       else { (Tr "{0}. WinRM a peut-être été activé : l'ordinateur le remettra comme avant de lui-même, au plus tard à son prochain démarrage.") -f $why }
+            # The cause kept with it, for its codes (Get-ErrorKind).
+            throw [System.Exception]::new($message, $unknown.Exception)
         }
         if (-not $open) {
             if ($existing) { throw (Tr 'WinRM a été activé mais ne répond pas : un autre pare-feu bloque sans doute le port 5985.') }

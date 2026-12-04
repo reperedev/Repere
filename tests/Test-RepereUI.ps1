@@ -1794,9 +1794,9 @@ function Test-RemoteActions([string[]]$MenuItems) {
 }
 
 function Test-WinRMEnableError([string]$MenuItem) {
-    # Activer WinRM when a step fails once WinRM is on ($env:REPERE_FAKEAD_WINRM_ON_ERROR, #316): Repère asks WinRM, and
-    # goes on when it answers, as a second click did. When it doesn't, the failure is said, as before. $MenuItem:
-    # PowerShell à distance.
+    # Activer WinRM when a step fails once WinRM is on ($env:REPERE_FAKEAD_WINRM_ON_ERROR, #316): Repère finds WinRM's
+    # port open, and goes on, as a second click did. When WinRM doesn't answer, the failure is said, as before.
+    # $MenuItem: PowerShell à distance.
     Invoke-PrefixSearch 'ORD-0'
     Invoke-Check 'Activer WinRM on ORD-04, which fails once WinRM is on, opens the terminal all the same' {
         param($problems)

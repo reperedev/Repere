@@ -92,6 +92,10 @@ Describe 'Invoke-PolicyUpdateTask' {
         $session = New-RemoteCimSession 'ord-01.demo.local'
         { Invoke-RemoteTask -CimSession $session -Name 'Repere-test' -Execute 'cmd.exe' -Argument '/c rem' -TimeoutSeconds 0 } | Should -Throw "*n'a pas fini*"
         Get-TaskCall | Should -Contain 'Remove-CimInstance Repere-test'
+        # Stopped first: deleting it may leave it running.
+        $calls = @(Get-TaskCall)
+        [array]::IndexOf($calls, 'Stop-ScheduledTask Repere-test') | Should -BeGreaterThan 0
+        [array]::IndexOf($calls, 'Stop-ScheduledTask Repere-test') | Should -BeLessThan ([array]::IndexOf($calls, 'Remove-CimInstance Repere-test'))
     }
 
     It 'Deletes the task over DCOM too, without the -Confirm a DCOM session refuses (#316)' {
@@ -249,6 +253,72 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
         { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "*WinRM n'a pas pu être activé (code 5)*"
         (Get-TaskCall)[-1] | Should -Be "Start-ScheduledTask $script:Rule"
         Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
+    }
+
+    It 'Puts back what it may have changed when turning WinRM on gives no exit code, and says so' {
+        # Its task didn't end in time: it got nowhere here, so WinRM's port stays closed.
+        Mock Invoke-RemoteTask { throw "la tâche planifiée n'a pas fini après 60 secondes" } -ParameterFilter { $Name -like 'Repere-WinRM-on-*' }
+        Mock Start-Sleep {}
+        { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé en partie : il a été remis comme avant."
+        (Get-TaskCall)[-1] | Should -Be "Start-ScheduledTask $script:Rule"
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        Get-ScheduledTask -CimSession $session -TaskName $script:Rule -ErrorAction Ignore | Should -BeNullOrEmpty
+    }
+
+    It 'Stops the task that turns WinRM on when the connection is lost while it runs, then puts back what it may have changed' {
+        # Its task never ran here: WinRM's port stays closed.
+        Mock Start-ScheduledTask { } -ParameterFilter { $TaskName -like 'Repere-WinRM-on-*' }
+        Mock Get-ScheduledTaskInfo { throw 'The RPC server is unavailable.' } -ParameterFilter { $TaskName -like 'Repere-WinRM-on-*' }
+        Mock Start-Sleep {}
+        { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw 'The RPC server is unavailable. WinRM a peut-être été activé en partie : il a été remis comme avant.'
+        Get-TaskCall | Should -Be "Register-ScheduledTask $script:Rule", 'Register-ScheduledTask Repere-WinRM-on', 'Stop-ScheduledTask Repere-WinRM-on', 'Remove-CimInstance Repere-WinRM-on', "Start-ScheduledTask $script:Rule"
+        Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
+    }
+
+    It 'Says when the computer puts WinRM back when it cannot be reached to do it now' {
+        Mock Invoke-RemoteTask { throw 'The RPC server is unavailable.' } -ParameterFilter { $Name -like 'Repere-WinRM-on-*' }
+        Mock Restore-TemporaryWinRM { throw 'The RPC server is unavailable.' }
+        Mock Start-Sleep {}
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        try {
+            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "The RPC server is unavailable. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers *, ou à son prochain démarrage."
+            # Its task stays, and does it at its time.
+            Get-ScheduledTask -CimSession $session -TaskName $script:Rule -ErrorAction Ignore | Should -Not -BeNullOrEmpty
+        }
+        finally { Start-ScheduledTask -CimSession $session -TaskName $script:Rule }
+    }
+
+    It 'Leaves it to the task there before when turning WinRM on gives no exit code' {
+        # Left by an earlier try (what turned WinRM on then may still use it): it isn't run now, and the computer runs it
+        # at its time.
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        $later = New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(2)
+        $null = Register-ScheduledTask -CimSession $session -TaskName $script:Rule -TaskPath '\' -Force -Trigger $later, (New-ScheduledTaskTrigger -AtStartup) `
+            -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument (Get-WinRMRestoreArgument (Get-WinRMState $session) $script:Rule)) `
+            -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest)
+        Mock Invoke-RemoteTask { throw "la tâche planifiée n'a pas fini après 60 secondes" } -ParameterFilter { $Name -like 'Repere-WinRM-on-*' }
+        Mock Start-Sleep {}
+        Clear-FakeADLog
+        try {
+            $at = ([datetimeoffset]$later.StartBoundary).LocalDateTime.ToString('HH:mm')
+            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers $at, ou à son prochain démarrage."
+            Get-TaskCall | Should -BeNullOrEmpty
+        }
+        finally { Start-ScheduledTask -CimSession $session -TaskName $script:Rule }
+    }
+
+    It 'Goes on when turning WinRM on gives no exit code but WinRM is on (a step after it failed, #316)' {
+        $env:REPERE_FAKEAD_WINRM_ON_ERROR = '1'
+        try {
+            $until = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+            $until | Should -BeGreaterThan (Get-Date).AddHours(3.9)
+            Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeTrue
+            Get-TaskCall | Should -Not -Contain "Start-ScheduledTask $script:Rule"
+        }
+        finally {
+            $env:REPERE_FAKEAD_WINRM_ON_ERROR = $null
+            Restore-TemporaryWinRM 'ord-04.demo.local'
+        }
     }
 
     It 'Turns WinRM on after a try that failed and left its task' {
