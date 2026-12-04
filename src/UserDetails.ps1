@@ -101,6 +101,7 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     # (Get-PdcFallback): the account read from one other DC (Get-DomainFallback; found again, once, when that one
     # doesn't answer either), and PdcProblem says why, for the lockout card; any other error on the PDC fails the read.
     # Server: where it was read, the DC the changes go to meanwhile (Get-UserServer, once Update-UserDetail keeps it).
+    # Pso: the fine-grained password policy that applies to the user, if any (the domain's Policy is $DomainCache's).
     $domain = $Row.Domain
     $fallback = Get-PdcFallback $Known
     $pdc = if ($Known -and $Known.Pdc) { $Known.Pdc }
@@ -109,7 +110,7 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
                   'OfficePhone', 'MobilePhone', 'Description', 'Enabled', 'LockedOut', 'AccountLockoutTime', 'badPwdCount', 'LastBadPasswordAttempt',
                   'LastLogonDate', 'PasswordLastSet', 'PasswordExpired', 'PasswordNeverExpires', 'msDS-UserPasswordExpiryTimeComputed',
                   'AccountExpirationDate', 'whenCreated', 'whenChanged', 'HomeDirectory', 'HomeDrive', 'ProfilePath', 'ScriptPath', 'MemberOf',
-                  'PrimaryGroup'
+                  'PrimaryGroup', 'msDS-ResultantPSO'
     $user, $pdcProblem, $pdcDown = $null, $null, $null
     if ($fallback) { $server, $pdcProblem, $pdcDown = $fallback, $Known.PdcProblem, $Known.PdcDown }
     elseif ($pdc) {
@@ -137,10 +138,24 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     $inherited = Read-TokenGroup { Get-ADUser -Server $server -Identity $Row.DistinguishedName -Properties tokenGroups -ErrorAction Stop }
     # A PDC found by Get-UserServer comes without the policy.
     $policy = if ($Known -and $Known.Policy) { $Known.Policy } else { try { Get-ADDefaultDomainPasswordPolicy -Server $domain -ErrorAction Stop } catch { $null } }
+    # A fine-grained password policy (PSO) that applies to the user, or to one of its groups, takes the domain's place
+    # for the lockout: msDS-ResultantPSO, empty when none does, or when the reader may not see it. Read where the
+    # account was. By default only Domain Admins read a PSO: then Pso has its DN and why, not its settings (Policy).
+    $pso = $null
+    $psoDn = if ($user.PSObject.Properties['msDS-ResultantPSO']) { [string]$user.'msDS-ResultantPSO' }
+    if ($psoDn) {
+        $pso = @{ Dn = $psoDn; Policy = $null; Problem = $null }
+        try {
+            $found = Get-ADFineGrainedPasswordPolicy -Server $server -Identity $psoDn -ErrorAction Stop
+            # Found, its settings hidden: not read.
+            if ($null -ne $found.LockoutThreshold) { $pso.Policy = $found }
+        }
+        catch { $pso.Problem = $_.Exception.Message }
+    }
     # By Membership, an id (Get-ObjectGroup): shown translated.
     $order = @{ Directe = 0; Principale = 1; 'Héritée' = 2 }
     @{
-        Row = $Row; User = $user; Pdc = $pdc; Server = $server; PdcProblem = $pdcProblem; PdcDown = $pdcDown; Started = $Started; Policy = $policy
+        Row = $Row; User = $user; Pdc = $pdc; Server = $server; PdcProblem = $pdcProblem; PdcDown = $pdcDown; Started = $Started; Policy = $policy; Pso = $pso
         Groups = @(Get-ObjectGroup $user $domain $inherited | Sort-Object { $order[$_.Membership] }, Name)
     }
 }
@@ -167,17 +182,27 @@ function Get-UserDetailSection($Detail) {
     $lockout = if ($user.LockedOut) {
         if ($user.AccountLockoutTime) { (Tr 'Verrouillé depuis le {0}') -f (Format-TextDate $user.AccountLockoutTime) } else { Tr 'Verrouillé' }
     } else { Tr 'Non verrouillé' }
-    $threshold = if ($Detail.Policy -and $Detail.Policy.LockoutThreshold) { [int]$Detail.Policy.LockoutThreshold }
+    # The lockout's policy: the fine-grained one (PSO) that applies to the user, named, else the domain's. A PSO whose
+    # settings couldn't be read gives no threshold: the domain's isn't the one that applies.
+    $pso = $Detail['Pso']
+    $policy = if ($pso) { $pso.Policy } else { $Detail.Policy }
+    $threshold = if ($policy -and $policy.LockoutThreshold) { [int]$policy.LockoutThreshold }
     $bad = [int]$user.badPwdCount
     $badText = if ($threshold) { (Tr '{0} (le compte se verrouille à {1})') -f $bad, $threshold } else { "$bad" }
     $policyText = if ($threshold) {
-        $duration = [timespan]$Detail.Policy.LockoutDuration
-        $window = [int]([timespan]$Detail.Policy.LockoutObservationWindow).TotalMinutes
+        $duration = [timespan]$policy.LockoutDuration
+        $window = [int]([timespan]$policy.LockoutObservationWindow).TotalMinutes
         if ($duration.TotalMinutes -gt 0) {
             (Tr '{0} mauvais mots de passe en {1} min : verrouillé {2} min') -f $threshold, $window, [int]$duration.TotalMinutes
         }
         else { (Tr '{0} mauvais mots de passe en {1} min : verrouillé jusqu''au déverrouillage manuel') -f $threshold, $window }
-    } else { Tr 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.' }
+    }
+    elseif (-not $pso) { Tr 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.' }
+    elseif ($pso.Policy) { Tr 'ne verrouille pas le compte après de mauvais mots de passe.' }
+    elseif ($pso.Problem) { (Tr 'paramètres non lus ({0})') -f "$(ConvertTo-FrenchError $pso.Problem)".TrimEnd('.') }
+    else { Tr 'paramètres non lus' }
+    if ($pso) { $policyText = "$(Get-DnName $pso.Dn) · $policyText" }
+    $policyLabel = if ($pso) { Tr 'Stratégie affinée' } else { Tr 'Stratégie du domaine' }
     $homeFolder = if ($user.HomeDirectory) { (@($user.HomeDrive, $user.HomeDirectory | Where-Object { $_ }) -join ' → ') }
     [ordered]@{
         Compte = @(
@@ -191,7 +216,7 @@ function Get-UserDetailSection($Detail) {
             , @((Tr 'Verrouillage'), $lockout, 'lockout', $(if ($user.LockedOut) { 'danger' }))
             , @((Tr 'Mauvais mots de passe'), $badText, 'bad_count')
             , @((Tr 'Dernier mauvais mot de passe'), $(Format-TextDate $user.LastBadPasswordAttempt), 'bad_last')
-            , @((Tr 'Stratégie du domaine'), $policyText, 'policy')
+            , @($policyLabel, $policyText, 'policy')
         )
         'Mot de passe' = @(
             , @((Tr 'Dernier changement'), $(Format-TextDate $user.PasswordLastSet), 'password_set')
@@ -598,7 +623,8 @@ function Update-DetailFilter($Box) {
 function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
     # The groups and users of a card's list ($Targets, in its order: each with a Name, DistinguishedName and Domain,
     # and Kind « Utilisateur » for a user; $null for an item that doesn't open): their button, a right-click on their row
-    # (Propriétés…) and a double-click open them.
+    # (Propriétés…) and a double-click open them. The row's Tag stays what its list's box matches (Get-DetailListXaml):
+    # a double-click opens what the row's button holds.
     for ($i = 0; $i -lt @($Targets).Count; $i++) {
         $target = @($Targets)[$i]
         $button = $Root.FindName("$($Prefix)_open_$i")
@@ -606,7 +632,6 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
         $button.CommandParameter = $target
         $button.Add_Click({ param($control) Open-DetailTarget $control })
         $row = $Root.FindName("$($Prefix)_row_$i")
-        $row.Tag = $target
         $menu = [System.Windows.Controls.ContextMenu]::new()
         $item = [System.Windows.Controls.MenuItem]::new()
         $item.Header = Tr 'Propriétés…'
@@ -615,7 +640,10 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
         $null = $menu.Items.Add($item)
         $row.ContextMenu = $menu
         # A double-click on a box ticks it twice, and stays there.
-        $row.Add_MouseLeftButtonDown({ param($control, $e) if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget $control } })
+        $row.Add_MouseLeftButtonDown({
+            param($control, $e)
+            if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget $control.FindName(($control.Name -replace '_row_', '_open_')) }
+        })
     }
 }
 
@@ -788,16 +816,20 @@ function Get-UserEditValue($User, $Field) {
     if ($property -and $null -ne $property.Value) { [string]$property.Value } else { '' }
 }
 
-function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$Login) {
-    # What Enregistrer sends for a card: each field whose value as typed ($Values, by id; trimmed) differs from AD's
-    # ($User), in Replace (attribute -> value) or, emptied, in Clear; Fields, those fields (Id, Label, Attribute), in the
-    # card's order. Problems: each value AD would refuse or Windows couldn't use, « Label : why » with its field's Id,
-    # checked on the fields changed only, so a value AD already has never holds the others back. The drive and the home
-    # folder are checked together when either changed: a drive maps a network path.
+function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$Login, [hashtable]$Original) {
+    # What Enregistrer sends for a card: each field whose value as typed ($Values, by id; trimmed) differs from the one
+    # its edit started from ($Original, by id: AD's at Modifier…; AD's now, $User, without it) and from AD's now, in
+    # Replace (attribute -> value) or, emptied, in Clear; Fields, those fields (Id, Label, Attribute), in the card's
+    # order. A value someone changed in AD meanwhile, left as it was here, isn't sent: theirs stays (the window may have
+    # read it again since). Conflicts: each field changed both here and in AD since (Id, Label, Kind, and Current, AD's
+    # value now), sent neither. Problems: each value AD would refuse or Windows couldn't use, « Label : why » with its
+    # field's Id, checked on the fields changed only, so a value AD already has never holds the others back. The drive
+    # and the home folder are checked together when either changed: a drive maps a network path.
     $replace = @{}
     $clear = [System.Collections.Generic.List[string]]::new()
     $fields = [System.Collections.Generic.List[object]]::new()
     $problems = [System.Collections.Generic.List[object]]::new()
+    $conflicts = [System.Collections.Generic.List[object]]::new()
     $typed = @{}
     foreach ($field in $script:UserEditFields[$Card]) {
         if (-not $field['Attribute']) { continue }
@@ -812,11 +844,16 @@ function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$L
         if (-not $field['Attribute']) { continue }
         $value = $typed[$field.Id]
         $current = Get-UserEditValue $User $field
+        $started = if ($Original) { [string]$Original[$field.Id] } else { $current }
         # A DN's case is AD's to keep; any other value, as typed.
-        $same = if ($field['Kind'] -eq 'Manager') { $value -eq $current } else { $value -ceq $current }
-        if ($same) { continue }
-        $fields.Add(@{ Id = $field.Id; Label = $field.Label; Attribute = $field.Attribute })
-        if ($value) { $replace[$field.Attribute] = $value } else { $clear.Add($field.Attribute) }
+        $same = if ($field['Kind'] -eq 'Manager') { { param($a, $b) $a -eq $b } } else { { param($a, $b) $a -ceq $b } }
+        # Left as it was, or already AD's (saved by an Enregistrer before, or typed as someone else did): nothing to send.
+        if ((& $same $value $started) -or (& $same $value $current)) { continue }
+        if (-not (& $same $current $started)) { $conflicts.Add(@{ Id = $field.Id; Label = $field.Label; Kind = $field['Kind']; Current = $current }) }
+        else {
+            $fields.Add(@{ Id = $field.Id; Label = $field.Label; Attribute = $field.Attribute })
+            if ($value) { $replace[$field.Attribute] = $value } else { $clear.Add($field.Attribute) }
+        }
         if ($field['Kind'] -in 'Drive', 'Home') { $driveChanged = $true }
         if (-not $value) { continue }
         if ($field['Max'] -and $value.Length -gt $field.Max) { & $add $field ((Tr '{0} caractères au plus (il y en a {1}).') -f $field.Max, $value.Length); continue }
@@ -836,7 +873,21 @@ function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$L
             & $add $homeField (Tr 'un chemin réseau, \\serveur\partage\…, ou local, C:\…')
         }
     }
-    @{ Replace = $replace; Clear = @($clear); Fields = @($fields); Problems = @($problems) }
+    @{ Replace = $replace; Clear = @($clear); Fields = @($fields); Problems = @($problems); Conflicts = @($conflicts) }
+}
+
+function Set-UserEditConflict($Edit, $Conflicts) {
+    # Enregistrer found values changed in AD since the card's edit started (Get-UserEditChange's Conflicts): nothing is
+    # sent, and the card's error names each with AD's value now, its field framed in red. That value becomes the one the
+    # edit started from: Enregistrer again writes what was typed over it, and Annuler keeps it.
+    $lines = foreach ($conflict in $Conflicts) {
+        $Edit.Original[$conflict.Id] = $conflict.Current
+        $shown = if ($conflict.Kind -eq 'Manager') { Get-DnName $conflict.Current } else { $conflict.Current }
+        if ($shown) { (Tr '{0} : changé dans l''AD pendant la modification, maintenant « {1} ».') -f $conflict.Label, $shown }
+        else { (Tr '{0} : vidé dans l''AD pendant la modification.') -f $conflict.Label }
+    }
+    $Edit.Error = (@($lines) + (Tr 'Enregistrer de nouveau pour écrire vos valeurs, ou Annuler pour garder celles de l''AD.')) -join "`n"
+    $Edit.Bad = @($Conflicts | ForEach-Object { $_.Id })
 }
 
 function Save-UserEditChange($Row, $Change) {
@@ -938,12 +989,14 @@ function Register-UserEdit($State, $Body) {
 }
 
 function Start-UserCardEdit($State, [string]$Card) {
-    # Modifier…: the card's fields, each holding AD's value, the first one focused.
+    # Modifier…: the card's fields, each holding AD's value, the first one focused. Those values kept as the edit's
+    # Original: what Enregistrer compares with (Get-UserEditChange), however often the window reads the account again
+    # meanwhile.
     if (-not $State.Detail) { return }
     $user = $State.Detail.User
     $values = @{}
     foreach ($field in $script:UserEditFields[$Card]) { if ($field['Attribute']) { $values[$field.Id] = Get-UserEditValue $user $field } }
-    $State.Edits[$Card] = @{ Values = $values; ManagerName = (Get-DnName ([string]$user.Manager)); Error = $null; Bad = @(); Started = [datetime]::UtcNow }
+    $State.Edits[$Card] = @{ Values = $values; Original = $values.Clone(); ManagerName = (Get-DnName ([string]$user.Manager)); Error = $null; Bad = @(); Started = [datetime]::UtcNow }
     Show-UserCardEdit $State $Card
     $first = @($script:UserEditFields[$Card] | ForEach-Object { $State.Body.Content.FindName("user_field_$($_.Id)") } | Where-Object { $_ -is [System.Windows.Controls.TextBox] })[0]
     $null = $first.Focus()
@@ -1029,17 +1082,23 @@ function Undo-UserCardEdit($State) {
 }
 
 function Save-UserCard($State, [string]$Card) {
-    # Enregistrer: the card's changes checked first (Get-UserEditChange: nothing is sent while a value is wrong), then
+    # Enregistrer: the card's changes checked first (Get-UserEditChange: nothing is sent while a value is wrong, nor
+    # while one typed was changed in AD too since Modifier…, as the window last read it: Set-UserEditConflict), then
     # sent in the background (Save-UserEditChange, Start-ADWrite), the window usable meanwhile; Enregistrer again while
     # they're sent is ignored. Then Complete-UserCardSave.
     Read-UserCardEdit $State
     $edit = $State.Edits[$Card]
     if (-not $edit -or -not $State.Detail) { return }
     $row = $State.Row
-    $change = Get-UserEditChange $Card $State.Detail.User $edit.Values $row.Login
+    $change = Get-UserEditChange $Card $State.Detail.User $edit.Values $row.Login $edit.Original
     if ($change.Problems.Count) {
         $edit.Error = @($change.Problems | ForEach-Object { $_.Text }) -join "`n"
         $edit.Bad = @($change.Problems | ForEach-Object { $_.Id })
+        Show-UserCardEdit $State $Card
+        return
+    }
+    if ($change.Conflicts.Count) {
+        Set-UserEditConflict $edit $change.Conflicts
         Show-UserCardEdit $State $Card
         return
     }

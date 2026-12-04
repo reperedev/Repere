@@ -5494,7 +5494,8 @@ function Get-CompareList($Window) {
 function Test-UserDetail {
     # The fake AD: Marc Durand locked out (5 bad passwords; the domain locks at 5), Julie Bertrand in GG-Accueil and
     # GG-VPN, in Utilisateurs du domaine (primary) and DL-Partage-Accueil through GG-Accueil, Léa Perrin whose account
-    # expires in 20 days, Hugo Tremblay in 11 groups. Admins du domaine can't be changed.
+    # expires in 20 days, Hugo Tremblay in 11 groups and under a fine-grained password policy (PSO-Admins, 3 bad
+    # passwords). Admins du domaine can't be changed.
     Show-UserPage
 
     Invoke-Check 'Propriétés: the lockout as the PDC counts it, and Déverrouiller there' {
@@ -5860,6 +5861,9 @@ function Test-UserDetail {
         $details = Open-UserDetail 'Nom, identifiant ou courriel' 'htremblay' 'Hugo Tremblay'
         $all = @(Get-UserDetailGroup $details).Count
         if ($all -ne 11) { $problems.Add("$all groups listed") }
+        # A fine-grained password policy applies to him, PSO-Admins: Verrouillage names it and counts against it.
+        if ((Get-UserDetailText $details 'policy') -ne 'PSO-Admins · 3 mauvais mots de passe en 30 min : verrouillé 60 min') { $problems.Add("Verrouillage's policy says '$(Get-UserDetailText $details 'policy')'") }
+        if ((Get-UserDetailText $details 'bad_count') -ne '0 (le compte se verrouille à 3)') { $problems.Add("Mauvais mots de passe says '$(Get-UserDetailText $details 'bad_count')'") }
         $box = Get-DialogPart $details 'user_group_filter'
         if (-not $box) { $problems.Add('Groupes has no box to filter it'); Close-UserDetail $details; return }
         $value = $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
@@ -5907,6 +5911,11 @@ function Test-UserDetail {
         Start-Sleep -Milliseconds 300
         $groups = (Get-UserDetailGroup $details) -join ', '
         if ($groups -ne 'Atelier-Bois | Directe') { $problems.Add("for « MENUISERIE » (its description), the groups: $groups") }
+        # What the box matches is each row's name and detail, not the group it opens (« DC= » is in each one's DN).
+        $value.SetValue('DC=')
+        Start-Sleep -Milliseconds 300
+        $groups = (Get-UserDetailGroup $details) -join ', '
+        if ($groups) { $problems.Add("for « DC= », the groups: $groups") }
         $value.SetValue('zzz')
         Start-Sleep -Milliseconds 300
         $none = Get-DialogPart $details 'user_group_filter_none'

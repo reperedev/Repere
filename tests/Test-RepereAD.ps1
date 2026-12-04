@@ -110,7 +110,7 @@ $detailProperties = 'DisplayName', 'GivenName', 'Surname', 'UserPrincipalName', 
                     'OfficePhone', 'MobilePhone', 'Description', 'Enabled', 'LockedOut', 'AccountLockoutTime', 'badPwdCount', 'LastBadPasswordAttempt',
                     'LastLogonDate', 'PasswordLastSet', 'PasswordExpired', 'PasswordNeverExpires', 'msDS-UserPasswordExpiryTimeComputed',
                     'AccountExpirationDate', 'whenCreated', 'whenChanged', 'HomeDirectory', 'HomeDrive', 'ProfilePath', 'ScriptPath', 'MemberOf',
-                    'PrimaryGroup', 'tokenGroups'
+                    'PrimaryGroup', 'msDS-ResultantPSO', 'tokenGroups'
 
 Write-Line "Vérification de Repère sur l'AD — $(Get-Date -Format 'yyyy-MM-dd HH:mm'), PowerShell $($PSVersionTable.PSVersion)$(if ($FakeAD) { ', AD fictif' })" 'Cyan'
 Write-Line "Lecture seule : $(-not $Write)" 'Cyan'
@@ -156,6 +156,12 @@ if ($state.User) {
         $detail = Get-ADUser -Server $(if ($state.Pdc) { $state.Pdc } else { $Domain }) -Identity $userDn -Properties $detailProperties
         $state.UserDetail = $detail
         "MemberOf : $(@($detail.MemberOf).Count), tokenGroups : $(@($detail.tokenGroups).Count), mauvais mots de passe : $($detail.badPwdCount), expiration du mot de passe : $(if ($detail.'msDS-UserPasswordExpiryTimeComputed') { 'lue' } else { 'absente' })"
+    }
+    Invoke-Step 'Sa stratégie affinée (msDS-ResultantPSO, Get-ADFineGrainedPasswordPolicy), pour Verrouillage' {
+        $psoDn = if ($state.UserDetail.PSObject.Properties['msDS-ResultantPSO']) { [string]$state.UserDetail.'msDS-ResultantPSO' }
+        if (-not $psoDn) { return 'aucune, ou msDS-ResultantPSO non lisible avec ce compte : la stratégie du domaine est montrée' }
+        $pso = Get-ADFineGrainedPasswordPolicy -Server $(if ($state.Pdc) { $state.Pdc } else { $Domain }) -Identity $psoDn
+        "$($pso.Name) : seuil $($pso.LockoutThreshold), durée $($pso.LockoutDuration), fenêtre $($pso.LockoutObservationWindow)"
     }
     Invoke-Step 'Ses groupes directs, lus un par un (Get-ADGroup -Identity)' {
         $read = foreach ($dn in @($state.UserDetail.MemberOf)) { $null = Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties Description; 1 }

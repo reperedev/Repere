@@ -121,6 +121,18 @@ Describe 'Get-UserDetailSection: the lockout' {
         (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '2'
         (Get-SectionRow $detail 'Verrouillage' 'policy')[1] | Should -BeExactly 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.'
     }
+
+    It 'Says a fine-grained policy that applies <Case>, whatever the domain''s' -ForEach @(
+        @{ Case = 'locks no account'; Policy = [pscustomobject]@{ LockoutThreshold = 0; LockoutDuration = [timespan]::Zero; LockoutObservationWindow = [timespan]::Zero }
+           Text = 'PSO-Comptes · ne verrouille pas le compte après de mauvais mots de passe.' }
+        @{ Case = 'has its settings hidden'; Policy = $null; Text = 'PSO-Comptes · paramètres non lus' }
+    ) {
+        $detail = New-TestDetail @{ badPwdCount = 2 } $script:Policy
+        $detail.Pso = @{ Dn = 'CN=PSO-Comptes,CN=Password Settings Container,CN=System,DC=demo,DC=local'; Policy = $Policy; Problem = $null }
+        (Get-SectionRow $detail 'Verrouillage' 'policy')[0] | Should -BeExactly 'Stratégie affinée'
+        (Get-SectionRow $detail 'Verrouillage' 'policy')[1] | Should -BeExactly $Text
+        (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '2'
+    }
 }
 
 Describe 'Read-UserDetail with the fake AD' {
@@ -173,6 +185,33 @@ Describe 'Read-UserDetail with the fake AD' {
         $row = [pscustomobject]@{ Domain = 'demo.local'; DistinguishedName = 'CN=Personne,OU=Utilisateurs,DC=demo,DC=local'; Password = ''; PasswordTone = $null }
         { Read-UserDetail $row $null } | Should -Throw '*CN=Personne*'
         @(Read-FakeADLog | Where-Object { $_.Command -eq 'Get-ADUser' -and $_.Identity } | ForEach-Object Server) | Should -Be @('dc1.demo.local')
+    }
+
+    It "Counts Hugo Tremblay's bad passwords against the fine-grained policy that applies to him, and names it" {
+        $detail = Read-TestUser 'Hugo Tremblay'
+        $detail.Pso.Dn | Should -BeExactly 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local'
+        # Read where the account was, the PDC.
+        @(Read-FakeADLog | Where-Object Command -eq 'Get-ADFineGrainedPasswordPolicy' | ForEach-Object Server) | Should -Be @('dc1.demo.local')
+        $policy = Get-SectionRow $detail 'Verrouillage' 'policy'
+        $policy[0] | Should -BeExactly 'Stratégie affinée'
+        $policy[1] | Should -BeExactly 'PSO-Admins · 3 mauvais mots de passe en 30 min : verrouillé 60 min'
+        (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '0 (le compte se verrouille à 3)'
+    }
+
+    It "Keeps the domain's policy for Marc Durand, to whom none applies, without asking for one" {
+        $detail = Read-TestUser 'Marc Durand'
+        $detail.Pso | Should -BeNullOrEmpty
+        @(Read-FakeADLog | Where-Object Command -eq 'Get-ADFineGrainedPasswordPolicy') | Should -HaveCount 0
+        (Get-SectionRow $detail 'Verrouillage' 'policy')[0] | Should -BeExactly 'Stratégie du domaine'
+    }
+
+    It "Names the fine-grained policy it can't read, and gives no threshold rather than the domain's" {
+        Mock Get-ADFineGrainedPasswordPolicy { throw 'Access is denied' }
+        $detail = Read-TestUser 'Hugo Tremblay'
+        $policy = Get-SectionRow $detail 'Verrouillage' 'policy'
+        $policy[0] | Should -BeExactly 'Stratégie affinée'
+        $policy[1] | Should -BeExactly 'PSO-Admins · paramètres non lus (Accès refusé)'
+        (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '0'
     }
 
     It 'Says Léa Perrin expires in 20 days' {
@@ -255,6 +294,36 @@ Describe "Groupes' filter (#322)" {
         & $shown | Should -BeExactly '0,1,2'
         $list.FindName('user_group_row_1').BorderThickness.Top | Should -Be 1
         $list.FindName('user_group_pick_0').IsChecked | Should -BeTrue
+    }
+
+    It 'Still matches the name and detail once the rows open their group, not the group object' {
+        # The styles the list's XAML names (StaticResource), as Initialize-Theme gives them to the application.
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+        $groups = @(1..11 | ForEach-Object {
+            [pscustomobject]@{ Name = "Atelier-$_"; DistinguishedName = "CN=Atelier-$_,OU=Groupes,DC=demo,DC=local"; Domain = 'demo.local'; Type = 'Sécurité' }
+        })
+        $groups[4].Name = 'Atelier-Métal'
+        $items = @($groups | ForEach-Object { @{ Name = $_.Name; Badge = 'Directe'; Automation = $_.Name; Target = $_; Detail = 'Sécurité, Globale'; Tone = 'accent' } })
+        $xaml = "<StackPanel xmlns=`"http://schemas.microsoft.com/winfx/2006/xaml/presentation`" xmlns:x=`"http://schemas.microsoft.com/winfx/2006/xaml`">$(Get-DetailListXaml $items 'user_group' '' -FilterTip 'Filtrer' -NoMatch 'Aucun')</StackPanel>"
+        $list = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $xaml))
+        Register-DetailOpen $list 'user_group' $groups
+        $box = $list.FindName('user_group_filter')
+        $shown = { @(0..10 | Where-Object { $list.FindName("user_group_row_$_").Visibility -eq 'Visible' }) -join ',' }
+        # What a group object reads as (@{Name=…; DistinguishedName=…}) holds « DC », « Name » and the domain.
+        foreach ($text in 'DC=demo', 'DistinguishedName', 'demo.local') {
+            $box.Text = $text
+            Update-DetailFilter $box
+            & $shown | Should -BeExactly '' -Because "« $text » is in no row's name or detail"
+        }
+        $box.Text = 'metal'
+        Update-DetailFilter $box
+        & $shown | Should -BeExactly '4'
+        # The row still opens its group: its button holds it, and a double-click finds that button by the row's name.
+        $row = $list.FindName('user_group_row_4')
+        $row.FindName(($row.Name -replace '_row_', '_open_')).CommandParameter | Should -Be $groups[4]
+        $row.ContextMenu.Items[0].Tag | Should -Be $groups[4]
     }
 }
 
@@ -633,6 +702,136 @@ Describe 'Modifier… in Identité, Organisation and Profil: what Enregistrer se
         $change = Get-UserEditChange 'Profil' $script:Julie.User (Get-TypedValue 'Profil' @{ home_drive = ''; home = '' }) 'jbertrand'
         $change.Problems | Should -BeNullOrEmpty
         $change.Clear | Should -Be @('homeDrive', 'homeDirectory')
+    }
+}
+
+Describe 'Modifier…: Enregistrer compares with the values the edit started from, not with the window''s last read' {
+    # The window reads the account again during an edit (F5, a window it opened closing, another change in it): a value
+    # someone changed in AD meanwhile must not be written back with the one Modifier… showed.
+    BeforeAll {
+        $script:JulieValues = @{
+            DisplayName = 'Julie Bertrand'; GivenName = 'Julie'; Surname = 'Bertrand'; SamAccountName = 'jbertrand'; mail = 'jbertrand@demo.local'
+            Title = "Agente d'accueil"; Department = 'Accueil'; Manager = 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local'; OfficePhone = '555 555-0198'
+            MobilePhone = '555 555-0111'; HomeDrive = 'H:'; HomeDirectory = '\\fichiers\home$\jbertrand'; ScriptPath = 'logon.bat'
+        }
+        function Get-JulieDetail([hashtable]$Changed = @{}) {
+            # Julie Bertrand as the window reads her, with what someone changed in AD since.
+            $values = $script:JulieValues.Clone()
+            foreach ($key in $Changed.Keys) { $values[$key] = $Changed[$key] }
+            $detail = New-TestDetail $values
+            $detail.Groups = @()
+            $detail.Pdc = $detail.PdcProblem = $null
+            $detail.Row = [pscustomobject]@{ Login = 'jbertrand'; Domain = 'demo.local'; DistinguishedName = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'; Password = ''; PasswordTone = $null }
+            $detail
+        }
+        function Get-StartValue([string]$Card) {
+            # What Modifier… puts in the card's boxes, and keeps as the edit's Original.
+            $values = @{}
+            foreach ($field in $script:UserEditFields[$Card]) { if ($field['Attribute']) { $values[$field.Id] = Get-UserEditValue (Get-JulieDetail).User $field } }
+            $values
+        }
+        function Get-TypedOver([string]$Card, [hashtable]$Typed) {
+            $values = Get-StartValue $Card
+            foreach ($id in $Typed.Keys) { $values[$id] = $Typed[$id] }
+            $values
+        }
+    }
+
+    It 'Leaves alone a value someone changed in AD meanwhile, and sends only what was typed' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil"; Department = 'Accueil Nord' }).User
+        $change = Get-UserEditChange 'Organisation' $now (Get-TypedOver 'Organisation' @{ phone = '555 555-0199' }) 'jbertrand' (Get-StartValue 'Organisation')
+        @($change.Fields | ForEach-Object { $_.Id }) | Should -Be @('phone')
+        $change.Replace.Keys | Should -Be @('telephoneNumber')
+        $change.Clear | Should -BeNullOrEmpty
+        $change.Conflicts | Should -BeNullOrEmpty
+    }
+
+    It 'Names a value changed both here and in AD, with AD''s value, and sends it not' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil" }).User
+        $change = Get-UserEditChange 'Organisation' $now (Get-TypedOver 'Organisation' @{ title = "Chef d'équipe"; phone = '555 555-0199' }) 'jbertrand' (Get-StartValue 'Organisation')
+        $change.Conflicts | Should -HaveCount 1
+        $change.Conflicts[0].Id | Should -BeExactly 'title'
+        $change.Conflicts[0].Label | Should -BeExactly 'Poste'
+        $change.Conflicts[0].Current | Should -BeExactly "Responsable de l'accueil"
+        $change.Replace.Keys | Should -Not -Contain 'title'
+    }
+
+    It 'Counts a value typed as AD now has it as no change, nor a conflict' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil" }).User
+        $change = Get-UserEditChange 'Organisation' $now (Get-TypedOver 'Organisation' @{ title = "Responsable de l'accueil" }) 'jbertrand' (Get-StartValue 'Organisation')
+        $change.Fields | Should -BeNullOrEmpty
+        $change.Conflicts | Should -BeNullOrEmpty
+    }
+
+    It 'Says each conflict in the card''s error, a manager by name and a value emptied as such, and Enregistrer again writes what was typed' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil"; Manager = 'CN=Jean Bertrand,OU=Utilisateurs,DC=demo,DC=local'; MobilePhone = $null }).User
+        $typed = Get-TypedOver 'Organisation' @{ title = "Chef d'équipe"; manager = ''; mobile = '555 555-0122' }
+        $edit = @{ Values = $typed; Original = (Get-StartValue 'Organisation'); Error = $null; Bad = @() }
+        $change = Get-UserEditChange 'Organisation' $now $edit.Values 'jbertrand' $edit.Original
+        Set-UserEditConflict $edit $change.Conflicts
+        $edit.Error -split "`n" | Should -Be @(
+            "Poste : changé dans l'AD pendant la modification, maintenant « Responsable de l'accueil »."
+            "Responsable : changé dans l'AD pendant la modification, maintenant « Jean Bertrand »."
+            "Mobile : vidé dans l'AD pendant la modification."
+            "Enregistrer de nouveau pour écrire vos valeurs, ou Annuler pour garder celles de l'AD."
+        )
+        $edit.Bad | Should -Be @('title', 'manager', 'mobile')
+        $again = Get-UserEditChange 'Organisation' $now $edit.Values 'jbertrand' $edit.Original
+        $again.Conflicts | Should -BeNullOrEmpty
+        $again.Replace['title'] | Should -BeExactly "Chef d'équipe"
+        $again.Replace['mobile'] | Should -BeExactly '555 555-0122'
+        $again.Clear | Should -Be @('manager')
+    }
+
+    Context 'in the card' {
+        BeforeAll {
+            # The styles the cards' XAML names (StaticResource), as Initialize-Theme gives them to the application.
+            $app = [System.Windows.Application]::Current
+            if (-not $app) { $app = [System.Windows.Application]::new() }
+            if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+            function New-TestCardState {
+                # A user's Propriétés without its window: the cards as Update-UserDetail builds them, for Julie as read.
+                $detail = Get-JulieDetail
+                $holder = [System.Windows.Controls.ContentControl]::new()
+                $holder.Content = [System.Windows.Markup.XamlReader]::Parse((Get-UserDetailXaml $detail))
+                @{ Detail = $detail; Row = $detail.Row; Body = $holder; Edits = @{}; Window = $null }
+            }
+            function Set-TestBox($State, [string]$Id, [string]$Text) { $State.Body.Content.FindName("user_field_$Id").Text = $Text }
+        }
+
+        BeforeEach {
+            $script:Sent = [System.Collections.Generic.List[object]]::new()
+            Mock Start-ADWrite { $script:Sent.Add($Arguments[1]); $true }
+        }
+
+        It 'Sends what was typed, not the value Modifier… showed for a field someone changed since the window read it again' {
+            $state = New-TestCardState
+            Start-UserCardEdit $state 'Organisation'
+            Set-TestBox $state 'phone' '555 555-0199'
+            # Read again meanwhile: HR changed the title.
+            $state.Detail = Get-JulieDetail @{ Title = "Responsable de l'accueil" }
+            Save-UserCard $state 'Organisation'
+            $script:Sent | Should -HaveCount 1
+            $script:Sent[0].Replace.Keys | Should -Be @('telephoneNumber')
+            $script:Sent[0].Clear | Should -BeNullOrEmpty
+        }
+
+        It 'Sends nothing while a value typed was changed in AD too, says so in the card, then writes it on Enregistrer again' {
+            $state = New-TestCardState
+            Start-UserCardEdit $state 'Organisation'
+            Set-TestBox $state 'title' "Chef d'équipe"
+            $state.Detail = Get-JulieDetail @{ Title = "Responsable de l'accueil" }
+            Save-UserCard $state 'Organisation'
+            $script:Sent | Should -HaveCount 0
+            $message = $state.Body.Content.FindName('user_edit_error_organisation')
+            $message.Visibility | Should -Be 'Visible'
+            $message.Text | Should -BeLike "Poste : changé dans l'AD pendant la modification, maintenant « Responsable de l'accueil ».*"
+            # What was typed stays in its box.
+            $state.Body.Content.FindName('user_field_title').Text | Should -BeExactly "Chef d'équipe"
+            Save-UserCard $state 'Organisation'
+            $script:Sent | Should -HaveCount 1
+            $script:Sent[0].Replace['title'] | Should -BeExactly "Chef d'équipe"
+        }
     }
 }
 
