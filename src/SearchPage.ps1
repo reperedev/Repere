@@ -939,14 +939,13 @@ function Sync-PageRow($Page, $Row, [string[]]$Properties) {
     # read it before the change (Complete-PageSearch). Échap or F5 during Déverrouiller otherwise showed the account still
     # locked under a report saying it was unlocked. Not before the page is built: it has no rows yet.
     $key = "$($Row.Domain)|$($Row.DistinguishedName)"
+    $same = @(if ($Page['Rows']) { foreach ($other in $Page.Rows) { if ("$($other.Domain)|$($other.DistinguishedName)" -eq $key) { $other } } })
+    $search = $Page['Search']
+    # Neither: the copy's values aren't read, as it may lack some the page's rows have.
+    if (-not $same.Count -and -not $search) { return }
     $values = [ordered]@{}
     foreach ($name in $Properties) { $values[$name] = $Row.$name }
-    if ($Page['Rows']) {
-        foreach ($shown in @(foreach ($other in $Page.Rows) { if ("$($other.Domain)|$($other.DistinguishedName)" -eq $key) { $other } })) {
-            foreach ($name in $values.Keys) { $shown.$name = $values[$name] }
-        }
-    }
-    $search = $Page['Search']
+    foreach ($shown in $same) { foreach ($name in $values.Keys) { $shown.$name = $values[$name] } }
     if (-not $search) { return }
     if (-not $search['Changes']) { $search.Changes = @{} }
     if (-not $search.Changes[$key]) { $search.Changes[$key] = [ordered]@{} }
