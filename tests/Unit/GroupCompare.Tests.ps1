@@ -101,6 +101,29 @@ Describe 'Read-UserGroupCompare, with the fake AD' {
         )
     }
 
+    It "Reads each user on its domain's PDC, where a group just added to it was written, and another DC when the PDC does not answer" {
+        $script:DomainCache.Clear()
+        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'fakead.log'
+        $julie, $nadia = (Get-TestRow 'jbertrand'), (Get-TestRow 'nmoreau' 'nord.demo.local')
+        try {
+            Clear-FakeADLog
+            $read = Read-UserGroupCompare $julie $nadia
+            @(Read-FakeADLog | Where-Object Command -eq 'Get-ADUser' | ForEach-Object Server | Sort-Object -Unique) | Should -Be @('dc1.demo.local', 'dc1.nord.demo.local')
+            # The PDCs looked up, for the window's thread to keep.
+            $read.Cache['demo.local'].Pdc | Should -BeExactly 'dc1.demo.local'
+            $env:REPERE_FAKEAD_UNREACHABLE = 'dc1.demo.local'
+            Clear-FakeADLog
+            @((Read-UserGroupList $julie 'dc1.demo.local') | Where-Object Name -eq 'GG-Accueil') | Should -HaveCount 1
+            @(Read-FakeADLog | Where-Object Command -eq 'Get-ADUser' | ForEach-Object Server | Sort-Object -Unique) | Should -Be @('dc1.demo.local', 'dc2.demo.local')
+        }
+        finally {
+            $env:REPERE_FAKEAD_LOG = $null
+            $env:REPERE_FAKEAD_UNREACHABLE = $null
+            $script:DomainCache.Clear()
+            $script:DomainDown.Clear()
+        }
+    }
+
     It 'Fails for a user who is not there' {
         $gone = [pscustomobject]@{ Name = 'Personne'; Login = 'personne'; Domain = 'demo.local'; DistinguishedName = 'CN=Personne,OU=Utilisateurs,DC=demo,DC=local' }
         { Read-UserGroupCompare (Get-TestRow 'jbertrand') $gone } | Should -Throw

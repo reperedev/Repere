@@ -509,6 +509,7 @@
         # GroupsDialog.ps1
         @('non lu : {0}', 'not read: {0}'),
         @('groupes de ce domaine non lus : {0}', 'groups of this domain not read: {0}'),
+        @('{0} (pas réessayé avant {1})', '{0} (not tried again before {1})'),
         @('Groupes hérités', 'Inherited groups'),
         @('non lus : {0}', 'not read: {0}'),
         @('Filtrer les groupes', 'Filter groups'),

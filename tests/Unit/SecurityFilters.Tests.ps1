@@ -31,9 +31,10 @@ Describe 'a typed backslash in a -like clause is escaped as Get-ADFilterText esc
     }
     AfterEach { $env:REPERE_FAKEAD_LOG = $null }
 
-    It 'Ajouter des membres (GroupDetails.ps1 Get-GroupMemberChoice): the computers'' -like' {
+    It 'Ajouter des membres (GroupDetails.ps1 Get-GroupMemberChoice): the computers, by an LDAP filter Get-LdapText escapes' {
+        # An LDAP filter since it leaves the group's members out ((!(memberOf=…))): the backslash an LDAP escape, \5c.
         $null = Get-GroupMemberChoice 'demo.local' 'DEMO\ORD' @()
-        (Get-LoggedQuery 'Get-ADComputer').Filter | Should -BeExactly "Name -like '$(Get-ADFilterText 'DEMO\ORD')*'"
+        (Get-LoggedQuery 'Get-ADComputer').LDAPFilter | Should -BeExactly '(&(name=DEMO\5cORD*))'
     }
 
     It 'Ajouter à un groupe (UserDetails.ps1 Get-UserGroupChoice): the user''s domain''s -like' {
