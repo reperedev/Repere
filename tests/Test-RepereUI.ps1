@@ -2983,6 +2983,21 @@ function Test-RestartDialog {
         if (Wait-AnyDialog) { $problems.Add('a report opened: Entrée restarted the computer') }
     }
 
+    Invoke-Check 'Redémarrer…: a domain controller is warned of above the delay, and Redémarrer stays enabled; a workstation has no warning' {
+        param($problems)
+        $dialog = Open-RestartDialog 'ORD-01'
+        $workstation = Get-RestartPart $dialog 'restart_warning'
+        if ($workstation) { $problems.Add("ORD-01 has a warning: '$workstation'") }
+        Close-Dialog $dialog 'restart_cancel'
+        Invoke-PrefixSearch 'DC1'
+        $dialog = Open-RestartDialog 'DC1'
+        $warning = Get-RestartPart $dialog 'restart_warning'
+        if ($warning -notlike '⚠ DC1 est un contrôleur de domaine*') { $problems.Add("DC1's warning is '$warning'") }
+        if (-not (Get-DialogPart $dialog 'restart_ok').Current.IsEnabled) { $problems.Add('Redémarrer is greyed out for a domain controller: it only warns') }
+        Close-Dialog $dialog 'restart_cancel'
+        Invoke-PrefixSearch 'ORD-0'
+    }
+
     Invoke-Check "Redémarrer…: a delay that isn't a number or is over 7 days greys out Redémarrer, 0 warns" {
         param($problems)
         $dialog = Open-RestartDialog 'ORD-01'
