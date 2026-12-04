@@ -121,6 +121,18 @@ Describe 'Get-UserDetailSection: the lockout' {
         (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '2'
         (Get-SectionRow $detail 'Verrouillage' 'policy')[1] | Should -BeExactly 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.'
     }
+
+    It 'Says a fine-grained policy that applies <Case>, whatever the domain''s' -ForEach @(
+        @{ Case = 'locks no account'; Policy = [pscustomobject]@{ LockoutThreshold = 0; LockoutDuration = [timespan]::Zero; LockoutObservationWindow = [timespan]::Zero }
+           Text = 'PSO-Comptes · ne verrouille pas le compte après de mauvais mots de passe.' }
+        @{ Case = 'has its settings hidden'; Policy = $null; Text = 'PSO-Comptes · paramètres non lus' }
+    ) {
+        $detail = New-TestDetail @{ badPwdCount = 2 } $script:Policy
+        $detail.Pso = @{ Dn = 'CN=PSO-Comptes,CN=Password Settings Container,CN=System,DC=demo,DC=local'; Policy = $Policy; Problem = $null }
+        (Get-SectionRow $detail 'Verrouillage' 'policy')[0] | Should -BeExactly 'Stratégie affinée'
+        (Get-SectionRow $detail 'Verrouillage' 'policy')[1] | Should -BeExactly $Text
+        (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '2'
+    }
 }
 
 Describe 'Read-UserDetail with the fake AD' {
@@ -173,6 +185,33 @@ Describe 'Read-UserDetail with the fake AD' {
         $row = [pscustomobject]@{ Domain = 'demo.local'; DistinguishedName = 'CN=Personne,OU=Utilisateurs,DC=demo,DC=local'; Password = ''; PasswordTone = $null }
         { Read-UserDetail $row $null } | Should -Throw '*CN=Personne*'
         @(Read-FakeADLog | Where-Object { $_.Command -eq 'Get-ADUser' -and $_.Identity } | ForEach-Object Server) | Should -Be @('dc1.demo.local')
+    }
+
+    It "Counts Hugo Tremblay's bad passwords against the fine-grained policy that applies to him, and names it" {
+        $detail = Read-TestUser 'Hugo Tremblay'
+        $detail.Pso.Dn | Should -BeExactly 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local'
+        # Read where the account was, the PDC.
+        @(Read-FakeADLog | Where-Object Command -eq 'Get-ADFineGrainedPasswordPolicy' | ForEach-Object Server) | Should -Be @('dc1.demo.local')
+        $policy = Get-SectionRow $detail 'Verrouillage' 'policy'
+        $policy[0] | Should -BeExactly 'Stratégie affinée'
+        $policy[1] | Should -BeExactly 'PSO-Admins · 3 mauvais mots de passe en 30 min : verrouillé 60 min'
+        (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '0 (le compte se verrouille à 3)'
+    }
+
+    It "Keeps the domain's policy for Marc Durand, to whom none applies, without asking for one" {
+        $detail = Read-TestUser 'Marc Durand'
+        $detail.Pso | Should -BeNullOrEmpty
+        @(Read-FakeADLog | Where-Object Command -eq 'Get-ADFineGrainedPasswordPolicy') | Should -HaveCount 0
+        (Get-SectionRow $detail 'Verrouillage' 'policy')[0] | Should -BeExactly 'Stratégie du domaine'
+    }
+
+    It "Names the fine-grained policy it can't read, and gives no threshold rather than the domain's" {
+        Mock Get-ADFineGrainedPasswordPolicy { throw 'Access is denied' }
+        $detail = Read-TestUser 'Hugo Tremblay'
+        $policy = Get-SectionRow $detail 'Verrouillage' 'policy'
+        $policy[0] | Should -BeExactly 'Stratégie affinée'
+        $policy[1] | Should -BeExactly 'PSO-Admins · paramètres non lus (Accès refusé)'
+        (Get-SectionRow $detail 'Verrouillage' 'bad_count')[1] | Should -BeExactly '0'
     }
 
     It 'Says Léa Perrin expires in 20 days' {

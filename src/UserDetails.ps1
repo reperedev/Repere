@@ -101,6 +101,7 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     # (Get-PdcFallback): the account read from one other DC (Get-DomainFallback; found again, once, when that one
     # doesn't answer either), and PdcProblem says why, for the lockout card; any other error on the PDC fails the read.
     # Server: where it was read, the DC the changes go to meanwhile (Get-UserServer, once Update-UserDetail keeps it).
+    # Pso: the fine-grained password policy that applies to the user, if any (the domain's Policy is $DomainCache's).
     $domain = $Row.Domain
     $fallback = Get-PdcFallback $Known
     $pdc = if ($Known -and $Known.Pdc) { $Known.Pdc }
@@ -109,7 +110,7 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
                   'OfficePhone', 'MobilePhone', 'Description', 'Enabled', 'LockedOut', 'AccountLockoutTime', 'badPwdCount', 'LastBadPasswordAttempt',
                   'LastLogonDate', 'PasswordLastSet', 'PasswordExpired', 'PasswordNeverExpires', 'msDS-UserPasswordExpiryTimeComputed',
                   'AccountExpirationDate', 'whenCreated', 'whenChanged', 'HomeDirectory', 'HomeDrive', 'ProfilePath', 'ScriptPath', 'MemberOf',
-                  'PrimaryGroup'
+                  'PrimaryGroup', 'msDS-ResultantPSO'
     $user, $pdcProblem, $pdcDown = $null, $null, $null
     if ($fallback) { $server, $pdcProblem, $pdcDown = $fallback, $Known.PdcProblem, $Known.PdcDown }
     elseif ($pdc) {
@@ -137,10 +138,24 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     $inherited = Read-TokenGroup { Get-ADUser -Server $server -Identity $Row.DistinguishedName -Properties tokenGroups -ErrorAction Stop }
     # A PDC found by Get-UserServer comes without the policy.
     $policy = if ($Known -and $Known.Policy) { $Known.Policy } else { try { Get-ADDefaultDomainPasswordPolicy -Server $domain -ErrorAction Stop } catch { $null } }
+    # A fine-grained password policy (PSO) that applies to the user, or to one of its groups, takes the domain's place
+    # for the lockout: msDS-ResultantPSO, empty when none does, or when the reader may not see it. Read where the
+    # account was. By default only Domain Admins read a PSO: then Pso has its DN and why, not its settings (Policy).
+    $pso = $null
+    $psoDn = if ($user.PSObject.Properties['msDS-ResultantPSO']) { [string]$user.'msDS-ResultantPSO' }
+    if ($psoDn) {
+        $pso = @{ Dn = $psoDn; Policy = $null; Problem = $null }
+        try {
+            $found = Get-ADFineGrainedPasswordPolicy -Server $server -Identity $psoDn -ErrorAction Stop
+            # Found, its settings hidden: not read.
+            if ($null -ne $found.LockoutThreshold) { $pso.Policy = $found }
+        }
+        catch { $pso.Problem = $_.Exception.Message }
+    }
     # By Membership, an id (Get-ObjectGroup): shown translated.
     $order = @{ Directe = 0; Principale = 1; 'Héritée' = 2 }
     @{
-        Row = $Row; User = $user; Pdc = $pdc; Server = $server; PdcProblem = $pdcProblem; PdcDown = $pdcDown; Started = $Started; Policy = $policy
+        Row = $Row; User = $user; Pdc = $pdc; Server = $server; PdcProblem = $pdcProblem; PdcDown = $pdcDown; Started = $Started; Policy = $policy; Pso = $pso
         Groups = @(Get-ObjectGroup $user $domain $inherited | Sort-Object { $order[$_.Membership] }, Name)
     }
 }
@@ -167,17 +182,27 @@ function Get-UserDetailSection($Detail) {
     $lockout = if ($user.LockedOut) {
         if ($user.AccountLockoutTime) { (Tr 'Verrouillé depuis le {0}') -f (Format-TextDate $user.AccountLockoutTime) } else { Tr 'Verrouillé' }
     } else { Tr 'Non verrouillé' }
-    $threshold = if ($Detail.Policy -and $Detail.Policy.LockoutThreshold) { [int]$Detail.Policy.LockoutThreshold }
+    # The lockout's policy: the fine-grained one (PSO) that applies to the user, named, else the domain's. A PSO whose
+    # settings couldn't be read gives no threshold: the domain's isn't the one that applies.
+    $pso = $Detail['Pso']
+    $policy = if ($pso) { $pso.Policy } else { $Detail.Policy }
+    $threshold = if ($policy -and $policy.LockoutThreshold) { [int]$policy.LockoutThreshold }
     $bad = [int]$user.badPwdCount
     $badText = if ($threshold) { (Tr '{0} (le compte se verrouille à {1})') -f $bad, $threshold } else { "$bad" }
     $policyText = if ($threshold) {
-        $duration = [timespan]$Detail.Policy.LockoutDuration
-        $window = [int]([timespan]$Detail.Policy.LockoutObservationWindow).TotalMinutes
+        $duration = [timespan]$policy.LockoutDuration
+        $window = [int]([timespan]$policy.LockoutObservationWindow).TotalMinutes
         if ($duration.TotalMinutes -gt 0) {
             (Tr '{0} mauvais mots de passe en {1} min : verrouillé {2} min') -f $threshold, $window, [int]$duration.TotalMinutes
         }
         else { (Tr '{0} mauvais mots de passe en {1} min : verrouillé jusqu''au déverrouillage manuel') -f $threshold, $window }
-    } else { Tr 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.' }
+    }
+    elseif (-not $pso) { Tr 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.' }
+    elseif ($pso.Policy) { Tr 'ne verrouille pas le compte après de mauvais mots de passe.' }
+    elseif ($pso.Problem) { (Tr 'paramètres non lus ({0})') -f "$(ConvertTo-FrenchError $pso.Problem)".TrimEnd('.') }
+    else { Tr 'paramètres non lus' }
+    if ($pso) { $policyText = "$(Get-DnName $pso.Dn) · $policyText" }
+    $policyLabel = if ($pso) { Tr 'Stratégie affinée' } else { Tr 'Stratégie du domaine' }
     $homeFolder = if ($user.HomeDirectory) { (@($user.HomeDrive, $user.HomeDirectory | Where-Object { $_ }) -join ' → ') }
     [ordered]@{
         Compte = @(
@@ -191,7 +216,7 @@ function Get-UserDetailSection($Detail) {
             , @((Tr 'Verrouillage'), $lockout, 'lockout', $(if ($user.LockedOut) { 'danger' }))
             , @((Tr 'Mauvais mots de passe'), $badText, 'bad_count')
             , @((Tr 'Dernier mauvais mot de passe'), $(Format-TextDate $user.LastBadPasswordAttempt), 'bad_last')
-            , @((Tr 'Stratégie du domaine'), $policyText, 'policy')
+            , @($policyLabel, $policyText, 'policy')
         )
         'Mot de passe' = @(
             , @((Tr 'Dernier changement'), $(Format-TextDate $user.PasswordLastSet), 'password_set')

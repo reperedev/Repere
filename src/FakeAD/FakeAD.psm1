@@ -809,9 +809,10 @@ function Find-FakeADUser([string]$Identity, [string]$DomainDN) {
 
 function Add-FakeADUserComputed($Copy, [string[]]$Properties) {
     # What AD computes or links for a user, added to its copy: userAccountControl (from Enabled and whether the
-    # password expires), directReports (the users whose manager it is, a back link: with -Properties * or by name), and
-    # msDS-ReplAttributeMetaData when asked for (constructed: only by name), with when userAccountControl last changed.
-    # A real DC sends each metadata value as XML ending with a NUL character, which readers strip.
+    # password expires), directReports (the users whose manager it is, a back link: with -Properties * or by name),
+    # msDS-ReplAttributeMetaData when asked for (constructed: only by name), with when userAccountControl last changed,
+    # and msDS-ResultantPSO when asked for (constructed too): the fine-grained password policy that applies to it, if any
+    # ($FakeResultantPso). A real DC sends each metadata value as XML ending with a NUL character, which readers strip.
     $uac = 0x200 -bor $(if (-not $Copy.Enabled) { 0x2 } else { 0 }) -bor $(if ($Copy.PasswordNeverExpires) { 0x10000 } else { 0 })
     $Copy | Add-Member userAccountControl $uac -Force
     if ($Properties -contains '*' -or $Properties -contains 'directReports') {
@@ -825,6 +826,7 @@ function Add-FakeADUserComputed($Copy, [string[]]$Properties) {
             "<DS_REPL_ATTR_META_DATA>`n`t<pszAttributeName>description</pszAttributeName>`n`t<dwVersion>1</dwVersion>`n`t<ftimeLastOriginatingChange>2024-01-10T15:00:00Z</ftimeLastOriginatingChange>`n</DS_REPL_ATTR_META_DATA>`n`0"
         ) -Force
     }
+    if ($Properties -contains 'msDS-ResultantPSO') { $Copy | Add-Member 'msDS-ResultantPSO' $script:FakeResultantPso[[string]$Copy.SamAccountName] -Force }
     $Copy
 }
 
@@ -2275,6 +2277,32 @@ function Get-ADDefaultDomainPasswordPolicy {
     [pscustomobject]@{ LockoutThreshold = 5; LockoutDuration = [timespan]'00:30:00'; LockoutObservationWindow = [timespan]'00:30:00'; MinPasswordLength = 10 }
 }
 
+# demo.local's fine-grained password policy (a PSO, by its DN), stricter than the domain's: 3 bad passwords within 30
+# minutes lock the account for 60 minutes. It applies to Hugo Tremblay (by login: his msDS-ResultantPSO), once an admin.
+$script:FakePsos = @{
+    'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local' = [pscustomobject]@{
+        Name = 'PSO-Admins'; DistinguishedName = 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local'; Precedence = 10
+        LockoutThreshold = 3; LockoutDuration = [timespan]'01:00:00'; LockoutObservationWindow = [timespan]'00:30:00'; MinPasswordLength = 15
+    }
+}
+$script:FakeResultantPso = @{ htremblay = 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local' }
+
+function Get-ADFineGrainedPasswordPolicy {
+    # A fine-grained password policy by its DN ($FakePsos), in the domain -Server names.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Identity,
+        [string]$Server
+    )
+
+    Write-FakeADLog @{ Command = 'Get-ADFineGrainedPasswordPolicy'; Identity = $Identity; Server = $Server }
+    $domainDN = Resolve-FakeADDomain $Server
+    $pso = $script:FakePsos[$Identity]
+    if (-not $pso -or -not (Test-FakeADInDomain $Identity $domainDN)) { throw "Cannot find an object with identity: '$Identity' under: '$domainDN'." }
+    $pso
+}
+
 function Set-ADAccountExpiration {
     [CmdletBinding()]
     param(
@@ -2305,4 +2333,4 @@ function Clear-ADAccountExpiration {
     $user.AccountExpirationDate = $null
 }
 
-Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
+Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
