@@ -448,6 +448,66 @@ param($Domain, $LdapFilter, $RowBuilder, $Limit, $LockedOnly, $Today, $Clock)
     }
 }
 
+Describe 'Ordinateurs › OU dont le nom commence par: the OUs each search looks up' {
+    BeforeAll {
+        Import-RepereFakeAD
+        # ComputerPage.ps1 loads only with the window: its per-domain search script and Start-DomainSearch alone, from
+        # its source.
+        $computerPage = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerPage.ps1')
+        $assignment = $computerPage.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'domainSearchScript'
+        }, $true)
+        $script:DomainSearch = $assignment.Right.Find({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true).ScriptBlock.GetScriptBlock()
+        $definition = $computerPage.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-DomainSearch' }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+        $script:SpecsCollectorPath = Join-Path $script:RepereSource 'PCSpecs.ps1'
+
+        function Search-NamedOU($NamedOUs) {
+            # demo.local's computers in the OUs named Postes…, those OUs given ($NamedOUs) or looked up ($null).
+            & $script:DomainSearch -Domain 'demo.local' -Filter "Name -like '*'" -SearchBase '' -OUName 'Postes' -NamedOUs $NamedOUs -CreatedBefore $null -Address '' -KeyId '' `
+                -HasPrefix $false -RowBuilder '' -SpecsPath $script:SpecsCollectorPath -Today (Get-Date) -TextProperties @() -Limit 0 -SortBy 'ComputerName' -Clock $null
+        }
+    }
+
+    BeforeEach { $script:searchPool = $null }
+    AfterEach {
+        $script:search.Current = $null
+        if ($script:searchPool) { $script:searchPool.Dispose(); $script:searchPool = $null }
+    }
+
+    It 'Finds the OUs when it looks them up; the OUs found earlier, one renamed since, make the domain fail' {
+        $looked = Search-NamedOU $null
+        $looked.Error | Should -BeNullOrEmpty
+        @($looked.NamedOUs) | Should -Be @('OU=Postes,DC=demo,DC=local')
+        @($looked.Rows).Count | Should -BeGreaterThan 0
+        # Kept for the session, they made every later search for that name fail until Repère was restarted.
+        (Search-NamedOU @('OU=Postes-avant,DC=demo,DC=local')).Error | Should -BeLike '*not found*'
+    }
+
+    It 'Gives a new search no OUs, so it looks them up; Tout afficher, the same search, those it found' {
+        # Each job says the OUs it was given.
+        $script:rowBuilderScript = ''
+        $script:domainSearchScript = 'param($Domain, $Filter, $SearchBase, $OUName, $NamedOUs, $CreatedBefore, $Address, $KeyId, $HasPrefix, $RowBuilder, $SpecsPath, $Today, $TextProperties, $Limit, $SortBy, $Clock) "$Domain=$(@($NamedOUs) -join ";")"'
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2)
+        $script:searchPool.Open()
+        $given = {
+            param($Request)
+            # As Start-ComputerSearch starts it, then what each domain's job was given.
+            $script:search.Current = $Request.Clone()
+            $script:search.Current.Jobs = @()
+            Start-DomainSearch
+            @(foreach ($job in $script:search.Current.Jobs) { try { @($job.Shell.EndInvoke($job.Handle))[0] } finally { $job.Shell.Dispose() } }) -join ' | '
+        }
+        $request = @{ Domains = @('demo.local', 'nord.demo.local'); Filter = "Name -like '*'"; SearchBase = ''; OUName = 'Postes'; NamedOUs = @{}; CreatedBefore = $null
+                      Address = $null; KeyId = $null; HasPrefix = $false; Today = (Get-Date).Date; TextProperties = @(); Limit = 1; SortBy = 'ComputerName' }
+        & $given $request | Should -BeExactly 'demo.local= | nord.demo.local='
+        # What Complete-Search keeps of the domains that answered: Tout afficher runs a copy of the request shown.
+        $request.NamedOUs['demo.local'] = @('OU=Postes,DC=demo,DC=local')
+        & $given $request.Clone() | Should -BeExactly 'demo.local=OU=Postes,DC=demo,DC=local | nord.demo.local='
+    }
+}
+
 Describe 'The empty grid says why it is empty' {
     BeforeAll {
         function New-CountPage([string]$Prefix, [object[]]$Rows) {

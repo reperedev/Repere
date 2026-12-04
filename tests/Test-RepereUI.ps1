@@ -9583,14 +9583,15 @@ try {
             Test-Scenario $scenario $number
         }
 
-        # The OUs a name finds rarely change, so Repère looks them up once per domain and name, on the first search
-        # there: Communs in both domains, Labo in demo.local.
+        # Each search with OU nommées looks the OUs up again, once per domain it searches, so an OU created or renamed
+        # since the last one is found: Communs five times in demo.local and once in nord.demo.local (Tous les domaines),
+        # Labo once.
         $lookups = @(Get-LoggedQuery | Where-Object Command -eq 'Get-ADOrganizationalUnit')
         $lookupProblems = [System.Collections.Generic.List[string]]::new()
         $lookedUp = (@($lookups | ForEach-Object { "$($_.Filter) on $($_.Server)" }) | Sort-Object) -join ' | '
-        $expected = "Name -like 'Communs*' on demo.local | Name -like 'Communs*' on nord.demo.local | Name -like 'Labo*' on demo.local"
+        $expected = @(@("Name -like 'Communs*' on demo.local") * 5 + "Name -like 'Communs*' on nord.demo.local" + "Name -like 'Labo*' on demo.local") -join ' | '
         if ($lookedUp -ne $expected) { $lookupProblems.Add("OU lookups: $lookedUp; expected: $expected") }
-        Write-Result 'OU nommées looks the OUs up once per domain and name per session' $lookupProblems
+        Write-Result 'OU nommées looks the OUs up at each search, once per domain searched' $lookupProblems
         Test-ActionBar
         Test-TitleBar
         Test-ActionLabel
