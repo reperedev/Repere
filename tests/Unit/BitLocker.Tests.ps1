@@ -156,7 +156,29 @@ Describe 'Get-BitLockerKey' {
             New-TestKey '2026-03-04T10:15:50-05:00' 'BBBBBBBB-0000-0000-0000-000000000002' $script:VolumeC
         )
         Mock Get-ADObject { $script:TestKeys }
-        $text = Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' })
+        $text = (Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' })).Text
         $text.IndexOf('BBBBBBBB') | Should -BeLessThan $text.IndexOf('AAAAAAAA')
+    }
+
+    It "Lists Supprimer de l'AD's keys by their date and ID, how many, without asking AD for their recovery passwords" {
+        $script:TestKeys = @(
+            New-TestKey '2026-03-04T10:15:05-05:00' 'AAAAAAAA-0000-0000-0000-000000000001' $script:VolumeC
+            New-TestKey '2026-03-04T10:15:50-05:00' 'BBBBBBBB-0000-0000-0000-000000000002' $script:VolumeC
+        )
+        Mock Get-ADObject { $script:TestKeys }
+        $keys = Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' })
+        $keys.Keys | Should -Be 2
+        $keys.Text | Should -BeLike 'ORD-50 : 2 clés BitLocker*ID BBBBBBBB-0000-0000-0000-000000000002*ID AAAAAAAA-0000-0000-0000-000000000001'
+        $keys.Text | Should -Not -BeLike '*111111*'
+        Should -Invoke Get-ADObject -Times 1 -Exactly -ParameterFilter { $Properties -notcontains 'msFVE-RecoveryPassword' }
+    }
+
+    It 'Reads and lists the recovery passwords only with -WithPasswords (Copier les clés)' {
+        $script:TestKeys = @(New-TestKey '2026-03-04T10:15:05-05:00' 'AAAAAAAA-0000-0000-0000-000000000001' $script:VolumeC)
+        Mock Get-ADObject { $script:TestKeys }
+        $keys = Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' }) -WithPasswords
+        $keys.Keys | Should -Be 1
+        $keys.Text | Should -BeLike "ORD-50`n*ID AAAAAAAA-0000-0000-0000-000000000001*Mot de passe de récupération :*111111-222222-333333-444444-555555-666666-777777-888888"
+        Should -Invoke Get-ADObject -Times 1 -Exactly -ParameterFilter { $Properties -contains 'msFVE-RecoveryPassword' }
     }
 }

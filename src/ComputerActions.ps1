@@ -136,15 +136,18 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
     $children.Count
 }
 
-function Get-BitLockerKey([string]$DistinguishedName, [string]$Server) {
+function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$NoPassword) {
     # The BitLocker recovery information stored under a computer. Each object is named "<date>{<key ID>}", and says
     # which volume it's for (msFVE-VolumeGuid, 16 bytes). Reading the recovery password needs extra AD rights; without
     # them it's empty. When sorts: the moment in UTC, seconds kept, as two keys of a disk can be saved in the same minute
     # (a key renewed right after the installation) or an hour apart that the local time shows the other way round (the
     # autumn's change of time). A name that isn't a date has none (MinValue): it sorts last, and Update-BitLockerStatus
     # makes its key a disk of its own rather than an old one. Date is the local time as text, for a spreadsheet
-    # (yyyy-MM-dd HH:mm, or the name's text when it isn't a date); DateLabel is shown.
-    $keys = Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $DistinguishedName -SearchScope OneLevel -Properties 'msFVE-RecoveryPassword', 'msFVE-VolumeGuid' -ErrorAction Stop
+    # (yyyy-MM-dd HH:mm, or the name's text when it isn't a date); DateLabel is shown. -NoPassword: the recovery
+    # password isn't asked for (RecoveryPassword $null), so reading the keys isn't a read of their passwords, which AD
+    # may audit.
+    $properties = @(if (-not $NoPassword) { 'msFVE-RecoveryPassword' }) + 'msFVE-VolumeGuid'
+    $keys = Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $DistinguishedName -SearchScope OneLevel -Properties $properties -ErrorAction Stop
     foreach ($key in $keys) {
         $date, $keyId = $key.Name, ''
         $label = $date
@@ -165,48 +168,97 @@ function Get-BitLockerKey([string]$DistinguishedName, [string]$Server) {
             Date              = $date
             DateLabel         = $label
             KeyId             = $keyId
-            RecoveryPassword  = $key.'msFVE-RecoveryPassword'
+            RecoveryPassword  = if ($NoPassword) { $null } else { $key.'msFVE-RecoveryPassword' }
             VolumeId          = if ($volume -is [byte[]] -and $volume.Length -eq 16) { [guid]::new($volume).ToString() } else { '' }
             DistinguishedName = $key.DistinguishedName
         }
     }
 }
 
-function Format-BitLockerKey($Computers, [switch]$WithOthers) {
-    # The keys of each computer, as text to show (and copy) before anything happens to them. -WithOthers (Supprimer de
-    # l'AD): the other objects under it too, deleted with it (a Hyper-V entry, what some software keeps there), each
-    # with its kind; Others then says how many there are.
+function Format-BitLockerKey($Computers, [switch]$WithOthers, [switch]$WithPasswords) {
+    # The keys of each computer, as text, before anything happens to them: Text, and Keys, how many. By their date and
+    # ID, their recovery passwords not read (Get-BitLockerKey -NoPassword): Supprimer de l'AD's confirmation shows them
+    # so. -WithPasswords: each one's recovery password too, read then, for Copier les clés to copy. -WithOthers
+    # (Supprimer de l'AD): the other objects under it too, deleted with it (a Hyper-V entry, what some software keeps
+    # there), each with its kind; Others says how many there are.
     $others = 0
+    $count = 0
     $sections = foreach ($computer in $Computers) {
         try {
-            $keys = @(Get-BitLockerKey $computer.DistinguishedName $computer.Domain | Sort-Object When -Descending)
+            $keys = @(Get-BitLockerKey $computer.DistinguishedName $computer.Domain -NoPassword:(-not $WithPasswords) | Sort-Object When -Descending)
             $more = @(if ($WithOthers) {
                 Get-ADObject -Server $computer.Domain -Filter "-not (objectClass -eq 'msFVE-RecoveryInformation')" -SearchBase $computer.DistinguishedName -SearchScope OneLevel -ErrorAction Stop
             })
             $others += $more.Count
+            $count += $keys.Count
             $also = if ($more.Count) { "`n  " + ((Tr 'Aussi supprimé : {0}') -f (@($more | ForEach-Object { "$($_.Name) ($(@($_.ObjectClass)[-1]))" }) -join ', ')) }
             if (-not $keys.Count) {
                 ((Tr '{0} : aucune clé BitLocker') -f $computer.ComputerName) + $also
                 continue
             }
-            $lines = foreach ($key in $keys) {
-                $password = if ($key.RecoveryPassword) { $key.RecoveryPassword } else { Tr 'non lisible (droits insuffisants)' }
-                "  {0}  ID {1}`n  {2}`n    {3}" -f $key.DateLabel, $key.KeyId, (Tr 'Mot de passe de récupération :'), $password
+            if ($WithPasswords) {
+                $lines = foreach ($key in $keys) {
+                    $password = if ($key.RecoveryPassword) { $key.RecoveryPassword } else { Tr 'non lisible (droits insuffisants)' }
+                    "  {0}  ID {1}`n  {2}`n    {3}" -f $key.DateLabel, $key.KeyId, (Tr 'Mot de passe de récupération :'), $password
+                }
+                "$($computer.ComputerName)`n$($lines -join "`n`n")$also"
+                continue
             }
-            "$($computer.ComputerName)`n$($lines -join "`n`n")$also"
+            $title = if ($keys.Count -eq 1) { (Tr '{0} : 1 clé BitLocker') -f $computer.ComputerName } else { (Tr '{0} : {1} clés BitLocker') -f $computer.ComputerName, $keys.Count }
+            $lines = foreach ($key in $keys) { "  {0}  ID {1}" -f $key.DateLabel, $key.KeyId }
+            "$title`n$($lines -join "`n")$also"
         }
         catch {
             (Tr '{0} : clés BitLocker non lues ({1})') -f $computer.ComputerName, $_.Exception.Message
         }
     }
-    if ($WithOthers) { @{ Text = $sections -join "`n`n"; Others = $others } } else { $sections -join "`n`n" }
+    @{ Text = $sections -join "`n`n"; Others = $others; Keys = $count }
 }
 
 function Read-ComputerContent($Computers) {
-    # On a search runspace: what Supprimer de l'AD says goes with the computers.
+    # On a search runspace: what Supprimer de l'AD says goes with the computers, the keys without their passwords.
     Format-BitLockerKey $Computers -WithOthers
 }
 
+function Read-ComputerKeyCopy($Computers) {
+    # On a search runspace: the keys Copier les clés copies, from Supprimer de l'AD's confirmation, their recovery
+    # passwords read only now.
+    Format-BitLockerKey $Computers -WithPasswords
+}
+
+function Start-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Computers) {
+    # Copier les clés, in Supprimer de l'AD's confirmation: the keys read again with their passwords, in the background,
+    # the confirmation's pointer saying so. Meanwhile Supprimer and Copier les clés wait, so the keys are read before
+    # they're deleted, and asked once. Then Complete-ComputerKeyCopy.
+    $dialog = [System.Windows.Window]::GetWindow($Button)
+    $ok = [System.Windows.LogicalTreeHelper]::FindLogicalNode($dialog, 'dialog_ok')
+    $Button.IsEnabled = $false
+    if ($ok) { $ok.IsEnabled = $false }
+    Enter-BusyWindow $dialog
+    try {
+        Start-BackgroundRead -Command 'Read-ComputerKeyCopy' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Format-BitLockerKey', 'Get-BitLockerKey' `
+            -Timeout (Get-ReadTimeout @($Computers).Count) -Context @{ Button = $Button; Dialog = $dialog } -OnDone {
+            param($context, $read, $problem)
+            Complete-ComputerKeyCopy $context.Button $context.Dialog $read $problem
+        }
+    }
+    catch { Complete-ComputerKeyCopy $Button $dialog $null $_.Exception.Message }
+}
+
+function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dialog, $Read, [string]$Problem) {
+    # The keys read for Copier les clés: copied as a secret, or why not, said by the button and under it; Supprimer
+    # usable again. Nothing is copied once the confirmation has closed (Annuler, Échap): no one asked any more.
+    Exit-BusyWindow $Dialog
+    if (-not $Dialog.IsVisible) { return }
+    $Button.IsEnabled = $true
+    Update-DialogOk $Button
+    if ($Problem -or -not $Read) {
+        $reason = if ($Problem) { ConvertTo-FrenchError $Problem } else { Tr 'AD n''a rien renvoyé' }
+        Set-BitLockerCopyStatus $Button $false ((Tr 'Clés non lues : {0}') -f $reason)
+        return
+    }
+    Copy-BitLockerKeyText $Button $Read.Text $Read.Keys
+}
 # Supprimer de l'AD for more computers than this asks for their number to be typed: one OK can't delete a whole search.
 # $env:REPERE_TYPE_TO_CONFIRM_ABOVE, for the UI tests, sets another (the sample data is small).
 $script:TypeToConfirmAbove = if ($env:REPERE_TYPE_TO_CONFIRM_ABOVE) { [int]$env:REPERE_TYPE_TO_CONFIRM_ABOVE } else { 25 }
@@ -275,7 +327,8 @@ function Read-ComputerGuard($Computers, [bool]$WithContents) {
     # On a search runspace: Get-ComputerGuard, whose queries would otherwise hold the window for a slow or unreachable
     # DC's timeout. The computers are copies (ConvertTo-ReadComputer), so those allowed come back by their place in the
     # selection (Allowed), for the window's thread to take its own rows. With $WithContents (Supprimer de l'AD), what
-    # goes with those allowed too (Read-ComputerContent): one read before its confirmation, not two.
+    # goes with those allowed too (Read-ComputerContent, the keys without their passwords): one read before its
+    # confirmation, not two.
     for ($i = 0; $i -lt $Computers.Count; $i++) { $Computers[$i].Index = $i }
     $guard = Get-ComputerGuard $Computers
     $contents = if ($WithContents -and $guard.Allowed.Count) { Read-ComputerContent $guard.Allowed }
@@ -1986,8 +2039,10 @@ $actions.Properties = {
 }
 
 $actions.Remove = {
-    # What goes with them, read with the guard before asking, in the background (two queries per computer): the keys,
-    # and any other object (the label says there's more).
+    # What goes with them, read with the guard before asking, in the background (two queries per computer): the keys by
+    # their date and ID, and any other object (the label says there's more). Their recovery passwords aren't read
+    # unless Copier les clés is clicked (Start-ComputerKeyCopy): the keys can be copied before they're deleted, and a
+    # confirmation cancelled has read none.
     Start-ComputerGuard (Tr "Supprimer de l'AD") 'trash' (Get-SelectedComputer) -WithContents {
         param($selected, $skipped, $contents)
         if (-not $contents) {
@@ -1999,8 +2054,12 @@ $actions.Remove = {
         $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur. Cette action est définitive.") + (Get-ComputerGuardNote $skipped)
         $label = if ($contents.Others) { Tr 'Supprimé avec eux : clés BitLocker (à copier avant au besoin) et autres objets' } else { Tr 'Clés BitLocker supprimées avec lui (à copier avant au besoin)' }
         $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
+        # With keys, the label has Copier les clés by it; without, the details' own label.
+        $copyRow = if ($contents.Keys) {
+            New-BitLockerCopyRow $label -Context $selected -OnCopy { param($button, $computers) Start-ComputerKeyCopy $button $computers }
+        }
         Show-Dialog -Title (Tr "Supprimer de l'AD") -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'trash' -Tone 'danger' `
-            -Details $contents.Text -DetailsLabel $label -SecretDetails -OkText (Tr 'Supprimer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
+            -Content $copyRow -Details $contents.Text -DetailsLabel $(if (-not $copyRow) { $label }) -OkText (Tr 'Supprimer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
             param($state)
             Start-ComputerWrite 'Remove' $state.Selected $null (Tr "Supprimer de l'AD") {
                 param($computer, $result)

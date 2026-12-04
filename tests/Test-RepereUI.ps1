@@ -3355,42 +3355,36 @@ function Test-CopyButton {
         if ((Get-Clipboard) -ne 'avant') { $problems.Add("the clipboard holds '$(Get-Clipboard)'") }
         Close-Dialog $dialog 'dialog_cancel'
     }
-    Invoke-Check "Supprimer de l'AD: the keys shown are copied as a secret, by Copier and Ctrl+C, and not at all with the clipboard held" {
+    Invoke-Check "Supprimer de l'AD: the keys shown by date and ID, their passwords read and copied as a secret by Copier les clés only, and not at all with the clipboard held" {
         param($problems)
         Add-Type -AssemblyName System.Windows.Forms
         Invoke-PrefixSearch 'ORD-09'
         $dialog = Open-ActionDialog 'ORD-09' "Supprimer de l'AD…" "Supprimer de l'AD" "Supprimer ORD-09 de l'AD ?*"
         # Closed even when a step fails, so the next checks don't open their windows behind it.
         try {
-            $details = Get-DialogPart $dialog 'dialog_details'
-            $keys = $details.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            $keys = (Get-DialogPart $dialog 'dialog_details').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($keys -notlike 'ORD-09 : 3 clés BitLocker*6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*' -or $keys -like '*418649*') { $problems.Add("the details say '$keys'") }
+            Set-Clipboard -Value 'avant'
+            Invoke-Element (Get-DialogPart $dialog 'dialog_keys_copy')
+            # Read in the background first, then copied: waited for.
+            for ($i = 0; $i -lt 50 -and (Get-DialogPartName $dialog 'dialog_keys_copy') -ne 'Copié'; $i++) { Start-Sleep -Milliseconds 100 }
+            $name = Get-DialogPartName $dialog 'dialog_keys_copy'
+            if ($name -ne 'Copié') { $problems.Add("after the copy, Copier les clés says '$name'") }
+            $copied = "$(Get-Clipboard -Raw)"
             # Kept out of the clipboard history: copied with the formats Windows reads for that (Set-SecretClipboard).
-            $copiedAsSecret = {
-                param([string]$How)
-                $copied = "$(Get-Clipboard -Raw)" -replace "`r", ''
-                if ($copied -ne ($keys -replace "`r", '')) { $problems.Add("$How copied '$copied'") }
-                elseif (-not [System.Windows.Forms.Clipboard]::ContainsData('ExcludeClipboardContentFromMonitorProcessing')) { $problems.Add("$How copied the keys where the clipboard history keeps them") }
-            }
-            Set-Clipboard -Value 'avant'
-            Invoke-Element (Get-DialogPart $dialog 'dialog_details_copy')
-            # The feedback can take a moment to reach UI Automation: waited for, as with the clipboard held below.
-            for ($i = 0; $i -lt 30 -and (Get-DialogPartName $dialog 'dialog_details_copy') -ne 'Copié'; $i++) { Start-Sleep -Milliseconds 100 }
-            & $copiedAsSecret 'Copier'
-            $name = Get-DialogPartName $dialog 'dialog_details_copy'
-            if ($name -ne 'Copié') { $problems.Add("after the copy, Copier says '$name'") }
-            # Nothing selected: Ctrl+C copies all of it, as Copier does.
-            Set-Clipboard -Value 'avant'
-            $details.SetFocus()
-            [System.Windows.Forms.SendKeys]::SendWait('^c')
-            Start-Sleep -Milliseconds 300
-            & $copiedAsSecret 'Ctrl+C'
+            if ($copied -notlike '*6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*418649-302104-655721-128930-583011-472560-090288-361757*') { $problems.Add("Copier les clés copied '$copied'") }
+            elseif (-not [System.Windows.Forms.Clipboard]::ContainsData('ExcludeClipboardContentFromMonitorProcessing')) { $problems.Add('Copier les clés copied the keys where the clipboard history keeps them') }
+            $status = Get-DialogPartName $dialog 'dialog_keys_status'
+            if ($status -ne '3 clés copiées') { $problems.Add("under the label: '$status'") }
+            if (-not (Get-DialogPart $dialog 'dialog_ok').Current.IsEnabled) { $problems.Add('Supprimer is still disabled after the copy') }
+            Start-Sleep -Milliseconds 1700
             Set-Clipboard -Value 'avant'
             if (-not [RepereClipboard]::OpenClipboard([IntPtr]::Zero)) { throw 'The test could not hold the clipboard.' }
             try {
-                Invoke-Element (Get-DialogPart $dialog 'dialog_details_copy')
-                for ($i = 0; $i -lt 30 -and (Get-DialogPartName $dialog 'dialog_details_copy') -ne 'Copie impossible'; $i++) { Start-Sleep -Milliseconds 100 }
-                $name = Get-DialogPartName $dialog 'dialog_details_copy'
-                if ($name -ne 'Copie impossible') { $problems.Add("with the clipboard held, Copier says '$name'") }
+                Invoke-Element (Get-DialogPart $dialog 'dialog_keys_copy')
+                for ($i = 0; $i -lt 60 -and (Get-DialogPartName $dialog 'dialog_keys_copy') -ne 'Copie impossible'; $i++) { Start-Sleep -Milliseconds 100 }
+                $name = Get-DialogPartName $dialog 'dialog_keys_copy'
+                if ($name -ne 'Copie impossible') { $problems.Add("with the clipboard held, Copier les clés says '$name'") }
             }
             finally { $null = [RepereClipboard]::CloseClipboard() }
             if ((Get-Clipboard -Raw) -ne 'avant') { $problems.Add("with the clipboard held, it then holds '$(Get-Clipboard -Raw)'") }
