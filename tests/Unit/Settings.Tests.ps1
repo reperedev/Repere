@@ -31,6 +31,12 @@ Describe 'Get-WindowPlacement' {
         Get-Placed ([pscustomobject]@{ Width = 600; Height = 5000 }) | Should -BeExactly '2330 0 1100 1032 False'
     }
 
+    It 'Is at most the work area even when its minimum is larger (a large text on a small screen)' {
+        # The minimum at 200 %: 2200 × 1040.
+        $placement = Get-WindowPlacement ([pscustomobject]@{ Width = 1300; Height = 800 }) $Area 1180 760 2200 1040
+        "$($placement.Left) $($placement.Top) $($placement.Width) $($placement.Height)" | Should -BeExactly '1920 0 1920 1032'
+    }
+
     It 'Reads the numbers as JSON writes them, whatever the culture' {
         Get-Placed ('{"Width":1300.5,"Height":800}' | ConvertFrom-Json) | Should -BeExactly '2229.75 116 1300.5 800 False'
     }
@@ -65,6 +71,40 @@ Describe 'Get-RectInArea: a window kept above the taskbar' {
     It 'Keeps to a second screen, left of the main one or above it' {
         $fit = Get-RectInArea ([System.Windows.Rect]::new(-1000, -500, 880, 800)) ([System.Windows.Rect]::new(-1280, -1024, 1280, 984))
         "$($fit.Left) $($fit.Top)" | Should -BeExactly '-1000 -840'
+    }
+}
+
+Describe 'Set-WindowMinSize: a larger text widens a window, within its screen' {
+    BeforeAll {
+        $script:Main = [System.Windows.SystemParameters]::WorkArea
+        $script:SavedScale = $script:Appearance.TextScale
+    }
+    AfterAll { $script:Appearance.TextScale = $script:SavedScale }
+    BeforeEach {
+        # A window near the main screen's right edge, its minimum 800 × 500 at 100 %.
+        $script:Window = [System.Windows.Window]::new()
+        $Window.Width = 900
+        $Window.Height = 600
+        $Window.Left = $Main.Right - 1000
+        $Window.Top = $Main.Top + 20
+        $script:BaseMinSize[$Window] = @{ Width = 800; Height = 500 }
+    }
+    AfterEach { $script:BaseMinSize.Remove($Window) }
+
+    It 'Moves it left as its minimum grows past the right edge of its screen' {
+        $script:Appearance.TextScale = 1.5
+        Set-WindowMinSize $Window
+        $Window.MinWidth | Should -Be ([Math]::Min(1200, $Main.Width))
+        $Window.Left + $Window.MinWidth | Should -BeLessOrEqual $Main.Right
+        $Window.Left | Should -BeGreaterOrEqual $Main.Left
+    }
+
+    It 'Leaves it where it is when it doesn''t grow, even past the edge' {
+        $script:Appearance.TextScale = 1.0
+        $Window.Left = $Main.Right - 300
+        Set-WindowMinSize $Window
+        $Window.Left | Should -Be ($Main.Right - 300)
+        $Window.MinWidth | Should -Be 800
     }
 }
 

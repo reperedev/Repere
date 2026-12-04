@@ -866,7 +866,10 @@ $win.MinWidth = if ($showDomains) { 1142 } else { 1122 }
 # splash was: not where it was closed.
 $windowSettingPath = Get-SettingPath 'fenetre.json'
 $windowSetting = Read-JsonSetting $windowSettingPath Width, Height, Maximized, Page
-$placement = Get-WindowPlacement $windowSetting (Get-CursorWorkArea (Get-RepereLaunchCursor)) $win.Width $win.Height $win.MinWidth $win.MinHeight
+# Centered at the size its minimum will have at the text size chosen (Set-WindowMinSize, once it's loaded): centered
+# at 100 %'s, a larger text would then widen it past its screen's right edge.
+$placement = Get-WindowPlacement $windowSetting (Get-CursorWorkArea (Get-RepereLaunchCursor)) $win.Width $win.Height `
+    ($win.MinWidth * $script:Appearance.TextScale) ($win.MinHeight * $script:Appearance.TextScale)
 $win.WindowStartupLocation = 'Manual'
 $win.Left = $placement.Left
 $win.Top = $placement.Top
