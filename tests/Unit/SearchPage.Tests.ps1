@@ -448,6 +448,46 @@ param($Domain, $LdapFilter, $RowBuilder, $Limit, $LockedOnly, $Today, $Clock)
     }
 }
 
+Describe 'The empty grid says why it is empty' {
+    BeforeAll {
+        function New-CountPage([string]$Prefix, [object[]]$Rows) {
+            # A page with only what its count reads, its empty grid saying what to type, as before the first search.
+            $root = [System.Windows.Markup.XamlReader]::Parse((@'
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Button x:Name="p_show_all"/><Button x:Name="p_export"/><TextBlock x:Name="p_count"/><Border x:Name="p_empty"/>
+  <TextBlock x:Name="p_empty_text" Text="Entrez un nom, puis Rechercher."/>
+</StackPanel>
+'@).Replace('"p_', """$($Prefix)_"))
+            $list = [System.Collections.ObjectModel.ObservableCollection[object]]::new([object[]]$Rows)
+            @{ Root = $root; Prefix = $Prefix; Rows = $list; View = [System.Windows.Data.CollectionViewSource]::GetDefaultView($list); Truncated = $null; Errors = [ordered]@{} }
+        }
+    }
+
+    It 'Says the filters hide every row (<Prefix>), as Ordinateurs does, then the rows once they show again' -ForEach @(
+        @{ Prefix = 'user'; Expected = 'Aucun utilisateur ne correspond au filtre.' }
+        @{ Prefix = 'group'; Expected = 'Aucun groupe ne correspond au filtre.' }
+    ) {
+        $page = New-CountPage $Prefix @([pscustomobject]@{ Name = 'Bertrand' }, [pscustomobject]@{ Name = 'Durand' })
+        $page.EmptyText = $script:PageCountTexts[$Prefix].None
+        $page.View.Filter = [Predicate[object]]{ param($row) $false }
+        Update-PageCount $page
+        $page.Root.FindName("$($Prefix)_empty").Visibility | Should -Be 'Visible'
+        $page.Root.FindName("$($Prefix)_empty_text").Text | Should -BeExactly $Expected
+        $page.View.Filter = $null
+        Update-PageCount $page
+        $page.Root.FindName("$($Prefix)_empty").Visibility | Should -Be 'Collapsed'
+    }
+
+    It 'Says the search found nothing when it did, and what to type before the first search' {
+        $page = New-CountPage 'user' @()
+        Update-PageCount $page
+        $page.Root.FindName('user_empty_text').Text | Should -BeExactly 'Entrez un nom, puis Rechercher.'
+        $page.EmptyText = (Tr 'Aucun utilisateur trouvé pour « {0} ».') -f 'zz'
+        Update-PageCount $page
+        $page.Root.FindName('user_empty_text').Text | Should -BeExactly 'Aucun utilisateur trouvé pour « zz ».'
+    }
+}
+
 Describe "The search time's tooltip, a table (#334)" {
     BeforeAll {
         # Two domains, one with a long name, as the search runspaces time them; and a number as the page writes it.

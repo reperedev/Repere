@@ -4653,6 +4653,18 @@ function Test-UserPage {
         if ($button -ne 'Filtres') { $problems.Add("after a new search, the button says '$button'") }
     }
 
+    Invoke-Check 'Utilisateurs: a filter that hides every row says so, as Ordinateurs does, not that nothing was found' {
+        param($problems)
+        $null = Invoke-UserSearch 'Tous les domaines' 'Nom, identifiant ou courriel' 'bert'
+        try {
+            Set-Text 'user_filter' 'zzzz'
+            for ($i = 0; $i -lt 20 -and (Find-Control 'user_count').Current.Name -ne '0 sur 3 utilisateurs'; $i++) { Start-Sleep -Milliseconds 150 }
+            $empty = (Find-Control 'user_empty_text').Current.Name
+            if ($empty -ne 'Aucun utilisateur ne correspond au filtre.') { $problems.Add("the empty grid says '$empty'") }
+        }
+        finally { Set-Text 'user_filter' '' }
+    }
+
     Invoke-Check 'Utilisateurs: Colonnes shows Courriel, hidden at first, and Réinitialiser hides it again' {
         param($problems)
         Invoke-Element (Find-Control 'user_columns')
