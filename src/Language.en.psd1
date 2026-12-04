@@ -651,7 +651,7 @@
         @('5 minutes et le message de Repère', '5 minutes and Repère''s message'),
         @('Ce que « Nouveau mot de passe… » propose. La personne devra le changer à sa prochaine connexion.', 'What "New password…" suggests. The person will have to change it at their next logon.'),
         @('Générer un mot de passe facile à dicter', 'Generate a password that''s easy to dictate'),
-        @('Ex. Pomme-Nuage-Lapin-47, conforme à la complexité de Windows.', 'E.g. Apple-Cloud-Rabbit-47, meets Windows'' complexity rules.'),
+        @('Ex. Pomme-Nuage-Lapin-Piano-47, conforme à la complexité de Windows.', 'E.g. Apple-Cloud-Rabbit-Piano-47, meets Windows'' complexity rules.'),
         @('Toujours le même mot de passe temporaire', 'Always the same temporary password'),
         @('Mot de passe par défaut', 'Default password'),
         @('Gardé chiffré, pour votre compte sur cet ordinateur.', 'Kept encrypted, for your account on this computer.'),

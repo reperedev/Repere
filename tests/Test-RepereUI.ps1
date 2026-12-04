@@ -4776,7 +4776,7 @@ function Test-UserPage {
         $shown = Wait-Dialog 'Mot de passe réinitialisé'
         Start-Sleep -Milliseconds 300
         $password = Read-NewPassword $shown $problems
-        if ($password -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$') { $problems.Add("the password shown is '$password'") }
+        if ($password -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$') { $problems.Add("the password shown is '$password'") }
         if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-mot-de-passe' $shown }
         Close-Dialog $shown 'dialog_cancel'
         $calls = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -match '^(Set-|Unlock-)')

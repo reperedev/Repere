@@ -82,17 +82,42 @@ Describe 'New-TemporaryPassword' {
         $script:Parts = @($script:Passwords | ForEach-Object { , ($_ -split '-') })
     }
 
-    It 'Is three words and two digits, Word-Word-Word-NN' {
-        $script:Passwords | Where-Object { $_ -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$' } | Should -BeNullOrEmpty
+    It 'Is four words and two digits, Word-Word-Word-Word-NN' {
+        $script:Passwords | Where-Object { $_ -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$' } | Should -BeNullOrEmpty
     }
 
-    It 'Takes its words from the list, three different ones' {
-        $script:Parts | Where-Object { @($_[0..2] | Where-Object { $_ -notin $script:PasswordWords }).Count } | ForEach-Object { $_ -join '-' } | Should -BeNullOrEmpty
-        $script:Parts | Where-Object { @($_[0..2] | Select-Object -Unique).Count -ne 3 } | ForEach-Object { $_ -join '-' } | Should -BeNullOrEmpty
+    It 'Takes its words from the list, four different ones' {
+        $script:Parts | Where-Object { @($_[0..3] | Where-Object { $_ -notin $script:PasswordWords }).Count } | ForEach-Object { $_ -join '-' } | Should -BeNullOrEmpty
+        $script:Parts | Where-Object { @($_[0..3] | Select-Object -Unique).Count -ne 4 } | ForEach-Object { $_ -join '-' } | Should -BeNullOrEmpty
     }
 
     It 'Ends with a number from 10 to 99' {
-        $script:Parts | Where-Object { [int]$_[3] -lt 10 -or [int]$_[3] -gt 99 } | ForEach-Object { $_ -join '-' } | Should -BeNullOrEmpty
+        $script:Parts | Where-Object { [int]$_[4] -lt 10 -or [int]$_[4] -gt 99 } | ForEach-Object { $_ -join '-' } | Should -BeNullOrEmpty
+    }
+
+    It 'Has at least 35 bits: four different words of <Language>, then 90 numbers' -ForEach @(
+        @{ Language = 'French'; List = 'PasswordWords' }, @{ Language = 'English'; List = 'PasswordWordsEnglish' }
+    ) {
+        $count = (Get-Variable -Scope Script -Name $List -ValueOnly).Count
+        [Math]::Log($count * ($count - 1) * ($count - 2) * ($count - 3) * 90, 2) | Should -BeGreaterOrEqual 35
+    }
+
+    It 'Has words of <Language> written as they are typed: a capital, then 3 to 7 small letters without accents, each once' -ForEach @(
+        @{ Language = 'French'; List = 'PasswordWords' }, @{ Language = 'English'; List = 'PasswordWordsEnglish' }
+    ) {
+        $words = Get-Variable -Scope Script -Name $List -ValueOnly
+        $words | Where-Object { $_ -cnotmatch '^[A-Z][a-z]{3,7}$' } | Should -BeNullOrEmpty
+        $words | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name | Should -BeNullOrEmpty
+    }
+
+    It 'Draws its English words from their own list' {
+        $language = $script:UILanguage
+        try {
+            $script:UILanguage = 'en'
+            $english = @(1..50 | ForEach-Object { New-TemporaryPassword })
+        }
+        finally { $script:UILanguage = $language }
+        $english | Where-Object { @(($_ -split '-')[0..3] | Where-Object { $_ -notin $script:PasswordWordsEnglish }).Count } | Should -BeNullOrEmpty
     }
 
     It 'Is long enough for the fake domain, which wants 10 characters' {

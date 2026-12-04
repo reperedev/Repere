@@ -44,28 +44,57 @@ $script:UserSearchTypes = [ordered]@{
 }
 
 # The words of a generated password: short, common, without accents, so it reads and types easily on any keyboard.
-$script:PasswordWords = 'Pomme', 'Nuage', 'Soleil', 'Lune', 'Jardin', 'Bateau', 'Plage', 'Neige', 'Orange', 'Citron', 'Fleur', 'Arbre',
-    'Piano', 'Velo', 'Train', 'Avion', 'Lapin', 'Tigre', 'Cerise', 'Prune', 'Tomate', 'Melon', 'Olive', 'Biscuit', 'Gateau', 'Sucre',
-    'Cafe', 'Ocean', 'Vague', 'Sable', 'Roche', 'Colline', 'Pont', 'Route', 'Phare', 'Moulin', 'Ferme', 'Hibou', 'Renard', 'Castor',
-    'Canard', 'Mouton', 'Cheval', 'Panda', 'Koala', 'Tulipe', 'Violon', 'Guitare', 'Tambour', 'Fusee', 'Comete', 'Planete', 'Etoile',
-    'Montagne', 'Riviere', 'Prairie', 'Erable', 'Sapin', 'Bouleau', 'Cactus'
-# In English: as short and common, and spelled as they sound (no homophone, like Sun or Rose, nor silent letter).
-$script:PasswordWordsEnglish = 'Apple', 'Banana', 'Cherry', 'Lemon', 'Orange', 'Melon', 'Olive', 'Peach', 'Grape', 'Mango', 'Cookie', 'Sugar',
-    'Coffee', 'Honey', 'Pepper', 'Cloud', 'Snow', 'Ocean', 'River', 'Lake', 'Hill', 'Forest', 'Valley', 'Bridge', 'Garden', 'Farm',
-    'Beach', 'Sand', 'Rock', 'Planet', 'Comet', 'Rocket', 'Star', 'Moon', 'Piano', 'Guitar', 'Violin', 'Drum', 'Train', 'Boat', 'Bike',
-    'Tiger', 'Rabbit', 'Panda', 'Koala', 'Zebra', 'Lion', 'Duck', 'Turtle', 'Kitten', 'Tulip', 'Maple', 'Cactus', 'Candle', 'Pillow',
-    'Basket', 'Button', 'Pencil', 'Window', 'Silver'
+# Written as they're said: none whose accent was dropped (Vélo typed Velo would have to be spelled out), and none that
+# sounds like another (Phare and Fard, Lion and Lyon). About 200, for four words and a number: some 37 bits.
+$script:PasswordWords = 'Pomme', 'Nuage', 'Soleil', 'Lune', 'Jardin', 'Bateau', 'Plage', 'Neige', 'Orange', 'Citron', 'Fleur',
+    'Arbre', 'Piano', 'Train', 'Avion', 'Lapin', 'Tigre', 'Cerise', 'Prune', 'Tomate', 'Melon', 'Olive', 'Biscuit', 'Sucre',
+    'Vague', 'Sable', 'Roche', 'Colline', 'Pont', 'Route', 'Moulin', 'Ferme', 'Hibou', 'Renard', 'Castor', 'Canard', 'Mouton',
+    'Cheval', 'Panda', 'Koala', 'Tulipe', 'Violon', 'Guitare', 'Tambour', 'Montagne', 'Prairie', 'Sapin', 'Bouleau', 'Cactus',
+    'Abricot', 'Ananas', 'Fraise', 'Kiwi', 'Mangue', 'Papaye', 'Poivron', 'Carotte', 'Brioche', 'Gaufre', 'Tarte', 'Caramel',
+    'Chocolat', 'Vanille', 'Miel', 'Beurre', 'Fromage', 'Muffin', 'Bonbon', 'Noisette', 'Figue', 'Raisin', 'Avocat', 'Pizza',
+    'Salade', 'Soupe', 'Galette', 'Sorbet', 'Girafe', 'Loutre', 'Dauphin', 'Baleine', 'Tortue', 'Papillon', 'Abeille', 'Fourmi',
+    'Escargot', 'Chouette', 'Corbeau', 'Mouette', 'Pingouin', 'Poussin', 'Chaton', 'Chiot', 'Poney', 'Agneau', 'Taureau', 'Bison',
+    'Ours', 'Gorille', 'Moineau', 'Aigle', 'Colombe', 'Merle', 'Ourson', 'Truite', 'Saumon', 'Crabe', 'Crevette', 'Hamster',
+    'Gazelle', 'Licorne', 'Dragon', 'Volcan', 'Glacier', 'Cascade', 'Ruisseau', 'Rivage', 'Falaise', 'Plateau', 'Caillou', 'Galet',
+    'Orage', 'Pluie', 'Brume', 'Aurore', 'Horizon', 'Source', 'Torrent', 'Rocher', 'Grotte', 'Dune', 'Oasis', 'Savane', 'Jungle',
+    'Bambou', 'Palmier', 'Olivier', 'Lavande', 'Iris', 'Jasmin', 'Pivoine', 'Mimosa', 'Lierre', 'Tonnerre', 'Brise', 'Givre',
+    'Flocon', 'Lampe', 'Bougie', 'Miroir', 'Porte', 'Coussin', 'Horloge', 'Bureau', 'Crayon', 'Cahier', 'Livre', 'Stylo', 'Gomme',
+    'Pinceau', 'Palette', 'Ballon', 'Toupie', 'Domino', 'Voilier', 'Radeau', 'Camion', 'Tracteur', 'Moto', 'Taxi', 'Wagon',
+    'Tunnel', 'Village', 'Cabane', 'Chalet', 'Balcon', 'Terrasse', 'Boussole', 'Carte', 'Globe', 'Valise', 'Chapeau', 'Bonnet',
+    'Manteau', 'Botte', 'Sandale', 'Bracelet', 'Collier', 'Bijou', 'Perle', 'Ruban', 'Bouton', 'Panier', 'Arrosoir', 'Marteau',
+    'Tasse', 'Frigo', 'Tablier', 'Harpe', 'Banjo', 'Chanson', 'Rouge', 'Jaune', 'Violet', 'Indigo', 'Ivoire', 'Corail', 'Cristal',
+    'Bronze', 'Cuivre', 'Marbre', 'Jade'
+# In English: as short and common, and spelled as they sound (no homophone, like Sun, Rose or Beach, nor silent letter).
+$script:PasswordWordsEnglish = 'Apple', 'Banana', 'Cherry', 'Lemon', 'Orange', 'Melon', 'Olive', 'Peach', 'Grape', 'Mango',
+    'Cookie', 'Sugar', 'Coffee', 'Honey', 'Pepper', 'Cloud', 'Snow', 'Ocean', 'River', 'Lake', 'Hill', 'Forest', 'Valley', 'Bridge',
+    'Garden', 'Farm', 'Sand', 'Rock', 'Planet', 'Comet', 'Rocket', 'Star', 'Moon', 'Piano', 'Guitar', 'Violin', 'Drum', 'Train',
+    'Boat', 'Bike', 'Tiger', 'Rabbit', 'Panda', 'Koala', 'Zebra', 'Lion', 'Duck', 'Turtle', 'Kitten', 'Tulip', 'Maple', 'Cactus',
+    'Candle', 'Pillow', 'Basket', 'Button', 'Pencil', 'Window', 'Silver', 'Potato', 'Tomato', 'Pumpkin', 'Peanut', 'Muffin',
+    'Waffle', 'Pancake', 'Vanilla', 'Butter', 'Cheese', 'Noodle', 'Pasta', 'Pizza', 'Salad', 'Toast', 'Jelly', 'Candy', 'Lime',
+    'Kiwi', 'Coconut', 'Raisin', 'Ginger', 'Cupcake', 'Popcorn', 'Corn', 'Rice', 'Juice', 'Soda', 'Puppy', 'Pony', 'Camel',
+    'Giraffe', 'Hippo', 'Monkey', 'Otter', 'Hamster', 'Bison', 'Buffalo', 'Goat', 'Sheep', 'Goose', 'Swan', 'Eagle', 'Falcon',
+    'Parrot', 'Penguin', 'Robin', 'Octopus', 'Lobster', 'Crab', 'Frog', 'Lizard', 'Cricket', 'Bunny', 'Wolf', 'Mouse', 'Unicorn',
+    'Dragon', 'Shark', 'Meadow', 'Canyon', 'Lagoon', 'Volcano', 'Breeze', 'Thunder', 'Storm', 'Rainbow', 'Sunset', 'Frost', 'Pond',
+    'Stream', 'Coast', 'Shore', 'Cliff', 'Cave', 'Summit', 'Pebble', 'Stone', 'Crystal', 'Marble', 'Amber', 'Ruby', 'Jade',
+    'Copper', 'Bronze', 'Golden', 'Galaxy', 'Daisy', 'Lily', 'Violet', 'Iris', 'Poppy', 'Lotus', 'Bamboo', 'Willow', 'Pine',
+    'Lavender', 'Lamp', 'Lantern', 'Mirror', 'Ladder', 'Bucket', 'Blanket', 'Carpet', 'Sofa', 'Chair', 'Table', 'Desk', 'Shelf',
+    'Clock', 'Kettle', 'Spoon', 'Bottle', 'Glove', 'Scarf', 'Jacket', 'Sandal', 'Helmet', 'Wallet', 'Pocket', 'Ribbon', 'Crayon',
+    'Ruler', 'Paper', 'Magnet', 'Compass', 'Ticket', 'Puzzle', 'Kite', 'Domino', 'Robot', 'Wagon', 'Tractor', 'Truck', 'Taxi',
+    'Tunnel', 'Kayak', 'Scooter', 'Tent', 'Cabin', 'Tower', 'Igloo', 'Barn', 'Market', 'Hotel', 'Camera', 'Radio', 'Laptop',
+    'Tablet', 'Paint', 'Brush', 'Banjo', 'Trumpet', 'Harp', 'Purple', 'Yellow', 'Green'
 
 function New-TemporaryPassword {
-    # Three words and two digits, e.g. Pomme-Nuage-Lapin-47: 20 characters or so, with capitals, small letters, digits and
-    # a symbol, which Windows' complexity rules ask for, yet easy to dictate. Only a start: the person always changes it
-    # at the next logon (Show-UserResetDialog). Drawn with a cryptographic generator. The words are in this run's language.
+    # Four different words and two digits, e.g. Pomme-Nuage-Lapin-Piano-47: 25 characters or so, with capitals, small
+    # letters, digits and a symbol, which Windows' complexity rules ask for, yet easy to dictate. Only a start: the person
+    # always changes it at the next logon (Show-UserResetDialog). Drawn with a cryptographic generator. The words are in
+    # this run's language.
     $words = if ($script:UILanguage -eq 'en') { $script:PasswordWordsEnglish } else { $script:PasswordWords }
-    $pick = { $words[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($words.Count)] }
-    $first = & $pick
-    do { $second = & $pick } while ($second -eq $first)
-    do { $third = & $pick } while ($third -eq $first -or $third -eq $second)
-    "$first-$second-$third-$([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(10, 100))"
+    $picked = [System.Collections.Generic.List[string]]::new()
+    while ($picked.Count -lt 4) {
+        $word = $words[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($words.Count)]
+        if (-not $picked.Contains($word)) { $picked.Add($word) }
+    }
+    "$($picked -join '-')-$([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(10, 100))"
 }
 
 function Read-PasswordSetting {
