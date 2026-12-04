@@ -314,7 +314,7 @@ Describe 'A change made during a search, or after it was stopped early, on the r
         function New-UserTestRow {
             # A row of the Utilisateurs page: Marc Durand, locked.
             [pscustomobject]@{ Name = 'Marc Durand'; Login = 'mdurand'; Domain = 'demo.local'; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local'
-                               IsLocked = $true; IsEnabled = $true; State = 'Verrouillé' }
+                               IsLocked = $true; IsEnabled = $true; IsExpired = $false; State = 'Verrouillé' }
         }
 
         function Complete-TestUnlock($Row) {
@@ -428,7 +428,7 @@ Describe 'A change made during a search, or after it was stopped early, on the r
 param($Domain, $LdapFilter, $RowBuilder, $Limit, $LockedOnly, $Today, $Clock)
 [pscustomobject]@{ Domain = $Domain; Error = $null; Truncated = $false; Matched = @(); Timing = $null
                    Rows = @([pscustomobject]@{ Name = 'Marc Durand'; Login = 'mdurand'; Domain = $Domain; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local'
-                                               IsLocked = $true; IsEnabled = $true; State = 'Verrouillé' }) }
+                                               IsLocked = $true; IsEnabled = $true; IsExpired = $false; State = 'Verrouillé' }) }
 '@
         $page.Action = {}
         $page.ColumnFilter = @{ Active = @{} }
