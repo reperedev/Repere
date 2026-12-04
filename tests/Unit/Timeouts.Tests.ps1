@@ -47,7 +47,7 @@ BeforeAll {
         $user = Get-ADUser -Server $Domain -LDAPFilter $Filter | Select-Object -First 1
         [pscustomobject]@{
             Login = [string]$user.SamAccountName; Name = [string]$user.Name; Domain = $Domain; DistinguishedName = [string]$user.DistinguishedName
-            IsLocked = $true; IsEnabled = $true; State = 'Verrouillé'; PasswordNeverExpires = $false
+            IsLocked = $true; IsEnabled = $true; IsExpired = $false; State = 'Verrouillé'; PasswordNeverExpires = $false
             Password = ''; PasswordTone = ''; PasswordTip = ''; PasswordSort = [int64]0; PasswordState = ''
         }
     }

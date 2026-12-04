@@ -836,6 +836,8 @@
         @('Doit le changer à sa prochaine connexion', 'Must change it at next logon'),
         @('Le mot de passe de ce compte n''expire jamais : AD ne permet pas de demander de le changer. Ni un mot de passe généré ni celui par défaut ne sont donc proposés.', 'This account''s password never expires: AD doesn''t allow asking for it to be changed. Neither a generated password nor the default one is offered for it.'),
         @('Déverrouiller aussi le compte', 'Also unlock the account'),
+        @('Ce compte est désactivé : il ne pourra pas ouvrir de session avant d''être activé (Activer).', 'This account is disabled: it can''t sign in until it''s enabled (Enable).'),
+        @('Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n''est pas repoussée (Propriétés, Modifier l''expiration…).', 'This account has expired: it can''t sign in until its expiration is moved (Properties, Change expiration…).'),
         @('Le mot de passe par défaut (Paramètres)', 'The default password (Settings)'),
         @('Le mot de passe par défaut : aucun dans Paramètres › Mots de passe', 'The default password: none in Settings › Passwords'),
         @('Un mot de passe généré, celui par défaut ou un autre', 'A generated password, the default one or another'),

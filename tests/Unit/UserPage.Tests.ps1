@@ -75,6 +75,71 @@ Describe 'Get-UserPasswordState: the Mot de passe column' {
     }
 }
 
+Describe "État: an expired account says so, in the page's search and in Nouveau mot de passe…" {
+    BeforeAll {
+        function Find-TestRow([string]$Login) {
+            # The row the page's own search script makes for this user of the fake AD.
+            $answer = & ([scriptblock]::Create($script:UserSearchScript)) -Domain 'demo.local' -LdapFilter "(sAMAccountName=$Login)" -LockedOnly $false -RowBuilder '' -Today (Get-Date).Date -Limit 10
+            $answer.Error | Should -BeNullOrEmpty
+            @($answer.Rows)[0]
+        }
+    }
+    BeforeEach { Import-RepereFakeAD }
+
+    It 'Says <Expected> for an account <Case>' -ForEach @(
+        @{ Case = 'enabled'; Enabled = $true; Locked = $false; Expired = $false; Expected = 'Actif' }
+        @{ Case = 'locked'; Enabled = $true; Locked = $true; Expired = $false; Expected = 'Verrouillé' }
+        @{ Case = 'expired'; Enabled = $true; Locked = $false; Expired = $true; Expected = 'Expiré' }
+        @{ Case = 'expired and locked: the expiration first, which an unlock leaves'; Enabled = $true; Locked = $true; Expired = $true; Expected = 'Expiré' }
+        @{ Case = 'disabled and expired: disabled first'; Enabled = $false; Locked = $false; Expired = $true; Expected = 'Désactivé' }
+    ) {
+        Get-UserState $Enabled $Locked $Expired | Should -BeExactly $Expected
+    }
+
+    It 'Counts an account expired from the start of the day after its last day, as AD keeps it' {
+        $now = Get-Date
+        Test-UserExpired $null $now | Should -BeFalse
+        Test-UserExpired $now.AddMinutes(-1) $now | Should -BeTrue
+        Test-UserExpired $now.AddDays(1) $now | Should -BeFalse
+    }
+
+    It 'Reads AccountExpirationDate in the search: an expired account is Expiré, IsExpired, its unexpired neighbour Actif' {
+        Set-ADAccountExpiration -Server 'demo.local' -Identity (Get-ADUser -Server 'demo.local' -LDAPFilter '(sAMAccountName=lperrin)').DistinguishedName -DateTime (Get-Date).Date.AddDays(-2)
+        $row = Find-TestRow 'lperrin'
+        $row.State | Should -BeExactly 'Expiré'
+        $row.IsExpired | Should -BeTrue
+        $row.IsEnabled | Should -BeTrue
+        $other = Find-TestRow 'jbertrand'
+        $other.State | Should -BeExactly 'Actif'
+        $other.IsExpired | Should -BeFalse
+    }
+
+    It 'Reads a user that has no AccountExpirationDate at all as not expired' {
+        Mock Get-ADUser { [pscustomobject]@{ Name = 'Julie Bertrand'; DisplayName = 'Julie Bertrand'; SamAccountName = 'jbertrand'; Enabled = $true; LockedOut = $false
+                                             PasswordNeverExpires = $false; 'msDS-UserPasswordExpiryTimeComputed' = (Get-Date).AddDays(40).ToFileTime(); LastLogonDate = $null
+                                             Title = $null; Department = $null; Description = $null; mail = $null; UserPrincipalName = $null
+                                             DistinguishedName = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local' } }
+        $row = Find-TestRow 'jbertrand'
+        Should -Invoke Get-ADUser -Times 1 -Exactly
+        $row.State | Should -BeExactly 'Actif'
+        $row.IsExpired | Should -BeFalse
+    }
+
+    It 'Warns, before Réinitialiser, that the new password alone won''t sign in to an account <Case>' -ForEach @(
+        @{ Case = 'disabled'; Enabled = $false; Expired = $false; Expected = @("Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer).") }
+        @{ Case = 'expired'; Enabled = $true; Expired = $true; Expected = @("Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…).") }
+        @{ Case = 'disabled and expired'; Enabled = $false; Expired = $true; Expected = @(
+            "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)."
+            "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…).") }
+    ) {
+        Get-ResetWarning ([pscustomobject]@{ IsEnabled = $Enabled; IsExpired = $Expired; RequiresSmartcard = $false }) | Should -Be $Expected
+    }
+
+    It 'Warns of nothing for an account enabled and not expired' {
+        @(Get-ResetWarning ([pscustomobject]@{ IsEnabled = $true; IsExpired = $false; RequiresSmartcard = $false })).Count | Should -Be 0
+    }
+}
+
 Describe 'Paramètres › Mots de passe: as it is saved' {
     BeforeAll { $script:SavedPasswordPath = $script:PasswordSettingPath }
     BeforeEach { $script:PasswordSettingPath = Join-Path $TestDrive 'motdepasse.json' }

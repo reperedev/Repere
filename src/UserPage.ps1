@@ -165,9 +165,26 @@ function Get-UserPasswordState($User, [datetime]$Today, [hashtable]$Text) {
     @{ Password = $password; PasswordTone = $tone; PasswordTip = $tip; PasswordSort = $sort; PasswordState = $state }
 }
 
+function Get-UserStateText {
+    # The texts of Get-UserState, looked up once for a search's thousands of rows.
+    @{ Disabled = Tr 'Désactivé'; Expired = Tr 'Expiré'; Locked = Tr 'Verrouillé'; Active = Tr 'Actif' }
+}
+
+function Get-UserState([bool]$Enabled, [bool]$Locked, [bool]$Expired, [hashtable]$Text = (Get-UserStateText)) {
+    # État, for a row of the page: what keeps the account from signing in, the one to fix first said first. Disabled,
+    # then expired, then locked. Only shown (and sorted): what the code goes by is IsEnabled, IsExpired and IsLocked.
+    if (-not $Enabled) { $Text.Disabled } elseif ($Expired) { $Text.Expired } elseif ($Locked) { $Text.Locked } else { $Text.Active }
+}
+
+function Test-UserExpired($Expires, [datetime]$Now) {
+    # Whether an account's expiration (AccountExpirationDate: the start of the day after its last day; $null: never)
+    # has passed, as Propriétés says it.
+    [bool]$Expires -and [datetime]$Expires -le $Now
+}
+
 # A user search, in a search runspace: the users of one domain, as rows. The row builder's helpers (Format-Age,
-# Get-OUPath) come from ComputerPage.ps1's $rowBuilderScript; Get-UserPasswordText and Get-UserPasswordState are
-# written into it (where it says so), as the window has them too.
+# Get-OUPath) come from ComputerPage.ps1's $rowBuilderScript; Get-UserPasswordText, Get-UserPasswordState and the
+# state's functions are written into it (where it says so), as the window has them too.
 $script:UserSearchScript = {
     param([string]$Domain, [string]$LdapFilter, [bool]$LockedOnly, [string]$RowBuilder, [datetime]$Today, [int]$Limit, [string[]]$Entries, $Clock)
     # {{password functions}}
@@ -178,7 +195,8 @@ $script:UserSearchScript = {
         if ($Clock) { $Clock.Started = [datetime]::UtcNow }
         $heard = { process { if ($Clock -and -not $Clock.Answered) { $Clock.Answered = $true }; $_ } end { if ($Clock) { $Clock.Answered = $true } } }
         $properties = 'DisplayName', 'GivenName', 'Surname', 'mail', 'Title', 'Department', 'Description', 'Enabled', 'LockedOut', 'LastLogonDate',
-                      'PasswordExpired', 'PasswordNeverExpires', 'PasswordLastSet', 'msDS-UserPasswordExpiryTimeComputed', 'UserPrincipalName'
+                      'PasswordExpired', 'PasswordNeverExpires', 'PasswordLastSet', 'msDS-UserPasswordExpiryTimeComputed', 'UserPrincipalName',
+                      'AccountExpirationDate'
         # $Limit at most (none when 0): AD is asked for one more, to tell there are others. Not with LockedOnly: AD can't
         # tell who's still locked, and the limit counts only them.
         $bounded = if ($Limit -gt 0 -and -not $LockedOnly) { @{ ResultSetSize = $Limit + 1 } } else { @{} }
@@ -191,12 +209,16 @@ $script:UserSearchScript = {
         $truncated = $Limit -gt 0 -and $users.Count -gt $Limit
         if ($truncated) { $users = @($users | Select-Object -First $Limit) }
         # The rows' texts, looked up once rather than for each of thousands of rows.
-        $text = @{ Disabled = Tr 'Désactivé'; Locked = Tr 'Verrouillé'; Active = Tr 'Actif' }
+        $text = Get-UserStateText
         $passwordText = Get-UserPasswordText
+        $now = Get-Date
         $rows = foreach ($user in $users) {
             $name = if ($user.DisplayName) { [string]$user.DisplayName } else { [string]$user.Name }
-            # Only shown (and sorted): what the code goes by is IsEnabled and IsLocked.
-            $state = if (-not $user.Enabled) { $text.Disabled } elseif ($user.LockedOut) { $text.Locked } else { $text.Active }
+            # Expired: AD keeps when the account stops, the start of the day after its last day (none: never). Read by
+            # name: a user made elsewhere than in AD (the tests') may not have it.
+            $expires = $user.PSObject.Properties['AccountExpirationDate']
+            $expired = Test-UserExpired $(if ($expires) { $expires.Value }) $now
+            $state = Get-UserState ([bool]$user.Enabled) ([bool]$user.LockedOut) $expired $text
             $password = Get-UserPasswordState $user $Today $passwordText
             $lastLogon = $user.LastLogonDate
             $row = [pscustomobject]@{
@@ -212,6 +234,7 @@ $script:UserSearchScript = {
                 State             = $state
                 IsEnabled         = [bool]$user.Enabled
                 IsLocked          = [bool]$user.LockedOut
+                IsExpired         = $expired
                 LastLogon         = if ($lastLogon) { $lastLogon.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
                 LastLogonAgo      = Format-Age $lastLogon $Today
                 LastLogonTip      = Format-TextDate $lastLogon
@@ -244,7 +267,7 @@ $script:UserSearchScript = {
     catch {
         [pscustomobject]@{ Domain = $Domain; Rows = @(); Error = $_.Exception.Message; Truncated = $false; Matched = @(); Timing = $null }
     }
-}.ToString().Replace('# {{password functions}}', (@(foreach ($name in 'Get-UserPasswordText', 'Get-UserPasswordState') {
+}.ToString().Replace('# {{password functions}}', (@(foreach ($name in 'Get-UserPasswordText', 'Get-UserPasswordState', 'Get-UserStateText', 'Get-UserState', 'Test-UserExpired') {
     "function $name {$([Environment]::NewLine)$((Get-Item "function:$name").Definition)$([Environment]::NewLine)}"
 }) -join [Environment]::NewLine))
 
@@ -422,8 +445,9 @@ $script:UserPageXaml = @'
                 Foreground="{DynamicResource R.Text}" BorderThickness="0" RowHeight="{DynamicResource R.RowHeight}" Margin="1"
                 RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
         <DataGrid.Columns>
-          <!-- État: grey text for an active account; a badge, amber when locked, red when disabled (the last trigger wins:
-               disabled and locked is red), by IsLocked and IsEnabled, the text being in this run's language. -->
+          <!-- État: grey text for an active account; a badge, amber when locked, red when expired or disabled (the last
+               trigger wins: disabled and locked is red), by IsLocked, IsExpired and IsEnabled, the text being in this
+               run's language. -->
           <!-- The columns share the width; their minimums (about 1040 in all) fit the narrowest window, Domaine shown. -->
           <DataGridTemplateColumn Header="État" SortMemberPath="State" Width="105" MinWidth="90">
             <DataGridTemplateColumn.CellTemplate>
@@ -437,6 +461,10 @@ $script:UserPageXaml = @'
                         <DataTrigger Binding="{Binding IsLocked}" Value="True">
                           <Setter Property="Background" Value="{DynamicResource R.WarnBg}"/><Setter Property="BorderBrush" Value="{DynamicResource R.WarnBorder}"/>
                           <Setter Property="TextElement.Foreground" Value="{DynamicResource R.WarnText}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsExpired}" Value="True">
+                          <Setter Property="Background" Value="{DynamicResource R.DangerBg}"/><Setter Property="BorderBrush" Value="{DynamicResource R.DangerBorder}"/>
+                          <Setter Property="TextElement.Foreground" Value="{DynamicResource R.DangerText}"/>
                         </DataTrigger>
                         <DataTrigger Binding="{Binding IsEnabled}" Value="False">
                           <Setter Property="Background" Value="{DynamicResource R.DangerBg}"/><Setter Property="BorderBrush" Value="{DynamicResource R.DangerBorder}"/>
@@ -620,7 +648,7 @@ function Sync-UserPageRow($Row) {
     $rows = $script:UserPage['Rows']
     if ($rows) {
         foreach ($shown in @($rows | Where-Object { $_.DistinguishedName -eq $Row.DistinguishedName -and $_.Domain -eq $Row.Domain })) {
-            foreach ($name in 'State', 'IsEnabled', 'IsLocked', 'Password', 'PasswordTone', 'PasswordTip', 'PasswordSort', 'PasswordState', 'PasswordNeverExpires',
+            foreach ($name in 'State', 'IsEnabled', 'IsLocked', 'IsExpired', 'Password', 'PasswordTone', 'PasswordTip', 'PasswordSort', 'PasswordState', 'PasswordNeverExpires',
                               'Name', 'Title', 'Department', 'Description', 'Mail', 'Text') {
                 $shown.$name = $Row.$name
             }
@@ -704,12 +732,12 @@ function Complete-UserAccountWrite($Write, $Outcome) {
         if (-not $answer.Problem -and -not $answer.Unsure) {
             if ($Write.Action -eq 'Unlock') {
                 $row.IsLocked = $false
-                # Verrouillé until now, unless disabled (which State says first).
-                if ($row.IsEnabled) { $row.State = Tr 'Actif' }
+                # Verrouillé until now, unless disabled or expired (which State says first).
+                $row.State = Get-UserState $row.IsEnabled $false $row.IsExpired
             }
             else {
                 $row.IsEnabled = $Write.Action -eq 'Enable'
-                $row.State = if (-not $row.IsEnabled) { Tr 'Désactivé' } elseif ($row.IsLocked) { Tr 'Verrouillé' } else { Tr 'Actif' }
+                $row.State = Get-UserState $row.IsEnabled $row.IsLocked $row.IsExpired
             }
         }
         Get-WriteLine $row.Login $answer $Outcome.Timeout
@@ -800,6 +828,15 @@ function Set-ResetCustomUse($Eye, [bool]$Used, [switch]$Focus) {
     if ($Focus) { $null = $Eye.Box.Focus() }
 }
 
+function Get-ResetWarning($Row) {
+    # What Nouveau mot de passe… says before Réinitialiser, about an account the new password alone won't sign in to:
+    # disabled, or expired. Said, not refused: the technician may well fix that next, and Annuler stays the default.
+    @(
+        if (-not $Row.IsEnabled) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
+        if ($Row.IsExpired) { Tr "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…)." }
+    )
+}
+
 function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     # Nouveau mot de passe…, for one user: the new password (generated, the default one of Paramètres, or
     # typed), whether they must change it at their next logon, and unlocking the account at the same time. For the
@@ -814,6 +851,10 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     $generated = New-TemporaryPassword
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Border x:Name="reset_warning" Visibility="Collapsed" Margin="0,0,0,12" Padding="12,9" CornerRadius="8" BorderThickness="1"
+          Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}">
+    <TextBlock x:Name="reset_warning_text" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}"/>
+  </Border>
   <TextBlock Style="{StaticResource Txt.Label}" Text="Nouveau mot de passe" Margin="0,0,0,6"/>
   <RadioButton x:Name="reset_generated" GroupName="reset" Content="Généré, facile à dicter"/>
   <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
@@ -839,6 +880,12 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
 </StackPanel>
 '@))
     $content.FindName('reset_generated_value').Text = $generated
+    # What the new password alone won't do, said before Réinitialiser (Get-ResetWarning).
+    $warnings = @(Get-ResetWarning $row)
+    if ($warnings.Count) {
+        $content.FindName('reset_warning_text').Text = $warnings -join "`n"
+        $content.FindName('reset_warning').Visibility = 'Visible'
+    }
     $default = $content.FindName('reset_default')
     $default.Content = if ($hasDefault) { Tr 'Le mot de passe par défaut (Paramètres)' } else { Tr 'Le mot de passe par défaut : aucun dans Paramètres › Mots de passe' }
     $default.IsEnabled = $hasDefault
@@ -992,8 +1039,8 @@ function Complete-UserPassword($Write, $Outcome) {
             elseif ($answer.Problem) { $problems.Add(((Tr 'compte non déverrouillé ({0})') -f $answer.Problem)) }
             else {
                 $row.IsLocked = $false
-                # Verrouillé until now, unless disabled (which State says first).
-                if ($row.IsEnabled) { $row.State = Tr 'Actif' }
+                # Verrouillé until now, unless disabled or expired (which State says first).
+                $row.State = Get-UserState $row.IsEnabled $false $row.IsExpired
             }
         }
     }
