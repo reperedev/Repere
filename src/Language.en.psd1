@@ -352,6 +352,8 @@
         @('nom ''{0}'' introuvable dans le DNS.', 'name ''{0}'' not found in DNS.'),
         @('l''ordinateur semble hors ligne (pas de réponse au ping). ', 'the computer seems to be offline (no answer to ping). '),
         @('l''ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d''administrateur. ', 'the computer answers ping: check WinRM, the firewall and your administrator rights. '),
+        @('un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée. ', 'another computer answered to this name: its address in the DNS is probably stale. '),
+        @('la connexion à l''ordinateur a été perdue pendant la lecture.', 'the connection to the computer was lost while reading.'),
         @('Impossible de joindre {0} : {1}', 'Can''t reach {0}: {1}'),
         @('Aucun utilisateur connecté', 'No user logged on'),
         @('{0} j {1} h', '{0} d {1} h'),

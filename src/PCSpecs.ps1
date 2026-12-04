@@ -29,6 +29,15 @@ if ($MyInvocation.InvocationName -ne '.' -and (Test-Path -LiteralPath (Join-Path
     Initialize-Language '' -ReadOnly
 }
 if (-not (Get-Command Tr -CommandType Function -ErrorAction Ignore)) { $null = New-Item -Path function:Tr -Value { param([string]$Text) $Text } }
+# Get-ErrorKind (Errors.ps1) tells what an error is by its codes. The main script has it; a reading's own runspace, or this
+# file run on its own, takes it from its folder. Without it, no error is known by its codes (Get-PCErrorKind).
+if (-not (Get-Command Get-ErrorKind -CommandType Function -ErrorAction Ignore) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Errors.ps1'))) {
+    . (Join-Path $PSScriptRoot 'Errors.ps1')
+}
+
+function Get-PCErrorKind($Failure) {
+    @(if (Get-Command Get-ErrorKind -CommandType Function -ErrorAction Ignore) { Get-ErrorKind $Failure })
+}
 
 function Test-PCNameValid([string]$Name) {
     # A host name or an IPv4 address: rejects anything that could be abused in a query.
@@ -162,6 +171,19 @@ function Test-PCSpecsPort([string]$Target, [int]$Port, [int]$TimeoutMilliseconds
     try { $client.ConnectAsync($Target, $Port).Wait($TimeoutMilliseconds) }
     catch { $false }
     finally { $client.Dispose() }
+}
+
+function Test-PCConnectionLost($Failure, [string]$Protocol, [string]$Target, [int]$ElapsedMilliseconds, [int]$TimeoutSeconds) {
+    # Whether a section's failure shows the computer has stopped answering, so that the sections still to read would each
+    # wait out their time limit for nothing. By the error's codes first (RPC unavailable, WinRM can't connect: the
+    # computer is gone); a section that waited its whole time limit and failed is checked by asking the port the
+    # connection uses, which a computer that went off no longer answers. Never for this computer, nor for a refusal.
+    if ($Protocol -notin 'WinRM', 'DCOM') { return $false }
+    $kinds = @(Get-PCErrorKind $Failure)
+    if ($kinds -contains 'AccessDenied') { return $false }
+    if ($kinds -contains 'RpcUnavailable' -or $kinds -contains 'WinRMUnreachable') { return $true }
+    if ($ElapsedMilliseconds -lt $TimeoutSeconds * 1000) { return $false }
+    -not (Test-PCSpecsPort $Target $(if ($Protocol -eq 'WinRM') { 5985 } else { 135 }))
 }
 
 function New-PCSpecsCimSession([string]$Target, [int]$Timeout) {
@@ -477,7 +499,10 @@ function Get-PCSpec {
                 $result.Protocol = $connection.Protocol
             }
             catch {
-                $hint = if (-not $pingOk) { Tr "l'ordinateur semble hors ligne (pas de réponse au ping). " }
+                # A computer reached, but not the one the name stands for (Kerberos, WrongPrincipal): the DNS record is
+                # stale, so neither the firewall nor the rights are at fault.
+                $hint = if ((Get-PCErrorKind $_) -contains 'WrongPrincipal') { Tr "un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée. " }
+                        elseif (-not $pingOk) { Tr "l'ordinateur semble hors ligne (pas de réponse au ping). " }
                         else { Tr "l'ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d'administrateur. " }
                 # The error kept inside, for its codes.
                 throw [System.Exception]::new("$hint$($_.Exception.Message)", $_.Exception)
@@ -500,11 +525,23 @@ function Get-PCSpec {
         Get-CimInstance @parameters
     }
 
+    # Set once a section shows the computer has stopped answering: the sections after it are then left unread.
+    $link = @{ Lost = $false }
     function Invoke-Section([string]$Name, [scriptblock]$Script) {
-        # Reads one section; its error is kept without stopping the others.
+        # Reads one section; its error is kept without stopping the others, unless the connection is lost: the others
+        # would each wait out their time limit (and Software 2 minutes more) to say the same.
+        if ($link.Lost) {
+            $result.Errors[$Name] = Tr "la connexion à l'ordinateur a été perdue pendant la lecture."
+            $result.Timings[$Name] = 0
+            & $report $Name $null $result.Errors[$Name]
+            return
+        }
         $sectionWatch = [System.Diagnostics.Stopwatch]::StartNew()
         try { $result[$Name] = & $Script }
-        catch { $result.Errors[$Name] = $_.Exception.Message.Trim() }
+        catch {
+            $result.Errors[$Name] = $_.Exception.Message.Trim()
+            if (Test-PCConnectionLost $_ $result.Protocol $ComputerName $sectionWatch.ElapsedMilliseconds $TimeoutSeconds) { $link.Lost = $true }
+        }
         $result.Timings[$Name] = $sectionWatch.ElapsedMilliseconds
         & $report $Name $result[$Name] $result.Errors[$Name]
     }

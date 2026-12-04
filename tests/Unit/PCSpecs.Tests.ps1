@@ -87,6 +87,79 @@ Describe 'Get-PCSpec' {
         $specs.Reachable | Should -BeFalse
         @($specs.Timings.Keys) | Should -Be @('Connexion')
     }
+
+    It 'Leaves the sections after a lost connection unread, and says so, instead of waiting out each one (B14)' {
+        # The computer stops answering after the connection: the first section fails as RPC does when it's gone.
+        Mock Get-CimInstance { throw [System.ComponentModel.Win32Exception]::new(1722, 'The RPC server is unavailable.') }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
+        $specs.Reachable | Should -BeTrue
+        @($specs.Errors.Keys) | Should -Be @('General', 'Network', 'Processor', 'Memory', 'Disk', 'Monitor', 'Battery', 'Dock', 'Software')
+        $specs.Errors.General | Should -BeLike '*RPC*'
+        foreach ($section in 'Network', 'Software') { $specs.Errors[$section] | Should -BeExactly 'la connexion à l''ordinateur a été perdue pendant la lecture.' }
+        $specs.Timings.Software | Should -Be 0
+        $specs.Software | Should -BeNullOrEmpty
+    }
+
+    It 'Reads every section when a section fails for another reason' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { throw [System.Exception]::new('Boom') }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -ne 'Win32_ComputerSystem' } { }
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $specs.Errors.General | Should -BeExactly 'Boom'
+        # Each section ran, whatever it made of the empty answers: none was left unread for a lost connection.
+        @($specs.Errors.Values | Where-Object { $_ -like '*perdue*' }) | Should -HaveCount 0
+        $specs.Timings.Software | Should -BeGreaterThan 0
+    }
+
+    It 'Says the DNS record is stale, not the firewall, when Kerberos reached another computer (B23)' {
+        Mock New-PCSpecsCimSession {
+            $failure = [System.Exception]::new('WinRM : An unknown security error occurred (0x80090322) | DCOM : Access is denied.')
+            $failure.Data['Repere.Causes'] = @([System.Exception]::new('WinRM cannot process the request. The following error with errorcode 0x80090322 occurred while using Kerberos authentication.'))
+            throw $failure
+        }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.Reachable | Should -BeFalse
+        $specs.Errors.Connexion | Should -BeLike '*un autre ordinateur a répondu à ce nom*DNS*'
+        $specs.Errors.Connexion | Should -Not -BeLike '*pare-feu*'
+    }
+}
+
+Describe 'Test-PCConnectionLost' {
+    BeforeAll {
+        # How many ms a section took when it waited its whole time limit (15 s).
+        $script:Waited = 15000
+    }
+
+    It 'Is lost when the error says the computer is gone: <Case>' -ForEach @(
+        @{ Case = 'RPC unavailable'; Failure = { [System.ComponentModel.Win32Exception]::new(1722, 'x') } }
+        @{ Case = 'WinRM can''t connect'; Failure = { [System.Runtime.InteropServices.COMException]::new('x', 0x80338012) } }
+    ) {
+        Mock Test-PCSpecsPort { $true }
+        Test-PCConnectionLost (& $Failure) 'DCOM' 'pc' 100 15 | Should -BeTrue
+    }
+
+    It 'Is not lost for a refusal, whatever it waited' {
+        Mock Test-PCSpecsPort { $false }
+        Test-PCConnectionLost ([System.UnauthorizedAccessException]::new('x')) 'WinRM' 'pc' $script:Waited 15 | Should -BeFalse
+    }
+
+    It 'Is not lost for this computer, nor for a quick failure with no code' {
+        Mock Test-PCSpecsPort { $false }
+        Test-PCConnectionLost ([System.ComponentModel.Win32Exception]::new(1722, 'x')) 'Local' 'pc' $script:Waited 15 | Should -BeFalse
+        Test-PCConnectionLost ([System.Exception]::new('x')) 'WinRM' 'pc' 200 15 | Should -BeFalse
+        Should -Invoke Test-PCSpecsPort -Times 0 -Exactly
+    }
+
+    It 'Asks the connection''s port when a section waited its whole time limit: <Protocol> <Expected> <Answers>' -ForEach @(
+        @{ Protocol = 'WinRM'; Expected = 5985; Answers = $true; Lost = $false }
+        @{ Protocol = 'WinRM'; Expected = 5985; Answers = $false; Lost = $true }
+        @{ Protocol = 'DCOM'; Expected = 135; Answers = $false; Lost = $true }
+    ) {
+        Mock Test-PCSpecsPort { $Answers }
+        Test-PCConnectionLost ([System.Exception]::new('timed out')) $Protocol 'pc' $script:Waited 15 | Should -Be $Lost
+        Should -Invoke Test-PCSpecsPort -Times 1 -Exactly -ParameterFilter { $Port -eq $Expected }
+    }
 }
 
 Describe 'Test-PCSpecsLocal' {

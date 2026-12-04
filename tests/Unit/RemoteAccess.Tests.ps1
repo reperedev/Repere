@@ -504,6 +504,8 @@ Describe 'Get-ErrorKind: an error known by its codes, whatever Windows'' languag
         @{ Case = 'CIM over WinRM'; Failure = { New-CimError 'Der Client kann keine Verbindung mit dem in der Anforderung angegebenen Ziel herstellen.' 0x80338012L }; Expected = 'WinRMUnreachable' }
         @{ Case = 'PowerShell''s remoting'; Failure = { New-RemotingError 'Der Client kann keine Verbindung herstellen.' 0x80338012 }; Expected = 'WinRMUnreachable' }
         @{ Case = 'WMI''s invalid namespace'; Failure = { [System.Runtime.InteropServices.COMException]::new('Ungültiger Namespace', 0x8004100E) }; Expected = 'InvalidNamespace' }
+        @{ Case = 'SEC_E_WRONG_PRINCIPAL, as an HRESULT'; Failure = { [System.Runtime.InteropServices.COMException]::new('Der Zielprinzipalname ist falsch.', 0x80090322) }; Expected = 'WrongPrincipal' }
+        @{ Case = 'SEC_E_WRONG_PRINCIPAL, in WinRM''s message only'; Failure = { New-CimError 'Der Client kann die Anforderung nicht verarbeiten. Der folgende Fehler mit dem Fehlercode 0x80090322 ist aufgetreten.' 0x803381E3L }; Expected = 'WrongPrincipal' }
         @{ Case = 'the FullyQualifiedErrorId of a CIM error'; Failure = { [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('Der RPC-Server ist nicht verfügbar.'), 'HRESULT 0x800706ba,Microsoft.Management.Infrastructure.CimCmdlets.NewCimSessionCommand', 'ConnectionError', $null) }; Expected = 'RpcUnavailable' }
         @{ Case = 'wrapped in another exception'; Failure = { [System.Exception]::new('Fehler', [System.UnauthorizedAccessException]::new('Zugriff verweigert')) }; Expected = 'AccessDenied' }
     ) {
