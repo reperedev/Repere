@@ -746,6 +746,9 @@ function Get-RemoteFailureReason($Failure) {
     # English, only for a failure that came as a text alone.
     $kinds = @(Get-ErrorKind $Failure)
     if ($kinds -contains 'AccessDenied') { return Tr "accès refusé (il faut être administrateur de l'ordinateur)" }
+    # A computer that answered, but not the one the name stands for (a stale DNS record): not « injoignable », and no
+    # firewall to look at.
+    if ($kinds -contains 'WrongPrincipal') { return (Tr 'un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée ({0})') -f $Failure }
     if ($kinds -contains 'RpcUnavailable' -or $kinds -contains 'WinRMUnreachable') { return (Tr 'ordinateur injoignable ({0})') -f $Failure }
     if ($kinds.Count) { return "$Failure" }
     switch -Regex ($Failure) {
@@ -762,7 +765,9 @@ function Test-RemoteUnreachable($Failure) {
     # Get-RemoteFailureReason; then by the text: Repère's own « pas de réponse », and Windows' message for a failure
     # that came as a text alone.
     $kinds = @(Get-ErrorKind $Failure)
-    if ($kinds.Count) { return $kinds -notcontains 'AccessDenied' -and $kinds -contains 'RpcUnavailable' }
+    # Not when WinRM reached another computer than the name stands for (WrongPrincipal): DCOM failing beside it doesn't make
+    # that a computer that's off or behind a firewall.
+    if ($kinds.Count) { return $kinds -notcontains 'AccessDenied' -and $kinds -notcontains 'WrongPrincipal' -and $kinds -contains 'RpcUnavailable' }
     $timedOut = [regex]::Escape((Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)')).Replace('\{0}', '\d+')
     $Failure -notmatch 'Accès refusé|Access is denied|0x80070005' -and
         $Failure -match "serveur RPC n.est pas disponible|RPC server is unavailable|0x800706BA|^$timedOut$"
@@ -1232,6 +1237,7 @@ function Get-SpecsCheckWhy($Answer, [string]$Failure) {
             $kinds = @(if ($causes) { Get-ErrorKind $causes.Value })
             $text = @('WinRMError', 'DcomError' | ForEach-Object { $property = $Answer.PSObject.Properties[$_]; if ($property) { "$($property.Value)" } }) -join ' '
             if ($kinds -contains 'AccessDenied' -or (-not $kinds.Count -and $text -match $denied)) { return Tr 'ne peut pas être lu : accès refusé' }
+            if ($kinds -contains 'WrongPrincipal') { return Tr 'ne peut pas être lu : son adresse dans le DNS est sans doute périmée' }
         }
     }
     Tr 'ne peut pas être lu'
@@ -1267,6 +1273,10 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
                       else { "$($Answer.WinRMError) $($Answer.DcomError)" -match 'Accès refusé|Access is denied|0x80070005' }
             if ($denied) {
                 return @{ Heading = $cannotRead; Message = Tr "Accès refusé : il faut être administrateur de l'ordinateur."; Icon = 'lock'; Details = $details }
+            }
+            # Another computer answered to the name (WrongPrincipal): a stale DNS record, not a firewall or the rights.
+            if ($kinds -contains 'WrongPrincipal') {
+                return @{ Heading = $cannotRead; Message = Tr 'Un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée.'; Icon = 'info'; Details = $details }
             }
             $message = if ($Answer.WinRMError) { Tr 'La connexion a échoué, par WinRM comme par DCOM.' } else { Tr 'WinRM est fermé, et la connexion par DCOM a échoué.' }
             return @{ Heading = $cannotRead; Message = $message; Icon = 'info'; Details = $details }
