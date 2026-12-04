@@ -8197,7 +8197,9 @@ function Test-Changelog([string]$Current, [string[]]$Sections, [int]$Points) {
         $dialog = Wait-Dialog 'Nouveautés'
         $items = @(0..($Sections.Count - 1) | ForEach-Object { Get-DialogPart $dialog "changelog_nav_$_" } | Where-Object { $_ })
         $chosen = { param($item) $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected }
-        if ($items.Count -ne $Sections.Count) { $problems.Add("$($items.Count) items in the column for $($Sections.Count) sections") }
+        # The column shows with 2 sections or more (Add-ChangelogNav); a version of one section has none.
+        $expected = if ($Sections.Count -ge 2) { $Sections.Count } else { 0 }
+        if ($items.Count -ne $expected) { $problems.Add("$($items.Count) items in the column for $($Sections.Count) sections") }
         elseif ($Sections.Count -ge 2) {
             if (-not (& $chosen $items[0])) { $problems.Add('the first section isn''t chosen at first') }
             $scroll = (Get-DialogPart $dialog 'changelog_scroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
