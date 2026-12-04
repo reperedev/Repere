@@ -1781,7 +1781,7 @@ function Get-UserDetailRead($State) {
     # What Start-DetailRead runs for a user, and the functions it needs.
     # What the cache knows of the domain, and since when (Update-DomainCache keeps what changed after).
     @{ Command = 'Read-UserDetail'; Arguments = @($State.Row, $script:DomainCache[$State.Row.Domain], [datetime]::UtcNow)
-       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-PdcFallback', 'Get-DomainFallback', 'Test-ServerDown' }
+       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-PdcFallback', 'Get-DomainFallback', 'Test-ServerDown', 'Get-DomainDown', 'Set-DomainDown' }
 }
 
 # Per domain, read once a session: its PDC and password policy (they hardly change). While the PDC is kept as down
@@ -2171,7 +2171,7 @@ function Get-DetailReadVariable {
     @{
         domainList = $script:domainList; GroupTypes = $script:GroupTypes; GroupScopes = $script:GroupScopes; MemberKinds = $script:MemberKinds
         MemberListMax = $script:MemberListMax; MemberForeignMax = $script:MemberForeignMax; GlobalCatalog = $script:GlobalCatalog
-        DomainSidMap = $script:DomainSidMap
+        DomainSidMap = $script:DomainSidMap; DomainDown = $script:DomainDown
     }
 }
 

@@ -117,7 +117,10 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
             if ($objects.Count -gt $left) { $state.Truncated = $true; $objects = $objects[0..($left - 1)] }
             foreach ($object in $objects) { & $add $object $Membership }
         }
-        catch { $problems.Add(((Tr '{0} : {1}') -f $Server, $_.Exception.Message)) }
+        catch {
+            if ($others -contains $Server) { Set-DomainDown $Server $_ }
+            $problems.Add(((Tr '{0} : {1}') -f $Server, $_.Exception.Message))
+        }
     }
 
     $result = @{}
@@ -137,7 +140,11 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
         $result.Catalog = $script:GlobalCatalog
         if (-not $catalog) {
             $problems.Add((Tr "aucun catalogue global ne répond : des membres d'autres domaines peuvent manquer"))
-            foreach ($domain in @($at) + $others) { & $search $domain $memberOf 'Directe' $false }
+            # A domain kept as down (Get-DomainDown) isn't asked: said instead.
+            foreach ($domain in @($at) + $others) {
+                $why = if ($domain -ne $at) { Get-DomainDown $domain }
+                if ($why) { $problems.Add(((Tr '{0} : {1}') -f $domain, $why)) } else { & $search $domain $memberOf 'Directe' $false }
+            }
         }
     }
     else { & $search $at $memberOf 'Directe' $false }
@@ -149,9 +156,14 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
             })
             $left = [Math]::Min($max - $found.Count, $script:MemberForeignMax)
             if ($foreign.Count -gt $left) { $state.Truncated = $true; $foreign = @($foreign | Select-Object -First $left) }
+            # Those of a domain kept as down (Get-DomainOfDN), or found down here, by their DN, without asking it.
             foreach ($dn in $foreign) {
-                try { & $add (Get-ADObject -Server (Get-DomainOfDN $dn) -Identity $dn -Properties sAMAccountName -ErrorAction Stop) 'Directe' }
-                catch { & $add ([pscustomobject]@{ Name = Get-DnName $dn; DistinguishedName = $dn; ObjectClass = ''; sAMAccountName = '' }) 'Directe' }
+                $of = Get-DomainOfDN $dn
+                if (-not (Get-DomainDown $of)) {
+                    try { & $add (Get-ADObject -Server $of -Identity $dn -Properties sAMAccountName -ErrorAction Stop) 'Directe'; continue }
+                    catch { Set-DomainDown $of $_ }
+                }
+                & $add ([pscustomobject]@{ Name = Get-DnName $dn; DistinguishedName = $dn; ObjectClass = ''; sAMAccountName = '' }) 'Directe'
             }
         }
         catch { $problems.Add(((Tr "membres d'autres domaines : {0}") -f $_.Exception.Message)) }
@@ -345,7 +357,8 @@ function Update-GroupMemberSearch($State) {
 
 function Get-GroupReadFunction {
     # The functions a group's reads need on their runspace.
-    'Read-GroupMember', 'Get-GlobalCatalog', 'Get-ObjectGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DnName', 'Test-ServerDown', 'Get-DomainFallback'
+    'Read-GroupMember', 'Get-GlobalCatalog', 'Get-ObjectGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DnName', 'Test-ServerDown', 'Get-DomainFallback',
+    'Get-DomainDown', 'Set-DomainDown'
 }
 
 function Get-GroupDetailRead($State) {

@@ -139,6 +139,8 @@ Describe 'Read-UserDetail with the fake AD' {
     AfterEach {
         $env:REPERE_FAKEAD_LOG = $null
         $env:REPERE_FAKEAD_UNREACHABLE = $null
+        # A domain found down is kept as such for a few minutes (Set-DomainDown): not for the next test.
+        $script:DomainDown.Clear()
     }
 
     It "Reads the lockout on the domain's PDC, Marc Durand locked by 5 bad passwords" {
@@ -276,6 +278,7 @@ Describe "A user's changes go to the DC its Propriétés read from" {
         $env:REPERE_FAKEAD_LOG = $null
         $env:REPERE_FAKEAD_UNREACHABLE = $null
         $script:DomainCache.Clear()
+        $script:DomainDown.Clear()
     }
 
     It "Sends a change from the page to the domain's PDC, looked up once, where Propriétés then reads it" {

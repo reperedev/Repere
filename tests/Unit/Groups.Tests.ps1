@@ -43,6 +43,7 @@ BeforeAll {
         Clear-FakeADLog
         $script:GlobalCatalog = $null
         $script:DomainSidMap.Clear()
+        $script:DomainDown.Clear()
         $script:DomainCache.Clear()
         $script:GroupServers = @{}
         $script:GroupServersDown = @{}
@@ -264,12 +265,13 @@ Describe 'Get-ObjectGroup' {
         Clear-FakeADLog
         $null = Get-ObjectGroup $computer 'demo.local'
         $queries = Get-LoggedQuery 'Get-ADGroup'
-        # The 3 direct groups at once, the primary one, the groups of nord.demo.local that list it, and the 2 inherited
-        # ones, each in its domain.
-        $queries.Count | Should -Be 5
+        # The 3 direct groups at once, the primary one, the groups of nord.demo.local that list it, the 2 inherited
+        # ones, each in its domain, and the groups of nord.demo.local that hold one of its groups (AGDLP).
+        $queries.Count | Should -Be 6
         @($queries | Where-Object Identity).Identity | Should -BeExactly 'CN=Ordinateurs du domaine,CN=Users,DC=demo,DC=local'
         @($queries | Where-Object LDAPFilter -like '(|(distinguishedName=*').Server | Should -BeExactly 'demo.local'
         @($queries | Where-Object LDAPFilter -like '(member=*').Server | Should -BeExactly 'nord.demo.local'
+        @($queries | Where-Object LDAPFilter -like '(|(member=*').Server | Should -BeExactly 'nord.demo.local'
         @($queries | Where-Object LDAPFilter -like '(|(objectSid=*').Server | Sort-Object | Should -Be @('demo.local', 'nord.demo.local')
         # Each domain's SID, to know where an inherited group is: read once.
         @(Get-LoggedQuery 'Get-ADDomain').Server | Should -Be @('demo.local', 'nord.demo.local')
@@ -279,6 +281,8 @@ Describe 'Get-ObjectGroup' {
         $real = @(Get-ADGroup -Server demo.local -LDAPFilter '(objectCategory=group)').DistinguishedName
         $absent = @(1..(60 - $real.Count) | ForEach-Object { "CN=GG-Absent-$_,OU=Groupes,DC=demo,DC=local" })
         $object = [pscustomobject]@{ DistinguishedName = 'CN=ORD-99,OU=Postes,DC=demo,DC=local'; MemberOf = @($real) + $absent; PrimaryGroup = $null }
+        # A forest of one: GU-Postes-Nord, which holds GG-Postes-Accueil, would be found through it (AGDLP).
+        $script:domainList = @('demo.local')
         Clear-FakeADLog
         $groups = @(Get-ObjectGroup $object 'demo.local' @{ Sids = @(); Problem = $null })
         $groups.Count | Should -Be 60
@@ -321,6 +325,46 @@ Describe 'Get-ObjectGroup' {
         Clear-FakeADLog
         $null = Get-ObjectGroup $user 'demo.local'
         @(Get-LoggedQuery 'Get-ADGroup').Server | Where-Object { $_ -ne 'demo.local' } | Should -BeNullOrEmpty
+    }
+
+    It 'Does not ask a domain that did not answer again for a few minutes, and says so' {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'nord.demo.local'
+        $user = Get-TestUser 'Julie Bertrand' -Properties 'MemberOf', 'PrimaryGroup', 'tokenGroups'
+        $null = Get-ObjectGroup $user 'demo.local'
+        $script:DomainDown['nord.demo.local'].Until | Should -BeGreaterThan ([datetime]::UtcNow.AddMinutes(2))
+        # The next read, a comparison's second user: nord.demo.local isn't asked, and its row says why and until when.
+        Clear-FakeADLog
+        $rows = @(Get-ObjectGroup $user 'demo.local' | Where-Object Domain -eq 'nord.demo.local')
+        @(Read-FakeADLog | Where-Object Server -eq 'nord.demo.local') | Should -BeNullOrEmpty
+        $rows.Count | Should -Be 1
+        $rows[0].Description | Should -BeLike 'groupes de ce domaine non lus : Le serveur ne répond pas* (pas réessayé avant *:*)'
+        # Once that time has passed, asked again.
+        $script:DomainDown['nord.demo.local'].Until = [datetime]::UtcNow.AddSeconds(-1)
+        $env:REPERE_FAKEAD_UNREACHABLE = $null
+        Clear-FakeADLog
+        $rows = @(Get-ObjectGroup $user 'demo.local' | Where-Object Domain -eq 'nord.demo.local')
+        @(Read-FakeADLog | Where-Object Server -eq 'nord.demo.local') | Should -Not -BeNullOrEmpty
+        $rows | Should -BeNullOrEmpty
+    }
+
+    It 'Reads the inherited groups of a domain that does not answer without asking it once per group' {
+        $computer = Get-ADComputer -Server demo.local -Identity 'CN=ORD-01,OU=Postes,DC=demo,DC=local' -Properties MemberOf, PrimaryGroup, tokenGroups
+        # Each domain's SID known, nord.demo.local down since.
+        $null = Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1201' 'demo.local'
+        $env:REPERE_FAKEAD_UNREACHABLE = 'nord.demo.local'
+        Clear-FakeADLog
+        $groups = @(Get-ObjectGroup $computer 'demo.local')
+        # The search of the groups that list it fails, and nord.demo.local isn't asked again in this read.
+        @(Read-FakeADLog | Where-Object Server -eq 'nord.demo.local').Count | Should -Be 1
+        ($groups | Where-Object Name -eq 'S-1-5-21-4444-5555-6666-1201').Description | Should -BeLike 'non lu : Le serveur ne répond pas* (pas réessayé avant *)'
+    }
+
+    It 'Keeps a domain as down only when its DCs did not answer' {
+        try { Get-ADGroup -Server demo.local -Identity 'CN=GG-Absent,OU=Groupes,DC=demo,DC=local' -ErrorAction Stop } catch { Set-DomainDown 'demo.local' $_ }
+        Get-DomainDown 'demo.local' | Should -BeNullOrEmpty
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        try { Get-ADGroup -Server demo.local -Identity 'CN=GG-Absent,OU=Groupes,DC=demo,DC=local' -ErrorAction Stop } catch { Set-DomainDown 'demo.local' $_ }
+        Get-DomainDown 'demo.local' | Should -BeLike 'Unable to contact the server* (pas réessayé avant *)'
     }
 
     It "Lists a group's own groups: direct only, without a primary group or tokenGroups" {
@@ -413,6 +457,18 @@ Describe 'Get-DomainOfSid' {
         $env:REPERE_FAKEAD_UNREACHABLE = 'nord.demo.local'
         Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1201' 'demo.local' | Should -BeExactly 'demo.local'
         Get-DomainOfSid 'S-1-5-21-1111-2222-3333-1110' 'nord.demo.local' | Should -BeExactly 'demo.local'
+    }
+
+    It 'Asks a domain whose SID could not be read again a few minutes later, not before' {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'nord.demo.local'
+        Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1201' 'demo.local' | Should -BeExactly 'demo.local'
+        $null = Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1202' 'demo.local'
+        @(Get-LoggedQuery 'Get-ADDomain' | Where-Object Server -eq 'nord.demo.local').Count | Should -Be 1
+        # Back, and the time passed: found.
+        $env:REPERE_FAKEAD_UNREACHABLE = $null
+        $script:DomainSidMap['domain:nord.demo.local'] = [datetime]::UtcNow.AddSeconds(-1)
+        $script:DomainDown.Clear()
+        Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1201' 'demo.local' | Should -BeExactly 'nord.demo.local'
     }
 }
 
@@ -760,5 +816,52 @@ Describe "A group's Propriétés reads and changes its members on its domain's P
         # Tried on the PDC first (the fake AD logs only the call that answers), then made on the DC in its place.
         @(Get-LoggedQuery 'Remove-ADGroupMember' | ForEach-Object Server) | Should -Be @('dc2.demo.local')
         Get-UserServer 'demo.local' | Should -BeExactly 'dc2.demo.local'
+    }
+}
+
+Describe 'Domain local groups of other domains, reached through nesting (AGDLP)' {
+    # Julie Bertrand is in GG-Accueil (demo.local); GG-Accueil put in DL-Imprimantes-Nord, a domain local group of
+    # nord.demo.local: her tokenGroups, read in demo.local, leave it out. On a fresh fake AD each time: these tests
+    # change member lists.
+    BeforeEach {
+        Import-RepereFakeAD
+        Reset-TestSession
+        $script:Accueil = Get-ADGroup -Server demo.local -Identity 'CN=GG-Accueil,OU=Groupes,DC=demo,DC=local'
+        $script:Imprimantes = 'CN=DL-Imprimantes-Nord,OU=Groupes,DC=nord,DC=demo,DC=local'
+        Add-ADGroupMember -Server nord.demo.local -Identity $script:Imprimantes -Members $script:Accueil
+    }
+    AfterEach { Clear-TestSession }
+
+    It "Lists another domain's domain local group that holds one of its groups, as inherited" {
+        $user = Get-TestUser 'Julie Bertrand' -Properties 'MemberOf', 'PrimaryGroup', 'tokenGroups'
+        Clear-FakeADLog
+        $groups = @(Get-ObjectGroup $user 'demo.local')
+        Get-GroupText $groups | Should -Contain 'Héritée: DL-Imprimantes-Nord (nord.demo.local)'
+        ($groups | Where-Object Name -eq 'DL-Imprimantes-Nord').Scope | Should -BeExactly 'Domaine local'
+        # Its groups asked about at once, in an OR, of nord.demo.local only.
+        $nested = @(Get-LoggedQuery 'Get-ADGroup' | Where-Object LDAPFilter -like '(|(member=*')
+        $nested[0].Server | Should -BeExactly 'nord.demo.local'
+        $nested[0].LDAPFilter | Should -BeLike '*(member=CN=GG-Accueil,OU=Groupes,DC=demo,DC=local)*'
+        # Jean Bertrand isn't in GG-Accueil: not in it.
+        Get-GroupText (Get-ObjectGroup (Get-TestUser 'Jean Bertrand' -Properties 'MemberOf', 'PrimaryGroup', 'tokenGroups') 'demo.local') | Should -Not -Contain 'Héritée: DL-Imprimantes-Nord (nord.demo.local)'
+    }
+
+    It 'Follows the nesting to the end, once per group, when the groups hold each other' {
+        # DL-Imprimantes-Nord in Administrateurs (nord.demo.local), and Administrateurs back in DL-Imprimantes-Nord.
+        $administrators = 'CN=Administrateurs,CN=Builtin,DC=nord,DC=demo,DC=local'
+        Add-ADGroupMember -Server nord.demo.local -Identity $administrators -Members $script:Imprimantes
+        Add-ADGroupMember -Server nord.demo.local -Identity $script:Imprimantes -Members $administrators
+        $user = Get-TestUser 'Julie Bertrand' -Properties 'MemberOf', 'PrimaryGroup', 'tokenGroups'
+        Clear-FakeADLog
+        $groups = @(Get-ObjectGroup $user 'demo.local' | Where-Object Domain -eq 'nord.demo.local')
+        Get-GroupText $groups | Should -Be @('Héritée: Administrateurs (nord.demo.local)', 'Héritée: DL-Imprimantes-Nord (nord.demo.local)')
+        # GG-Accueil and the rest, then DL-Imprimantes-Nord, then Administrateurs: each asked about once.
+        @(Get-LoggedQuery 'Get-ADGroup' | Where-Object LDAPFilter -like '(|(member=*').Count | Should -Be 3
+    }
+
+    It 'Shows it in a comparison, on the side of the user who has it' {
+        $row = { param($login) $user = Get-TestUser $login; [pscustomobject]@{ Name = $user.Name; Login = $login; Domain = 'demo.local'; DistinguishedName = $user.DistinguishedName } }
+        $read = Read-UserGroupCompare (& $row 'jbertrand') (& $row 'jebertrand')
+        (Compare-UserGroup $read.A $read.B | Where-Object Name -eq 'DL-Imprimantes-Nord').Side | Should -BeExactly 'A'
     }
 }

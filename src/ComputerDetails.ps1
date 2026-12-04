@@ -521,7 +521,7 @@ function Get-ComputerDetailRead($State) {
     # What Start-DetailRead runs for a computer: read where its changes go (Get-UserServer, argument 1), looked up on
     # the read's runspace when it isn't known yet (Start-UserServerRead).
     @{ Command = 'Read-ComputerDetail'; Arguments = @($State.Row, $null); Domain = $State.Row.Domain; At = 1
-       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Test-ServerDown', 'Get-DomainFallback' }
+       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Test-ServerDown', 'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown' }
 }
 
 function Show-ComputerDetail($Computer, $Owner, $Icon) {

@@ -178,7 +178,7 @@ function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
     $Owner.Cursor = [System.Windows.Input.Cursors]::AppStarting
     try {
         Start-BackgroundRead -Command 'Read-UserGroupCompare' -Arguments @($RowA, $RowB) `
-            -Functions 'Read-UserGroupList', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText' `
+            -Functions 'Read-UserGroupList', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown' `
             -Variables (Get-DetailReadVariable) -Context @{ A = $RowA; B = $RowB; Owner = $Owner; Key = $key } -OnDone {
             param($context, $result, $problem)
             $owner = $context.Owner
