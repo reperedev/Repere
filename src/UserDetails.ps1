@@ -790,16 +790,20 @@ function Get-UserEditValue($User, $Field) {
     if ($property -and $null -ne $property.Value) { [string]$property.Value } else { '' }
 }
 
-function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$Login) {
-    # What Enregistrer sends for a card: each field whose value as typed ($Values, by id; trimmed) differs from AD's
-    # ($User), in Replace (attribute -> value) or, emptied, in Clear; Fields, those fields (Id, Label, Attribute), in the
-    # card's order. Problems: each value AD would refuse or Windows couldn't use, « Label : why » with its field's Id,
-    # checked on the fields changed only, so a value AD already has never holds the others back. The drive and the home
-    # folder are checked together when either changed: a drive maps a network path.
+function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$Login, [hashtable]$Original) {
+    # What Enregistrer sends for a card: each field whose value as typed ($Values, by id; trimmed) differs from the one
+    # its edit started from ($Original, by id: AD's at Modifier…; AD's now, $User, without it) and from AD's now, in
+    # Replace (attribute -> value) or, emptied, in Clear; Fields, those fields (Id, Label, Attribute), in the card's
+    # order. A value someone changed in AD meanwhile, left as it was here, isn't sent: theirs stays (the window may have
+    # read it again since). Conflicts: each field changed both here and in AD since (Id, Label, Kind, and Current, AD's
+    # value now), sent neither. Problems: each value AD would refuse or Windows couldn't use, « Label : why » with its
+    # field's Id, checked on the fields changed only, so a value AD already has never holds the others back. The drive
+    # and the home folder are checked together when either changed: a drive maps a network path.
     $replace = @{}
     $clear = [System.Collections.Generic.List[string]]::new()
     $fields = [System.Collections.Generic.List[object]]::new()
     $problems = [System.Collections.Generic.List[object]]::new()
+    $conflicts = [System.Collections.Generic.List[object]]::new()
     $typed = @{}
     foreach ($field in $script:UserEditFields[$Card]) {
         if (-not $field['Attribute']) { continue }
@@ -814,11 +818,16 @@ function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$L
         if (-not $field['Attribute']) { continue }
         $value = $typed[$field.Id]
         $current = Get-UserEditValue $User $field
+        $started = if ($Original) { [string]$Original[$field.Id] } else { $current }
         # A DN's case is AD's to keep; any other value, as typed.
-        $same = if ($field['Kind'] -eq 'Manager') { $value -eq $current } else { $value -ceq $current }
-        if ($same) { continue }
-        $fields.Add(@{ Id = $field.Id; Label = $field.Label; Attribute = $field.Attribute })
-        if ($value) { $replace[$field.Attribute] = $value } else { $clear.Add($field.Attribute) }
+        $same = if ($field['Kind'] -eq 'Manager') { { param($a, $b) $a -eq $b } } else { { param($a, $b) $a -ceq $b } }
+        # Left as it was, or already AD's (saved by an Enregistrer before, or typed as someone else did): nothing to send.
+        if ((& $same $value $started) -or (& $same $value $current)) { continue }
+        if (-not (& $same $current $started)) { $conflicts.Add(@{ Id = $field.Id; Label = $field.Label; Kind = $field['Kind']; Current = $current }) }
+        else {
+            $fields.Add(@{ Id = $field.Id; Label = $field.Label; Attribute = $field.Attribute })
+            if ($value) { $replace[$field.Attribute] = $value } else { $clear.Add($field.Attribute) }
+        }
         if ($field['Kind'] -in 'Drive', 'Home') { $driveChanged = $true }
         if (-not $value) { continue }
         if ($field['Max'] -and $value.Length -gt $field.Max) { & $add $field ((Tr '{0} caractères au plus (il y en a {1}).') -f $field.Max, $value.Length); continue }
@@ -838,7 +847,21 @@ function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$L
             & $add $homeField (Tr 'un chemin réseau, \\serveur\partage\…, ou local, C:\…')
         }
     }
-    @{ Replace = $replace; Clear = @($clear); Fields = @($fields); Problems = @($problems) }
+    @{ Replace = $replace; Clear = @($clear); Fields = @($fields); Problems = @($problems); Conflicts = @($conflicts) }
+}
+
+function Set-UserEditConflict($Edit, $Conflicts) {
+    # Enregistrer found values changed in AD since the card's edit started (Get-UserEditChange's Conflicts): nothing is
+    # sent, and the card's error names each with AD's value now, its field framed in red. That value becomes the one the
+    # edit started from: Enregistrer again writes what was typed over it, and Annuler keeps it.
+    $lines = foreach ($conflict in $Conflicts) {
+        $Edit.Original[$conflict.Id] = $conflict.Current
+        $shown = if ($conflict.Kind -eq 'Manager') { Get-DnName $conflict.Current } else { $conflict.Current }
+        if ($shown) { (Tr '{0} : changé dans l''AD pendant la modification, maintenant « {1} ».') -f $conflict.Label, $shown }
+        else { (Tr '{0} : vidé dans l''AD pendant la modification.') -f $conflict.Label }
+    }
+    $Edit.Error = (@($lines) + (Tr 'Enregistrer de nouveau pour écrire vos valeurs, ou Annuler pour garder celles de l''AD.')) -join "`n"
+    $Edit.Bad = @($Conflicts | ForEach-Object { $_.Id })
 }
 
 function Save-UserEditChange($Row, $Change) {
@@ -940,12 +963,14 @@ function Register-UserEdit($State, $Body) {
 }
 
 function Start-UserCardEdit($State, [string]$Card) {
-    # Modifier…: the card's fields, each holding AD's value, the first one focused.
+    # Modifier…: the card's fields, each holding AD's value, the first one focused. Those values kept as the edit's
+    # Original: what Enregistrer compares with (Get-UserEditChange), however often the window reads the account again
+    # meanwhile.
     if (-not $State.Detail) { return }
     $user = $State.Detail.User
     $values = @{}
     foreach ($field in $script:UserEditFields[$Card]) { if ($field['Attribute']) { $values[$field.Id] = Get-UserEditValue $user $field } }
-    $State.Edits[$Card] = @{ Values = $values; ManagerName = (Get-DnName ([string]$user.Manager)); Error = $null; Bad = @(); Started = [datetime]::UtcNow }
+    $State.Edits[$Card] = @{ Values = $values; Original = $values.Clone(); ManagerName = (Get-DnName ([string]$user.Manager)); Error = $null; Bad = @(); Started = [datetime]::UtcNow }
     Show-UserCardEdit $State $Card
     $first = @($script:UserEditFields[$Card] | ForEach-Object { $State.Body.Content.FindName("user_field_$($_.Id)") } | Where-Object { $_ -is [System.Windows.Controls.TextBox] })[0]
     $null = $first.Focus()
@@ -1031,17 +1056,23 @@ function Undo-UserCardEdit($State) {
 }
 
 function Save-UserCard($State, [string]$Card) {
-    # Enregistrer: the card's changes checked first (Get-UserEditChange: nothing is sent while a value is wrong), then
+    # Enregistrer: the card's changes checked first (Get-UserEditChange: nothing is sent while a value is wrong, nor
+    # while one typed was changed in AD too since Modifier…, as the window last read it: Set-UserEditConflict), then
     # sent in the background (Save-UserEditChange, Start-ADWrite), the window usable meanwhile; Enregistrer again while
     # they're sent is ignored. Then Complete-UserCardSave.
     Read-UserCardEdit $State
     $edit = $State.Edits[$Card]
     if (-not $edit -or -not $State.Detail) { return }
     $row = $State.Row
-    $change = Get-UserEditChange $Card $State.Detail.User $edit.Values $row.Login
+    $change = Get-UserEditChange $Card $State.Detail.User $edit.Values $row.Login $edit.Original
     if ($change.Problems.Count) {
         $edit.Error = @($change.Problems | ForEach-Object { $_.Text }) -join "`n"
         $edit.Bad = @($change.Problems | ForEach-Object { $_.Id })
+        Show-UserCardEdit $State $Card
+        return
+    }
+    if ($change.Conflicts.Count) {
+        Set-UserEditConflict $edit $change.Conflicts
         Show-UserCardEdit $State $Card
         return
     }

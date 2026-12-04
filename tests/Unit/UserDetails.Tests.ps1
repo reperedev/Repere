@@ -659,6 +659,136 @@ Describe 'Modifier… in Identité, Organisation and Profil: what Enregistrer se
     }
 }
 
+Describe 'Modifier…: Enregistrer compares with the values the edit started from, not with the window''s last read' {
+    # The window reads the account again during an edit (F5, a window it opened closing, another change in it): a value
+    # someone changed in AD meanwhile must not be written back with the one Modifier… showed.
+    BeforeAll {
+        $script:JulieValues = @{
+            DisplayName = 'Julie Bertrand'; GivenName = 'Julie'; Surname = 'Bertrand'; SamAccountName = 'jbertrand'; mail = 'jbertrand@demo.local'
+            Title = "Agente d'accueil"; Department = 'Accueil'; Manager = 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local'; OfficePhone = '555 555-0198'
+            MobilePhone = '555 555-0111'; HomeDrive = 'H:'; HomeDirectory = '\\fichiers\home$\jbertrand'; ScriptPath = 'logon.bat'
+        }
+        function Get-JulieDetail([hashtable]$Changed = @{}) {
+            # Julie Bertrand as the window reads her, with what someone changed in AD since.
+            $values = $script:JulieValues.Clone()
+            foreach ($key in $Changed.Keys) { $values[$key] = $Changed[$key] }
+            $detail = New-TestDetail $values
+            $detail.Groups = @()
+            $detail.Pdc = $detail.PdcProblem = $null
+            $detail.Row = [pscustomobject]@{ Login = 'jbertrand'; Domain = 'demo.local'; DistinguishedName = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'; Password = ''; PasswordTone = $null }
+            $detail
+        }
+        function Get-StartValue([string]$Card) {
+            # What Modifier… puts in the card's boxes, and keeps as the edit's Original.
+            $values = @{}
+            foreach ($field in $script:UserEditFields[$Card]) { if ($field['Attribute']) { $values[$field.Id] = Get-UserEditValue (Get-JulieDetail).User $field } }
+            $values
+        }
+        function Get-TypedOver([string]$Card, [hashtable]$Typed) {
+            $values = Get-StartValue $Card
+            foreach ($id in $Typed.Keys) { $values[$id] = $Typed[$id] }
+            $values
+        }
+    }
+
+    It 'Leaves alone a value someone changed in AD meanwhile, and sends only what was typed' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil"; Department = 'Accueil Nord' }).User
+        $change = Get-UserEditChange 'Organisation' $now (Get-TypedOver 'Organisation' @{ phone = '555 555-0199' }) 'jbertrand' (Get-StartValue 'Organisation')
+        @($change.Fields | ForEach-Object { $_.Id }) | Should -Be @('phone')
+        $change.Replace.Keys | Should -Be @('telephoneNumber')
+        $change.Clear | Should -BeNullOrEmpty
+        $change.Conflicts | Should -BeNullOrEmpty
+    }
+
+    It 'Names a value changed both here and in AD, with AD''s value, and sends it not' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil" }).User
+        $change = Get-UserEditChange 'Organisation' $now (Get-TypedOver 'Organisation' @{ title = "Chef d'équipe"; phone = '555 555-0199' }) 'jbertrand' (Get-StartValue 'Organisation')
+        $change.Conflicts | Should -HaveCount 1
+        $change.Conflicts[0].Id | Should -BeExactly 'title'
+        $change.Conflicts[0].Label | Should -BeExactly 'Poste'
+        $change.Conflicts[0].Current | Should -BeExactly "Responsable de l'accueil"
+        $change.Replace.Keys | Should -Not -Contain 'title'
+    }
+
+    It 'Counts a value typed as AD now has it as no change, nor a conflict' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil" }).User
+        $change = Get-UserEditChange 'Organisation' $now (Get-TypedOver 'Organisation' @{ title = "Responsable de l'accueil" }) 'jbertrand' (Get-StartValue 'Organisation')
+        $change.Fields | Should -BeNullOrEmpty
+        $change.Conflicts | Should -BeNullOrEmpty
+    }
+
+    It 'Says each conflict in the card''s error, a manager by name and a value emptied as such, and Enregistrer again writes what was typed' {
+        $now = (Get-JulieDetail @{ Title = "Responsable de l'accueil"; Manager = 'CN=Jean Bertrand,OU=Utilisateurs,DC=demo,DC=local'; MobilePhone = $null }).User
+        $typed = Get-TypedOver 'Organisation' @{ title = "Chef d'équipe"; manager = ''; mobile = '555 555-0122' }
+        $edit = @{ Values = $typed; Original = (Get-StartValue 'Organisation'); Error = $null; Bad = @() }
+        $change = Get-UserEditChange 'Organisation' $now $edit.Values 'jbertrand' $edit.Original
+        Set-UserEditConflict $edit $change.Conflicts
+        $edit.Error -split "`n" | Should -Be @(
+            "Poste : changé dans l'AD pendant la modification, maintenant « Responsable de l'accueil »."
+            "Responsable : changé dans l'AD pendant la modification, maintenant « Jean Bertrand »."
+            "Mobile : vidé dans l'AD pendant la modification."
+            "Enregistrer de nouveau pour écrire vos valeurs, ou Annuler pour garder celles de l'AD."
+        )
+        $edit.Bad | Should -Be @('title', 'manager', 'mobile')
+        $again = Get-UserEditChange 'Organisation' $now $edit.Values 'jbertrand' $edit.Original
+        $again.Conflicts | Should -BeNullOrEmpty
+        $again.Replace['title'] | Should -BeExactly "Chef d'équipe"
+        $again.Replace['mobile'] | Should -BeExactly '555 555-0122'
+        $again.Clear | Should -Be @('manager')
+    }
+
+    Context 'in the card' {
+        BeforeAll {
+            # The styles the cards' XAML names (StaticResource), as Initialize-Theme gives them to the application.
+            $app = [System.Windows.Application]::Current
+            if (-not $app) { $app = [System.Windows.Application]::new() }
+            if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+            function New-TestCardState {
+                # A user's Propriétés without its window: the cards as Update-UserDetail builds them, for Julie as read.
+                $detail = Get-JulieDetail
+                $holder = [System.Windows.Controls.ContentControl]::new()
+                $holder.Content = [System.Windows.Markup.XamlReader]::Parse((Get-UserDetailXaml $detail))
+                @{ Detail = $detail; Row = $detail.Row; Body = $holder; Edits = @{}; Window = $null }
+            }
+            function Set-TestBox($State, [string]$Id, [string]$Text) { $State.Body.Content.FindName("user_field_$Id").Text = $Text }
+        }
+
+        BeforeEach {
+            $script:Sent = [System.Collections.Generic.List[object]]::new()
+            Mock Start-ADWrite { $script:Sent.Add($Arguments[1]); $true }
+        }
+
+        It 'Sends what was typed, not the value Modifier… showed for a field someone changed since the window read it again' {
+            $state = New-TestCardState
+            Start-UserCardEdit $state 'Organisation'
+            Set-TestBox $state 'phone' '555 555-0199'
+            # Read again meanwhile: HR changed the title.
+            $state.Detail = Get-JulieDetail @{ Title = "Responsable de l'accueil" }
+            Save-UserCard $state 'Organisation'
+            $script:Sent | Should -HaveCount 1
+            $script:Sent[0].Replace.Keys | Should -Be @('telephoneNumber')
+            $script:Sent[0].Clear | Should -BeNullOrEmpty
+        }
+
+        It 'Sends nothing while a value typed was changed in AD too, says so in the card, then writes it on Enregistrer again' {
+            $state = New-TestCardState
+            Start-UserCardEdit $state 'Organisation'
+            Set-TestBox $state 'title' "Chef d'équipe"
+            $state.Detail = Get-JulieDetail @{ Title = "Responsable de l'accueil" }
+            Save-UserCard $state 'Organisation'
+            $script:Sent | Should -HaveCount 0
+            $message = $state.Body.Content.FindName('user_edit_error_organisation')
+            $message.Visibility | Should -Be 'Visible'
+            $message.Text | Should -BeLike "Poste : changé dans l'AD pendant la modification, maintenant « Responsable de l'accueil ».*"
+            # What was typed stays in its box.
+            $state.Body.Content.FindName('user_field_title').Text | Should -BeExactly "Chef d'équipe"
+            Save-UserCard $state 'Organisation'
+            $script:Sent | Should -HaveCount 1
+            $script:Sent[0].Replace['title'] | Should -BeExactly "Chef d'équipe"
+        }
+    }
+}
+
 Describe 'Modifier…: Enregistrer on the fake AD, one Set-ADUser per card, and a field AD refuses named (#138)' {
     BeforeEach {
         Import-RepereFakeAD
