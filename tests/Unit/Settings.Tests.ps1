@@ -68,6 +68,36 @@ Describe 'Get-RectInArea: a window kept above the taskbar' {
     }
 }
 
+Describe 'Set-OwnerFocus: the window it was opened from takes the keyboard back' {
+    BeforeAll {
+        function New-FakeWindow([bool]$Active = $false, [bool]$Visible = $true, [string]$State = 'Normal', $Owner = $null, $Tag = $null) {
+            # What Set-OwnerFocus reads of a window, and how many times it was activated.
+            $window = [pscustomobject]@{ IsActive = $Active; IsVisible = $Visible; WindowState = $State; Owner = $Owner; Tag = $Tag; Activated = 0 }
+            $window | Add-Member ScriptMethod Activate { $this.Activated++; $true }
+            $window
+        }
+    }
+    BeforeEach { $script:Settings.Exiting = $false }
+    AfterAll { $script:Settings.Exiting = $false }
+
+    It 'Activates the owner of the active window' {
+        $owner = New-FakeWindow
+        Set-OwnerFocus (New-FakeWindow -Active $true -Owner $owner)
+        $owner.Activated | Should -Be 1
+    }
+
+    It 'Leaves the owner alone when <Case>' -ForEach @(
+        @{ Case = 'the window isn''t the active one'; Active = $false; State = 'Normal'; Exiting = $false }
+        @{ Case = 'the owner is minimized'; Active = $true; State = 'Minimized'; Exiting = $false }
+        @{ Case = 'Repère is closing'; Active = $true; State = 'Normal'; Exiting = $true }
+    ) {
+        $owner = New-FakeWindow -State $State
+        $script:Settings.Exiting = $Exiting
+        Set-OwnerFocus (New-FakeWindow -Active $Active -Owner $owner)
+        $owner.Activated | Should -Be 0
+    }
+}
+
 Describe 'Get-ScreenWorkArea' {
     It 'Is the main screen''s work area for a window on it, and without a place yet' {
         $main = [System.Windows.SystemParameters]::WorkArea

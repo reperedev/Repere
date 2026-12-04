@@ -1809,18 +1809,22 @@ function Register-WindowHeightCap([System.Windows.Window]$Window) {
 }
 
 function Register-OwnerFocus([System.Windows.Window]$Window) {
-    # A window that leaves its owner usable (Propriétés, Caractéristiques, Comparer les groupes, Paramètres): when it
+    # A window that leaves its owner usable (Propriétés, Caractéristiques, Comparer les groupes; Paramètres calls
+    # Set-OwnerFocus itself): when it
     # closes, or hides, while it's the active window, Windows gives the focus to the next window in its own order, which
     # can be another application's: Repère then goes behind it, as if minimized. The window it was opened from is
     # activated first: its Tag's ReturnTo (a group's Propriétés opened from Comparer les groupes is owned by the main
     # window, so it outlives the comparison), while that's shown, otherwise its owner. Not while Repère closes.
-    $Window.Add_Closing({
-        param($window)
-        if (-not $window.IsActive -or $script:Settings.Exiting) { return }
-        $back = if ($window.Tag -is [hashtable] -and $window.Tag['ReturnTo'] -is [System.Windows.Window]) { $window.Tag['ReturnTo'] }
-        if (-not $back -or -not $back.IsVisible) { $back = $window.Owner }
-        if ($back -and $back.IsVisible -and $back.WindowState -ne 'Minimized') { $null = $back.Activate() }
-    })
+    $Window.Add_Closing({ param($window) Set-OwnerFocus $window })
+}
+
+function Set-OwnerFocus($Window) {
+    # Register-OwnerFocus's part, for a window that may refuse to close: called once it's sure to close or hide, just
+    # before (Paramètres hides itself, or stays on what it can't save, and then keeps the keyboard).
+    if (-not $Window.IsActive -or $script:Settings.Exiting) { return }
+    $back = if ($Window.Tag -is [hashtable] -and $Window.Tag['ReturnTo'] -is [System.Windows.Window]) { $Window.Tag['ReturnTo'] }
+    if (-not $back -or -not $back.IsVisible) { $back = $Window.Owner }
+    if ($back -and $back.IsVisible -and $back.WindowState -ne 'Minimized') { $null = $back.Activate() }
 }
 
 function Update-WindowCaption($Window) {

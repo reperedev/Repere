@@ -7592,6 +7592,11 @@ function Test-SettingsSaving {
             if ($problem -notlike 'Le serveur est un nom*') { $problems.Add("under the server: '$problem'") }
             $status = Get-DialogPartName $settingsWindow 'settings_sccm_status'
             if ($status -notlike 'Pas enregistré*') { $problems.Add("kept open, it says '$status'") }
+            # Kept open, it keeps the keyboard: the next Échap is its own, not the main window's.
+            $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+            $at = $AE::FocusedElement
+            while ($at -and $at.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) { $at = $walker.GetParent($at) }
+            if (-not $at -or $at.Current.Name -ne 'Paramètres') { $problems.Add("kept open, the keyboard is in '$(if ($at) { $at.Current.Name })'") }
             Close-SettingsWindow $settingsWindow
             if (Test-SettingsOpen) { $problems.Add('the second close didn''t close Paramètres') }
         }

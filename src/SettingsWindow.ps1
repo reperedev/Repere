@@ -331,8 +331,6 @@ function Initialize-SettingsWindow {
     $window.SetResourceReference([System.Windows.Window]::BackgroundProperty, 'R.Bg')
     $window.Content = $root
     Set-WindowChrome $window -TitleBar $root.FindName('title_bar') -ButtonHost $root.FindName('caption_buttons')
-    # Before the Closing that hides it instead: hidden, it hands the focus on as a closed window does.
-    Register-OwnerFocus $window
     $script:Settings.Window = $window
     $script:Settings.Root = $root
     Connect-AppearancePanel $root
@@ -353,6 +351,9 @@ function Initialize-SettingsWindow {
         }
         $script:Settings.CloseAnyway = $false
         if ($script:Settings.PasswordEye) { Set-PasswordShown $script:Settings.PasswordEye $false }
+        # Hidden, it hands the focus on as a closed window does (Register-OwnerFocus): its owner takes it first. Only
+        # now: kept open above, it keeps the keyboard, and the next Échap is its own.
+        Set-OwnerFocus $settingsWindow
         $settingsWindow.Hide()
     })
     $window.Add_KeyDown({
