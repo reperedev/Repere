@@ -71,13 +71,15 @@ function Get-SearchTimeoutText {
     # Why a domain has no rows when it didn't answer in time, in the count's tooltip and the search's error.
     (Tr 'pas de réponse après {0} secondes (contrôleur de domaine injoignable ?)') -f $script:SearchAnswerTimeout
 }
-# Each page's count and empty grid, by its prefix: one row, several ({0}: how many), none, and none for a text ({0});
-# and in the search time's tooltip, a domain's line as screen readers read it (Format-SearchTiming) and the rows'
-# column (Get-SearchTimingTable).
+# Each page's count and empty grid, by its prefix: one row, several ({0}: how many), none, none for a text ({0}), and
+# none the filters let through; and in the search time's tooltip, a domain's line as screen readers read it
+# (Format-SearchTiming) and the rows' column (Get-SearchTimingTable).
 $script:PageCountTexts = @{
     user  = @{ One = Tr '1 utilisateur'; Many = Tr '{0} utilisateurs'; None = Tr 'Aucun utilisateur trouvé.'; NoneFor = Tr 'Aucun utilisateur trouvé pour « {0} ».'
+               Filtered = Tr 'Aucun utilisateur ne correspond au filtre.'
                Timing = Tr '{0} : AD {1} ms, lignes {2} ms ({3} utilisateurs)'; Column = Tr 'Utilisateurs' }
     group = @{ One = Tr '1 groupe'; Many = Tr '{0} groupes'; None = Tr 'Aucun groupe trouvé.'; NoneFor = Tr 'Aucun groupe trouvé pour « {0} ».'
+               Filtered = Tr 'Aucun groupe ne correspond au filtre.'
                Timing = Tr '{0} : AD {1} ms, lignes {2} ms ({3} groupes)'; Column = Tr 'Groupes' }
 }
 # The pages whose columns are saved when Repère closes.
@@ -109,11 +111,12 @@ function Get-ADFilterText([string]$Text, [switch]$Wildcard) {
 function ConvertTo-ComputerNameList([string]$Text) {
     # Computer names as pasted from a ticket or a spreadsheet (Ordinateurs › Liste de noms): separated by spaces, commas,
     # semicolons or line breaks, each once whatever its case, without a domain (DEMO\ORD-01, ord-01.demo.local) or the
-    # account's trailing $.
+    # account's trailing $. An IP address pasted among them stays whole, to be said not found as it was given: cut at
+    # its first dot as a domain is, 10.0.1.14 became « 10 ».
     $names = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($part in $Text -split '[\s,;]+') {
-        $name = $part -replace '^.*\\', '' -replace '\..*$', '' -replace '\$$', ''
+        $name = if ($part -match '^[\d.]+$') { $part } else { $part -replace '^.*\\', '' -replace '\..*$', '' -replace '\$$', '' }
         if ($name -and $seen.Add($name)) { $names.Add($name) }
     }
     # Each name on its own: @() around the call makes the list, empty when there's none.
@@ -879,6 +882,13 @@ function Complete-PageSearch($Page) {
     if (-not $search.KeepFilters -and $Page.ColumnFilter.Active.Count) { Clear-ColumnFilter $Page.ColumnFilter }
     # The accounts deleted while it ran (Remove-UserPageRow): a domain may have answered before their delete.
     if ($search['Removed']) { $found = @($found | Where-Object { -not $search.Removed.Contains("$($_.Domain)|$($_.DistinguishedName)") }) }
+    # And the rows changed while it ran (Sync-PageRow), for the same reason: what was changed wins over what was read.
+    if ($search['Changes']) {
+        foreach ($row in $found) {
+            $changes = $search.Changes["$($row.Domain)|$($row.DistinguishedName)"]
+            if ($changes) { foreach ($name in $changes.Keys) { $row.$name = $changes[$name] } }
+        }
+    }
     Set-PageRow $Page @($found | Sort-Object Name)
     $Page.MultiDomain = $search.Domains.Count -gt 1
     Update-PageColumn $Page
@@ -889,8 +899,9 @@ function Complete-PageSearch($Page) {
     $Page.Errors = $errors
     $Page.TimedOut = @($timedOut)
     $Page.Truncated = @{ Domains = @($truncated); Limit = $search.Limit; MultiDomain = $search.Domains.Count -gt 1 }
-    # A list says its entries not found above the grid rather than in it.
-    $root.FindName("$($prefix)_empty_text").Text = if ($search.Text -and -not $search.Entries.Count) { $words.NoneFor -f $search.Text } else { $words.None }
+    # What the empty grid says when the search found nothing (Update-PageCount). A list says its entries not found above
+    # the grid rather than in it.
+    $Page.EmptyText = if ($search.Text -and -not $search.Entries.Count) { $words.NoneFor -f $search.Text } else { $words.None }
     $Page.NotFound = @($search.Entries | Where-Object { -not $matched.Contains($_) })
     # The domains that failed or were stopped (#236): those entries may be there after all, so the banner says so rather
     # than calling them truly not found. Set on each search that shows rows, as NotFound is: a search stopped before any
@@ -920,6 +931,25 @@ function Set-PageRow($Page, [object[]]$Rows) {
             if ($column.SortMemberPath -eq $sort.PropertyName) { $column.SortDirection = $sort.Direction }
         }
     }
+}
+
+function Sync-PageRow($Page, $Row, [string[]]$Properties) {
+    # A change made to a copy of a row (Déverrouiller's result, its Propriétés read again): its $Properties, on the
+    # page's rows of the same object, whichever search showed them, and on those of a search under way, which may have
+    # read it before the change (Complete-PageSearch). Échap or F5 during Déverrouiller otherwise showed the account still
+    # locked under a report saying it was unlocked. Not before the page is built: it has no rows yet.
+    $key = "$($Row.Domain)|$($Row.DistinguishedName)"
+    $same = @(if ($Page['Rows']) { foreach ($other in $Page.Rows) { if ("$($other.Domain)|$($other.DistinguishedName)" -eq $key) { $other } } })
+    $search = $Page['Search']
+    # Neither: the copy's values aren't read, as it may lack some the page's rows have.
+    if (-not $same.Count -and -not $search) { return }
+    $values = [ordered]@{}
+    foreach ($name in $Properties) { $values[$name] = $Row.$name }
+    foreach ($shown in $same) { foreach ($name in $values.Keys) { $shown.$name = $values[$name] } }
+    if (-not $search) { return }
+    if (-not $search['Changes']) { $search.Changes = @{} }
+    if (-not $search.Changes[$key]) { $search.Changes[$key] = [ordered]@{} }
+    foreach ($name in $values.Keys) { $search.Changes[$key][$name] = $values[$name] }
 }
 
 function Get-SearchLimitText($Truncated) {
@@ -964,6 +994,11 @@ function Update-PageCount($Page) {
     $root.FindName("$($Page.Prefix)_show_all").Visibility = if ($limited) { 'Visible' } else { 'Collapsed' }
     $count.Text = $text
     $root.FindName("$($Page.Prefix)_empty").Visibility = if ($shown) { 'Collapsed' } else { 'Visible' }
+    # Why the grid is empty, as on Ordinateurs: the filter box or the column filters hide every row, or the search found
+    # nothing. Before the first search, what to type, as the page's XAML says it.
+    if (-not $shown -and ($total -or $Page['EmptyText'])) {
+        $root.FindName("$($Page.Prefix)_empty_text").Text = if ($total) { $words.Filtered } else { $Page.EmptyText }
+    }
     $root.FindName("$($Page.Prefix)_export").IsEnabled = $shown -gt 0
 }
 

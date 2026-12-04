@@ -647,16 +647,9 @@ function Update-UserRow {
 function Sync-UserPageRow($Row) {
     # A Propriétés window changed its copy of a row (unlocked, enabled, password reset, its name, email, title…
     # edited): the page's row of the same account, when the page still shows it, takes the same state and values, then
-    # the grid shows it again.
-    $rows = $script:UserPage['Rows']
-    if ($rows) {
-        foreach ($shown in @($rows | Where-Object { $_.DistinguishedName -eq $Row.DistinguishedName -and $_.Domain -eq $Row.Domain })) {
-            foreach ($name in 'State', 'IsEnabled', 'IsLocked', 'IsExpired', 'Password', 'PasswordTone', 'PasswordTip', 'PasswordSort', 'PasswordState', 'PasswordNeverExpires',
-                              'Name', 'Title', 'Department', 'Description', 'Mail', 'Text') {
-                $shown.$name = $Row.$name
-            }
-        }
-    }
+    # the grid shows it again; so do the rows of a search under way (Sync-PageRow).
+    Sync-PageRow $script:UserPage $Row 'State', 'IsEnabled', 'IsLocked', 'IsExpired', 'Password', 'PasswordTone', 'PasswordTip', 'PasswordSort', 'PasswordState', 'PasswordNeverExpires',
+                                     'Name', 'Title', 'Department', 'Description', 'Mail', 'Text'
     Update-UserRow
 }
 
@@ -742,6 +735,8 @@ function Complete-UserAccountWrite($Write, $Outcome) {
                 $row.IsEnabled = $Write.Action -eq 'Enable'
                 $row.State = Get-UserState $row.IsEnabled $row.IsLocked $row.IsExpired
             }
+            # The rows shown since, or still to show, of the same account: a search may have read it before (Échap, F5).
+            Sync-PageRow $script:UserPage $row 'IsLocked', 'IsEnabled', 'State'
         }
         Get-WriteLine $row.Login $answer $Outcome.Timeout
     }

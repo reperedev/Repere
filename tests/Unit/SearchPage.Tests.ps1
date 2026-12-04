@@ -1,7 +1,7 @@
 ﻿# The Utilisateurs and Groupes pages' search (SearchPage.ps1), on the users' page with only the controls a search reads:
 # what Tout afficher runs again after a search cancelled before any domain answered (#235), a search asked for while
-# another runs (#237), the cancelled jobs the page's timer disposes of (#237), and the width a column resized keeps
-# (#277).
+# another runs (#237), the cancelled jobs the page's timer disposes of (#237), the width a column resized keeps
+# (#277), and a change's result on the rows shown, whichever search read them (the computers' too).
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
@@ -38,6 +38,9 @@ BeforeAll {
   <TextBlock x:Name="user_time"/>
   <Border x:Name="user_not_found"/>
   <Border x:Name="user_empty"/>
+  <TextBlock x:Name="user_empty_text"/>
+  <TextBlock x:Name="user_scope"/>
+  <DataGrid x:Name="user_grid"/>
 </StackPanel>
 '@)
         foreach ($domain in @(Tr 'Tous les domaines') + $script:domainList) { $null = $root.FindName('user_domain').Items.Add($domain) }
@@ -274,6 +277,274 @@ Describe 'A search asked for while another runs (#237)' {
         Update-PageSearch $page
         $script:search.Stopping.Count | Should -Be 0
         $page.Timer.IsEnabled | Should -BeFalse
+    }
+}
+
+Describe 'A change made during a search, or after it was stopped early, on the rows shown' {
+    BeforeAll {
+        # ComputerPage.ps1 and ComputerActions.ps1 load only with the window: what a change does to the computers' rows,
+        # alone, from their source. Update-RowText needs the grid's columns: a row's text isn't what's tested here.
+        $sources = @{
+            (Join-Path $script:RepereSource 'ComputerPage.ps1') = 'Save-RowChange', 'Sync-ShownRow', 'Set-RowDescription', 'Set-RowState', 'Merge-RowChange'
+            (Join-Path $script:RepereSource 'ComputerActions.ps1') = , 'Set-RowLocation'
+        }
+        foreach ($path in $sources.Keys) {
+            $ast = Get-RepereScriptAst $path
+            foreach ($name in $sources[$path]) {
+                $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+        }
+        function Update-RowText($Row) {}
+        # What the main script gives the users' page (not loaded here): the bar and the report, kept, not shown. The
+        # page's buttons aren't built: the actions have nothing to follow.
+        $script:Reported = [System.Collections.Generic.List[string]]::new()
+        function Hide-ActionNotice {}
+        function Show-ActionReport { param([string[]]$Lines, [string]$Title, $Owner, [string]$Many, [string[]]$Outcome) $script:Reported.Add("$Title | $($Lines -join ' | ')") }
+        function Update-UserAction {}
+
+        function New-ComputerTestRow([string]$Name, [string]$Description = 'Accueil') {
+            # A row of the Ordinateurs page, enabled, in OU=Postes of demo.local.
+            [pscustomobject]@{
+                ComputerName = $Name; Domain = 'demo.local'; DistinguishedName = "CN=$Name,OU=Postes,DC=demo,DC=local"; Description = $Description
+                Disabled = $null; IsOn = $true; ShortPath = 'demo.local/Postes'; OUPath = 'Postes'; Text = ''
+            }
+        }
+
+        function New-UserTestRow {
+            # A row of the Utilisateurs page: Marc Durand, locked.
+            [pscustomobject]@{ Name = 'Marc Durand'; Login = 'mdurand'; Domain = 'demo.local'; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local'
+                               IsLocked = $true; IsEnabled = $true; State = 'Verrouillé' }
+        }
+
+        function Complete-TestUnlock($Row) {
+            # Déverrouiller's result for $Row, unlocked, as Start-ADWrite gives it to Complete-UserAccountWrite.
+            Complete-UserAccountWrite @{ Action = 'Unlock'; Rows = @($Row); Title = 'Déverrouiller'; Owner = 'test' } @{ Progress = @{ 0 = @{ Problem = $null } }; TimedOut = $false; Problem = $null; Timeout = 5 }
+        }
+    }
+
+    BeforeEach {
+        $script:Reported.Clear()
+        $script:searchPool = $null
+        $script:search.Current = $null
+        $script:results = @{ Rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new() }
+        $script:SavedUserPage = $script:UserPage
+        $script:SavedPageSearchSettings = $script:PageSearchSettings.Clone()
+    }
+
+    AfterEach {
+        Wait-StoppedJob
+        if ($script:searchPool) { $script:searchPool.Dispose(); $script:searchPool = $null }
+        $script:UserPage = $script:SavedUserPage
+        $script:PageSearchSettings = $script:SavedPageSearchSettings
+    }
+
+    It 'Ordinateurs › Désactiver after Échap: the rows shown, read before the change, show those computers disabled' {
+        # The change holds the rows it was asked from; the grid shows those of the search stopped meanwhile, read before.
+        $asked = New-ComputerTestRow 'ORD-01'
+        $shown = New-ComputerTestRow 'ORD-01'
+        $other = New-ComputerTestRow 'ORD-02'
+        $script:results.Rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new([object[]]@($shown, $other))
+        Set-RowState $asked $false
+        "$($shown.IsOn) $($shown.Disabled)" | Should -BeExactly 'False Désactivé'
+        $other.IsOn | Should -BeTrue
+        Set-RowState $asked $true
+        "$($shown.IsOn) $($shown.Disabled)" | Should -BeExactly 'True '
+    }
+
+    It 'Ordinateurs › a description changed, a move and a delete: the rows shown of those computers follow' {
+        $asked = New-ComputerTestRow 'ORD-01'
+        $shown = New-ComputerTestRow 'ORD-01'
+        $gone = New-ComputerTestRow 'ORD-03'
+        $script:results.Rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new([object[]]@($shown, (New-ComputerTestRow 'ORD-02'), $gone))
+        Set-RowDescription $asked 'Salle de réunion'
+        $shown.Description | Should -BeExactly 'Salle de réunion'
+        Set-RowDescription $asked ''
+        $shown.Description | Should -BeNullOrEmpty
+        Set-RowLocation $asked 'CN=ORD-01,OU=Communs,OU=Postes,DC=demo,DC=local'
+        "$($shown.DistinguishedName) | $($shown.OUPath)" | Should -BeExactly 'CN=ORD-01,OU=Communs,OU=Postes,DC=demo,DC=local | Postes › Communs'
+        # Supprimer de l'AD: its Done removes the row it holds (no longer shown), then says so.
+        $deleted = New-ComputerTestRow 'ORD-03'
+        $null = $script:results.Rows.Remove($deleted)
+        Save-RowChange $deleted.DistinguishedName 'Removed' $true
+        @($script:results.Rows.ComputerName) | Should -Be @('ORD-01', 'ORD-02')
+    }
+
+    It 'Ordinateurs › a search under way gets the change too, for the rows it read before' {
+        $script:search.Current = @{ Changes = @{} }
+        Set-RowState (New-ComputerTestRow 'ORD-01') $false
+        $script:search.Current.Changes['CN=ORD-01,OU=Postes,DC=demo,DC=local|Enabled'] | Should -BeFalse
+    }
+
+    It 'Ordinateurs › a search under way: its rows get the changes made meanwhile, through each move (<Case>)' -ForEach @(
+        @{ Case = 'edited, then moved'; Steps = 'Description', 'Communs'; Expected = 'CN=ORD-01,OU=Communs,OU=Postes,DC=demo,DC=local | Salle de réunion | True' }
+        @{ Case = 'moved, then edited'; Steps = 'Communs', 'Description'; Expected = 'CN=ORD-01,OU=Communs,OU=Postes,DC=demo,DC=local | Salle de réunion | True' }
+        @{ Case = 'disabled, moved twice'; Steps = 'Disable', 'Communs', 'Ateliers'; Expected = 'CN=ORD-01,OU=Ateliers,OU=Postes,DC=demo,DC=local | Accueil | False' }
+        @{ Case = 'moved, then back'; Steps = 'Communs', 'Postes', 'Description'; Expected = 'CN=ORD-01,OU=Postes,DC=demo,DC=local | Salle de réunion | True' }
+        @{ Case = 'moved, then deleted'; Steps = 'Communs', 'Remove'; Expected = 'Removed' }
+    ) {
+        # The changes as the actions make them on the rows they hold while the search runs; then the rows it read
+        # before, as Complete-Search gets them (each domain's), once it's no longer under way.
+        $script:search.Current = @{ Changes = @{} }
+        $asked = New-ComputerTestRow 'ORD-01'
+        $places = @{ Postes = 'OU=Postes,DC=demo,DC=local'; Communs = 'OU=Communs,OU=Postes,DC=demo,DC=local'; Ateliers = 'OU=Ateliers,OU=Postes,DC=demo,DC=local' }
+        foreach ($step in $Steps) {
+            switch ($step) {
+                'Description' { Set-RowDescription $asked 'Salle de réunion' }
+                'Disable' { Set-RowState $asked $false }
+                'Remove' { Save-RowChange $asked.DistinguishedName 'Removed' $true }
+                default { Set-RowLocation $asked "CN=ORD-01,$($places[$step])" }
+            }
+        }
+        $changes = $script:search.Current.Changes
+        $script:search.Current = $null
+        $read = New-ComputerTestRow 'ORD-01'
+        $found = [System.Collections.Generic.List[object]]::new()
+        $found.Add(@($read))
+        $found.Add(@(New-ComputerTestRow 'ORD-02'))
+        Merge-RowChange $changes $found
+        $result = if ($read.PSObject.Properties['Removed']) { 'Removed' } else { "$($read.DistinguishedName) | $($read.Description) | $($read.IsOn)" }
+        $result | Should -BeExactly $Expected
+        $found[1][0].PSObject.Properties['Removed'] | Should -BeNullOrEmpty
+    }
+
+    It 'Utilisateurs › Déverrouiller after Échap or F5: the rows shown since show the account unlocked' {
+        $page = New-TestPage ''
+        $asked = New-UserTestRow
+        $shown = New-UserTestRow
+        $page.Rows[0] = $shown
+        $page.Action = {}
+        $script:UserPage = $page
+        Complete-TestUnlock $asked
+        "$($shown.IsLocked) $($shown.State)" | Should -BeExactly 'False Actif'
+        $script:Reported[-1] | Should -BeExactly 'Déverrouiller | ✔ mdurand'
+    }
+
+    It 'Utilisateurs › F5 during Déverrouiller: the rows the search shows, read before the unlock, show the account unlocked' {
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2)
+        $script:searchPool.Open()
+        # The search reads the account still locked: it answers before the unlock is done.
+        $page = New-TestPage @'
+param($Domain, $LdapFilter, $RowBuilder, $Limit, $LockedOnly, $Today, $Clock)
+[pscustomobject]@{ Domain = $Domain; Error = $null; Truncated = $false; Matched = @(); Timing = $null
+                   Rows = @([pscustomobject]@{ Name = 'Marc Durand'; Login = 'mdurand'; Domain = $Domain; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local'
+                                               IsLocked = $true; IsEnabled = $true; State = 'Verrouillé' }) }
+'@
+        $page.Action = {}
+        $page.ColumnFilter = @{ Active = @{} }
+        $script:UserPage = $page
+        $asked = New-UserTestRow
+        $page.Rows[0] = $asked
+        $page.Root.FindName('user_domain').SelectedItem = 'demo.local'
+        $page.Root.FindName('user_query').Text = 'marc'
+        Invoke-PageSearch $page
+        foreach ($job in $page.Search.Jobs) { $job.Handle.AsyncWaitHandle.WaitOne(10000) | Should -BeTrue }
+        Complete-TestUnlock $asked
+        Update-PageSearch $page
+        $page.Search | Should -BeNullOrEmpty
+        $page.Rows | Should -HaveCount 1
+        [object]::ReferenceEquals($page.Rows[0], $asked) | Should -BeFalse
+        "$($page.Rows[0].IsLocked) $($page.Rows[0].State)" | Should -BeExactly 'False Actif'
+    }
+}
+
+Describe 'Ordinateurs › OU dont le nom commence par: the OUs each search looks up' {
+    BeforeAll {
+        Import-RepereFakeAD
+        # ComputerPage.ps1 loads only with the window: its per-domain search script and Start-DomainSearch alone, from
+        # its source.
+        $computerPage = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerPage.ps1')
+        $assignment = $computerPage.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'domainSearchScript'
+        }, $true)
+        $script:DomainSearch = $assignment.Right.Find({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true).ScriptBlock.GetScriptBlock()
+        $definition = $computerPage.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-DomainSearch' }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+        $script:SpecsCollectorPath = Join-Path $script:RepereSource 'PCSpecs.ps1'
+
+        function Search-NamedOU($NamedOUs) {
+            # demo.local's computers in the OUs named Postes…, those OUs given ($NamedOUs) or looked up ($null).
+            & $script:DomainSearch -Domain 'demo.local' -Filter "Name -like '*'" -SearchBase '' -OUName 'Postes' -NamedOUs $NamedOUs -CreatedBefore $null -Address '' -KeyId '' `
+                -HasPrefix $false -RowBuilder '' -SpecsPath $script:SpecsCollectorPath -Today (Get-Date) -TextProperties @() -Limit 0 -SortBy 'ComputerName' -Clock $null
+        }
+    }
+
+    BeforeEach { $script:searchPool = $null }
+    AfterEach {
+        $script:search.Current = $null
+        if ($script:searchPool) { $script:searchPool.Dispose(); $script:searchPool = $null }
+    }
+
+    It 'Finds the OUs when it looks them up; the OUs found earlier, one renamed since, make the domain fail' {
+        $looked = Search-NamedOU $null
+        $looked.Error | Should -BeNullOrEmpty
+        @($looked.NamedOUs) | Should -Be @('OU=Postes,DC=demo,DC=local')
+        @($looked.Rows).Count | Should -BeGreaterThan 0
+        # Kept for the session, they made every later search for that name fail until Repère was restarted.
+        (Search-NamedOU @('OU=Postes-avant,DC=demo,DC=local')).Error | Should -BeLike '*not found*'
+    }
+
+    It 'Gives a new search no OUs, so it looks them up; Tout afficher, the same search, those it found' {
+        # Each job says the OUs it was given.
+        $script:rowBuilderScript = ''
+        $script:domainSearchScript = 'param($Domain, $Filter, $SearchBase, $OUName, $NamedOUs, $CreatedBefore, $Address, $KeyId, $HasPrefix, $RowBuilder, $SpecsPath, $Today, $TextProperties, $Limit, $SortBy, $Clock) "$Domain=$(@($NamedOUs) -join ";")"'
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2)
+        $script:searchPool.Open()
+        $given = {
+            param($Request)
+            # As Start-ComputerSearch starts it, then what each domain's job was given.
+            $script:search.Current = $Request.Clone()
+            $script:search.Current.Jobs = @()
+            Start-DomainSearch
+            @(foreach ($job in $script:search.Current.Jobs) { try { @($job.Shell.EndInvoke($job.Handle))[0] } finally { $job.Shell.Dispose() } }) -join ' | '
+        }
+        $request = @{ Domains = @('demo.local', 'nord.demo.local'); Filter = "Name -like '*'"; SearchBase = ''; OUName = 'Postes'; NamedOUs = @{}; CreatedBefore = $null
+                      Address = $null; KeyId = $null; HasPrefix = $false; Today = (Get-Date).Date; TextProperties = @(); Limit = 1; SortBy = 'ComputerName' }
+        & $given $request | Should -BeExactly 'demo.local= | nord.demo.local='
+        # What Complete-Search keeps of the domains that answered: Tout afficher runs a copy of the request shown.
+        $request.NamedOUs['demo.local'] = @('OU=Postes,DC=demo,DC=local')
+        & $given $request.Clone() | Should -BeExactly 'demo.local=OU=Postes,DC=demo,DC=local | nord.demo.local='
+    }
+}
+
+Describe 'The empty grid says why it is empty' {
+    BeforeAll {
+        function New-CountPage([string]$Prefix, [object[]]$Rows) {
+            # A page with only what its count reads, its empty grid saying what to type, as before the first search.
+            $root = [System.Windows.Markup.XamlReader]::Parse((@'
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Button x:Name="p_show_all"/><Button x:Name="p_export"/><TextBlock x:Name="p_count"/><Border x:Name="p_empty"/>
+  <TextBlock x:Name="p_empty_text" Text="Entrez un nom, puis Rechercher."/>
+</StackPanel>
+'@).Replace('"p_', """$($Prefix)_"))
+            $list = [System.Collections.ObjectModel.ObservableCollection[object]]::new([object[]]$Rows)
+            @{ Root = $root; Prefix = $Prefix; Rows = $list; View = [System.Windows.Data.CollectionViewSource]::GetDefaultView($list); Truncated = $null; Errors = [ordered]@{} }
+        }
+    }
+
+    It 'Says the filters hide every row (<Prefix>), as Ordinateurs does, then the rows once they show again' -ForEach @(
+        @{ Prefix = 'user'; Expected = 'Aucun utilisateur ne correspond au filtre.' }
+        @{ Prefix = 'group'; Expected = 'Aucun groupe ne correspond au filtre.' }
+    ) {
+        $page = New-CountPage $Prefix @([pscustomobject]@{ Name = 'Bertrand' }, [pscustomobject]@{ Name = 'Durand' })
+        $page.EmptyText = $script:PageCountTexts[$Prefix].None
+        $page.View.Filter = [Predicate[object]]{ param($row) $false }
+        Update-PageCount $page
+        $page.Root.FindName("$($Prefix)_empty").Visibility | Should -Be 'Visible'
+        $page.Root.FindName("$($Prefix)_empty_text").Text | Should -BeExactly $Expected
+        $page.View.Filter = $null
+        Update-PageCount $page
+        $page.Root.FindName("$($Prefix)_empty").Visibility | Should -Be 'Collapsed'
+    }
+
+    It 'Says the search found nothing when it did, and what to type before the first search' {
+        $page = New-CountPage 'user' @()
+        Update-PageCount $page
+        $page.Root.FindName('user_empty_text').Text | Should -BeExactly 'Entrez un nom, puis Rechercher.'
+        $page.EmptyText = (Tr 'Aucun utilisateur trouvé pour « {0} ».') -f 'zz'
+        Update-PageCount $page
+        $page.Root.FindName('user_empty_text').Text | Should -BeExactly 'Aucun utilisateur trouvé pour « zz ».'
     }
 }
 

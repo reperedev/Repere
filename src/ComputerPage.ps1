@@ -294,10 +294,6 @@ Read-SearchSetting
 # The settings as they are when Repère closes.
 $win.Add_Closing({ Save-SearchSetting })
 
-# The OUs a name finds in each domain (Recherche avancée's OU nommées), by domain and name: looked up on the first
-# search there and kept for the session (they rarely change). A hashtable so the search can fill it in.
-$namedOUs = @{}
-
 # The rows of the last search (Rows), and the grid's view of them (View), which sorts them and applies the filter box.
 # Each row holds what the grid shows and what the actions need. Failed: every domain failed. ErrorText / ErrorDetails:
 # the domains that failed, kept so filtering doesn't hide them. Query: the filter box's text, as the view's filter reads it.
@@ -656,8 +652,8 @@ function Show-SearchError([string]$Text, [string]$Details) {
 
 # Searches one domain, in a background runspace. Returns what it found, or its error, as one object. SearchBase: the
 # OU searched (with the OUs under it) instead of the whole domain. OUName: the OUs whose name starts so are searched
-# instead (with theirs); NamedOUs are those OUs when already known, otherwise $null and they're looked up (and returned
-# to be kept).
+# instead (with theirs); NamedOUs are those OUs when this search already knows them (Tout afficher), otherwise $null and
+# they're looked up (and returned, for Tout afficher).
 # Address: for « Adresse IP », the computer the DNS names for it (PTR). Without such a name, the computers the name's box
 # finds are each looked up instead, keeping those whose name gives the address: slower, so only with a prefix, and 300
 # computers at most. Without a prefix, or past 300, Need says what the name's box needs (Name, NarrowerName): the page
@@ -799,8 +795,36 @@ function Set-Searching([bool]$Searching) {
 }
 
 function Save-RowChange([string]$DistinguishedName, [string]$Property, $Value) {
-    # A change made to a row while a search runs: the search may have read that computer before it.
+    # A change made to a row (a change's result, its Propriétés read again): a search under way gets it, as it may have
+    # read that computer before; so do the rows shown of the same computer (Sync-ShownRow).
     if ($script:search.Current) { $script:search.Current.Changes["$DistinguishedName|$Property"] = $Value }
+    Sync-ShownRow $DistinguishedName $Property $Value
+}
+
+function Sync-ShownRow([string]$DistinguishedName, [string]$Property, $Value) {
+    # A change's result, on the rows shown of that computer, whichever search read them. Annuler (Échap) or a new search
+    # while Désactiver runs on 40 computers shows rows read before the change: other objects than those it changes, which
+    # would otherwise show them still enabled under a report saying they're disabled. Set here, not with Set-RowState and
+    # the others, which come back to this function. Description: as Set-RowDescription leaves it; Enabled: a [bool];
+    # DistinguishedName: where it was moved; Removed: deleted from AD. A plain loop: it runs once per computer changed,
+    # over every row shown.
+    $same = @(foreach ($row in $script:results.Rows) { if ($row.DistinguishedName -eq $DistinguishedName) { $row } })
+    foreach ($row in $same) {
+        switch ($Property) {
+            'Description' { $row.Description = $Value; Update-RowText $row }
+            'Enabled' {
+                $row.Disabled = if ($Value) { $null } else { Tr 'Désactivé' }
+                $row.IsOn = [bool]$Value
+            }
+            'DistinguishedName' {
+                $row.DistinguishedName = $Value
+                $row.ShortPath = Get-ShortPath $Value
+                $row.OUPath = Get-OUPath $Value
+                Update-RowText $row
+            }
+            'Removed' { $null = $script:results.Rows.Remove($row) }
+        }
+    }
 }
 
 function Invoke-Search([string]$ForUser) {
@@ -941,6 +965,9 @@ function Invoke-Search([string]$ForUser) {
         SearchBase = if ($advanced.Scope -eq 'OU') { $advanced.OU } else { '' }; OUName = if ($advanced.Scope -eq 'OUName') { $advanced.OUName } else { '' }
         Advanced = $advanced.Clone(); Address = $address; KeyId = $keyId; HasPrefix = $hasPrefix; Prefix = $prefixText.Trim(); Limit = $script:SearchLimit
         Names = $names; ForUser = $ForUser; Entry = $entry
+        # OU dont le nom commence par: the OUs the name finds, by domain, looked up by this search (Complete-Search) and
+        # kept with it for Tout afficher. A new search looks them up again: one created or renamed since is found.
+        NamedOUs = @{}
         SortBy = Get-SearchSort $(if (-not ($noDescription -or $byList -or $byAddress -or $byKey) -and $hasSearchTerm) { $termText })
     }
 }
@@ -982,7 +1009,7 @@ function Show-AllResult {
 function Get-ComputerSearchControl { $textBoxPrefix, $textBoxSearchTerm, $script:searchButton }
 
 function Start-ComputerSearch($Request) {
-    # A search as asked ($Request: Filter, Domains, SearchBase, OUName, CreatedBefore, Advanced, Address, KeyId, HasPrefix, Prefix, Limit), one job
+    # A search as asked ($Request: Filter, Domains, SearchBase, OUName, NamedOUs, CreatedBefore, Advanced, Address, KeyId, HasPrefix, Prefix, Limit), one job
     # per domain; Update-Search shows the rows once all have answered. The previous rows stay until the new ones are ready.
     # The request becomes the last search only once a domain has answered (Complete-Search).
     $script:showAllButton.Visibility = 'Collapsed'
@@ -1014,7 +1041,7 @@ function Start-DomainSearch {
     $current.Jobs = @(foreach ($domain in $current.Domains) {
         $shell = [powershell]::Create()
         $shell.RunspacePool = $script:searchPool
-        $knownOUs = if ($current.OUName -and $script:namedOUs.ContainsKey("$domain|$($current.OUName)")) { , $script:namedOUs["$domain|$($current.OUName)"] } else { $null }
+        $knownOUs = if ($current.OUName -and $current.NamedOUs.ContainsKey($domain)) { , $current.NamedOUs[$domain] } else { $null }
         $clock = New-SearchClock
         $null = $shell.AddScript($script:domainSearchScript).AddParameters(@{
             Domain = $domain; Filter = $current.Filter; SearchBase = $current.SearchBase; OUName = $current.OUName; NamedOUs = $knownOUs; CreatedBefore = $current.CreatedBefore
@@ -1115,6 +1142,28 @@ function Show-SearchResult($Typed) {
     Set-ResultFocus $dataGrid (Get-ComputerSearchControl) $Typed
 }
 
+function Merge-RowChange($Changes, $Found) {
+    # The changes made from the window while a search ran (Save-RowChange: by DN and property), on the rows it read
+    # ($Found: each domain's), which may be from before them. A computer moved meanwhile is followed to each DN it had,
+    # in turn: what was changed before a move is under its DN of then, what was changed after it under the new one. One
+    # deleted is marked Removed, to be left out.
+    foreach ($domainRows in @($Found)) {
+        foreach ($row in @($domainRows)) {
+            $dn = $row.DistinguishedName
+            # Each DN once: moved back where it was, it would go round.
+            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            while ($seen.Add($dn)) {
+                if ($Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; break }
+                if ($Changes.ContainsKey("$dn|Description")) { Set-RowDescription $row $Changes["$dn|Description"] }
+                if ($Changes.ContainsKey("$dn|Enabled")) { Set-RowState $row ([bool]$Changes["$dn|Enabled"]) }
+                if (-not $Changes.ContainsKey("$dn|DistinguishedName")) { break }
+                $dn = $Changes["$dn|DistinguishedName"]
+                Set-RowLocation $row $dn
+            }
+        }
+    }
+}
+
 function Complete-Search {
     $current = $script:search.Current
     $script:searchTimer.Stop()
@@ -1153,9 +1202,11 @@ function Complete-Search {
         if ($answer.Error) {
             Write-Host ((Tr 'Erreur de recherche AD ({0}) : {1}') -f $job.Domain, $answer.Error)
             $errors[$job.Domain] = $answer.Error
+            # An OU found before may have been renamed or deleted since: Tout afficher looks them up again.
+            if ($current.OUName) { $current.NamedOUs.Remove($job.Domain) }
             continue
         }
-        if ($current.OUName -and $null -ne $answer.NamedOUs) { $script:namedOUs["$($job.Domain)|$($current.OUName)"] = @($answer.NamedOUs) }
+        if ($current.OUName -and $null -ne $answer.NamedOUs) { $current.NamedOUs[$job.Domain] = @($answer.NamedOUs) }
         if ($answer.Truncated) { $truncated.Add($job.Domain) }
         if ($answer.PSObject.Properties['Need'] -and $answer.Need) { $needs.Add($answer.Need) }
         if ($answer.PSObject.Properties['Timing'] -and $answer.Timing) { $timings[$job.Domain] = $answer.Timing }
@@ -1163,22 +1214,7 @@ function Complete-Search {
     }
 
     # What was changed from the window during the search wins over what the search read (rarely anything).
-    if ($current.Changes.Count) {
-        foreach ($domainRows in @($found)) {
-            foreach ($row in @($domainRows)) {
-                $dn = $row.DistinguishedName
-                if ($current.Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; continue }
-                # Moved during the search: the changes made after the move are kept under its new DN.
-                if ($current.Changes.ContainsKey("$dn|DistinguishedName")) {
-                    $dn = $current.Changes["$dn|DistinguishedName"]
-                    Set-RowLocation $row $dn
-                    if ($current.Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; continue }
-                }
-                if ($current.Changes.ContainsKey("$dn|Description")) { Set-RowDescription $row $current.Changes["$dn|Description"] }
-                if ($current.Changes.ContainsKey("$dn|Enabled")) { Set-RowState $row ([bool]$current.Changes["$dn|Enabled"]) }
-            }
-        }
-    }
+    if ($current.Changes.Count) { Merge-RowChange $current.Changes $found }
 
     # No domain answered: cancelled before any did (or before the runspaces were ready), so the previous results stay,
     # and with them the search Tout afficher runs again.
