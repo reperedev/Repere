@@ -154,7 +154,8 @@ Describe 'Start-ComputerGuard: the guard read in the background, the window usab
         # a search runspace with the fake AD, as Repère opens them. The fake AD made again: the checks above deleted
         # ORD-06, whose contents one of these reads.
         Import-RepereFakeAD
-        foreach ($name in 'Read-ComputerGuard', 'Start-ComputerGuard', 'ConvertTo-ReadComputer', 'Show-ComputerGuard', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey') {
+        foreach ($name in 'Read-ComputerGuard', 'Start-ComputerGuard', 'ConvertTo-ReadComputer', 'Show-ComputerGuard', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey',
+                  'Read-ComputerKeyCopy', 'Start-ComputerKeyCopy', 'Complete-ComputerKeyCopy') {
             $definition = $actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
             . ([scriptblock]::Create($definition.Extent.Text))
         }
@@ -233,6 +234,88 @@ Describe 'Start-ComputerGuard: the guard read in the background, the window usab
         @($script:Allowed[0].Selected.ComputerName) | Should -Be @('ORD-06')
         $script:Allowed[0].Contents.Text | Should -BeLike 'ORD-06 : aucune clé BitLocker*Aussi supprimé : Windows Virtual Machine (serviceConnectionPoint)*'
         $script:Allowed[0].Contents.Others | Should -Be 1
+        $script:Allowed[0].Contents.Keys | Should -Be 0
+    }
+
+    It "Lists the keys Supprimer de l'AD deletes by their date and ID, how many, never their recovery passwords" {
+        Start-ComputerGuard "Supprimer de l'AD" 'trash' @(New-GuardRow 'ORD-09') -WithContents {
+            param($selected, $skipped, $contents)
+            $script:Allowed.Add(@{ Selected = $selected; Contents = $contents })
+        }
+        Wait-Guard
+        $contents = $script:Allowed[0].Contents
+        $contents.Keys | Should -Be 3
+        $contents.Text | Should -BeLike 'ORD-09 : 3 clés BitLocker*ID 6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*ID C93B8E05-*ID A2E47C19-*'
+        $contents.Text | Should -Not -BeLike '*418649*'
+        $contents.Text | Should -Not -BeLike '*Mot de passe*'
+    }
+
+    It 'Copier les clés reads the passwords then, in the background, Supprimer waiting meanwhile' {
+        function Update-DialogOk { }
+        $script:Copy = $null
+        Mock Complete-ComputerKeyCopy { $script:Copy = @{ Read = $Read; Problem = $Problem; Ok = $Dialog.Content.Children[1].IsEnabled } }
+        $dialog = [System.Windows.Window]::new()
+        $panel = [System.Windows.Controls.StackPanel]::new()
+        $button = [System.Windows.Controls.Button]::new()
+        $ok = [System.Windows.Controls.Button]::new()
+        $ok.Name = 'dialog_ok'
+        $null = $panel.Children.Add($button)
+        $null = $panel.Children.Add($ok)
+        $dialog.Content = $panel
+        Start-ComputerKeyCopy $button @(New-GuardRow 'ORD-09')
+        $button.IsEnabled | Should -BeFalse
+        $ok.IsEnabled | Should -BeFalse
+        Wait-Guard
+        $script:Copy.Problem | Should -BeNullOrEmpty
+        $script:Copy.Read.Keys | Should -Be 3
+        $script:Copy.Read.Text | Should -BeLike '*6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*418649-302104-655721-128930-583011-472560-090288-361757*'
+        # Still waiting when the read ended: Complete-ComputerKeyCopy gives Supprimer back.
+        $script:Copy.Ok | Should -BeFalse
+    }
+}
+
+Describe 'Complete-ComputerKeyCopy: what Copier les clés does with the keys read' {
+    BeforeAll {
+        $actions = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        $definition = $actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Complete-ComputerKeyCopy' }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+        # The main script's, which loads only with the window.
+        function Update-DialogOk { $script:OkUpdated = $true }
+    }
+
+    BeforeEach {
+        $script:Copied = $null
+        $script:OkUpdated = $false
+        Mock Set-SecretClipboard { $script:Copied = $Text; $true }
+        Mock Show-CopyFeedback { }
+        $script:Status = [System.Windows.Controls.TextBlock]::new()
+        $script:Button = [System.Windows.Controls.Button]::new()
+        $script:Button.IsEnabled = $false
+        $script:Button.CommandParameter = @{ Status = $script:Status }
+    }
+
+    It 'Copies them as a secret, says how many, and gives Supprimer back' {
+        $dialog = [pscustomobject]@{ IsVisible = $true; Cursor = $null }
+        Complete-ComputerKeyCopy $script:Button $dialog @{ Text = 'ORD-09 …'; Keys = 3 } $null
+        $script:Copied | Should -BeExactly 'ORD-09 …'
+        $script:Status.Text | Should -BeExactly '3 clés copiées'
+        $script:Button.IsEnabled | Should -BeTrue
+        $script:OkUpdated | Should -BeTrue
+    }
+
+    It 'Says why the keys were not read, and copies nothing' {
+        $dialog = [pscustomobject]@{ IsVisible = $true; Cursor = $null }
+        Complete-ComputerKeyCopy $script:Button $dialog $null 'Access is denied'
+        $script:Copied | Should -BeNullOrEmpty
+        $script:Status.Text | Should -BeLike 'Clés non lues : *'
+        $script:OkUpdated | Should -BeTrue
+    }
+
+    It 'Copies nothing once the confirmation has closed' {
+        $dialog = [pscustomobject]@{ IsVisible = $false; Cursor = $null }
+        Complete-ComputerKeyCopy $script:Button $dialog @{ Text = 'ORD-09 …'; Keys = 3 } $null
+        $script:Copied | Should -BeNullOrEmpty
+        $script:Status.Text | Should -BeNullOrEmpty
     }
 
     It 'Leaves the window''s thread out of it: Get-ComputerGuard is only called by the background read' {

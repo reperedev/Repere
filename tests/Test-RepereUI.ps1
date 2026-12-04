@@ -987,7 +987,7 @@ function Wait-FailureReport([string]$Title) {
 }
 
 function Get-BitLockerKeyRow($Dialog) {
-    # Clés BitLocker's keys, top to bottom: each key's box is named after it (computer | date | status | ID | password).
+    # Clés BitLocker's keys, top to bottom: each key's box is named after it (computer | date | status | ID), never its password.
     $isBox = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)
     @($Dialog.FindAll($Descendants, $isBox) | Where-Object { $_.Current.AutomationId -like 'bitlocker_key_*' } |
         Sort-Object { $_.Current.BoundingRectangle.Top } | ForEach-Object { $_.Current.Name })
@@ -1244,10 +1244,10 @@ function Test-ResultMenu {
         Start-Sleep -Milliseconds 300
         $isBadge = [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'ID cherché')
         $badges = @($dialog.FindAll($Descendants, $isBadge))
-        # On the 2024 key: the badge's key box is named after the key (computer | date | status | ID | password).
+        # On the 2024 key: the badge's key box is named after the key (computer | date | status | ID).
         $box = if ($badges.Count -eq 1) { $badges[0] }
         while ($box -and $box.Current.ControlType -ne [System.Windows.Automation.ControlType]::CheckBox) { $box = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($box) }
-        if ($badges.Count -ne 1 -or -not $box -or $box.Current.Name -notlike '*| A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54 |*') {
+        if ($badges.Count -ne 1 -or -not $box -or $box.Current.Name -notlike '*| A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54') {
             $problems.Add("$($badges.Count) « ID cherché » in the dialog, on: '$(if ($box) { $box.Current.Name })'")
         }
         Close-Dialog $dialog 'dialog_cancel'
@@ -1281,12 +1281,22 @@ function Test-ResultMenu {
         Start-Sleep -Milliseconds 300
         # Disk 1 (C:) first, its January key then the 2024 one, then disk 2 (D:).
         $rows = @(Get-BitLockerKeyRow $dialog)
-        $expected = 'ORD-09 | 2026-01-15 à * | La plus récente | 6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61 | 418649-302104-655721-128930-583011-472560-090288-361757',
-                    'ORD-09 | 2024-03-02 à * | Ancienne | A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54 | 207152-660011-394580-512237-081664-725903-466312-150898',
-                    'ORD-09 | 2025-06-20 à * | La plus récente | C93B8E05-1F6A-4D27-A0B4-3E8F5C7D9A16 | 533841-102498-719620-284317-650650-097185-381194-626701'
+        $expected = 'ORD-09 | 2026-01-15 à * | La plus récente | 6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61',
+                    'ORD-09 | 2024-03-02 à * | Ancienne | A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54',
+                    'ORD-09 | 2025-06-20 à * | La plus récente | C93B8E05-1F6A-4D27-A0B4-3E8F5C7D9A16'
         $listed = $rows.Count -eq 3
         for ($i = 0; $listed -and $i -lt 3; $i++) { $listed = $rows[$i] -like $expected[$i] }
         if (-not $listed) { $problems.Add("rows: $($rows -join ' // ')") }
+        # Each recovery password hidden until its eye shows it, and read as hidden meanwhile.
+        $hidden = (Get-DialogPart $dialog 'bitlocker_password_0').Current.Name
+        if ($hidden -ne 'Mot de passe de récupération masqué') { $problems.Add("before its eye, the first password reads '$hidden'") }
+        Invoke-Element (Get-DialogPart $dialog 'bitlocker_show_0')
+        Start-Sleep -Milliseconds 200
+        $shown = (Get-DialogPart $dialog 'bitlocker_password_0').Current.Name
+        if ($shown -ne '418649-302104-655721-128930-583011-472560-090288-361757') { $problems.Add("its eye shows '$shown'") }
+        Invoke-Element (Get-DialogPart $dialog 'bitlocker_hide_0')
+        Start-Sleep -Milliseconds 200
+        if ((Get-DialogPart $dialog 'bitlocker_password_0').Current.Name -ne $hidden) { $problems.Add('after hiding it, the first password is still shown') }
         if ($ScreenshotDirectory) { Save-Screenshot 'menu-4-cles-bitlocker' $dialog }
         Invoke-Element (Get-DialogPart $dialog 'bitlocker_select_old')
         Start-Sleep -Milliseconds 200
@@ -1296,6 +1306,12 @@ function Test-ResultMenu {
         $confirm = Wait-OwnedDialog $dialog 'Supprimer des clés BitLocker'
         $text = Get-DialogText $confirm
         if ($text -notlike "Supprimer cette clé BitLocker de l'AD ?*A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54*" -or $text -like '*⚠*') { $problems.Add("the confirmation says: '$text'") }
+        # Its recovery password not shown, but copied by Copier les clés.
+        if ($text -like '*207152*') { $problems.Add('the confirmation shows the recovery password') }
+        Set-Clipboard -Value 'avant'
+        Invoke-Element (Get-DialogPart $confirm 'dialog_keys_copy')
+        for ($i = 0; $i -lt 30 -and (Get-DialogPartName $confirm 'dialog_keys_copy') -ne 'Copié'; $i++) { Start-Sleep -Milliseconds 100 }
+        if ("$(Get-Clipboard -Raw)" -notlike '*A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54*207152-660011-394580-512237-081664-725903-466312-150898*') { $problems.Add("Copier les clés copied '$(Get-Clipboard -Raw)'") }
         if (@(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -like 'Remove-*').Count) { $problems.Add('a key was deleted before the confirmation') }
         Invoke-Element (Get-DialogPart $confirm 'dialog_ok')
         Start-Sleep -Milliseconds 400
@@ -1316,7 +1332,7 @@ function Test-ResultMenu {
         $dialog = Wait-Dialog 'Clés BitLocker'
         Start-Sleep -Milliseconds 300
         $rows = @(Get-BitLockerKeyRow $dialog)
-        if ($rows.Count -ne 1 -or $rows[0] -notlike 'ORD-07 | 2025-11-03 à * | La plus récente | 0D8B5F21-7A3C-4E9A-8C16-5B2E9F4A3D70 | non lisible (droits insuffisants)') { $problems.Add("rows: $($rows -join ' // ')") }
+        if ($rows.Count -ne 1 -or $rows[0] -notlike 'ORD-07 | 2025-11-03 à * | La plus récente | 0D8B5F21-7A3C-4E9A-8C16-5B2E9F4A3D70') { $problems.Add("rows: $($rows -join ' // ')") }
         $box = Get-DialogPart $dialog 'bitlocker_key_0'
         $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
         Start-Sleep -Milliseconds 200
@@ -3339,42 +3355,36 @@ function Test-CopyButton {
         if ((Get-Clipboard) -ne 'avant') { $problems.Add("the clipboard holds '$(Get-Clipboard)'") }
         Close-Dialog $dialog 'dialog_cancel'
     }
-    Invoke-Check "Supprimer de l'AD: the keys shown are copied as a secret, by Copier and Ctrl+C, and not at all with the clipboard held" {
+    Invoke-Check "Supprimer de l'AD: the keys shown by date and ID, their passwords read and copied as a secret by Copier les clés only, and not at all with the clipboard held" {
         param($problems)
         Add-Type -AssemblyName System.Windows.Forms
         Invoke-PrefixSearch 'ORD-09'
         $dialog = Open-ActionDialog 'ORD-09' "Supprimer de l'AD…" "Supprimer de l'AD" "Supprimer ORD-09 de l'AD ?*"
         # Closed even when a step fails, so the next checks don't open their windows behind it.
         try {
-            $details = Get-DialogPart $dialog 'dialog_details'
-            $keys = $details.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            $keys = (Get-DialogPart $dialog 'dialog_details').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($keys -notlike 'ORD-09 : 3 clés BitLocker*6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*' -or $keys -like '*418649*') { $problems.Add("the details say '$keys'") }
+            Set-Clipboard -Value 'avant'
+            Invoke-Element (Get-DialogPart $dialog 'dialog_keys_copy')
+            # Read in the background first, then copied: waited for.
+            for ($i = 0; $i -lt 50 -and (Get-DialogPartName $dialog 'dialog_keys_copy') -ne 'Copié'; $i++) { Start-Sleep -Milliseconds 100 }
+            $name = Get-DialogPartName $dialog 'dialog_keys_copy'
+            if ($name -ne 'Copié') { $problems.Add("after the copy, Copier les clés says '$name'") }
+            $copied = "$(Get-Clipboard -Raw)"
             # Kept out of the clipboard history: copied with the formats Windows reads for that (Set-SecretClipboard).
-            $copiedAsSecret = {
-                param([string]$How)
-                $copied = "$(Get-Clipboard -Raw)" -replace "`r", ''
-                if ($copied -ne ($keys -replace "`r", '')) { $problems.Add("$How copied '$copied'") }
-                elseif (-not [System.Windows.Forms.Clipboard]::ContainsData('ExcludeClipboardContentFromMonitorProcessing')) { $problems.Add("$How copied the keys where the clipboard history keeps them") }
-            }
-            Set-Clipboard -Value 'avant'
-            Invoke-Element (Get-DialogPart $dialog 'dialog_details_copy')
-            # The feedback can take a moment to reach UI Automation: waited for, as with the clipboard held below.
-            for ($i = 0; $i -lt 30 -and (Get-DialogPartName $dialog 'dialog_details_copy') -ne 'Copié'; $i++) { Start-Sleep -Milliseconds 100 }
-            & $copiedAsSecret 'Copier'
-            $name = Get-DialogPartName $dialog 'dialog_details_copy'
-            if ($name -ne 'Copié') { $problems.Add("after the copy, Copier says '$name'") }
-            # Nothing selected: Ctrl+C copies all of it, as Copier does.
-            Set-Clipboard -Value 'avant'
-            $details.SetFocus()
-            [System.Windows.Forms.SendKeys]::SendWait('^c')
-            Start-Sleep -Milliseconds 300
-            & $copiedAsSecret 'Ctrl+C'
+            if ($copied -notlike '*6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*418649-302104-655721-128930-583011-472560-090288-361757*') { $problems.Add("Copier les clés copied '$copied'") }
+            elseif (-not [System.Windows.Forms.Clipboard]::ContainsData('ExcludeClipboardContentFromMonitorProcessing')) { $problems.Add('Copier les clés copied the keys where the clipboard history keeps them') }
+            $status = Get-DialogPartName $dialog 'dialog_keys_status'
+            if ($status -ne '3 clés copiées') { $problems.Add("under the label: '$status'") }
+            if (-not (Get-DialogPart $dialog 'dialog_ok').Current.IsEnabled) { $problems.Add('Supprimer is still disabled after the copy') }
+            Start-Sleep -Milliseconds 1700
             Set-Clipboard -Value 'avant'
             if (-not [RepereClipboard]::OpenClipboard([IntPtr]::Zero)) { throw 'The test could not hold the clipboard.' }
             try {
-                Invoke-Element (Get-DialogPart $dialog 'dialog_details_copy')
-                for ($i = 0; $i -lt 30 -and (Get-DialogPartName $dialog 'dialog_details_copy') -ne 'Copie impossible'; $i++) { Start-Sleep -Milliseconds 100 }
-                $name = Get-DialogPartName $dialog 'dialog_details_copy'
-                if ($name -ne 'Copie impossible') { $problems.Add("with the clipboard held, Copier says '$name'") }
+                Invoke-Element (Get-DialogPart $dialog 'dialog_keys_copy')
+                for ($i = 0; $i -lt 60 -and (Get-DialogPartName $dialog 'dialog_keys_copy') -ne 'Copie impossible'; $i++) { Start-Sleep -Milliseconds 100 }
+                $name = Get-DialogPartName $dialog 'dialog_keys_copy'
+                if ($name -ne 'Copie impossible') { $problems.Add("with the clipboard held, Copier les clés says '$name'") }
             }
             finally { $null = [RepereClipboard]::CloseClipboard() }
             if ((Get-Clipboard -Raw) -ne 'avant') { $problems.Add("with the clipboard held, it then holds '$(Get-Clipboard -Raw)'") }
