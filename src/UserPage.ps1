@@ -196,7 +196,7 @@ $script:UserSearchScript = {
         $heard = { process { if ($Clock -and -not $Clock.Answered) { $Clock.Answered = $true }; $_ } end { if ($Clock) { $Clock.Answered = $true } } }
         $properties = 'DisplayName', 'GivenName', 'Surname', 'mail', 'Title', 'Department', 'Description', 'Enabled', 'LockedOut', 'LastLogonDate',
                       'PasswordExpired', 'PasswordNeverExpires', 'PasswordLastSet', 'msDS-UserPasswordExpiryTimeComputed', 'UserPrincipalName',
-                      'AccountExpirationDate'
+                      'AccountExpirationDate', 'SmartcardLogonRequired'
         # $Limit at most (none when 0): AD is asked for one more, to tell there are others. Not with LockedOnly: AD can't
         # tell who's still locked, and the limit counts only them.
         $bounded = if ($Limit -gt 0 -and -not $LockedOnly) { @{ ResultSetSize = $Limit + 1 } } else { @{} }
@@ -219,6 +219,8 @@ $script:UserSearchScript = {
             $expires = $user.PSObject.Properties['AccountExpirationDate']
             $expired = Test-UserExpired $(if ($expires) { $expires.Value }) $now
             $state = Get-UserState ([bool]$user.Enabled) ([bool]$user.LockedOut) $expired $text
+            # Signs in only with a smart card (userAccountControl 0x40000): Nouveau mot de passe… asks to be sure. By name too.
+            $smartcard = $user.PSObject.Properties['SmartcardLogonRequired']
             $password = Get-UserPasswordState $user $Today $passwordText
             $lastLogon = $user.LastLogonDate
             $row = [pscustomobject]@{
@@ -235,6 +237,7 @@ $script:UserSearchScript = {
                 IsEnabled         = [bool]$user.Enabled
                 IsLocked          = [bool]$user.LockedOut
                 IsExpired         = $expired
+                RequiresSmartcard = [bool]($smartcard -and $smartcard.Value)
                 LastLogon         = if ($lastLogon) { $lastLogon.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
                 LastLogonAgo      = Format-Age $lastLogon $Today
                 LastLogonTip      = Format-TextDate $lastLogon
@@ -829,12 +832,33 @@ function Set-ResetCustomUse($Eye, [bool]$Used, [switch]$Focus) {
 }
 
 function Get-ResetWarning($Row) {
-    # What Nouveau mot de passe… says before Réinitialiser, about an account the new password alone won't sign in to:
-    # disabled, or expired. Said, not refused: the technician may well fix that next, and Annuler stays the default.
+    # What Nouveau mot de passe… says before Réinitialiser: an account meant to sign in only with a smart card, which a
+    # known password still opens on the network (NTLM), so Réinitialiser waits for a tick (Register-ResetSmartcard);
+    # and an account the new password alone won't sign in to, disabled or expired. Said, not refused: the technician
+    # may well mean it, or fix that next, and Annuler stays the default.
     @(
+        if ($Row.RequiresSmartcard) { Tr "Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît." }
         if (-not $Row.IsEnabled) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
         if ($Row.IsExpired) { Tr "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…)." }
     )
+}
+
+function Update-ResetOk($Box) {
+    # Réinitialiser, for an account that signs in only with a smart card: enabled once its box ($Box) is ticked, from
+    # the moment the dialog shows it.
+    $dialog = [System.Windows.Window]::GetWindow($Box)
+    if (-not $dialog) { return }
+    $ok = [System.Windows.LogicalTreeHelper]::FindLogicalNode($dialog, 'dialog_ok')
+    if ($ok) { $ok.IsEnabled = [bool]$Box.IsChecked }
+}
+
+function Register-ResetSmartcard($Box) {
+    # The tick a smart-card account asks for before Réinitialiser (Get-ResetWarning): shown, unticked, and followed.
+    $Box.Visibility = 'Visible'
+    $Box.IsChecked = $false
+    $Box.Add_Loaded({ param($control) Update-ResetOk $control })
+    $Box.Add_Checked({ param($control) Update-ResetOk $control })
+    $Box.Add_Unchecked({ param($control) Update-ResetOk $control })
 }
 
 function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
@@ -853,7 +877,11 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Border x:Name="reset_warning" Visibility="Collapsed" Margin="0,0,0,12" Padding="12,9" CornerRadius="8" BorderThickness="1"
           Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}">
-    <TextBlock x:Name="reset_warning_text" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}"/>
+    <StackPanel>
+      <TextBlock x:Name="reset_warning_text" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}"/>
+      <CheckBox x:Name="reset_smartcard_confirm" Visibility="Collapsed" Margin="0,8,0,0" Foreground="{DynamicResource R.WarnText}"
+                Content="Réinitialiser quand même le mot de passe de ce compte à carte à puce"/>
+    </StackPanel>
   </Border>
   <TextBlock Style="{StaticResource Txt.Label}" Text="Nouveau mot de passe" Margin="0,0,0,6"/>
   <RadioButton x:Name="reset_generated" GroupName="reset" Content="Généré, facile à dicter"/>
@@ -886,6 +914,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
         $content.FindName('reset_warning_text').Text = $warnings -join "`n"
         $content.FindName('reset_warning').Visibility = 'Visible'
     }
+    if ($row.RequiresSmartcard) { Register-ResetSmartcard $content.FindName('reset_smartcard_confirm') }
     $default = $content.FindName('reset_default')
     $default.Content = if ($hasDefault) { Tr 'Le mot de passe par défaut (Paramètres)' } else { Tr 'Le mot de passe par défaut : aucun dans Paramètres › Mots de passe' }
     $default.IsEnabled = $hasDefault
@@ -928,6 +957,8 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
         -OkText (Tr 'Réinitialiser') -CancelIsDefault -State @{ Row = $row; Content = $content; Default = $setting.Default; Owner = $Owner; Detail = $Detail } -OnOk {
         param($state)
         $content = $state.Content
+        # A smart-card account only once ticked, whatever enabled Réinitialiser.
+        if ($state.Row.RequiresSmartcard -and -not $content.FindName('reset_smartcard_confirm').IsChecked) { return }
         $password = if ($content.FindName('reset_default').IsChecked) { $state.Default }
                     elseif ($content.FindName('reset_custom').IsChecked) { $content.FindName('reset_custom_value').Password }
                     else { $content.FindName('reset_generated_value').Text }

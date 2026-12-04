@@ -1,5 +1,6 @@
 ﻿# The Utilisateurs page without its window (UserPage.ps1): the Mot de passe column, from when AD says the password
-# expires (Get-UserPasswordState), and Paramètres › Mots de passe as it's saved (Read-PasswordSetting,
+# expires (Get-UserPasswordState), État (expired accounts), what Nouveau mot de passe… warns of (a smart card, a disabled
+# or expired account), and Paramètres › Mots de passe as it's saved (Read-PasswordSetting,
 # Save-PasswordSetting), the default password encrypted for the Windows account. The page itself is tested by
 # Test-RepereUI.ps1's UserPage session, the settings' page by its SettingsSave session.
 
@@ -137,6 +138,60 @@ Describe "État: an expired account says so, in the page's search and in Nouveau
 
     It 'Warns of nothing for an account enabled and not expired' {
         @(Get-ResetWarning ([pscustomobject]@{ IsEnabled = $true; IsExpired = $false; RequiresSmartcard = $false })).Count | Should -Be 0
+    }
+}
+
+Describe 'Nouveau mot de passe…: an account that signs in only with a smart card (S3)' {
+    BeforeAll {
+        function Find-TestRow([string]$Login) {
+            $answer = & ([scriptblock]::Create($script:UserSearchScript)) -Domain 'demo.local' -LdapFilter "(sAMAccountName=$Login)" -LockedOnly $false -RowBuilder '' -Today (Get-Date).Date -Limit 10
+            $answer.Error | Should -BeNullOrEmpty
+            @($answer.Rows)[0]
+        }
+        $script:Smartcard = "Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît."
+    }
+    BeforeEach { Import-RepereFakeAD }
+
+    It 'Asks AD for SmartcardLogonRequired, and makes it the row''s RequiresSmartcard' {
+        Mock Get-ADUser { [pscustomobject]@{ Name = 'Hugo Tremblay'; DisplayName = 'Hugo Tremblay'; SamAccountName = 'htremblay'; Enabled = $true; LockedOut = $false
+                                             PasswordNeverExpires = $false; 'msDS-UserPasswordExpiryTimeComputed' = (Get-Date).AddDays(40).ToFileTime(); LastLogonDate = $null
+                                             Title = $null; Department = $null; Description = $null; mail = $null; UserPrincipalName = $null; AccountExpirationDate = $null
+                                             SmartcardLogonRequired = $true; DistinguishedName = 'CN=Hugo Tremblay,OU=Utilisateurs,DC=demo,DC=local' } }
+        (Find-TestRow 'htremblay').RequiresSmartcard | Should -BeTrue
+        Should -Invoke Get-ADUser -Times 1 -Exactly -ParameterFilter { $Properties -contains 'SmartcardLogonRequired' }
+    }
+
+    It 'Reads an account without it (the fake AD has none) as not requiring one' {
+        (Find-TestRow 'jbertrand').RequiresSmartcard | Should -BeFalse
+    }
+
+    It 'Says it first, before what else the account lacks' {
+        $warnings = @(Get-ResetWarning ([pscustomobject]@{ IsEnabled = $false; IsExpired = $false; RequiresSmartcard = $true }))
+        $warnings.Count | Should -Be 2
+        $warnings[0] | Should -BeExactly $script:Smartcard
+    }
+
+    It 'Enables Réinitialiser only while its box is ticked' {
+        $window = [System.Windows.Window]::new()
+        $panel = [System.Windows.Controls.StackPanel]::new()
+        $box = [System.Windows.Controls.CheckBox]::new()
+        $ok = [System.Windows.Controls.Button]::new()
+        $ok.Name = 'dialog_ok'
+        $null = $panel.Children.Add($box)
+        $null = $panel.Children.Add($ok)
+        $window.Content = $panel
+        try {
+            Register-ResetSmartcard $box
+            $box.Visibility | Should -Be 'Visible'
+            # As the dialog shows it (Loaded): not ticked, so not enabled.
+            Update-ResetOk $box
+            $ok.IsEnabled | Should -BeFalse
+            $box.IsChecked = $true
+            $ok.IsEnabled | Should -BeTrue
+            $box.IsChecked = $false
+            $ok.IsEnabled | Should -BeFalse
+        }
+        finally { $window.Close() }
     }
 }
 

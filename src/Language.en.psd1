@@ -836,6 +836,8 @@
         @('Doit le changer à sa prochaine connexion', 'Must change it at next logon'),
         @('Le mot de passe de ce compte n''expire jamais : AD ne permet pas de demander de le changer. Ni un mot de passe généré ni celui par défaut ne sont donc proposés.', 'This account''s password never expires: AD doesn''t allow asking for it to be changed. Neither a generated password nor the default one is offered for it.'),
         @('Déverrouiller aussi le compte', 'Also unlock the account'),
+        @('Réinitialiser quand même le mot de passe de ce compte à carte à puce', 'Reset this smart card account''s password anyway'),
+        @('Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît.', 'This account must sign in with a smart card. A known password still gives whoever knows it access to the network (shares, applications).'),
         @('Ce compte est désactivé : il ne pourra pas ouvrir de session avant d''être activé (Activer).', 'This account is disabled: it can''t sign in until it''s enabled (Enable).'),
         @('Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n''est pas repoussée (Propriétés, Modifier l''expiration…).', 'This account has expired: it can''t sign in until its expiration is moved (Properties, Change expiration…).'),
         @('Le mot de passe par défaut (Paramètres)', 'The default password (Settings)'),
