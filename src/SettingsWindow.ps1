@@ -123,13 +123,15 @@ $script:SettingsShortcuts = @(
 )
 
 function Get-SettingsWindowXaml {
+    # The titles are in this run's language already (Tr), escaped for XAML as AD's values are (ConvertTo-XamlValue).
     $nav = foreach ($key in $script:SettingsSections.Keys) {
         $section = $script:SettingsSections[$key]
-        "<ListBoxItem x:Name=`"nav_$key`" AutomationProperties.Name=`"$($section.Title)`" Padding=`"10,8`"><StackPanel Orientation=`"Horizontal`">{{icon:$($section.Icon):16}}<TextBlock Text=`"$($section.Title)`" Margin=`"10,0,0,0`" FontWeight=`"{DynamicResource R.FontWeightStrong}`"/></StackPanel></ListBoxItem>"
+        $title = ConvertTo-XamlValue $section.Title
+        "<ListBoxItem x:Name=`"nav_$key`" AutomationProperties.Name=`"$title`" Padding=`"10,8`"><StackPanel Orientation=`"Horizontal`">{{icon:$($section.Icon):16}}<TextBlock Text=`"$title`" Margin=`"10,0,0,0`" FontWeight=`"{DynamicResource R.FontWeightStrong}`"/></StackPanel></ListBoxItem>"
     }
     $groups = $script:SettingsShortcuts | ForEach-Object { $_[0] } | Select-Object -Unique
     $shortcuts = foreach ($group in $groups) {
-        "<TextBlock Style=`"{StaticResource Txt.Label}`" Text=`"$group`" Margin=`"0,16,0,6`"/>"
+        "<TextBlock Style=`"{StaticResource Txt.Label}`" Text=`"$(ConvertTo-XamlValue $group)`" Margin=`"0,16,0,6`"/>"
         foreach ($shortcut in $script:SettingsShortcuts | Where-Object { $_[0] -eq $group }) {
             $keys = [System.Security.SecurityElement]::Escape($shortcut[1])
             $action = [System.Security.SecurityElement]::Escape($shortcut[2])

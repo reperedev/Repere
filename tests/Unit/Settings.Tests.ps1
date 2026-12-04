@@ -506,3 +506,29 @@ Describe 'Read-JsonSetting and Save-JsonSetting: every settings file read and wr
             Select-Object -Unique | Should -BeExactly $SettingsFolder
     }
 }
+
+Describe 'Get-SettingsWindowXaml: the titles put into Paramètres'' XAML' {
+    BeforeAll {
+        $script:SavedSections = $script:SettingsSections
+        $script:SavedShortcuts = $script:SettingsShortcuts
+        if (-not (Get-Variable RepereVersion -Scope Script -ErrorAction Ignore)) { $script:RepereVersion = '0.0.0' }
+    }
+    AfterAll {
+        $script:SettingsSections = $script:SavedSections
+        $script:SettingsShortcuts = $script:SavedShortcuts
+    }
+
+    It 'Escapes a section''s or a group''s title that holds what XAML reads otherwise: <Title>' -ForEach @(
+        @{ Title = 'Raccourcis & touches' }
+        @{ Title = 'Les "touches" <clavier>' }
+        @{ Title = '{Temporaire}' }
+    ) {
+        $script:SettingsSections = [ordered]@{ shortcuts = @{ Title = $Title; Icon = 'keyboard' } }
+        $script:SettingsShortcuts = @(, @($Title, 'F5', 'Lire de nouveau'))
+        $xaml = [xml](Get-SettingsWindowXaml).Replace('{{APPEARANCE}}', '')
+        $names = [System.Xml.XmlNamespaceManager]::new($xaml.NameTable)
+        $names.AddNamespace('w', 'http://schemas.microsoft.com/winfx/2006/xaml/presentation')
+        $xaml.SelectSingleNode('//w:ListBoxItem', $names).GetAttribute('AutomationProperties.Name') | Should -BeExactly $(if ($Title.StartsWith('{')) { "{}$Title" } else { $Title })
+        @($xaml.SelectNodes('//w:TextBlock', $names) | ForEach-Object { $_.GetAttribute('Text') }) | Should -Contain $(if ($Title.StartsWith('{')) { "{}$Title" } else { $Title })
+    }
+}
