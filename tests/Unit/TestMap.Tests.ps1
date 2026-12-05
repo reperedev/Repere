@@ -94,4 +94,8 @@ Describe 'Test-Changed.ps1 -List: what it picks' {
         $picked.Unit | Should -BeNullOrEmpty
         $picked.UI | Should -BeNullOrEmpty
     }
+
+    It 'Refuses a -Base git does not know, rather than saying nothing changed' {
+        { & $script:Runner -Base 'refs/heads/pas-de-branche-de-ce-nom' -List } | Should -Throw '*pas-de-branche-de-ce-nom*'
+    }
 }

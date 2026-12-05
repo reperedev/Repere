@@ -39,15 +39,32 @@ function ConvertTo-RepoPath([string]$File) {
     [System.IO.Path]::GetRelativePath($repo, [System.IO.Path]::GetFullPath($full)) -replace '\\', '/'
 }
 
+function Get-GitName([string[]]$Arguments) {
+    # The file names a git command gives. Each call is checked on its own: a -Base git doesn't know fails only the
+    # first one, and the others' success would read as « nothing changed ». Names as they are (Repère.cmd, not
+    # "Rep\303\250re.cmd"), read as UTF-8 whatever the console's code page.
+    $consoleEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $output = @(& git -C $repo -c core.quotepath=off @Arguments 2>&1)
+    }
+    finally { [Console]::OutputEncoding = $consoleEncoding }
+    if ($LASTEXITCODE) {
+        $said = @($output | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }) -join ' '
+        throw "git $($Arguments -join ' ') failed (exit code $LASTEXITCODE): git couldn't say what changed since $Base. $said"
+    }
+    # Its warnings (line endings) aren't names.
+    $output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }
+}
+
 $files = if ($Path) { @($Path | ForEach-Object { ConvertTo-RepoPath $_ }) }
 else {
     $changed = @(
-        & git -C $repo diff --name-only "$Base...HEAD"
-        & git -C $repo diff --name-only --cached
-        & git -C $repo diff --name-only
-        & git -C $repo ls-files --others --exclude-standard
+        Get-GitName 'diff', '--name-only', "$Base...HEAD"
+        Get-GitName 'diff', '--name-only', '--cached'
+        Get-GitName 'diff', '--name-only'
+        Get-GitName 'ls-files', '--others', '--exclude-standard'
     )
-    if ($LASTEXITCODE) { throw "git couldn't say what changed since $Base." }
     @($changed | Where-Object { $_ })
 }
 $files = @($files | Sort-Object -Unique)
