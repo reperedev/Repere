@@ -3,17 +3,19 @@
 # picks in a tree, beside the ones chosen), Redémarrage (the defaults of
 # « Redémarrer… », RestartDialog.ps1), SCCM (the site Prochain nom… and Caractéristiques ask, Sccm.ps1) and Raccourcis (the keyboard shortcuts, to read). Built the first time it's
 # opened, then hidden rather than closed. Dot-sourced by the main script, after Theme.ps1 and
-# RestartDialog.ps1; the Déplacer vers section uses the OU lookup of ComputerActions.ps1 (Get-MoveTarget, $ouCache).
+# RestartDialog.ps1; the Déplacer vers section reads the OUs through OuTree.ps1 (Start-OuLoad, $ouCache) and offers
+# them as ComputerActions.ps1's Get-MoveTarget does.
 #
 # Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
 
 $script:SettingsPath = Get-SettingPath 'parametres.json'
-# The window, its section, and the Déplacer vers section's state: the domain shown, its tree's check boxes by DN, the
-# lookup of its OUs (Job), and whether -MoveRoots imposes the OUs. CloseAnyway: closing was refused once for what
-# SCCM or Redémarrage can't save, and nothing changed since: the next close lets it go.
+# The window, its section, and the Déplacer vers section's state: the domain shown, its tree's check boxes and items by
+# DN, the read of its OUs under way (OuLoad) and the Key of those the tree shows (OuKey, Start-OuLoad), and whether
+# -MoveRoots imposes the OUs. CloseAnyway: closing was refused once for what SCCM or Redémarrage can't save, and nothing
+# changed since: the next close lets it go.
 $script:Settings = @{
     Window = $null; Root = $null; Exiting = $false; Imposed = $false; CloseAnyway = $false
-    MoveDomain = $null; MoveBoxes = @{}; UpdatingBoxes = $false; MoveJob = $null; MoveTimer = $null; Restart = $null; PasswordEye = $null
+    MoveDomain = $null; MoveBoxes = @{}; MoveItems = @{}; UpdatingBoxes = $false; OuLoad = $null; OuKey = $null; Restart = $null; PasswordEye = $null
     UpdatingPassword = $false; PasswordProtected = $null
 }
 
@@ -362,6 +364,8 @@ function Initialize-SettingsWindow {
         }
         $script:Settings.CloseAnyway = $false
         if ($script:Settings.PasswordEye) { Set-PasswordShown $script:Settings.PasswordEye $false }
+        # Déplacer vers' read of OUs, no longer waited for: shown again, the section reads them again.
+        Stop-OuLoad $script:Settings
         # Hidden, it hands the focus on as a closed window does (Register-OwnerFocus): its owner takes it first. Only
         # now: kept open above, it keeps the keyboard, and the next Échap is its own.
         Set-OwnerFocus $settingsWindow
@@ -394,17 +398,13 @@ function Initialize-SettingsWindow {
     foreach ($domain in $script:domainList) { $domainBox.Items.Add($domain) | Out-Null }
     $domainBox.Visibility = ConvertTo-Visibility ($script:domainList.Count -gt 1)
     $domainBox.Add_SelectionChanged({ Show-MoveRootDomain ([string]$script:Settings.Root.FindName('move_roots_domain').SelectedItem) })
-    $root.FindName('move_roots_filter').Add_TextChanged({ Update-MoveRootFilter })
+    Register-OuFilter $root.FindName('move_roots_filter') { Update-MoveRootFilter }
     $root.FindName('move_roots_clear').Add_Click({
         # The OUs shown here: one another Repère saved meanwhile stays, and shows.
         $script:moveRootList = @(Save-MoveRoot @($script:moveRootList) $false)
         Update-MoveRootCheck
         Set-MoveRootFocus 0
     })
-    $timer = [System.Windows.Threading.DispatcherTimer]::new()
-    $timer.Interval = [timespan]::FromMilliseconds(50)
-    $timer.Add_Tick({ Update-MoveRootLoad })
-    $script:Settings.MoveTimer = $timer
     if ($script:Settings.Imposed) {
         $root.FindName('move_roots_imposed').Visibility = 'Visible'
         $root.FindName('move_roots_imposed_text').Text = (Tr 'Imposées par -MoveRoots sur la ligne de commande : {0}. Elles ne peuvent pas être changées ici.') -f ($script:moveRootList -join (Tr ' ; '))
@@ -458,10 +458,15 @@ function Show-SettingsWindow([string]$Section) {
         Reset-RestartSetting
         Reset-SccmSetting
     }
+    $nav = $script:Settings.Root.FindName('settings_nav')
+    $before = $nav.SelectedItem
     if ($Section) { $script:Settings.Root.FindName("nav_$Section").IsSelected = $true }
     if (-not $window.IsVisible) {
         Show-ThemeGallery
         $script:Settings.Root.FindName('move_roots_filter').Clear()
+        # Déplacer vers shown again as it was left, without another section chosen in between: its OUs read again, as
+        # each time the section shows (closing stopped its read).
+        if ($before -and [object]::ReferenceEquals($nav.SelectedItem, $before) -and $before.Name -eq 'nav_move') { Show-MoveRootSection }
         $window.Show()
     }
     if ($window.WindowState -eq 'Minimized') { $window.WindowState = 'Normal' }
@@ -478,12 +483,17 @@ function Show-SettingsSection([string]$Key) {
     $scroll.ScrollToTop()
     # The window may have been open a while: {heure} counts from now, not from when it opened.
     if ($Key -eq 'restart') { Update-RestartSetting }
-    if ($Key -eq 'move') {
-        $domainBox = $script:Settings.Root.FindName('move_roots_domain')
-        # The tree stays as it was left, its branches opened included: read again only if it has no OUs yet.
-        if (-not $domainBox.SelectedItem) { $domainBox.SelectedItem = $script:defaultDomain }
-        elseif (-not $script:Settings.MoveBoxes.Count) { Show-MoveRootDomain ([string]$domainBox.SelectedItem) }
-    }
+    if ($Key -eq 'move') { Show-MoveRootSection }
+}
+
+function Show-MoveRootSection {
+    # Déplacer vers shown: the user's domain the first time. Then the tree stays as it was left, its branches opened
+    # included, and its OUs are read again, so an OU made since appears; a tree that has none yet (its read stopped, or
+    # failed) reads them again as at first.
+    $domainBox = $script:Settings.Root.FindName('move_roots_domain')
+    if (-not $domainBox.SelectedItem) { $domainBox.SelectedItem = $script:defaultDomain }
+    elseif (-not $script:Settings.OuKey) { Show-MoveRootDomain ([string]$domainBox.SelectedItem) }
+    else { Start-MoveRootLoad }
 }
 
 function Connect-SccmSetting($Root) {
@@ -775,62 +785,49 @@ function Update-RestartSetting {
 }
 
 function Show-MoveRootDomain([string]$Domain) {
-    # A domain's OUs: from the session's cache, or looked up in the background (the tree says so meanwhile).
+    # A domain's OUs: at once from the last read, if any, and read (again) in the background (Start-MoveRootLoad); the
+    # tree says it's reading meanwhile when it has none to show.
     if (-not $Domain) { return }
-    $script:Settings.MoveDomain = $Domain
-    # A lookup of another domain is no longer wanted; one of this domain goes on.
-    $job = $script:Settings.MoveJob
-    if ($job -and $job.Domain -ne $Domain) {
-        $script:Settings.MoveTimer.Stop()
-        Stop-OuLoad @{ Job = $job }
-        $script:Settings.MoveJob = $null
-    }
-    $root = $script:Settings.Root
+    $settings = $script:Settings
+    $settings.MoveDomain = $Domain
+    $root = $settings.Root
     $root.FindName('move_roots_tree').Items.Clear()
-    $script:Settings.MoveBoxes = @{}
+    $settings.MoveBoxes = @{}
+    $settings.MoveItems = @{}
+    $settings.OuKey = $null
     Update-MoveRootChosen
-    if ($script:ouCache.ContainsKey($Domain)) {
-        Update-MoveRootTree
-        return
-    }
     $status = $root.FindName('move_roots_status')
     $status.Text = Tr 'Chargement des OU…'
     $status.Visibility = 'Visible'
-    $script:Settings.MoveTimer.Start()
+    if ($script:ouCache.ContainsKey($Domain)) { Update-MoveRootTree }
+    Start-MoveRootLoad
 }
 
-function Update-MoveRootLoad {
-    # On each tick: starts the lookup once the runspaces are ready, then fills the tree, or shows the error.
+function Start-MoveRootLoad {
+    # The OUs of the domain shown, read for the section (Start-OuLoad), which stops a read of another domain. The tree is
+    # built again only when they changed since it was; until the first read comes, it says why it's empty: still
+    # reading, or why the OUs couldn't be read, a DC that doesn't answer included.
     $settings = $script:Settings
-    if (-not $settings.MoveJob) {
-        if ($script:searchPool.RunspacePoolStateInfo.State -ne 'Opened') { return }
-        $shell = [powershell]::Create()
-        $shell.RunspacePool = $script:searchPool
-        $null = $shell.AddScript($script:ouLoadScript).AddParameter('Domain', $settings.MoveDomain)
-        $settings.MoveJob = @{ Shell = $shell; Handle = $shell.BeginInvoke(); Domain = $settings.MoveDomain }
-        return
+    Start-OuLoad $settings $settings.MoveDomain {
+        param($settings, $domain, $problem, $changed)
+        if ($domain -ne $settings.MoveDomain) { return }
+        if ($problem) {
+            # The OUs of the last read stay shown.
+            if (-not $settings.OuKey) { $settings.Root.FindName('move_roots_status').Text = (Tr 'OU non lues : {0}') -f $problem }
+            return
+        }
+        if ($changed) { Update-MoveRootTree }
     }
-    if (-not $settings.MoveJob.Handle.IsCompleted) { return }
-    $settings.MoveTimer.Stop()
-    $job = $settings.MoveJob
-    $settings.MoveJob = $null
-    try { $answer = @($job.Shell.EndInvoke($job.Handle))[0] }
-    catch { $answer = [pscustomobject]@{ Error = $_.Exception.Message } }
-    finally { $job.Shell.Dispose() }
-    if ($answer.Error) {
-        $settings.Root.FindName('move_roots_status').Text = (Tr 'OU non lues : {0}') -f $answer.Error
-        return
-    }
-    $script:ouCache[$job.Domain] = $answer
-    Update-MoveRootTree
 }
 
 function Update-MoveRootTree {
     # Every OU of the domain that Déplacer vers… could offer (Domain Controllers left out), each with a check box, under
-    # its parent, sorted by name. Closed, but for the parents of the OUs chosen: those show.
+    # its parent, sorted by name. Closed, but for the parents of the OUs chosen: those show. Built again with OUs read
+    # since, it keeps the OUs opened, and the filter.
     $settings = $script:Settings
     $root = $settings.Root
     $tree = $root.FindName('move_roots_tree')
+    $opened = @(Get-OuOpened $settings.MoveItems)
     $tree.Items.Clear()
     $targets = @(Get-MoveTarget $settings.MoveDomain -All)
     $items = @{}
@@ -867,6 +864,9 @@ function Update-MoveRootTree {
         $parent = $items[(Get-ParentDN $target.DN)]
         if ($parent) { $parent.Items.Add($items[$target.DN]) | Out-Null } else { $tree.Items.Add($items[$target.DN]) | Out-Null }
     }
+    $settings.MoveItems = $items
+    $settings.OuKey = $script:ouCache[$settings.MoveDomain].Key
+    foreach ($dn in $opened) { if ($items[$dn]) { $items[$dn].IsExpanded = $true } }
     foreach ($dn in @($script:moveRootList) | Where-Object { $items[$_] }) {
         for ($parent = $items[$dn].Parent; $parent -is [System.Windows.Controls.TreeViewItem]; $parent = $parent.Parent) { $parent.IsExpanded = $true }
     }

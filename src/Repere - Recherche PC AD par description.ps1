@@ -134,6 +134,8 @@ Initialize-Theme
 . "$PSScriptRoot\Changelog.ps1"
 # The Propriétés windows' and dialogs' reads, on the search runspaces.
 . "$PSScriptRoot\Background.ps1"
+# The OU trees' OUs (Déplacer vers…, Chercher dans une OU, Paramètres › Déplacer vers), read with those reads.
+. "$PSScriptRoot\OuTree.ps1"
 # What asks SCCM (Prochain nom…, Paramètres › SCCM).
 . "$PSScriptRoot\Sccm.ps1"
 # The results grids' column filters (each page's).
