@@ -61,6 +61,7 @@
         # Outside src.
         'Repère.cmd'                                       = @{ Unit = 'Launcher', 'SecurityLauncher'; UI = @() }
         'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
+        'CHANGELOG.en.md'                                  = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'tools/Test-SccmInventory.ps1'                     = @{ Unit = 'SccmProbe'; UI = @() }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }

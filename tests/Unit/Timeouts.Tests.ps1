@@ -36,6 +36,22 @@ BeforeAll {
         for ($i = 0; $i -lt 200 -and @($script:BackgroundReadList | Where-Object { -not $_.Clock.Started }).Count; $i++) { Start-Sleep -Milliseconds 20 }
     }
 
+    function Wait-ReadTimedOut($Read, [scriptblock]$Until = { $true }) {
+        # Until $Read is past its time limit, as Complete-BackgroundRead judges it (Test-ReadTimedOut), and $Until holds
+        # (a step done first): 15 s at most. Rather than a sleep a little longer than the limit, which a slow runner can
+        # outlast before the step it waits for is done.
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not ((Test-ReadTimedOut $Read) -and (& $Until))) {
+            if ($watch.Elapsed.TotalSeconds -ge 15) { throw "The read wasn't past its limit of $($Read.Timeout) s, or what it waits for wasn't done, after 15 s." }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+
+    function Get-LastRead {
+        # The read started last.
+        $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
+    }
+
     function Clear-Stopped {
         # The reads stopped at their limit, waited for and disposed of.
         foreach ($read in @($script:BackgroundStopping)) { $null = $read.Handle.AsyncWaitHandle.WaitOne(10000) }
@@ -78,10 +94,10 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         Wait-ReadStarted
         Complete-BackgroundRead
         $done.Count | Should -Be 0
-        Start-Sleep -Milliseconds 1100
+        Wait-ReadTimedOut $read
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Complete-BackgroundRead
-        $watch.ElapsedMilliseconds | Should -BeLessThan 1000
+        $watch.ElapsedMilliseconds | Should -BeLessThan 10000 -Because 'the read sleeps 30 s: it is stopped, not waited for'
         $done.Count | Should -Be 1
         $done.TimedOut | Should -BeTrue
         $done.Read | Should -BeNullOrEmpty
@@ -422,10 +438,11 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
     }
 
     It 'Returns at once while a slow DC answers, ignores the same click meanwhile, then updates the row and reports' {
-        $env:REPERE_FAKEAD_SLOW = 'demo.local=1000'
+        # The DC takes 3 s: a call that waited for it would take as long; 2 s leaves a slow runner room for the rest.
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=3000'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Start-UserAccountWrite 'Unlock' @($script:Marc)
-        $watch.ElapsedMilliseconds | Should -BeLessThan 800
+        $watch.ElapsedMilliseconds | Should -BeLessThan 2000
         $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
         $script:Shown | Should -HaveCount 1
         $script:Shown[0] | Should -BeLike 'Notice: Déverrouiller mdurand : en cours…*'
@@ -462,7 +479,9 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
         $env:REPERE_FAKEAD_SLOW = 'demo.local=20000'
         Start-UserAccountWrite 'Unlock' @($script:Nadia, $script:Marc)
         Wait-ReadStarted
-        Start-Sleep -Milliseconds 2400
+        # Past the limit, Nadia's unlock done (step 0).
+        $read = Get-LastRead
+        Wait-ReadTimedOut $read { $read.Context.Progress.ContainsKey(0) }.GetNewClosure()
         Complete-BackgroundRead
         $report = $script:Shown[-1]
         $report | Should -BeLike 'Report: Déverrouiller | ✔ nmoreau | ⚠ mdurand : pas de réponse du contrôleur de domaine après 2 secondes*'
@@ -491,7 +510,7 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
         $script:Marc.Password = 'Expire dans 40 jours'
         Set-UserPassword $script:Marc 'Tigre-Bleu-42' $true $false $null $null
         Wait-ReadStarted
-        Start-Sleep -Milliseconds 1300
+        Wait-ReadTimedOut (Get-LastRead)
         Complete-BackgroundRead
         $script:Shown[-1] | Should -BeExactly 'Password: Tigre-Bleu-42 | Unsure=True | '
         $script:Marc.Password | Should -BeExactly 'Expire dans 40 jours'
@@ -500,12 +519,13 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
     It "Looks the PDC up on a read's runspace the first time, keeps it, and gives the read its own result" {
         function Get-TestServer([string]$Server) { "lu sur $Server" }
         $done = @{}
+        # The DC takes 3 s: a call that waited for it would take as long; 2 s leaves a slow runner room for the rest.
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=3000'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $env:REPERE_FAKEAD_SLOW = 'demo.local=800'
         Start-UserServerRead -Command 'Get-TestServer' -Arguments @($null) -Domain 'demo.local' -At 0 -Context @{ State = 'fenêtre' } -OnDone {
             param($context, $read) $done.Read = $read; $done.Context = $context
         }.GetNewClosure()
-        $watch.ElapsedMilliseconds | Should -BeLessThan 600
+        $watch.ElapsedMilliseconds | Should -BeLessThan 2000
         # Found by its State, as Stop-BackgroundRead looks for it.
         $script:BackgroundReadList[$script:BackgroundReadList.Count - 1].Context.State | Should -BeExactly 'fenêtre'
         Wait-Read
@@ -542,7 +562,7 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
             param($context, $result) $done.Context = $context; $done.Result = $result
         }.GetNewClosure()
         Wait-ReadStarted
-        Start-Sleep -Milliseconds 1300
+        Wait-ReadTimedOut (Get-LastRead)
         Complete-BackgroundRead
         $done.Context | Should -BeExactly 'page'
         @($done.Result.Added).Count | Should -Be 0
