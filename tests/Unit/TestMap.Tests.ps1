@@ -8,10 +8,17 @@ BeforeAll {
     $script:Runner = Join-Path $script:RepereRoot 'tests\Test-Changed.ps1'
     $script:UnitNames = @(Get-ChildItem (Join-Path $script:RepereRoot 'tests\Unit') -Filter *.Tests.ps1 | ForEach-Object { $_.Name -replace '\.Tests\.ps1$' })
 
-    # The UI sessions, as Test-RepereUI.ps1's -Only accepts them.
-    $ui = Get-RepereScriptAst (Join-Path $script:RepereRoot 'tests\Test-RepereUI.ps1')
-    $only = $ui.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Only' }
-    $script:Sessions = @(($only.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' }).PositionalArguments.Value)
+    # The UI sessions, as Test-RepereUI.ps1's -Only accepts them (UISessions.psd1), and those it defines
+    # ($sessionRun['<name>'] = { … }).
+    $script:UIRunner = Join-Path $script:RepereRoot 'tests\Test-RepereUI.ps1'
+    $script:SessionTable = @((Import-PowerShellDataFile (Join-Path $script:RepereRoot 'tests\UISessions.psd1')).Sessions)
+    $script:Sessions = @($script:SessionTable | ForEach-Object { $_.Name })
+    $ui = Get-RepereScriptAst $script:UIRunner
+    $script:SessionsDefined = @($ui.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.IndexExpressionAst] -and
+                $node.Left.Target.Extent.Text -eq '$sessionRun'
+            }, $true) | ForEach-Object { $_.Left.Index.Value })
 
     function Get-Picked([string[]]$Path) { & $script:Runner -Path $Path -List }
 }
@@ -52,6 +59,47 @@ Describe 'TestMap.psd1' {
     }
 }
 
+Describe 'UISessions.psd1: the sessions of Test-RepereUI.ps1' {
+    It 'Lists each session Test-RepereUI.ps1 defines, once, and only those' {
+        @($script:Sessions | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name) | Should -BeNullOrEmpty
+        ($script:SessionsDefined | Sort-Object) -join ', ' | Should -BeExactly (($script:Sessions | Sort-Object) -join ', ')
+    }
+
+    It 'Gives each a duration, and a Within that is another session' {
+        foreach ($session in $script:SessionTable) {
+            [double]$session.Seconds | Should -BeGreaterThan 0 -Because $session.Name
+            if ($session.Within) { $script:Sessions | Should -Contain $session.Within -Because $session.Name }
+            if ($session.Within) { $session.Within | Should -Not -Be $session.Name }
+        }
+    }
+
+    It 'Runs each session once over the shards, without those another one runs (-List)' {
+        $all = @(& $script:UIRunner -List)
+        $within = @($script:SessionTable | Where-Object Within | ForEach-Object { $_.Name })
+        $all | Should -Be @($script:Sessions | Where-Object { $_ -notin $within })
+        $sharded = @(foreach ($number in 1..4) { & $script:UIRunner -List -Shard "$number/4" })
+        ($sharded | Sort-Object) -join ', ' | Should -BeExactly (($all | Sort-Object) -join ', ')
+    }
+
+    It 'Balances the shards: none takes longer than another by more than its longest session' {
+        $seconds = @{}
+        foreach ($session in $script:SessionTable) { $seconds[$session.Name] = [double]$session.Seconds }
+        $loads = @(foreach ($number in 1..4) { (@(& $script:UIRunner -List -Shard "$number/4") | ForEach-Object { $seconds[$_] } | Measure-Object -Sum).Sum })
+        $longest = ($seconds.Values | Measure-Object -Maximum).Maximum
+        ($loads | Measure-Object -Maximum).Maximum - ($loads | Measure-Object -Minimum).Minimum | Should -BeLessOrEqual $longest
+    }
+
+    It 'Shares a few sessions among the shards, and runs one alone that another would run (-Only)' {
+        $picked = @(foreach ($number in 1..4) { & $script:UIRunner -List -Only 'Restart', 'SettingsSave', 'Specs' -Shard "$number/4" })
+        ($picked | Sort-Object) -join ', ' | Should -BeExactly 'Restart, SettingsSave, Specs'
+        @(& $script:UIRunner -List -Only 'Actions', 'Specs') | Should -Be @('Actions')
+    }
+
+    It 'Refuses a session it does not have' {
+        { & $script:UIRunner -List -Only 'PasUneSession' } | Should -Throw '*PasUneSession*'
+    }
+}
+
 Describe 'Test-Changed.ps1 -List: what it picks' {
     It 'Picks the tests of a file, and the ones always run' {
         $picked = Get-Picked 'src/RestartDialog.ps1'
@@ -83,10 +131,15 @@ Describe 'Test-Changed.ps1 -List: what it picks' {
         $picked.UI | Should -Be @('*')
     }
 
-    It 'Runs every unit test for a file of src the map does not have, and says which' {
+    It 'Runs every test, unit and UI, for a file of src the map does not have, and says which' {
         $picked = Get-Picked 'src/Nouveau.ps1'
         $picked.Unmapped | Should -Be @('src/Nouveau.ps1')
         $picked.Unit.Count | Should -Be $script:UnitNames.Count
+        $picked.UI | Should -Be @('*')
+    }
+
+    It 'Gives the UI sessions in the order a run goes through them' {
+        (Get-Picked 'src/SpecsWindow.ps1').UI | Should -Be 'SpecsDelay', 'WinRMError', 'Specs', 'SpecsSccm'
     }
 
     It 'Runs nothing for the documentation' {

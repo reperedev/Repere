@@ -20,22 +20,78 @@
     pwsh -File .\tests\Test-RepereUI.ps1
 .EXAMPLE
     pwsh -File .\tests\Test-RepereUI.ps1 -ScreenshotDirectory $env:TEMP\repere-captures
+.EXAMPLE
+    pwsh -File .\tests\Test-RepereUI.ps1 -Shard 2/4 -List
 #>
 # Used inside the functions below, which the analyzer doesn't follow.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ScreenshotDirectory')]
 param(
     [string]$ScreenshotDirectory,
 
-    # Only these sessions (each starts Repère afresh), e.g. -Only UserDetail, GroupPage for a change to the Propriétés
-    # windows; all of them without it.
-    [ValidateSet('Search', 'Address', 'Unreachable', 'Parallel', 'Actions', 'Remote', 'WinRMError', 'Shadow', 'Specs', 'SpecsDelay', 'MoveRootsLong', 'SingleDomain', 'Appearance', 'Column', 'Restart', 'Safeguards', 'Advanced', 'SearchMemory', 'UserPage', 'UserDetail', 'UserRemoval', 'ComputerDetail', 'GroupPage', 'Settings', 'SettingsSave', 'Density', 'Limit', 'NextName', 'SpecsSccm', 'Copy', 'CopyButton', 'UnusedBox', 'BitLocker', 'Changelog')]
+    # Only these sessions (each starts Repère afresh; tests\UISessions.psd1 lists them), e.g. -Only UserDetail,
+    # GroupPage for a change to the Propriétés windows; all of them without it, or with '*'.
+    [ArgumentCompleter({
+        param($command, $parameter, $word)
+        $table = Join-Path (Split-Path (Get-Command $command -ErrorAction SilentlyContinue).Source) 'UISessions.psd1'
+        if (Test-Path -LiteralPath $table) { (Import-PowerShellDataFile $table).Sessions | ForEach-Object { $_.Name } | Where-Object { $_ -like "$word*" } }
+    })]
     [string[]]$Only,
 
     # Repère in strict mode (REPERE_STRICT): what strict mode refuses fails the checks that reach it.
-    [switch]$Strict
+    [switch]$Strict,
+
+    # Only this shard's share of the sessions, as « number/count » (2/4: the second of four), balanced by how long each
+    # takes (tests\UISessions.psd1): CI runs the shards side by side.
+    [ValidatePattern('^[1-9]\d*/[1-9]\d*$')]
+    [string]$Shard,
+
+    # Runs nothing: returns the names of the sessions it would run.
+    [switch]$List,
+
+    # How much longer than usual the waits for the window may be (2: twice as long), for a slow computer such as CI's
+    # runner: REPERE_UI_PATIENCE, 1 without it. A wait ends as soon as what it waits for is there.
+    [ValidateRange(1, 10)]
+    [double]$Patience = $(if ($env:REPERE_UI_PATIENCE) { [double]$env:REPERE_UI_PATIENCE } else { 1 })
 )
 
 $ErrorActionPreference = 'Stop'
+
+# The sessions, in a full run's order (tests\UISessions.psd1), and those this run goes through.
+$sessionTable = @((Import-PowerShellDataFile (Join-Path $PSScriptRoot 'UISessions.psd1')).Sessions)
+$sessionNames = @($sessionTable | ForEach-Object { $_.Name })
+$unknownSessions = @($Only | Where-Object { $_ -ne '*' -and $sessionNames -notcontains $_ })
+if ($unknownSessions) { throw "Unknown session(s): $($unknownSessions -join ', '). The sessions (tests\UISessions.psd1): $($sessionNames -join ', ')." }
+
+function Get-SessionPlan([string[]]$Only, [string]$Shard) {
+    # The sessions a run goes through, in the table's order: those of -Only (every one without it, or with '*'), less
+    # those Within a session that runs too (it runs their checks). Planned: all of them, whatever the shard. Run: with
+    # -Shard number/count, that shard's share, balanced by their Seconds: the longest first, each to the shard with the
+    # least so far (the same for each shard, as each works it out on its own).
+    $everyOne = -not $Only -or $Only -contains '*'
+    $wanted = @($sessionTable | Where-Object { $everyOne -or $Only -contains $_.Name })
+    $wantedNames = @($wanted | ForEach-Object { $_.Name })
+    $planned = @($wanted | Where-Object { -not $_.Within -or $wantedNames -notcontains $_.Within })
+    $run = $planned
+    if ($Shard) {
+        $number, $count = [int[]]($Shard -split '/')
+        if ($number -gt $count) { throw "-Shard $Shard`: there's no shard $number of $count." }
+        $load = [double[]]::new($count)
+        $shardOf = @{}
+        foreach ($session in @($planned | Sort-Object { - [double]$_.Seconds }, { [array]::IndexOf($sessionNames, $_.Name) })) {
+            $least = 0
+            for ($i = 1; $i -lt $count; $i++) { if ($load[$i] -lt $load[$least]) { $least = $i } }
+            $load[$least] += [double]$session.Seconds
+            $shardOf[$session.Name] = $least + 1
+        }
+        $run = @($planned | Where-Object { $shardOf[$_.Name] -eq $number })
+    }
+    @{ Planned = @($planned | ForEach-Object { $_.Name }); Run = @($run | ForEach-Object { $_.Name }) }
+}
+
+$sessionPlan = Get-SessionPlan $Only $Shard
+if ($List) { return $sessionPlan.Run }
+if (-not $sessionPlan.Run.Count) { Write-Host "No session to run$(if ($Shard) { " in shard $Shard" })."; exit 0 }
+
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if (-not ('RepereFocus' -as [type])) {
     Add-Type @'
@@ -370,7 +426,8 @@ function Start-App([string]$Arguments, [switch]$KeepSettings) {
     $errors = @{}
     # (Not when another script uses these helpers: Capture-Docs.ps1 has no such list.)
     if ($env:REPERE_STRICT -and $null -ne $script:StrictErrorFiles) {
-        $script:StrictErrorFiles.Add((Join-Path ([IO.Path]::GetTempPath()) "repere-errors-$PID-$($script:StrictErrorFiles.Count).txt"))
+        # Named after the session, which Show-StrictError says for each error.
+        $script:StrictErrorFiles.Add((Join-Path ([IO.Path]::GetTempPath()) "repere-errors-$PID-$($script:StrictErrorFiles.Count)-$($script:currentSession).txt"))
         $errors.RedirectStandardError = $script:StrictErrorFiles[-1]
     }
     $start = { Start-Process $pwsh -ArgumentList "-NoProfile -File `"$appScript`" -FakeAD -Language fr $Arguments" -WindowStyle Hidden -PassThru @errors }
@@ -9616,10 +9673,12 @@ $script:StrictErrorFiles = [System.Collections.Generic.List[string]]::new()
 
 function Show-StrictError {
     # Repère's errors in strict mode, from the files of each start: one line each, where it happened (file:line) and its
-    # message, then how many times. A check of its own, failed when there are any.
+    # message, then how many times and in which sessions. A check of its own, failed when there are any.
     $seen = [ordered]@{}
+    $sessionsOf = @{}
     foreach ($file in $script:StrictErrorFiles) {
         if (-not (Test-Path -LiteralPath $file)) { continue }
+        $session = if ($file -match '-\d+-(?<session>\w+)\.txt$') { $Matches.session }
         # pwsh writes its redirected errors in the console's code page (850 on a French Windows).
         $lines = @(Get-Content -LiteralPath $file -Encoding ([System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)))
         for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -9639,6 +9698,8 @@ function Show-StrictError {
             else { continue }
             $key = "$where  $message"
             $seen[$key] = 1 + $(if ($seen.Contains($key)) { $seen[$key] } else { 0 })
+            if (-not $sessionsOf.ContainsKey($key)) { $sessionsOf[$key] = [System.Collections.Generic.List[string]]::new() }
+            if ($session -and -not $sessionsOf[$key].Contains($session)) { $sessionsOf[$key].Add($session) }
         }
         Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
     }
@@ -9646,16 +9707,27 @@ function Show-StrictError {
     if (-not $seen.Count) { Write-Host 'PASS  Strict mode: Repère wrote no error'; return }
     $script:failed++
     Write-Host "FAIL  Strict mode: Repère wrote $($seen.Count) distinct error(s)" -ForegroundColor Red
-    foreach ($key in $seen.Keys) { Write-Host "      $key$(if ($seen[$key] -gt 1) { "  ($($seen[$key]) times)" })" }
+    foreach ($key in $seen.Keys) {
+        $times = if ($seen[$key] -gt 1) { "$($seen[$key]) times, " }
+        Write-Host "      $key  ($times$($sessionsOf[$key] -join ', '))"
+    }
 }
 
-$wantedSessions = $Only
-function Test-Session([string]$Name) {
-    # Whether this session runs: every one, or those of -Only.
-    $runs = -not $wantedSessions -or $wantedSessions -contains $Name
-    if ($runs) { $script:currentSession = $Name }
-    $runs
+function Test-SessionPlanned([string]$Name) {
+    # Whether this run goes through that session, in this shard or another (a session leaves out what it runs).
+    $sessionPlan.Planned -contains $Name
 }
+
+function Restore-SessionEnvironment([hashtable]$Saved) {
+    # The REPERE_ variables as they were before the sessions ($Saved): a session that stopped halfway leaves its own set.
+    foreach ($variable in @(Get-ChildItem env: | Where-Object Name -like 'REPERE_*')) {
+        if (-not $Saved.ContainsKey($variable.Name)) { Remove-Item "env:$($variable.Name)" }
+    }
+    foreach ($name in $Saved.Keys) { Set-Item "env:$name" $Saved[$name] }
+}
+
+# Each session, by name: run by the loop at the end of the try below, in the table's order.
+$sessionRun = @{}
 
 $previousLog = $env:REPERE_FAKEAD_LOG
 $previousNoCommonOU = $env:REPERE_FAKEAD_NO_COMMON_OU
@@ -9691,8 +9763,10 @@ $checks = 0
 $failed = 0
 $desktopProblem = $null
 $currentSession = $null
+# How long each session took, and its checks: said at the end.
+$sessionTimes = [System.Collections.Generic.List[object]]::new()
 try {
-    if (Test-Session 'Search') {
+    $sessionRun['Search'] = {
         Start-App
         $startProblems = [System.Collections.Generic.List[string]]::new()
         if (-not $window.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'AD fictif'))) {
@@ -9732,7 +9806,7 @@ try {
         Stop-App
     }
 
-    if (Test-Session 'Address') {
+    $sessionRun['Address'] = {
         Start-App '-ExtraFakeComputers 301'
         foreach ($scenario in $addressScenarios) {
             $number++
@@ -9741,7 +9815,7 @@ try {
         Stop-App
     }
 
-    if (Test-Session 'Unreachable') {
+    $sessionRun['Unreachable'] = {
         $env:REPERE_FAKEAD_NO_COMMON_OU = '1'
         $env:REPERE_FAKEAD_UNREACHABLE = 'nord.demo.local'
         Start-App
@@ -9754,7 +9828,7 @@ try {
         $env:REPERE_FAKEAD_UNREACHABLE = $previousUnreachable
     }
 
-    if (Test-Session 'Parallel') {
+    $sessionRun['Parallel'] = {
         # The searches run in the background, one domain per runspace. With slow domains: both searched at once, a LAPS
         # password read without freezing the window, then a window that stays usable during a search, which can be
         # cancelled.
@@ -9769,7 +9843,7 @@ try {
         $env:REPERE_FAKEAD_SLOW = $previousSlow
     }
 
-    if (Test-Session 'Actions') {
+    $sessionRun['Actions'] = {
         # Utilisateurs connectés… gives each computer 3 s, and ORD-12's quser doesn't answer.
         $env:REPERE_SESSION_TIMEOUT = '3'
         $env:REPERE_FAKEAD_QUSER_HANG = 'ord-12.demo.local'
@@ -9786,7 +9860,7 @@ try {
         $env:REPERE_FAKEAD_QUSER_HANG = $null
     }
 
-    if (Test-Session 'SpecsDelay') {
+    $sessionRun['SpecsDelay'] = {
         # Every CIM query of the Caractéristiques window takes 400 ms: a reading lasts several seconds. This session also
         # limits Déplacer vers… to Postes and the OUs under it.
         $env:REPERE_FAKEAD_SPECS_DELAY = '400'
@@ -9798,7 +9872,7 @@ try {
         $env:REPERE_FAKEAD_SPECS_DELAY = $previousSpecsDelay
     }
 
-    if (Test-Session 'MoveRootsLong') {
+    $sessionRun['MoveRootsLong'] = {
         $env:REPERE_FAKEAD_EXTRA_OUS = '40'
         $env:REPERE_FAKEAD_SLOW = 'nord.demo.local=1500'
         $longRoots = (@(1..20 | ForEach-Object { 'OU=Site-{0:00},OU=Postes,DC=nord,DC=demo,DC=local' -f $_ }) + 'OU={Bureau-1,DC=nord,DC=demo,DC=local') -join ';'
@@ -9809,7 +9883,7 @@ try {
         $env:REPERE_FAKEAD_SLOW = $previousSlow
     }
 
-    if (Test-Session 'SingleDomain') {
+    $sessionRun['SingleDomain'] = {
         # With a single domain in -Domains, there's nothing to choose: no Domaine list or column.
         Start-App '-Domains nord.demo.local'
         $singleProblems = [System.Collections.Generic.List[string]]::new()
@@ -9825,7 +9899,7 @@ try {
         Stop-App
     }
 
-    if (Test-Session 'Appearance') {
+    $sessionRun['Appearance'] = {
         # From no settings at all: the sessions before this one save apparence.json too (the columns of the Utilisateurs
         # page, once it has been shown), and the first checks expect that nothing has been saved yet.
         Remove-Item $appearanceFile -ErrorAction SilentlyContinue
@@ -9834,7 +9908,7 @@ try {
         Stop-App
     }
 
-    if (Test-Session 'Column') {
+    $sessionRun['Column'] = {
         # The columns, saved in apparence.json: last, from no settings at all.
         Remove-Item $appearanceFile -ErrorAction SilentlyContinue
         Start-App
@@ -9843,14 +9917,14 @@ try {
         Stop-App
     }
 
-    if (Test-Session 'Restart') {
+    $sessionRun['Restart'] = {
         # Redémarrer…, whose defaults are saved in redemarrage.json.
         Start-App
         Test-RestartDialog
         Stop-App
     }
 
-    if (Test-Session 'Safeguards') {
+    $sessionRun['Safeguards'] = {
         # What Repère never does to a domain controller, the computer it runs on, or the account running it.
         # SALLE-REU2: ORD-10's account, whose CN was renamed in ADUC. Repère must know it by its account, not its name.
         $env:REPERE_FAKEAD_COMPUTER = 'SALLE-REU2.demo.local'
@@ -9870,21 +9944,21 @@ try {
         $env:REPERE_FAKEAD_SLOW = $previousSlow
     }
 
-    if (Test-Session 'Advanced') {
+    $sessionRun['Advanced'] = {
         # Recherche avancée: its popup and the OU tree it opens.
         Start-App
         Test-AdvancedSearch
         Stop-App
     }
 
-    if (Test-Session 'SearchMemory') {
+    $sessionRun['SearchMemory'] = {
         # The search settings and recent searches, saved in recherche.json.
         Start-App
         Test-SearchMemory
         Stop-App
     }
 
-    if (Test-Session 'UserPage') {
+    $sessionRun['UserPage'] = {
         # Utilisateurs: the users' page, in a session of its own (it unlocks and resets passwords).
         Start-App
         Test-UserPage
@@ -9903,14 +9977,14 @@ try {
         $env:REPERE_FAKEAD_SLOW = $previousSlow
     }
 
-    if (Test-Session 'UserDetail') {
+    $sessionRun['UserDetail'] = {
         # Propriétés of a user: lockout, groups and expiration, from the fake AD as it starts.
         Start-App
         Test-UserDetail
         Stop-App
     }
 
-    if (Test-Session 'UserRemoval') {
+    $sessionRun['UserRemoval'] = {
         # Supprimer de l'AD… for users: run as jebertrand, the count typed above 2 accounts, and an account whose
         # display name is markup.
         $env:REPERE_FAKEAD_USER = 'jebertrand@demo.local'
@@ -9923,14 +9997,14 @@ try {
         $env:REPERE_TYPE_TO_CONFIRM_ABOVE = $null
         $env:REPERE_FAKEAD_HOSTILE_USER = $null
     }
-    if (Test-Session 'ComputerDetail') {
+    $sessionRun['ComputerDetail'] = {
         # Propriétés of a computer: its cards, and what it changes, from the fake AD as it starts.
         Start-App
         Test-ComputerDetail
         Stop-App
     }
 
-    if (Test-Session 'GroupPage') {
+    $sessionRun['GroupPage'] = {
         # Groupes: the groups' page and a group's Propriétés (its members added and removed), from the fake AD as it starts.
         Start-App
         Test-GroupPage
@@ -9943,9 +10017,9 @@ try {
         $env:REPERE_FAKEAD_UNREACHABLE = $previousUnreachable
     }
 
-    if ($wantedSessions -contains 'Shadow') {
-        # Prendre la main… and Utilisateurs connectés… alone, as Actions sets them up. Only with -Only: Actions runs them
-        # already.
+    $sessionRun['Shadow'] = {
+        # Prendre la main… and Utilisateurs connectés… alone, as Actions sets them up. Only in a run without Actions,
+        # which runs them already (Within, in UISessions.psd1).
         $env:REPERE_SESSION_TIMEOUT = '3'
         $env:REPERE_FAKEAD_QUSER_HANG = 'ord-12.demo.local'
         Start-App
@@ -9954,17 +10028,21 @@ try {
         $env:REPERE_SESSION_TIMEOUT = $null
         $env:REPERE_FAKEAD_QUSER_HANG = $null
     }
-    if ($wantedSessions -contains 'Remote') {
+    $sessionRun['Remote'] = {
         # The remote actions alone, for a change to them: Vérifier en ligne, Forcer les stratégies and PowerShell à
-        # distance, on computers that answer and on ones that don't. Only with -Only: Actions runs them already.
-        Start-App
-        Test-RemoteActions $script:ResultMenuItems
-        # Then its prompts to turn WinRM on, at larger text sizes.
+        # distance, on computers that answer and on ones that don't. Only in a run without Actions, which runs them
+        # already.
+        if (-not (Test-SessionPlanned 'Actions')) {
+            Start-App
+            Test-RemoteActions $script:ResultMenuItems
+        }
+        # Then its prompts to turn WinRM on, at larger text sizes, which no other session checks (Repère starts again
+        # for each).
         Test-WinRMPromptFit $script:ResultMenuItems[12]
         Stop-App
     }
 
-    if (Test-Session 'WinRMError') {
+    $sessionRun['WinRMError'] = {
         # Activer WinRM when a step fails once WinRM is on (#316).
         # Each CIM query takes 1.5 s, so the notice shown while WinRM is turned on can be seen.
         $env:REPERE_FAKEAD_WINRM_ON_ERROR = '1'
@@ -9976,14 +10054,15 @@ try {
         $env:REPERE_FAKEAD_SPECS_DELAY = $previousSpecsDelay
     }
 
-    if (Test-Session 'Specs') {
-        # Caractéristiques alone (Actions runs it too, after the right-click menu): for a change to that window.
+    $sessionRun['Specs'] = {
+        # Caractéristiques alone, for a change to that window: only in a run without Actions, which runs it after the
+        # right-click menu (Within, in UISessions.psd1).
         Start-App
         Test-SpecsWindow
         Stop-App
     }
 
-    if (Test-Session 'SpecsSccm') {
+    $sessionRun['SpecsSccm'] = {
         # Caractéristiques with the fake SCCM's site: ORD-01 off until a file listing it goes, ORD-06 refusing this
         # account, as ORD-04, which SCCM doesn't have; then with SCCM slow, and down.
         'ord-01.demo.local' | Set-Content -LiteralPath $offlineFile
@@ -10008,7 +10087,7 @@ try {
         Remove-Item -LiteralPath $offlineFile -ErrorAction SilentlyContinue
     }
 
-    if (Test-Session 'Limit') {
+    $sessionRun['Limit'] = {
         # The searches' limit, 1 instead of 2 000 (the sample data is small): each page says it was reached, and Tout
         # afficher runs the same search without it.
         $previousLimit = $env:REPERE_SEARCH_LIMIT
@@ -10025,7 +10104,7 @@ try {
         $env:REPERE_SEARCH_LIMIT = $previousLimit
     }
 
-    if (Test-Session 'Settings') {
+    $sessionRun['Settings'] = {
         # Paramètres: Déplacer vers (parametres.json) and Raccourcis; SCCM and Redémarrage are SettingsSave. GitHub's latest
         # release is given: a newer Repère than any.
         $env:REPERE_UPDATE_RELEASE = '{"tag_name":"v99.0.0","html_url":"https://github.com/reperedev/Repere/releases/tag/v99.0.0"}'
@@ -10035,7 +10114,7 @@ try {
         $env:REPERE_UPDATE_RELEASE = $null
     }
 
-    if (Test-Session 'Changelog') {
+    $sessionRun['Changelog'] = {
         # Nouveautés (#9): started as after an update from the version before this one; it shows the sections of this
         # version's entry (the main script's version: CHANGELOG.md may already describe the next one).
         $changelogLines = [System.IO.File]::ReadAllLines((Join-Path (Split-Path $PSScriptRoot) 'CHANGELOG.md'))
@@ -10056,7 +10135,7 @@ try {
         $env:REPERE_CHANGELOG_SEEN = $null
     }
 
-    if (Test-Session 'SettingsSave') {
+    $sessionRun['SettingsSave'] = {
         # Paramètres › SCCM (parametres.json, the fake SCCM's site saved first) and Redémarrage (redemarrage.json).
         Remove-Item (Join-Path $env:APPDATA 'Repere\redemarrage.json') -ErrorAction SilentlyContinue
         # First a parametres.json that can't be read, then the fake SCCM's site over it.
@@ -10071,34 +10150,34 @@ try {
         Stop-App
     }
 
-    if (Test-Session 'Copy') {
+    $sessionRun['Copy'] = {
         Start-App
         Test-Copy
         Stop-App
     }
 
-    if (Test-Session 'CopyButton') {
+    $sessionRun['CopyButton'] = {
         # The copy buttons of Clés BitLocker, Supprimer de l'AD, Mot de passe LAPS and Propriétés.
         Start-App
         Test-CopyButton
         Stop-App
     }
 
-    if (Test-Session 'UnusedBox') {
+    $sessionRun['UnusedBox'] = {
         # The boxes a choice makes useless: Ordinateurs, Nouveau mot de passe, Prochain nom.
         Start-App
         Test-UnusedBox
         Stop-App
     }
 
-    if (Test-Session 'BitLocker') {
+    $sessionRun['BitLocker'] = {
         # Clés BitLocker for several computers, some without a key.
         Start-App
         Test-BitLockerNote
         Stop-App
     }
 
-    if (Test-Session 'NextName') {
+    $sessionRun['NextName'] = {
         # Prochain nom…: without SCCM, with many domains, with the fake SCCM's site, then with it and a domain down.
         Start-App
         Test-NextName
@@ -10121,11 +10200,41 @@ try {
         $env:REPERE_FAKEAD_UNREACHABLE = $previousUnreachable
     }
 
-    if (Test-Session 'Density') {
+    $sessionRun['Density'] = {
         # Densité, saved in apparence.json: from no settings at all.
         Remove-Item $appearanceFile -ErrorAction SilentlyContinue
         Start-App
         Test-Density
+    }
+
+    # The sessions, one after the other. An error outside a check fails that session, as a check of its own, and the
+    # run goes on with the next one; an unusable desktop stops it (exit code 2, below). Each one ends with Repère
+    # closed and the REPERE_ variables as before it.
+    $missingSessions = @($sessionPlan.Run | Where-Object { -not $sessionRun.ContainsKey($_) })
+    if ($missingSessions) { throw "No session '$($missingSessions -join "', '")' in Test-RepereUI.ps1, which tests\UISessions.psd1 lists." }
+    $sessionEnvironment = @{}
+    Get-ChildItem env: | Where-Object Name -like 'REPERE_*' | ForEach-Object { $sessionEnvironment[$_.Name] = $_.Value }
+    foreach ($sessionName in $sessionPlan.Run) {
+        $currentSession = $sessionName
+        $sessionChecks, $sessionFailed = $checks, $failed
+        $sessionWatch = [System.Diagnostics.Stopwatch]::StartNew()
+        Write-Host "=== $sessionName" -ForegroundColor Cyan
+        try { . $sessionRun[$sessionName] }
+        catch {
+            if ($desktopProblem) { throw }
+            $where = if ($_.InvocationInfo.ScriptName) { " ($(Split-Path $_.InvocationInfo.ScriptName -Leaf):$($_.InvocationInfo.ScriptLineNumber))" }
+            $sessionProblems = [System.Collections.Generic.List[string]]::new()
+            $sessionProblems.Add("error outside a check$where`: $($_.Exception.Message)")
+            $sessionProblems.Add('the session stopped there: its checks after it did not run')
+            # Its settings may be half done (a larger text size): the next session starts from none.
+            Remove-Item $appearanceFile -ErrorAction SilentlyContinue
+            Write-Result "$sessionName session ran to its end" $sessionProblems
+        }
+        finally {
+            Stop-App
+            Restore-SessionEnvironment $sessionEnvironment
+            $sessionTimes.Add([pscustomobject]@{ Name = $sessionName; Seconds = [int]$sessionWatch.Elapsed.TotalSeconds; Checks = $checks - $sessionChecks; Failed = $failed - $sessionFailed })
+        }
     }
 }
 catch {
@@ -10163,6 +10272,12 @@ if ($desktopProblem) {
     exit 2
 }
 if ($Strict) { Show-StrictError }
+if ($sessionTimes.Count -gt 1) {
+    # For tests\UISessions.psd1's Seconds, which CI's shards are balanced by.
+    Write-Host ''
+    Write-Host 'Sessions:'
+    foreach ($time in $sessionTimes) { Write-Host ('  {0,-15} {1,5} s  {2,4} checks{3}' -f $time.Name, $time.Seconds, $time.Checks, $(if ($time.Failed) { ", $($time.Failed) failed" })) }
+}
 Write-Host ''
 Write-Host "$($checks - $failed)/$checks passed" -ForegroundColor $(if ($failed) { 'Red' } else { 'Green' })
 exit [int]($failed -gt 0)
