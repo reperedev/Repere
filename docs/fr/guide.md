@@ -184,7 +184,7 @@ Le bouton **Paramètres**, en haut à droite, a ces pages :
 - **Apparence** : mode clair ou sombre, thèmes (ou les vôtres, avec l'éditeur), police, taille du texte, densité, et la langue, français ou anglais.
 - **Déplacer vers** : les OU proposées pour déplacer un ordinateur.
 - **Redémarrage** : le délai et le message proposés par **Redémarrer…**.
-- **Mots de passe** : un mot de passe généré, de 2 à 6 mots (4 par défaut ; moins de mots, plus facile à dicter, mais plus facile à deviner), ou toujours le même mot de passe temporaire, gardé chiffré pour votre compte Windows.
+- **Mots de passe** : un mot de passe généré, de 2 à 6 mots (4 par défaut, 14 caractères au moins ; moins de mots, plus facile à dicter, mais plus facile à deviner), ou toujours le même mot de passe temporaire, gardé chiffré pour votre compte Windows.
 - **SCCM** : le code du site et le serveur où **Prochain nom…** vérifie et où **Caractéristiques** lit l'inventaire, tous les combien le site inventorie les ordinateurs (7 jours par défaut), et **Tester**, qui dit si le site répond, par quel serveur, et si l'inventaire de cet ordinateur est lisible.
 - **Raccourcis** : la liste des raccourcis clavier.
 

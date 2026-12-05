@@ -6,7 +6,7 @@
 - **Supprimer de l'AD… n'affiche plus les mots de passe de récupération BitLocker** : la confirmation donne le nombre de clés, leur ID et leur date, et **Copier les clés** ne lit les mots de passe qu'à la demande.
 - **Clés BitLocker masque les mots de passe de récupération** jusqu'au clic sur l'œil, comme **Mot de passe LAPS**, et le Narrateur ne les lit plus dans le nom de chaque clé.
 - **Les mots de passe générés sont plus solides** : quatre mots par défaut au lieu de trois, tirés de listes d'environ 200 mots faciles à dicter (Pomme-Nuage-Lapin-Piano-47).
-  - **Paramètres › Mots de passe** en choisit le nombre, de 2 à 6 : moins de mots, plus facile à dicter, mais plus facile à deviner. La personne le change toujours à sa prochaine connexion.
+  - **Paramètres › Mots de passe** en choisit le nombre, de 2 à 6 : moins de mots, plus facile à dicter, mais plus facile à deviner. Jamais moins de 14 caractères, et la personne le change toujours à sa prochaine connexion.
 - **Nouveau mot de passe… masque le mot de passe généré** jusqu'au clic sur l'œil, comme après la réinitialisation.
 - **Nouveau mot de passe… reconnaît les comptes à carte à puce** : il prévient qu'un mot de passe connu donne quand même accès au réseau, et **Réinitialiser** attend une case cochée.
 - **PowerShell à distance ne se fie plus qu'à ses propres tâches pour savoir comment était WinRM** : une tâche créée sous un nom de Repère par un utilisateur de l'ordinateur pouvait faire arrêter et désactiver WinRM quand Repère le remettait comme avant.
@@ -18,6 +18,7 @@
 - **Un compte expiré n'apparaît plus « Actif »** : la colonne **État** dit « Expiré », en rouge, et **Nouveau mot de passe…** prévient quand le compte est expiré ou désactivé, car le nouveau mot de passe ne suffira pas pour ouvrir une session.
 - **Le verrouillage tient compte des stratégies de mot de passe affinées** : quand l'une s'applique au compte, la carte la nomme et compte les mauvais mots de passe selon son seuil, sa durée et sa fenêtre. Si elle ne peut pas être lue, elle est nommée sans seuil.
 - **Nouveau mot de passe… dit pourquoi « Doit le changer » est imposé** pour un mot de passe généré ou celui par défaut.
+- **Un long mot de passe passe à la ligne** dans **Mot de passe réinitialisé**, au lieu de pousser **Copier** hors de la fenêtre.
 
 ### Groupes
 - **Les groupes de domaine local d'un autre domaine, atteints par imbrication (AGDLP), sont listés comme hérités** dans **Groupes**, **Propriétés** et **Comparer les groupes**.
@@ -55,6 +56,8 @@
 ### Paramètres
 - **Deux Repère ouverts en même temps ne s'écrasent plus leurs réglages** : les OU de **Déplacer vers…** et la langue.
 - **Paramètres, gardé ouvert sur ce qu'il ne peut pas enregistrer, garde le clavier** : Échap ne va plus à la fenêtre principale.
+- **Un fichier de réglages qu'un autre programme garde ouvert n'est plus pris pour illisible ou vide** (une sauvegarde, un antivirus, une synchronisation) : Repère attend un peu, puis n'enregistre rien par-dessus, au lieu de le mettre de côté ou d'en perdre des réglages. Les cases de **Déplacer vers** montrent alors ce qui est enregistré.
+- **Le mot de passe par défaut, chiffré sur un autre ordinateur ou pour un autre compte, n'est plus effacé** par un autre changement dans **Paramètres › Mots de passe**.
 
 ## 0.16.1 — 2026-12-03
 

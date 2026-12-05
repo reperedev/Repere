@@ -186,7 +186,7 @@ The **Settings** button, at the top right, has these pages:
 - **Appearance**: light or dark mode, themes (or your own, with the editor), font, text size, density, and the language, French or English.
 - **Move to**: the OUs offered to move a computer to.
 - **Restart**: the delay and message **Restart…** suggests.
-- **Passwords**: a generated password, of 2 to 6 words (4 by default; fewer words are easier to dictate, but easier to guess), or always the same temporary password, kept encrypted for your Windows account.
+- **Passwords**: a generated password, of 2 to 6 words (4 by default, 14 characters at least; fewer words are easier to dictate, but easier to guess), or always the same temporary password, kept encrypted for your Windows account.
 - **SCCM**: the site code and server **Next name…** checks and **Specifications** reads the inventory from, how often the site inventories computers (7 days by default), and **Test**, which says whether the site answers, through which server, and whether this computer's inventory can be read.
 - **Shortcuts**: the list of keyboard shortcuts.
 

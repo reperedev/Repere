@@ -8,7 +8,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Delete from AD… no longer shows BitLocker recovery passwords**: the confirmation gives the number of keys, their IDs and dates, and **Copy keys** reads the passwords only on request.
 - **BitLocker keys hides the recovery passwords** until you click the eye, as **LAPS password** does, and Narrator no longer reads them in each key's name.
 - **Generated passwords are stronger**: four words by default instead of three, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-Piano-47).
-  - **Settings › Passwords** chooses how many, from 2 to 6: fewer words are easier to dictate, but easier to guess. The person always changes it at their next logon.
+  - **Settings › Passwords** chooses how many, from 2 to 6: fewer words are easier to dictate, but easier to guess. Never under 14 characters, and the person always changes it at their next logon.
 - **New password… hides the generated password** until you click the eye, as it does after the reset.
 - **New password… recognizes smart card accounts**: it warns that a known password still gives network access, and **Reset** waits for a ticked box.
 - **Remote PowerShell only trusts its own tasks to know how WinRM was**: a task created under a Repère name by a user of the computer could have WinRM stopped and disabled when Repère put it back.
@@ -20,6 +20,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **An expired account no longer shows "Active"**: the **Status** column says "Expired", in red, and **New password…** warns when the account is expired or disabled, since the new password alone won't let them sign in.
 - **Lockout takes fine-grained password policies into account**: when one applies to the account, the card names it and counts bad passwords against its threshold, duration and window. If it can't be read, it's named without a threshold.
 - **New password… says why "Must change it at next logon" is forced** for a generated or default password.
+- **A long password goes on to a second line** in **Password reset**, instead of pushing **Copy** out of the window.
 
 ### Groups
 - **Another domain's domain local groups, reached through nesting (AGDLP), are listed as inherited** in **Groups**, **Properties** and **Compare groups**.
@@ -57,6 +58,8 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ### Settings
 - **Two copies of Repère open at once no longer overwrite each other's settings**: the **Move to…** OUs and the language.
 - **Settings, kept open on what it can't save, keeps the keyboard**: Esc no longer goes to the main window.
+- **A settings file another program keeps open is no longer taken for unreadable or empty** (a backup, an antivirus, a sync): Repère waits a little, then saves nothing over it, instead of moving it aside or losing settings from it. The **Move to** boxes then show what's saved.
+- **The default password, encrypted on another computer or for another account, is no longer erased** by another change in **Settings › Passwords**.
 
 ## 0.16.1 — 2026-12-03
 

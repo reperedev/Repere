@@ -128,14 +128,36 @@ Describe 'New-TemporaryPassword' {
         @($script:Passwords | Select-Object -Unique).Count | Should -BeGreaterThan 250
     }
 
-    It 'Has <Words> different words when asked, then two digits' -ForEach @(@{ Words = 2 }, @{ Words = 3 }, @{ Words = 6 }) {
+    It 'Has <Words> different words of <Language> when asked, then two digits' -ForEach @(
+        @{ Words = 2; Language = 'fr' }, @{ Words = 3; Language = 'fr' }, @{ Words = 6; Language = 'fr' }, @{ Words = 2; Language = 'en' }, @{ Words = 6; Language = 'en' }
+    ) {
         $shape = '^' + ((1..$Words | ForEach-Object { '[A-Z][a-z]+' }) -join '-') + '-\d\d$'
-        foreach ($password in 1..100 | ForEach-Object { New-TemporaryPassword $Words }) {
+        $saved = $script:UILanguage
+        try {
+            $script:UILanguage = $Language
+            $list = Get-PasswordWordList
+            $passwords = @(1..100 | ForEach-Object { New-TemporaryPassword $Words })
+        }
+        finally { $script:UILanguage = $saved }
+        foreach ($password in $passwords) {
             $password | Should -MatchExactly $shape
             $parts = @(($password -split '-')[0..($Words - 1)])
             @($parts | Select-Object -Unique).Count | Should -Be $Words -Because $password
-            @($parts | Where-Object { $_ -notin $script:PasswordWords }) | Should -BeNullOrEmpty -Because $password
+            @($parts | Where-Object { $_ -notin $list }) | Should -BeNullOrEmpty -Because $password
         }
+    }
+
+    It 'Has 14 characters at least with two words of <Language>: two short ones are drawn again' -ForEach @(
+        @{ Language = 'fr' }, @{ Language = 'en' }
+    ) {
+        # Without it, some 3 % of French pairs and 15 % of English ones are 12 or 13 characters (Lune-Pont-47).
+        $saved = $script:UILanguage
+        try {
+            $script:UILanguage = $Language
+            $short = @(1..400 | ForEach-Object { New-TemporaryPassword 2 } | Where-Object Length -lt 14)
+        }
+        finally { $script:UILanguage = $saved }
+        $short | Should -BeNullOrEmpty
     }
 
     It 'Has four words for a number that is not offered: <Words>' -ForEach @(@{ Words = 0 }, @{ Words = 1 }, @{ Words = 7 }, @{ Words = 50 }) {
@@ -157,6 +179,10 @@ Describe 'Get-PasswordExample: what Paramètres › Mots de passe shows' {
             Get-PasswordExample $Words | Should -BeExactly $Expected
         }
         finally { $script:UILanguage = $saved }
+    }
+
+    It 'Is no shorter, with two words, than the fewest characters it states' {
+        (Get-PasswordExample 2).Length | Should -BeGreaterOrEqual $script:PasswordMinLength
     }
 }
 

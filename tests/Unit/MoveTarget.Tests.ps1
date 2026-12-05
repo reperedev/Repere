@@ -107,4 +107,15 @@ Describe 'Save-MoveRoot: two Repère open at once keep each other''s Déplacer v
         @(Save-MoveRoot 'OU=Kiosques,DC=demo,DC=local' $true) -join ' | ' | Should -BeExactly 'OU=Postes,DC=demo,DC=local | OU=Kiosques,DC=demo,DC=local'
         Test-Path -LiteralPath "$SettingsPath.illisible" | Should -BeTrue
     }
+
+    It 'Gives the OUs as they were when it can''t save, so the boxes show what''s saved: here, the file kept open by another program' {
+        Mock Write-Host { }
+        $held = [System.IO.File]::Open($SettingsPath, 'Open', 'Read', 'None')
+        try { @(Save-MoveRoot 'OU=Kiosques,DC=demo,DC=local' $true) -join ' | ' | Should -BeExactly 'OU=Postes,DC=demo,DC=local' }
+        finally { $held.Dispose() }
+        $saved = Read-JsonSetting $SettingsPath
+        @($saved.MoveRoots) -join ' | ' | Should -BeExactly 'OU=Postes,DC=demo,DC=local | OU=Serveurs,DC=demo,DC=local'
+        "$($saved.Language) $($saved.SccmSite)" | Should -BeExactly 'en DEM'
+        Test-Path -LiteralPath "$SettingsPath.illisible" | Should -BeFalse
+    }
 }

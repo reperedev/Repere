@@ -662,8 +662,7 @@
         @('Générer un mot de passe facile à dicter', 'Generate a password that''s easy to dictate'),
         @('Nombre de mots', 'Number of words'),
         @('mots, puis deux chiffres', 'words, then two digits'),
-        @('Ex. {0}, conforme à la complexité de Windows.', 'E.g. {0}, meets Windows'' complexity rules.'),
-        @('Plus facile à dicter, mais plus facile à deviner, et parfois 12 caractères seulement : peut-être trop court pour la stratégie du domaine. La personne le change à sa prochaine connexion.', 'Easier to dictate, but easier to guess, and sometimes only 12 characters: maybe too short for the domain''s policy. The person changes it at their next logon.'),
+        @('Ex. {0} : {1} caractères au moins, conforme à la complexité de Windows.', 'E.g. {0}: {1} characters at least, meets Windows'' complexity rules.'),
         @('Plus facile à dicter, mais plus facile à deviner. La personne le change à sa prochaine connexion.', 'Easier to dictate, but easier to guess. The person changes it at their next logon.'),
         @('Toujours le même mot de passe temporaire', 'Always the same temporary password'),
         @('Mot de passe par défaut', 'Default password'),
@@ -1678,6 +1677,8 @@
         @('Colonnes ignorées ({0}) : {1}', 'Columns ignored ({0}): {1}'),
         @('{0} illisible, valeurs par défaut : {1}', '{0} unreadable, defaults used: {1}'),
         @('{0} non enregistré : {1}', '{0} not saved: {1}'),
+        @('{0} occupé par un autre programme, valeurs par défaut : {1}', '{0} in use by another program, defaults used: {1}'),
+        @('occupé par un autre programme', 'in use by another program'),
         @('Thème ignoré : {0}', 'Theme ignored: {0}'),
         @('motdepasse.json : mot de passe par défaut illisible ici : {0}', 'motdepasse.json: default password unreadable here: {0}')
     )

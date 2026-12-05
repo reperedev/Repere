@@ -46,7 +46,8 @@ $script:UserSearchTypes = [ordered]@{
 # The words of a generated password: short, common, without accents, so it reads and types easily on any keyboard.
 # Written as they're said: none whose accent was dropped (Vélo typed Velo would have to be spelled out), and none that
 # sounds like another (Phare and Fard, Lion and Lyon). About 200: four words and a number, the default, make some 37
-# bits; Paramètres › Mots de passe takes from 2 (some 22 bits) to 6 ($script:PasswordWordCounts).
+# bits; Paramètres › Mots de passe takes from 2 (some 22 bits) to 6 ($script:PasswordWordCounts). From 4 to 8 letters:
+# six make 56 characters at most, on two lines in Nouveau mot de passe… and Mot de passe réinitialisé.
 $script:PasswordWords = 'Pomme', 'Nuage', 'Soleil', 'Lune', 'Jardin', 'Bateau', 'Plage', 'Neige', 'Orange', 'Citron', 'Fleur',
     'Arbre', 'Piano', 'Train', 'Avion', 'Lapin', 'Tigre', 'Cerise', 'Prune', 'Tomate', 'Melon', 'Olive', 'Biscuit', 'Sucre',
     'Vague', 'Sable', 'Roche', 'Colline', 'Pont', 'Route', 'Moulin', 'Ferme', 'Hibou', 'Renard', 'Castor', 'Canard', 'Mouton',
@@ -87,20 +88,28 @@ $script:PasswordWordsEnglish = 'Apple', 'Banana', 'Cherry', 'Lemon', 'Orange', '
 # How many words a generated password may have (Paramètres › Mots de passe), and how many without a choice.
 $script:PasswordWordCounts = 2..6
 $script:PasswordWordDefault = 4
+# Its fewest characters: the most a domain's Group Policy can ask for (14, unless its limits are relaxed; a fine-grained
+# password policy can ask more). Only two words can be shorter (Lune-Pont-47, 12): those
+# are drawn again, which costs a fraction of a bit (a quarter, at most, in English).
+$script:PasswordMinLength = 14
 
 function New-TemporaryPassword([int]$Words = $script:PasswordWordDefault) {
-    # $Words different words and two digits, e.g. Pomme-Nuage-Lapin-Piano-47 for four: 25 characters or so, with
-    # capitals, small letters, digits and a symbol, which Windows' complexity rules ask for, yet easy to dictate. Only a
-    # start: the person always changes it at the next logon (Show-UserResetDialog). Drawn with a cryptographic generator.
-    # The words are in this run's language. A number of words not offered gives the default.
+    # $Words different words and two digits, e.g. Pomme-Nuage-Lapin-Piano-47 for four: 30 characters or so, with
+    # capitals, small letters, digits and a symbol, which Windows' complexity rules ask for, yet easy to dictate; never
+    # under 14 characters ($script:PasswordMinLength). Only a start: the person always changes it at the next logon
+    # (Show-UserResetDialog). Drawn with a cryptographic generator. The words are in this run's language. A number of
+    # words not offered gives the default.
     if ($Words -notin $script:PasswordWordCounts) { $Words = $script:PasswordWordDefault }
     $list = Get-PasswordWordList
-    $picked = [System.Collections.Generic.List[string]]::new()
-    while ($picked.Count -lt $Words) {
-        $word = $list[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($list.Count)]
-        if (-not $picked.Contains($word)) { $picked.Add($word) }
-    }
-    "$($picked -join '-')-$([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(10, 100))"
+    do {
+        $picked = [System.Collections.Generic.List[string]]::new()
+        while ($picked.Count -lt $Words) {
+            $word = $list[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($list.Count)]
+            if (-not $picked.Contains($word)) { $picked.Add($word) }
+        }
+        $password = "$($picked -join '-')-$([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(10, 100))"
+    } while ($password.Length -lt $script:PasswordMinLength)
+    $password
 }
 
 function Get-PasswordWordList {
@@ -119,8 +128,9 @@ function Read-PasswordSetting {
     # Paramètres › Mots de passe: Mode (Generated, or Default: always the same temporary password), the default password
     # itself (kept encrypted for the Windows account, DPAPI; $null when none or unreadable), and MustChange (« doit le
     # changer à sa prochaine connexion » for a password typed in « Autre », on by default: the other two always are), and
-    # Words, how many words a generated one has (4 without a choice, or for a number not offered).
-    $setting = @{ Mode = 'Generated'; Default = $null; MustChange = $true; Words = $script:PasswordWordDefault }
+    # Words, how many words a generated one has (4 without a choice, or for a number not offered). Protected: the default
+    # password as saved, when it can't be read here, for Save-PasswordSetting to keep.
+    $setting = @{ Mode = 'Generated'; Default = $null; MustChange = $true; Words = $script:PasswordWordDefault; Protected = $null }
     $saved = Read-JsonSetting $script:PasswordSettingPath Mode, MustChange, Default, Words
     if (-not $saved) { return $setting }
     if ($saved.Mode -eq 'Default') { $setting.Mode = 'Default' }
@@ -133,18 +143,24 @@ function Read-PasswordSetting {
             $secure = ConvertTo-SecureString -String ([string]$saved.Default) -ErrorAction Stop
             $setting.Default = [System.Net.NetworkCredential]::new('', $secure).Password
         }
-        catch { Write-Host ((Tr 'motdepasse.json : mot de passe par défaut illisible ici : {0}') -f $_) }
+        catch {
+            Write-Host ((Tr 'motdepasse.json : mot de passe par défaut illisible ici : {0}') -f $_)
+            $setting.Protected = [string]$saved.Default
+        }
     }
     $setting
 }
 
 function Save-PasswordSetting($Setting) {
+    # Without a default password, the one saved that can't be read here (Protected, from Read-PasswordSetting) is kept:
+    # changing the number of words on another computer, or as another Windows account, doesn't erase it.
     $protected = $null
     if ($Setting.Default) {
         $secure = [securestring]::new()
         foreach ($char in $Setting.Default.ToCharArray()) { $secure.AppendChar($char) }
         $protected = ConvertFrom-SecureString -SecureString $secure
     }
+    elseif ($Setting['Protected']) { $protected = [string]$Setting['Protected'] }
     # Words: 4 when the caller doesn't say.
     $words = if ($Setting['Words'] -in $script:PasswordWordCounts) { [int]$Setting['Words'] } else { $script:PasswordWordDefault }
     Save-JsonSetting $script:PasswordSettingPath ([ordered]@{ Mode = $Setting.Mode; MustChange = [bool]$Setting.MustChange; Default = $protected; Words = $words })
@@ -905,14 +921,15 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
   </Border>
   <TextBlock Style="{StaticResource Txt.Label}" Text="Nouveau mot de passe" Margin="0,0,0,6"/>
   <RadioButton x:Name="reset_generated" GroupName="reset" Content="Généré, facile à dicter"/>
-  <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
-    <Border Style="{StaticResource Field}" Padding="10,6" MinWidth="220">
-      <TextBlock x:Name="reset_generated_value" FontFamily="Consolas" FontSize="14"/>
+  <Grid Margin="28,6,0,0" HorizontalAlignment="Left">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border Style="{StaticResource Field}" Padding="10,6" MinWidth="220" HorizontalAlignment="Left">
+      <TextBlock x:Name="reset_generated_value" FontFamily="Consolas" FontSize="14" TextWrapping="Wrap"/>
     </Border>
-    <Button x:Name="reset_generated_show" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
-    <Button x:Name="reset_generated_hide" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
-    <Button x:Name="reset_regenerate" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Un autre" AutomationProperties.Name="Générer un autre mot de passe">{{icon:refresh:14}}</Button>
-  </StackPanel>
+    <Button x:Name="reset_generated_show" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
+    <Button x:Name="reset_generated_hide" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
+    <Button x:Name="reset_regenerate" Grid.Column="2" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Un autre" AutomationProperties.Name="Générer un autre mot de passe">{{icon:refresh:14}}</Button>
+  </Grid>
   <RadioButton x:Name="reset_default" GroupName="reset" Margin="0,10,0,0"/>
   <RadioButton x:Name="reset_custom" GroupName="reset" Content="Autre" Margin="0,10,0,0"/>
   <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
@@ -933,6 +950,8 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
 '@))
     # « Généré »'s password hidden until its eye shows it, as Mot de passe réinitialisé has it (someone may be looking at
     # the screen): one click to read it out. The eye's parts on the box (Tag), for Réinitialiser; Words, for « Un autre ».
+    # Six long words (56 characters), or a larger text size: the password goes on to a second line, in the room its
+    # buttons leave, rather than push « Un autre » out of the window.
     $eye = @{ Box = $content.FindName('reset_generated_value'); Show = $content.FindName('reset_generated_show'); Hide = $content.FindName('reset_generated_hide'); Password = $generated; Words = $setting.Words }
     $eye.Box.Tag = $eye
     foreach ($part in $eye.Show, $eye.Hide, $content.FindName('reset_regenerate')) { $part.CommandParameter = $eye }
@@ -1128,18 +1147,21 @@ function Show-NewPassword {
     param($Row, [string]$Password, [bool]$MustChange, [string[]]$Problems, [System.Windows.Window]$Owner, [switch]$Unsure, [int]$Timeout)
     # The password, once, to give to the person: large, in Consolas, hidden until its eye shows it (someone may be
     # looking at the screen), with a button to copy it. Set once the XAML is read, as it is: it isn't text to translate.
+    # The password takes the room the buttons leave (the first column): past it (six words, a long one typed in
+    # « Autre », a larger text size), it goes on to a second line, after a dash, rather than push Copier out of the window.
     $shown = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
-<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Orientation="Horizontal">
-  <Border Style="{StaticResource Field}" Padding="12,8">
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" HorizontalAlignment="Left">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Border Style="{StaticResource Field}" Padding="12,8" HorizontalAlignment="Left">
     <TextBox x:Name="user_new_password" Style="{StaticResource Text.Bare}" IsReadOnly="True" FontFamily="Consolas" FontSize="18" MinWidth="240"
-             AutomationProperties.Name="Nouveau mot de passe"/>
+             TextWrapping="Wrap" AutomationProperties.Name="Nouveau mot de passe"/>
   </Border>
-  <Button x:Name="user_new_password_show" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
-  <Button x:Name="user_new_password_hide" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
-  <Button x:Name="user_new_password_copy" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Copier le mot de passe">
+  <Button x:Name="user_new_password_show" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
+  <Button x:Name="user_new_password_hide" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
+  <Button x:Name="user_new_password_copy" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Copier le mot de passe">
     <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
   </Button>
-</StackPanel>
+</Grid>
 '@))
     $eye = @{ Box = $shown.FindName('user_new_password'); Show = $shown.FindName('user_new_password_show'); Hide = $shown.FindName('user_new_password_hide'); Password = $Password }
     $eye.Show.CommandParameter = $eye

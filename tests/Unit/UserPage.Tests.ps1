@@ -265,6 +265,21 @@ Describe 'Paramètres › Mots de passe: as it is saved' {
         $setting.Default | Should -BeNullOrEmpty
     }
 
+    It 'Keeps a default password encrypted elsewhere when a save gives none, until one is typed' {
+        $elsewhere = '01000000d08c9ddf0115d1118c7a00c04fc297eb0100000000'
+        "{""Mode"":""Default"",""MustChange"":true,""Default"":""$elsewhere""}" | Set-Content $script:PasswordSettingPath -Encoding utf8
+        $setting = Read-PasswordSetting 6> $null
+        $setting.Protected | Should -BeExactly $elsewhere
+        # As Paramètres saves another number of words, its password box empty on this computer.
+        Save-PasswordSetting @{ Mode = 'Default'; Default = ''; MustChange = $true; Words = 2; Protected = $setting.Protected }
+        $file = [System.IO.File]::ReadAllText($script:PasswordSettingPath) | ConvertFrom-Json
+        "$($file.Default) $($file.Words)" | Should -BeExactly "$elsewhere 2"
+        Save-PasswordSetting @{ Mode = 'Default'; Default = 'Bienvenue-2026!'; MustChange = $true; Words = 2; Protected = $setting.Protected }
+        $setting = Read-PasswordSetting
+        $setting.Default | Should -BeExactly 'Bienvenue-2026!'
+        $setting.Protected | Should -BeNullOrEmpty
+    }
+
     It 'Takes a mode it does not know as a generated password' {
         '{"Mode":"Autre","MustChange":false}' | Set-Content $script:PasswordSettingPath -Encoding utf8
         $setting = Read-PasswordSetting

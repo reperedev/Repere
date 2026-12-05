@@ -501,6 +501,72 @@ Describe 'Read-JsonSetting and Save-JsonSetting: every settings file read and wr
         Mock Write-Host { }
         { Save-JsonSetting $File @{ A = 1 } } | Should -Not -Throw
         Should -Invoke Write-Host -Times 1 -ParameterFilter { "$Object" -like 'essai.json non enregistré : *' }
+        Save-JsonSetting $File @{ A = 1 } -PassThru | Should -BeFalse
+    }
+
+    It '-PassThru says it was saved' {
+        Save-JsonSetting $File @{ A = 1 } -PassThru | Should -BeTrue
+        Save-JsonSetting $File @{ A = 1 } | Should -BeNullOrEmpty
+    }
+
+    It 'A file another program keeps open is neither unreadable nor empty: its defaults meanwhile, and -Merge saves nothing over it' {
+        # A backup, an antivirus or a sync holding it: tried again a few times (Read-SettingText), then left as it is.
+        $script:UnreadableSettings.Remove('essai.json')
+        Save-JsonSetting $File ([ordered]@{ MoveRoots = @('OU=Postes,DC=demo,DC=local'); Language = 'en' })
+        Mock Write-Host { }
+        $held = [System.IO.File]::Open($File, 'Open', 'Read', 'None')
+        try {
+            $unreadable = $true
+            $busy = $false
+            Read-JsonSetting $File -Unreadable ([ref]$unreadable) -Busy ([ref]$busy) | Should -BeNullOrEmpty
+            "$unreadable $busy" | Should -BeExactly 'False True'
+            $script:UnreadableSettings.Contains('essai.json') | Should -BeFalse
+            Save-JsonSetting $File @{ Language = 'fr' } -Merge -PassThru | Should -BeFalse
+        }
+        finally { $held.Dispose() }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like 'essai.json occupé par un autre programme, valeurs par défaut : *' }
+        Should -Invoke Write-Host -Times 1 -ParameterFilter { "$Object" -eq 'essai.json non enregistré : occupé par un autre programme' }
+        $saved = Read-JsonSetting $File
+        "$($saved.Language) $(@($saved.MoveRoots) -join ',')" | Should -BeExactly 'en OU=Postes,DC=demo,DC=local'
+        Test-Path -LiteralPath "$File.illisible" | Should -BeFalse
+        @(Get-ChildItem -LiteralPath (Split-Path $File) -Filter '*.tmp' -File).Count | Should -Be 0
+    }
+
+    It 'Replaces the file in one step: read meanwhile, it is never missing nor empty' {
+        # Move-Item -Force deleted it, then renamed the new one: read between the two, parametres.json was missing, and
+        # a -Merge then wrote only its own setting.
+        Save-JsonSetting $File ([ordered]@{ N = 0 })
+        Mock Write-Host { }
+        $watch = [hashtable]::Synchronized(@{ Stop = $false; Missing = 0; Reads = 0 })
+        $reader = [powershell]::Create().AddScript({
+            param($Path, $Watch)
+            while (-not $Watch.Stop) {
+                try {
+                    if (-not [System.IO.File]::Exists($Path) -or -not [System.IO.File]::ReadAllText($Path).Trim()) { $Watch.Missing++ }
+                    $Watch.Reads++
+                }
+                catch [System.IO.FileNotFoundException] { $Watch.Missing++ }
+                catch [System.IO.IOException], [System.UnauthorizedAccessException] { }
+                [System.Threading.Thread]::Sleep(1)
+            }
+        }).AddArgument($File).AddArgument($watch)
+        $running = $reader.BeginInvoke()
+        try { foreach ($n in 1..200) { Save-JsonSetting $File ([ordered]@{ N = $n }) } }
+        finally {
+            $watch.Stop = $true
+            $null = $reader.EndInvoke($running)
+            $reader.Dispose()
+        }
+        $watch.Reads | Should -BeGreaterThan 0
+        $watch.Missing | Should -Be 0
+    }
+
+    It 'Clears the temporary files a save stopped halfway left, once an hour old: not another one''s under way' {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $File)
+        (New-Item -ItemType File -Path "$File.0123.tmp").LastWriteTime = (Get-Date).AddHours(-2)
+        $null = New-Item -ItemType File -Path "$File.4567.tmp"
+        Save-JsonSetting $File ([ordered]@{ A = 1 })
+        @(Get-ChildItem -LiteralPath (Split-Path $File) -Filter '*.tmp' -File).Name | Should -Be @('essai.json.4567.tmp')
     }
 
     It 'Every settings file is in the same folder' {

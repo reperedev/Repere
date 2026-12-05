@@ -4849,6 +4849,37 @@ function Test-UserPage {
         if ($row -notlike '* | À changer à la connexion | *') { $problems.Add("after it, the row says '$row'") }
     }
 
+    Invoke-Check 'Utilisateurs: Nouveau mot de passe… draws as many words as Paramètres says, « Un autre » too, within the window' {
+        param($problems)
+        # Six, as Paramètres › Mots de passe saves them: the longest a generated password gets (56 characters at most).
+        $file = Join-Path $env:APPDATA 'Repere\motdepasse.json'
+        [ordered]@{ Mode = 'Generated'; MustChange = $true; Default = $null; Words = 6 } | ConvertTo-Json | Set-Content $file -Encoding utf8
+        try {
+            $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'lefebvre'
+            Select-UserRow 'Luc Lefebvre'
+            Invoke-Element (Find-Control 'user_reset')
+            $dialog = Wait-Dialog 'Nouveau mot de passe'
+            Start-Sleep -Milliseconds 300
+            Invoke-Element (Get-DialogPart $dialog 'reset_generated_show')
+            Start-Sleep -Milliseconds 200
+            $read = { (Get-DialogPart $dialog 'reset_generated_value').Current.Name }
+            $first = & $read
+            Invoke-Element (Get-DialogPart $dialog 'reset_regenerate')
+            Start-Sleep -Milliseconds 200
+            $second = & $read
+            foreach ($password in $first, $second) {
+                if ($password -cnotmatch '^([A-Z][a-z]+-){6}\d\d$') { $problems.Add("with 6 words, the dialog offers '$password'") }
+            }
+            if ($first -ceq $second) { $problems.Add("« Un autre » offers the same password again: '$first'") }
+            $frame = $dialog.Current.BoundingRectangle
+            $again = (Get-DialogPart $dialog 'reset_regenerate').Current.BoundingRectangle
+            if ($again.IsEmpty -or $again.Right -gt $frame.Right - 10) { $problems.Add("« Un autre » is at $again, in a window at $frame") }
+            if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-reinitialiser-6-mots' $dialog }
+            Close-Dialog $dialog 'dialog_cancel'
+        }
+        finally { Remove-Item $file -ErrorAction SilentlyContinue }
+    }
+
     Invoke-Check 'Utilisateurs: a generated password is always changed at the next logon, one typed in Autre as chosen' {
         param($problems)
         $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'lperrin'
@@ -4872,7 +4903,7 @@ function Test-UserPage {
         Close-Dialog $dialog 'dialog_cancel'
     }
 
-    Invoke-Check "Utilisateurs: Réinitialiser doesn't offer « Doit le changer » when the password never expires" {
+    Invoke-Check "Utilisateurs: Réinitialiser doesn't offer « Doit le changer » when the password never expires, and a long password keeps Copier in the window" {
         param($problems)
         $null = Invoke-UserSearch 'demo.local' 'Description contient' 'sauvegarde'
         Select-UserRow 'Sauvegarde'
@@ -4886,12 +4917,22 @@ function Test-UserPage {
         $note = Get-DialogPart $dialog 'reset_must_change_note'
         if (-not $note -or $note.Current.IsOffscreen) { $problems.Add("the note saying why isn't shown") }
         if ((Get-DialogPart $dialog 'reset_generated').Current.IsEnabled) { $problems.Add('a generated password is offered') }
-        (Get-DialogPart $dialog 'reset_custom_value').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Sauvegarde-Longue-2026')
+        # Longer than six generated words can be (56): shown, it goes on to a second line, and Copier stays in the window.
+        $long = 'Sauvegarde-Tracteur-Boussole-Pingouin-Chouette-Escargot-26'
+        (Get-DialogPart $dialog 'reset_custom_value').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($long)
         Invoke-Element (Get-DialogPart $dialog 'dialog_ok')
         $shown = Wait-Dialog 'Mot de passe réinitialisé'
         Start-Sleep -Milliseconds 300
         $message = (Get-DialogPart $shown 'dialog_message').Current.Name
         if ($message -like '*⚠*') { $problems.Add("the result warns: '$message'") }
+        Invoke-Element (Get-DialogPart $shown 'user_new_password_show')
+        Start-Sleep -Milliseconds 300
+        $value = (Get-DialogPart $shown 'user_new_password').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($value -cne $long) { $problems.Add("shown, the long password reads '$value'") }
+        $frame = $shown.Current.BoundingRectangle
+        $copy = (Get-DialogPart $shown 'user_new_password_copy').Current.BoundingRectangle
+        if ($copy.IsEmpty -or $copy.Right -gt $frame.Right - 10) { $problems.Add("shown, the long password leaves Copier at $copy, in a window at $frame") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-mot-de-passe-long' $shown }
         Close-Dialog $shown 'dialog_cancel'
         if (@(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Set-ADUser').Count) { $problems.Add('Set-ADUser was called') }
         $row = @(Get-DialogRow (Find-Control 'user_grid'))[0]
@@ -8040,14 +8081,14 @@ function Test-SettingsWindow {
         if ($saved.Mode -ne 'Generated' -or $saved.MustChange -ne $false -or $saved.Default) { $problems.Add("then motdepasse.json holds: $($saved | ConvertTo-Json -Compress)") }
         # How many words: 4 at first; 2 is saved, its example shows, and a note says what it costs; back to 4, no note.
         $example = { (Get-DialogPart $settingsWindow 'settings_password_example').Current.Name }
-        if ((Get-ComboText 'settings_password_words') -ne '4' -or (& $example) -notlike 'Ex. Pomme-Nuage-Lapin-Piano-47,*') { $problems.Add("at first, $(Get-ComboText 'settings_password_words') words and '$(& $example)'") }
+        if ((Get-ComboText 'settings_password_words') -ne '4' -or (& $example) -notlike 'Ex. Pomme-Nuage-Lapin-Piano-47 : 14 caractères au moins,*') { $problems.Add("at first, $(Get-ComboText 'settings_password_words') words and '$(& $example)'") }
         Select-ComboItem 'settings_password_words' '2'
         Start-Sleep -Milliseconds 300
         $saved = Read-SavedSetting 'motdepasse.json'
         if ($saved.Words -ne 2) { $problems.Add("after 2 words, motdepasse.json holds: $($saved | ConvertTo-Json -Compress)") }
-        if ((& $example) -notlike 'Ex. Pomme-Nuage-47,*') { $problems.Add("after 2 words, the example is '$(& $example)'") }
+        if ((& $example) -notlike 'Ex. Pomme-Nuage-47 : 14 caractères au moins,*') { $problems.Add("after 2 words, the example is '$(& $example)'") }
         $note = Get-DialogPart $settingsWindow 'settings_password_words_note'
-        if (-not $note -or $note.Current.Name -notlike '*trop court pour la stratégie du domaine*') { $problems.Add("after 2 words, the note is '$(if ($note) { $note.Current.Name })'") }
+        if (-not $note -or $note.Current.Name -notlike 'Plus facile à dicter, mais plus facile à deviner.*') { $problems.Add("after 2 words, the note is '$(if ($note) { $note.Current.Name })'") }
         if ($ScreenshotDirectory) { Save-Screenshot 'parametres-mots-de-passe-2-mots' $settingsWindow }
         Select-ComboItem 'settings_password_words' '4'
         Start-Sleep -Milliseconds 300
