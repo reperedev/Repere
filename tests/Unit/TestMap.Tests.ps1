@@ -100,6 +100,29 @@ Describe 'UISessions.psd1: the sessions of Test-RepereUI.ps1' {
     }
 }
 
+Describe 'The CI workflow (.github\workflows\lint.yml)' {
+    BeforeAll {
+        $script:Workflow = @(Get-Content -LiteralPath (Join-Path $script:RepereRoot '.github\workflows\lint.yml') -Encoding utf8)
+    }
+
+    It 'Pins each action to a commit, its version beside it' {
+        $uses = @($script:Workflow | Where-Object { $_ -match '^\s*(-\s+)?uses:' })
+        $uses.Count | Should -BeGreaterThan 3
+        @($uses | Where-Object { $_ -notmatch 'uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Runs on images of a fixed version' {
+        @($script:Workflow | Where-Object { $_ -match '^\s*runs-on:' -and $_ -match 'latest' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Runs the UI tests in strict mode, in as many shards as its matrix has' {
+        $shards = [regex]::Match(($script:Workflow -join "`n"), 'shard: \[([\d, ]+)\]').Groups[1].Value -split ',\s*'
+        $run = @($script:Workflow | Where-Object { $_ -match 'Test-RepereUI\.ps1 -Strict' })
+        $run | Should -HaveCount 1
+        @($script:Workflow | Where-Object { $_ -match "-Shard `"\`$env:SHARD/$($shards.Count)`"" }) | Should -HaveCount 1
+    }
+}
+
 Describe 'Test-Changed.ps1 -List: what it picks' {
     It 'Picks the tests of a file, and the ones always run' {
         $picked = Get-Picked 'src/RestartDialog.ps1'

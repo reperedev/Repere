@@ -25,14 +25,16 @@
 #>
 # Used inside the functions below, which the analyzer doesn't follow.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ScreenshotDirectory')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Patience')]
 param(
     [string]$ScreenshotDirectory,
 
     # Only these sessions (each starts Repère afresh; tests\UISessions.psd1 lists them), e.g. -Only UserDetail,
     # GroupPage for a change to the Propriétés windows; all of them without it, or with '*'.
     [ArgumentCompleter({
-        param($command, $parameter, $word)
-        $table = Join-Path (Split-Path (Get-Command $command -ErrorAction SilentlyContinue).Source) 'UISessions.psd1'
+        # $args: the command, the parameter, the word typed.
+        $table = Join-Path $PSScriptRoot 'UISessions.psd1'
+        $word = $args[2]
         if (Test-Path -LiteralPath $table) { (Import-PowerShellDataFile $table).Sessions | ForEach-Object { $_.Name } | Where-Object { $_ -like "$word*" } }
     })]
     [string[]]$Only,
