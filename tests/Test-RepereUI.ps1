@@ -473,16 +473,19 @@ function Get-UIPatience {
     1
 }
 
-function Wait-Until([scriptblock]$WaitCondition, [double]$WaitSeconds = 2, [int]$WaitEvery = 100) {
+function Wait-Until([scriptblock]$WaitCondition, [double]$WaitSeconds = 2, [int]$WaitEvery = 100, [switch]$Clock) {
     # Asks $WaitCondition again every $WaitEvery ms until it gives something true, for $WaitSeconds at most times the
-    # patience (-Patience, for a slow runner): returns what it gave, or $null once the time is up. It's asked once more
-    # at the end, so a slow look still counts. UI Automation can lose an element while a window is redrawn: an error
-    # counts as « not yet », and the last one is thrown when the time runs out on it. (The names are long so that the
-    # condition, which sees this function's variables, still sees its caller's.)
+    # patience (-Patience, for a slow runner): returns what it gave, or $null once the time is up. The time is that of
+    # the pauses between looks, as in the loops this replaced: a slow look (UI Automation going through a busy window)
+    # doesn't make it give up sooner. -Clock counts the looks too, for the waits that were timed so (a search's). It's
+    # asked once more at the end. UI Automation can lose an element while a window is redrawn: an error counts as
+    # « not yet », and the last one is thrown when the time runs out on it. (The names are long so that the condition,
+    # which sees this function's variables, still sees its caller's.)
     $waitLimit = $WaitSeconds * 1000 * (Get-UIPatience)
     $waitWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $waitPaused = 0
     while ($true) {
-        $waitLast = $waitWatch.ElapsedMilliseconds -ge $waitLimit
+        $waitLast = $(if ($Clock) { $waitWatch.ElapsedMilliseconds } else { $waitPaused }) -ge $waitLimit
         $waitFailure = $null
         $waitValue = try { & $WaitCondition } catch { $waitFailure = $_ }
         if ($waitValue) { return $waitValue }
@@ -491,6 +494,7 @@ function Wait-Until([scriptblock]$WaitCondition, [double]$WaitSeconds = 2, [int]
             return $null
         }
         Start-Sleep -Milliseconds $WaitEvery
+        $waitPaused += $WaitEvery
     }
 }
 
@@ -618,7 +622,7 @@ function Test-SearchRunning {
 
 function Wait-SearchEnd([int]$TimeoutSeconds = 30) {
     # Until Rechercher is back and Annuler gone, then a moment for the grid to draw its rows.
-    if (-not (Wait-Until { -not (Test-SearchRunning) } $TimeoutSeconds 50)) { throw "The search didn't end within $($TimeoutSeconds * (Get-UIPatience)) seconds." }
+    if (-not (Wait-Until { -not (Test-SearchRunning) } $TimeoutSeconds 50 -Clock)) { throw "The search didn't end within $($TimeoutSeconds * (Get-UIPatience)) seconds." }
     Start-Sleep -Milliseconds 300
 }
 
@@ -632,7 +636,7 @@ function Invoke-Search {
     $null = Wait-Until {
         (Test-SearchRunning) -or (Find-ShownControl 'search_hint_text') -or
         (Find-Control 'results_count').Current.Name -ne $countBefore -or (Find-Control 'search_time').Current.Name -ne $timeBefore
-    } 1.5 20
+    } 1.5 20 -Clock
     Wait-SearchEnd
 }
 
@@ -646,7 +650,7 @@ function Start-SlowSearch([string]$Domain, [string]$Prefix) {
     Set-Text 'search_term' ''
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     (Find-Control 'button').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    if (-not (Wait-Until { Find-ShownControl 'cancel_search' } 5 20)) { throw "Annuler didn't show up after Rechercher." }
+    if (-not (Wait-Until { Find-ShownControl 'cancel_search' } 5 20 -Clock)) { throw "Annuler didn't show up after Rechercher." }
     $watch
 }
 
@@ -706,7 +710,7 @@ function Wait-ResultName([string]$Expected, [int]$TimeoutMilliseconds = 10000) {
         if ($read.Names -eq $Expected) { $read.Found = $read.Names; return $true }
         $read.Items = (Get-ResultItemName) -join ', '
         if ($read.Items -eq $Expected) { $read.Found = $read.Items; return $true }
-    } ($TimeoutMilliseconds / 1000) 150
+    } ($TimeoutMilliseconds / 1000) 150 -Clock
     if ($found) { return $read.Found }
     Write-Host "      (expected $Expected; the cells read $($read.Names); the items read $($read.Items); the page's count says '$((Find-Control 'results_count').Current.Name)')"
     $read.Names
@@ -6372,7 +6376,7 @@ function Start-SlowPageSearch([string]$Prefix, [string]$Domain, [string]$Type, [
     (Find-Control "$($Prefix)_query").GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     Invoke-Element (Find-Control "$($Prefix)_search")
-    if (-not (Wait-Until { Find-ShownControl "$($Prefix)_cancel" } 5 20)) { throw "Annuler didn't show up after Rechercher ($Prefix)." }
+    if (-not (Wait-Until { Find-ShownControl "$($Prefix)_cancel" } 5 20 -Clock)) { throw "Annuler didn't show up after Rechercher ($Prefix)." }
     $watch
 }
 
