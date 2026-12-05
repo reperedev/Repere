@@ -499,3 +499,29 @@ Describe 'tests\Test-RepereAD.ps1: what it sends a real domain is Repère''s own
         @($lines | Where-Object { $_ -like 'OK*' }).Count | Should -BeGreaterThan 35
     }
 }
+
+Describe 'Fake AD: every domain has its built-in Administrateur (RID 500) and krbtgt (RID 502), as a real one' {
+    # The well-known RIDs (learn.microsoft.com, windows-server/identity/ad-ds/manage/understand-security-identifiers):
+    # S-<domain>-500, the domain's Administrator, a member of Domain Admins; S-<domain>-502, KRBTGT, the key distribution
+    # center's account, disabled and never signed in with. Both live in CN=Users, and AdminSDHolder protects them
+    # (adminCount 1; "AdminSDHolder, Protected Groups and SDPROP", which lists Administrator and Krbtgt).
+    BeforeAll { Import-RepereFakeAD }
+
+    It '<Login> of <Domain>: RID <Rid>, in CN=Users, adminCount 1, enabled: <Enabled>' -ForEach @(
+        @{ Domain = 'demo.local'; Base = 'DC=demo,DC=local'; Sid = 'S-1-5-21-1111-2222-3333'; Login = 'Administrateur'; Rid = 500; Enabled = $true }
+        @{ Domain = 'demo.local'; Base = 'DC=demo,DC=local'; Sid = 'S-1-5-21-1111-2222-3333'; Login = 'krbtgt'; Rid = 502; Enabled = $false }
+        @{ Domain = 'nord.demo.local'; Base = 'DC=nord,DC=demo,DC=local'; Sid = 'S-1-5-21-4444-5555-6666'; Login = 'Administrateur'; Rid = 500; Enabled = $true }
+        @{ Domain = 'nord.demo.local'; Base = 'DC=nord,DC=demo,DC=local'; Sid = 'S-1-5-21-4444-5555-6666'; Login = 'krbtgt'; Rid = 502; Enabled = $false }
+    ) {
+        $account = Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(sAMAccountName=$Login))" -Properties adminCount, MemberOf, LastLogonDate
+        $account.DistinguishedName | Should -BeExactly "CN=$Login,CN=Users,$Base"
+        "$($account.SID)" | Should -BeExactly "$Sid-$Rid"
+        $account.adminCount | Should -Be 1
+        $account.Enabled | Should -Be $Enabled
+        if ($Rid -eq 500) { @($account.MemberOf) | Should -Be @("CN=Admins du domaine,CN=Users,$Base") }
+        else {
+            @($account.MemberOf | Where-Object { $_ }) | Should -BeNullOrEmpty
+            $account.LastLogonDate | Should -BeNullOrEmpty
+        }
+    }
+}

@@ -30,7 +30,7 @@ Describe 'Fake AD: users by LDAP filter' {
 
     It 'Finds the locked, the disabled accounts and a description' {
         (Get-ADUser -Server demo.local -LDAPFilter "(&$script:Person(lockoutTime>=1))").Name | Should -BeExactly 'Marc Durand'
-        (Get-ADUser -Server demo.local -LDAPFilter "(&$script:Person(userAccountControl:1.2.840.113556.1.4.803:=2))").Name | Should -BeExactly 'Sophie Rey'
+        @(Get-ADUser -Server demo.local -LDAPFilter "(&$script:Person(userAccountControl:1.2.840.113556.1.4.803:=2))").Name | Sort-Object | Should -Be @('krbtgt', 'Sophie Rey')
         (Get-ADUser -Server demo.local -LDAPFilter "(&$script:Person(description=*sauvegarde*))").SamAccountName | Should -BeExactly 'svc-sauvegarde'
     }
 
@@ -102,7 +102,7 @@ Describe "Fake AD: a group's members by LDAP filter" {
     It 'Finds the members (memberOf), the accounts of a primary group (primaryGroupID) and by a name (anr)' {
         @(Get-ADObject -Server demo.local -LDAPFilter "(&(memberOf=$script:Accueil))" | Sort-Object Name).Name | Should -Be @('Julie Bertrand', 'Léa Perrin')
         @(Get-ADObject -Server demo.local -LDAPFilter "(&(memberOf=$script:Accueil)(anr=lper))" -Properties sAMAccountName).sAMAccountName | Should -Be @('lperrin')
-        @(Get-ADObject -Server nord.demo.local -LDAPFilter '(&(primaryGroupID=513))' | Sort-Object Name).Name | Should -Be @('Nadia Moreau', 'Paul Bertrand')
+        @(Get-ADObject -Server nord.demo.local -LDAPFilter '(&(primaryGroupID=513))' | Sort-Object Name).Name | Should -Be @('Administrateur', 'krbtgt', 'Nadia Moreau', 'Paul Bertrand')
         @(Get-ADObject -Server nord.demo.local -LDAPFilter '(&(primaryGroupID=515))' | Sort-Object Name).Name | Should -Be @('NRD-01', 'NRD-02', 'ORD-01')
     }
 

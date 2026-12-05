@@ -415,6 +415,13 @@ function New-FakeADStore {
         @{ Given = 'Paul'; Surname = 'Bertrand'; Login = 'pbertrand'; Title = 'Magasinier'; Department = 'Entrepôt'; Logon = -6; PasswordSet = -40; Domain = $nord }
         @{ Given = 'Léa'; Surname = 'Perrin'; Login = 'lperrin'; Title = 'Stagiaire'; Department = 'Accueil'; Logon = -3; PasswordSet = -12; Domain = $demo; Expires = 20 }
         @{ Given = 'Hugo'; Surname = 'Tremblay'; Login = 'htremblay'; Title = "Chef d'atelier"; Department = 'Atelier'; Logon = -1; PasswordSet = -25; Domain = $demo; AdminCount = 1 }
+        # Each domain's built-in accounts, as the domain made them (CN=Users, no first or last name, mail or UPN): the
+        # Administrateur (RID 500), in Admins du domaine, and krbtgt (RID 502), the key distribution center's account,
+        # disabled for good and never signed in with. AD protects both (adminCount 1).
+        @{ Name = 'Administrateur'; Login = 'Administrateur'; Rid = 500; Description = "Compte d'utilisateur d'administration"; Logon = -4; PasswordSet = -60; Domain = $demo; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true }
+        @{ Name = 'krbtgt'; Login = 'krbtgt'; Rid = 502; Description = 'Compte de service du centre de distribution de clés'; Logon = $null; PasswordSet = -730; Domain = $demo; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true; Disabled = $true }
+        @{ Name = 'Administrateur'; Login = 'Administrateur'; Rid = 500; Description = "Compte d'utilisateur d'administration"; Logon = -9; PasswordSet = -75; Domain = $nord; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true }
+        @{ Name = 'krbtgt'; Login = 'krbtgt'; Rid = 502; Description = 'Compte de service du centre de distribution de clés'; Logon = $null; PasswordSet = -700; Domain = $nord; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true; Disabled = $true }
     )
     if ($env:REPERE_FAKEAD_HOSTILE_USER) {
         $people += @{ Name = 'Compte piege'; Display = '<Bold>Pirate</Bold> {Binding Login} {0} &amp; "x"'; Login = 'piege'; Logon = -30; PasswordSet = -40; Domain = $demo; Disabled = $true }
@@ -424,18 +431,19 @@ function New-FakeADStore {
         $name = if ($person.Name) { $person.Name } else { "$($person.Given) $($person.Surname)" }
         $dns = (($person.Domain -replace 'DC=', '') -split ',') -join '.'
         $passwordSet = $today.AddDays($person.PasswordSet) + [timespan]'09:00'
-        $rid++
+        # A built-in account's RID is its own; the others' follow from 1301, whatever comes between them.
+        if ($person.Rid) { $userRid = $person.Rid } else { $rid++; $userRid = $rid }
         [pscustomobject]@{
-            ObjectClass = 'user'; ObjectGUID = New-FakeADGuid "user|$($person.Login)|$dns"; SID = "$($script:DomainSids[$dns])-$rid"
+            ObjectClass = 'user'; ObjectGUID = New-FakeADGuid "user|$($person.Login)|$dns"; SID = "$($script:DomainSids[$dns])-$userRid"
             adminCount = $person.AdminCount; ProtectedFromAccidentalDeletion = [bool]$person.Protected
             msExchRecipientTypeDetails = $person.Mailbox; 'mS-DS-ConsistencyGuid' = if ($person.Synced) { (New-FakeADGuid "anchor|$($person.Login)").ToByteArray() }
             # When userAccountControl last changed (Enabled, here): msDS-ReplAttributeMetaData's date for it.
             UacChanged = if ($person.UacChanged) { $today.AddDays($person.UacChanged) + [timespan]'16:45' } else { $today.AddYears(-2) + [timespan]'10:00' }
             Name = $name; DisplayName = if ($person.Display) { $person.Display } else { $name }; GivenName = $person.Given; Surname = $person.Surname; SamAccountName = $person.Login
-            UserPrincipalName = "$($person.Login)@$dns"; mail = if ($person.Given) { "$($person.Login)@$dns" }
+            UserPrincipalName = if (-not $person.BuiltIn) { "$($person.Login)@$dns" }; mail = if ($person.Given) { "$($person.Login)@$dns" }
             Title = $person.Title; Department = $person.Department; Description = $person.Description
             Enabled = -not $person.Disabled; LockedOut = [bool]$person.Locked; lockoutTime = if ($person.Locked) { $today.AddHours(-1).ToFileTime() } else { 0 }
-            LastLogonDate = $today.AddDays($person.Logon) + [timespan]'08:30'; PasswordLastSet = $passwordSet; PasswordNeverExpires = [bool]$person.NeverExpires
+            LastLogonDate = if ($null -ne $person.Logon) { $today.AddDays($person.Logon) + [timespan]'08:30' }; PasswordLastSet = $passwordSet; PasswordNeverExpires = [bool]$person.NeverExpires
             'msDS-UserPasswordExpiryTimeComputed' = if ($person.NeverExpires) { [int64]::MaxValue } else { $passwordSet.AddDays(90).ToFileTime() }
             PasswordExpired = -not $person.NeverExpires -and $passwordSet.AddDays(90) -lt (Get-Date)
             DistinguishedName = "CN=$name,$(if ($person.Base) { $person.Base } else { 'OU=Utilisateurs' }),$($person.Domain)"
@@ -460,7 +468,7 @@ function New-FakeADStore {
         }
     }
     # Groups of users: each domain's Utilisateurs du domaine (every user's primary group, RID 513), Admins du domaine
-    # (which the current user can't change), and groups for the accueil (managed by Nathalie Lévy), the VPN and the care
+    # (its Administrateur in it; which the current user can't change), and groups for the accueil (managed by Nathalie Lévy), the VPN and the care
     # staff; DL-Partage-Accueil holds GG-Accueil, so its members belong to it through that one, and Nadia Moreau, of
     # nord.demo.local. GG-Projet-2019 is empty. For Ajouter à un groupe from another domain: nord.demo.local's
     # Personnel-Nord (global: refuses an account of another domain), DL-Imprimantes-Nord (domain local: takes one), and
@@ -479,7 +487,10 @@ function New-FakeADStore {
     ) | ForEach-Object { @{ Name = $_[0]; Base = "OU=Groupes,$demo"; Domain = 'demo.local'; Rid = $_[1]; Category = 'Security'; Scope = $_[2]; Description = $_[3]; Members = @($user.htremblay) } }
     $groups += @(
         @{ Name = 'Utilisateurs du domaine'; Base = "CN=Users,$demo"; Domain = 'demo.local'; Rid = 513; Category = 'Security'; Scope = 'Global'; Description = 'Tous les utilisateurs du domaine'; Members = @() }
-        @{ Name = 'Admins du domaine'; Base = "CN=Users,$demo"; Domain = 'demo.local'; Rid = 512; Category = 'Security'; Scope = 'Global'; Description = 'Administrateurs désignés du domaine'; Members = @(); DenyWrite = $true; AdminCount = 1 }
+        @{ Name = 'Admins du domaine'; Base = "CN=Users,$demo"; Domain = 'demo.local'; Rid = 512; Category = 'Security'; Scope = 'Global'; Description = 'Administrateurs désignés du domaine'
+           Members = @("CN=Administrateur,CN=Users,$demo"); DenyWrite = $true; AdminCount = 1 }
+        @{ Name = 'Admins du domaine'; Base = "CN=Users,$nord"; Domain = 'nord.demo.local'; Rid = 512; Category = 'Security'; Scope = 'Global'; Description = 'Administrateurs désignés du domaine'
+           Members = @("CN=Administrateur,CN=Users,$nord"); DenyWrite = $true; AdminCount = 1 }
         @{ Name = 'GG-Accueil'; Base = "OU=Groupes,$demo"; Domain = 'demo.local'; Rid = 1110; Category = 'Security'; Scope = 'Global'; Description = "Personnel de l'accueil"; ManagedBy = "CN=Nathalie Lévy,OU=Utilisateurs,$demo"
            Members = $user.jbertrand, $user.lperrin }
         @{ Name = 'GG-VPN'; Base = "OU=Groupes,$demo"; Domain = 'demo.local'; Rid = 1111; Category = 'Security'; Scope = 'Global'; Description = 'Accès au VPN'

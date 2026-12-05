@@ -75,11 +75,11 @@ Describe 'Read-GroupMember' {
 
     It 'Is not truncated when every member fits, to the last one' {
         $test = Get-TestGroup 'Utilisateurs du domaine'
-        $script:MemberListMax = 9
+        $script:MemberListMax = 11
         $members = Read-GroupMember $test.Row $test.Group ''
-        $members.List.Count | Should -Be 9
+        $members.List.Count | Should -Be 11
         $members.Truncated | Should -BeFalse
-        $script:MemberListMax = 8
+        $script:MemberListMax = 10
         (Read-GroupMember $test.Row $test.Group '').Truncated | Should -BeTrue
     }
 
@@ -106,8 +106,8 @@ Describe 'Read-GroupMember' {
         Clear-FakeADLog
         $members = Read-GroupMember $test.Row $test.Group ''
         Get-MemberText $members | Should -Be @(
-            'Principale Utilisateur: Hugo Tremblay (demo.local)'
-            'Principale Utilisateur: Jean Bertrand (demo.local)', 'Principale Utilisateur: Julie Bertrand (demo.local)'
+            'Principale Utilisateur: Administrateur (demo.local)', 'Principale Utilisateur: Hugo Tremblay (demo.local)'
+            'Principale Utilisateur: Jean Bertrand (demo.local)', 'Principale Utilisateur: Julie Bertrand (demo.local)', 'Principale Utilisateur: krbtgt (demo.local)'
             'Principale Utilisateur: Léa Perrin (demo.local)', 'Principale Utilisateur: Luc Lefebvre (demo.local)'
             'Principale Utilisateur: Marc Durand (demo.local)', 'Principale Utilisateur: Nathalie Lévy (demo.local)'
             'Principale Utilisateur: Sauvegarde (demo.local)', 'Principale Utilisateur: Sophie Rey (demo.local)'
@@ -548,10 +548,10 @@ Describe 'The add dialogs, searched at each pause in the typing' {
     }
 
     It 'Ajouter à un groupe searches them too when asked, after the groups of the user''s domain, those of Windows left out' {
-        # nord.demo.local's own built-in Administrateurs is listed; demo.local's Admins du domaine (global) and
-        # Administrateurs de l'entreprise (made by Windows) aren't.
+        # nord.demo.local's own Administrateurs (built-in) and Admins du domaine are listed; demo.local's Admins du domaine
+        # (global) and Administrateurs de l'entreprise (made by Windows) aren't.
         $found = Get-UserGroupChoice 'nord.demo.local' 'admin' @() $true
-        @($found.Items).Name | Should -Be @('Administrateurs')
+        @($found.Items).Name | Should -Be @('Administrateurs', 'Admins du domaine')
         @(Get-LoggedQuery 'Get-ADGroup').Server | Should -Be @('nord.demo.local', 'demo.local')
         $found = Get-UserGroupChoice 'demo.local' 'postes' @('CN=GG-Postes-Accueil,OU=Groupes,DC=demo,DC=local') $true
         @($found.Items).Name | Should -Be @('GU-Postes-Nord')
@@ -571,7 +571,7 @@ Describe 'The add dialogs, searched at each pause in the typing' {
         @($found.Items).Count | Should -BeGreaterThan 1
         # In the other domains, those made by Windows stay left out; their other groups are read the same way.
         $found = Get-UserGroupChoice 'nord.demo.local' 'admin' @() $true
-        @($found.Items | ForEach-Object { "$($_.Name): $($_.Privileged)" }) | Should -Be @('Administrateurs: True')
+        @($found.Items | ForEach-Object { "$($_.Name): $($_.Privileged)" }) | Should -Be @('Administrateurs: True', 'Admins du domaine: True')
         @(Get-LoggedQuery 'Get-ADGroup' | Select-Object -Last 1).Properties | Should -BeExactly 'Description,adminCount'
     }
 
@@ -648,7 +648,8 @@ Describe 'The Groupes search: Sans membres' {
         # Labo-Principal lists no member: it's ORD-08's primary group.
         $found = Invoke-GroupSearchScript 'demo.local' '(!(member=*))' $true
         $found.Error | Should -BeNullOrEmpty
-        @($found.Rows.Name) | Should -Be @("Administrateurs de l'entreprise", 'Admins du domaine', 'GG-Projet-2019')
+        # (Admins du domaine holds the Administrateur.)
+        @($found.Rows.Name) | Should -Be @("Administrateurs de l'entreprise", 'GG-Projet-2019')
     }
 
     It "Reads each domain's own primary groups" {
@@ -668,12 +669,12 @@ Describe 'The Groupes search: Sans membres' {
         # demo.local's primary groups: 513, 515, 516 (DC1) and 1106 (ORD-08); no read-only DC (521). AD is asked for
         # four more groups than the limit and one, as four of them may be left out.
         $found = Invoke-GroupSearchScript 'demo.local' '(!(member=*))' $true 3
-        @($found.Rows.Name) | Should -Be @("Administrateurs de l'entreprise", 'Admins du domaine', 'GG-Projet-2019')
+        @($found.Rows.Name) | Should -Be @("Administrateurs de l'entreprise", 'GG-Projet-2019')
         $found.Truncated | Should -BeFalse
         @(Get-LoggedQuery 'Get-ADGroup').ResultSetSize | Should -Be 8
         Clear-FakeADLog
-        $found = Invoke-GroupSearchScript 'demo.local' '(!(member=*))' $true 2
-        $found.Rows.Count | Should -Be 2
+        $found = Invoke-GroupSearchScript 'demo.local' '(!(member=*))' $true 1
+        $found.Rows.Count | Should -Be 1
         $found.Truncated | Should -BeTrue
     }
 
