@@ -123,6 +123,108 @@ Describe 'Get-PCSpec' {
         $specs.Errors.Connexion | Should -BeLike '*un autre ordinateur a répondu à ce nom*DNS*'
         $specs.Errors.Connexion | Should -Not -BeLike '*pare-feu*'
     }
+
+    It 'Pings a computer only when it can''t connect, for the hint: never once WinRM or DCOM answered' {
+        Mock Test-Connection { $false }
+        $winrm = Get-PCSpec 'ord-01.demo.local'
+        $dcom = Get-PCSpec 'ord-04.demo.local'
+        $winrm.Reachable | Should -BeTrue
+        $dcom.Reachable | Should -BeTrue
+        Should -Invoke Test-Connection -Times 0 -Exactly
+        $off = Get-PCSpec 'ord-06.demo.local'
+        $off.Errors.Connexion | Should -BeLike "*l'ordinateur semble hors ligne (pas de réponse au ping)*"
+        Should -Invoke Test-Connection -Times 1 -Exactly
+    }
+
+    It 'Says the computer answers ping when it does, and the connection fails' {
+        Mock Test-Connection { $true }
+        (Get-PCSpec 'ord-06.demo.local').Errors.Connexion | Should -BeLike "*l'ordinateur répond au ping : vérifiez WinRM*"
+    }
+
+    It 'Reads Win32_ComputerSystem and Win32_OperatingSystem once a reading, for the sections that use them' {
+        # Counted, and still read from the fake computer: its command itself, as Pester's mock answers to its name.
+        $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
+        Mock Get-CimInstance -ParameterFilter { $ClassName -in 'Win32_ComputerSystem', 'Win32_OperatingSystem' } { & $script:FakeCim @PesterBoundParameters }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.General.Manufacturer | Should -Not -BeNullOrEmpty
+        $specs.Network.FQDN | Should -BeLike 'ord-01*'
+        @($specs.Disk.Drives | Where-Object IsSystem) | Should -Not -BeNullOrEmpty
+        Should -Invoke Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } -Times 1 -Exactly
+        Should -Invoke Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_OperatingSystem' } -Times 1 -Exactly
+    }
+
+    It 'Asks again in the next section a class whose read failed, which says its own error' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { throw [System.Exception]::new('Boom') }
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $specs.Errors.General | Should -BeExactly 'Boom'
+        $specs.Errors.Network | Should -BeExactly 'Boom'
+        Should -Invoke Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } -Times 2 -Exactly
+    }
+
+    It 'Connects over DCOM alone when the check chose it: WinRM is neither asked nor tried, the software read by the registry' {
+        Mock Test-PCSpecsPort { $true }
+        Mock New-CimSession -ParameterFilter { -not $SessionOption } { throw 'WinRM tried' }
+        $specs = Get-PCSpec 'ord-01.demo.local' -Protocol DCOM
+        $specs.Reachable | Should -BeTrue
+        $specs.Protocol | Should -BeExactly 'DCOM'
+        $specs.SoftwareVia | Should -BeExactly 'Registry'
+        Should -Invoke Test-PCSpecsPort -Times 0 -Exactly
+        Should -Invoke New-CimSession -ParameterFilter { -not $SessionOption } -Times 0 -Exactly
+    }
+
+    It 'Says DCOM''s error alone when DCOM was chosen and fails' {
+        $specs = Get-PCSpec 'ord-06.demo.local' -Protocol DCOM
+        $specs.Errors.Connexion | Should -BeLike '*DCOM : The RPC server is unavailable.'
+        $specs.Errors.Connexion | Should -Not -BeLike '*WinRM :*'
+    }
+
+    It 'Tries WinRM without asking its port again when the check read the computer over WinRM' {
+        Mock Test-PCSpecsPort { $false }
+        $specs = Get-PCSpec 'ord-01.demo.local' -Protocol WinRM
+        $specs.Protocol | Should -BeExactly 'WinRM'
+        Should -Invoke Test-PCSpecsPort -Times 0 -Exactly
+    }
+
+    It 'Falls back on DCOM when WinRM, chosen by the check, fails this time' {
+        Mock New-CimSession -ParameterFilter { -not $SessionOption } { throw 'WinRM refused' }
+        $specs = Get-PCSpec 'ord-04.demo.local' -Protocol WinRM
+        $specs.Protocol | Should -BeExactly 'DCOM'
+    }
+
+    It 'Gives the connection''s failure by its codes, access denied whatever the language of its message (B27): <Case>' -ForEach @(
+        @{ Case = 'an HRESULT 0x80070005'; Failure = { [System.Runtime.InteropServices.COMException]::new('Zugriff verweigert', [int]0x80070005) } }
+        @{ Case = 'a CimException AccessDenied'; Failure = {
+            $data = CimCmdlets\New-CimInstance -ClassName MSFT_WmiError -Namespace root/cimv2 -ClientOnly -Property @{ Message = 'Zugriff verweigert'; CIMStatusCode = [uint32]2 }
+            [Microsoft.Management.Infrastructure.CimException]::new($data)
+        } }
+    ) {
+        $script:DeniedFailure = & $Failure
+        Mock New-CimSession { throw $script:DeniedFailure }
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $specs.Reachable | Should -BeFalse
+        $specs.Errors.Connexion | Should -Not -Match 'Acc.s refus|Access is denied|0x80070005'
+        @($specs.ConnectionErrorKind) | Should -Contain 'AccessDenied'
+        (Get-SpecsReadWhy $specs.Errors.Connexion $specs.ConnectionErrorKind).Why | Should -BeExactly 'ne peut pas être lu : accès refusé'
+    }
+
+    It 'Has no error kind when it connects' {
+        @((Get-PCSpec 'ord-01.demo.local').ConnectionErrorKind) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The reading''s runspace (SpecsWindow.ps1''s $SpecsJobScript)' {
+    It 'Reads over the protocol the window was given: <Protocol>' -ForEach @(
+        @{ Protocol = 'DCOM'; Expected = 'DCOM' }
+        @{ Protocol = ''; Expected = 'WinRM' }
+    ) {
+        $culture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            $specs = & ([scriptblock]::Create($script:SpecsJobScript)) -Collector $script:SpecsCollectorPath -FakeModule '' -Target 'ord-01.demo.local' `
+                -Queue ([System.Collections.Concurrent.ConcurrentQueue[object]]::new()) -LanguageScript $script:LanguageScript -Protocol $Protocol
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $culture }
+        $specs.Protocol | Should -BeExactly $Expected
+    }
 }
 
 Describe 'Test-PCConnectionLost' {

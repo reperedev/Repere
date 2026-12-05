@@ -32,15 +32,16 @@ $script:SpecsWindows = @{}
 $script:SpecsStopping = [System.Collections.Generic.List[object]]::new()
 
 # Runs in the reading's own runspace: the fake AD's module first, when it's used, so the collector reads its computers;
-# Tr and Get-TextCulture (Language.ps1), so its text is in Repère's language.
+# Tr and Get-TextCulture (Language.ps1), so its text is in Repère's language. $Protocol: how the window connects, when
+# it's known (Get-PCSpec).
 $script:SpecsJobScript = {
-    param([string]$Collector, [string]$FakeModule, [string]$Target, $Queue, [string]$LanguageScript)
+    param([string]$Collector, [string]$FakeModule, [string]$Target, $Queue, [string]$LanguageScript, [string]$Protocol)
     if ($FakeModule) { Import-Module $FakeModule }
     . ([scriptblock]::Create($LanguageScript))
     # Its numbers (-f) in the language's conventions, not Windows's: 1.60 GHz in English, 1,60 GHz in French.
     [System.Threading.Thread]::CurrentThread.CurrentCulture = Get-TextCulture
     . $Collector
-    Get-PCSpec -ComputerName $Target -SectionQueue $Queue
+    Get-PCSpec -ComputerName $Target -SectionQueue $Queue -Protocol $Protocol
 }.ToString()
 
 function ConvertTo-XamlText([string]$Text) {
@@ -577,7 +578,7 @@ function Start-SpecsReading($State) {
     $shell = [powershell]::Create($sessionState)
     $null = $shell.AddScript($script:SpecsJobScript).AddParameters(@{
         Collector = $script:SpecsCollectorPath; FakeModule = $State.FakeModule; Target = $State.Computer.HostName; Queue = $queue
-        LanguageScript = $script:LanguageScript
+        LanguageScript = $script:LanguageScript; Protocol = $State.Protocol
     })
     $State.Job = @{ Shell = $shell; Handle = $shell.BeginInvoke(); Queue = $queue; Watch = [System.Diagnostics.Stopwatch]::StartNew(); Read = 0 }
     Clear-SpecsReading $State ((Tr 'Connexion à {0}…') -f $State.Computer.HostName)
@@ -719,15 +720,16 @@ function Update-SpecsReading($State) {
     Complete-SpecsReading $State
 }
 
-function Get-SpecsReadWhy([string]$Message) {
+function Get-SpecsReadWhy([string]$Message, [string[]]$Kinds) {
     # Why the window's reading didn't reach the computer ($Message: Get-PCSpec's Connexion error, in the window's
     # language), in Get-SpecsCheckWhy's words for the banner over SCCM's inventory, and whether the computer answered
-    # (Reached): not when it isn't in the DNS, or when neither ping nor CIM did. Access denied by its text, as
-    # Get-SpecsCheckWarning reads it (è and é escaped: it's no text to show): the errors themselves stay in the
-    # reading's runspace. First, as a computer whose ping is blocked can still refuse.
+    # (Reached): not when it isn't in the DNS, or when neither ping nor CIM did. Access denied by the error's codes
+    # ($Kinds: Get-PCSpec's ConnectionErrorKind, from an HRESULT 0x80070005 or a CimException's AccessDenied, whatever
+    # Windows' language), or by its text, as Get-SpecsCheckWarning reads it (è and é escaped: it's no text to show), for
+    # a code Repère doesn't know. First, as a computer whose ping is blocked can still refuse.
     $dns = @((Tr "nom '{0}' introuvable dans le DNS.") -split '\{0\}' | ForEach-Object { [regex]::Escape($_) }) -join '.*'
     if ($Message -match $dns) { return @{ Why = Tr "n'est pas dans le DNS"; Reached = $false } }
-    if ($Message -match 'Acc\xe8s refus\xe9|Access is denied|0x80070005') { return @{ Why = Tr 'ne peut pas être lu : accès refusé'; Reached = $true } }
+    if (@($Kinds) -contains 'AccessDenied' -or $Message -match 'Acc\xe8s refus\xe9|Access is denied|0x80070005') { return @{ Why = Tr 'ne peut pas être lu : accès refusé'; Reached = $true } }
     if ($Message.Contains((Tr "l'ordinateur semble hors ligne (pas de réponse au ping). ").Trim())) { return @{ Why = Tr 'ne répond pas'; Reached = $false } }
     @{ Why = Tr 'ne peut pas être lu'; Reached = $true }
 }
@@ -772,7 +774,8 @@ function Complete-SpecsReading($State) {
         # SCCM's inventory, when a site is set, as Start-SpecsCheck reads it: by itself when the computer didn't answer
         # at all; reached but unreadable, only in a window SCCM was chosen for (Lire depuis SCCM) or shows since it last
         # read the computer (SccmChosen; elsewhere, the failure says what to fix). Its failure says this one too.
-        $why = if ($specs) { Get-SpecsReadWhy $message }
+        $kinds = if ($specs -and $specs.PSObject.Properties['ConnectionErrorKind']) { @($specs.ConnectionErrorKind) }
+        $why = if ($specs) { Get-SpecsReadWhy $message $kinds }
         if ($why -and (-not $why.Reached -or $State.SccmChosen) -and (Read-SccmSetting)) {
             $State.SccmFailure = $message
             Start-SpecsSccmReading $State $why.Why
@@ -787,6 +790,8 @@ function Complete-SpecsReading($State) {
 
     $State.Last = $specs
     $State.SccmChosen = $false
+    # F5 connects as this reading did: WinRM's port isn't asked again, and over DCOM WinRM isn't tried first.
+    if ($specs.Protocol -in 'WinRM', 'DCOM') { $State.Protocol = $specs.Protocol }
     Show-SpecsReading $State $specs
     $notes = @(((Tr 'Lu en {0} s') -f $job.Watch.Elapsed.TotalSeconds.ToString('0.0', (Get-TextCulture))))
     $alertCount = @($specs.Alerts | Where-Object { $_ }).Count
@@ -871,11 +876,13 @@ function Show-OpenSpecsWindow($Computer) {
     $true
 }
 
-function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm) {
+function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol) {
     # Opens the window of a computer (a row of the results), or brings it to the front when it's already open. The
     # action checks first that the computer answers (Start-SpecsCheck, ComputerActions.ps1). When it can't be read: with
     # SCCM's answer already read ($SccmRead, Get-SccmSpec'), or -FromSccm to read it now. $Why: how the banner says
-    # why the computer wasn't read; $Failure, how the failure says it when SCCM has nothing either.
+    # why the computer wasn't read; $Failure, how the failure says it when SCCM has nothing either. $Protocol: WinRM
+    # or DCOM, as the check found the computer answers (or Lire par DCOM): the reading connects so, without asking
+    # WinRM again (Get-PCSpec).
     if (Show-OpenSpecsWindow $Computer) { return }
     $key = "$($Computer.Domain)|$($Computer.DistinguishedName)"
 
@@ -925,6 +932,8 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
         # since the computer was last read, so F5 goes back to it whatever keeps the computer from being read
         # (Complete-SpecsReading).
         Source = 'Live'; SourceLevel = ''; Missing = @(); SccmRead = $null; SccmWhy = ''; SccmFailure = ''; SccmChosen = $false
+        # How the reading connects (Show-SpecsWindow's $Protocol), then as the last one did: '' to find out.
+        Protocol = $(if ($Protocol -in 'WinRM', 'DCOM') { $Protocol } else { '' })
     }
     # The programs are a long list: closed at first, with their count in the summary.
     foreach ($section in $script:SpecsSections.Keys) { $state.Expanded[$section] = $section -ne 'Software' }

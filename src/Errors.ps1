@@ -120,6 +120,9 @@ function Get-ErrorKind($Failure) {
             if ($property.Value -is [enum]) { if ("$($property.Value)" -in 'AccessDenied', 'InvalidNamespace') { $kinds.Add("$($property.Value)") } }
             elseif ($property.Value -is [int] -or $property.Value -is [uint32] -or $property.Value -is [int64]) { $found.Add([int64]$property.Value) }
         }
+        # A CimException's StatusCode: CIM's status, in NativeErrorCode's numbers (2: access denied). A CIM error made
+        # from its error instance has it alone, its NativeErrorCode saying Ok.
+        if ($item.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException' -and $item.StatusCode -eq 2) { $kinds.Add('AccessDenied') }
         # A CIM error's own: error_Code (an HRESULT or a Win32 code) and MessageId (« HRESULT 0x80338012 »).
         $data = $item.PSObject.Properties['ErrorData']
         if ($data -and $data.Value -and $data.Value.PSObject.Properties['CimInstanceProperties']) {
