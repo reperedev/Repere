@@ -26,7 +26,7 @@ if (-not $OutDir) { $OutDir = Join-Path $repo "docs\$Language\images" }
 # the helpers' own names translated as they're loaded. Case and accents count, as in Repère.
 $script:English = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
 if ($Language -eq 'en') {
-    foreach ($pair in (Import-PowerShellDataFile (Join-Path $repo 'src\Language.en.psd1')).Text) { $script:English[$pair[0]] = $pair[1] }
+    foreach ($pair in (Import-PowerShellDataFile (Join-Path $repo 'src\Language.en.psd1') -SkipLimitCheck).Text) { $script:English[$pair[0]] = $pair[1] }
 }
 function T([string]$Text) {
     if ($Language -ne 'en') { return $Text }
