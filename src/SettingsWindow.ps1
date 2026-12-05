@@ -213,14 +213,12 @@ function Get-SettingsWindowXaml {
         <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
                    Text="Ce que « Nouveau mot de passe… » propose. La personne devra le changer à sa prochaine connexion."/>
         <RadioButton x:Name="settings_password_generated" GroupName="password" Margin="0,16,0,0" Content="Générer un mot de passe facile à dicter"/>
-        <!-- How many words (Update-PasswordWords): its example, and what fewer than 4 means. -->
+        <!-- How many words (Update-PasswordWords), and its example. -->
         <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
           <ComboBox x:Name="settings_password_words" Width="70" ItemContainerStyle="{StaticResource Combo.Item}" AutomationProperties.Name="Nombre de mots"/>
           <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="mots, puis deux chiffres"/>
         </StackPanel>
         <TextBlock x:Name="settings_password_example" Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="28,4,0,0"/>
-        <TextBlock x:Name="settings_password_words_note" Foreground="{DynamicResource R.WarnText}" FontSize="12" TextWrapping="Wrap" Margin="28,4,0,0" Visibility="Collapsed"
-                   AutomationProperties.LiveSetting="Polite"/>
         <RadioButton x:Name="settings_password_default" GroupName="password" Margin="0,12,0,0" Content="Toujours le même mot de passe temporaire"/>
         <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
           <Grid Width="260">
@@ -663,7 +661,7 @@ function Connect-PasswordSetting($Root) {
     foreach ($name in 'settings_password_generated', 'settings_password_default', 'settings_password_must_change') {
         $Root.FindName($name).Add_Checked({ Save-PasswordChoice })
     }
-    $words.Add_SelectionChanged({ Update-PasswordWords -Announce; Save-PasswordChoice })
+    $words.Add_SelectionChanged({ Update-PasswordWords; Save-PasswordChoice })
     $Root.FindName('settings_password_must_change').Add_Unchecked({ Save-PasswordChoice })
     $Root.FindName('settings_password_value').Add_PasswordChanged({
         if (-not $script:Settings.UpdatingPassword) { $script:Settings.PasswordProtected = $null }
@@ -688,22 +686,12 @@ function Save-PasswordChoice {
     Update-PasswordStatus
 }
 
-function Update-PasswordWords([switch]$Announce) {
-    # The example for the number of words chosen, and its fewest characters (New-TemporaryPassword); fewer than 4 says
-    # what that costs, without refusing it: easier to dictate, easier to guess. -Announce: a note that appears or changes
-    # is read by Narrator (a live region), once a number is chosen, not as Paramètres opens.
+function Update-PasswordWords {
+    # The example for the number of words chosen, and its fewest characters (New-TemporaryPassword). Any number is fine:
+    # the person changes it at the next logon, as the section's heading says.
     $root = $script:Settings.Root
     $words = [int]$root.FindName('settings_password_words').SelectedItem
     $root.FindName('settings_password_example').Text = (Tr 'Ex. {0} : {1} caractères au moins, conforme à la complexité de Windows.') -f (Get-PasswordExample $words), $script:PasswordMinLength
-    $note = $root.FindName('settings_password_words_note')
-    $before = $note.Text
-    $note.Text = if ($words -lt $script:PasswordWordDefault) { Tr 'Plus facile à dicter, mais plus facile à deviner. La personne le change à sa prochaine connexion.' } else { '' }
-    $note.Visibility = if ($note.Text) { 'Visible' } else { 'Collapsed' }
-    if ($Announce -and $note.Text -and $note.Text -ne $before) {
-        $note.UpdateLayout()
-        $peer = [System.Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($note)
-        if ($peer) { $peer.RaiseAutomationEvent([System.Windows.Automation.Peers.AutomationEvents]::LiveRegionChanged) }
-    }
 }
 
 function Update-PasswordStatus {

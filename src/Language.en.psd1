@@ -663,7 +663,6 @@
         @('Nombre de mots', 'Number of words'),
         @('mots, puis deux chiffres', 'words, then two digits'),
         @('Ex. {0} : {1} caractères au moins, conforme à la complexité de Windows.', 'E.g. {0}: {1} characters at least, meets Windows'' complexity rules.'),
-        @('Plus facile à dicter, mais plus facile à deviner. La personne le change à sa prochaine connexion.', 'Easier to dictate, but easier to guess. The person changes it at their next logon.'),
         @('Toujours le même mot de passe temporaire', 'Always the same temporary password'),
         @('Mot de passe par défaut', 'Default password'),
         @('Gardé chiffré, pour votre compte sur cet ordinateur.', 'Kept encrypted, for your account on this computer.'),

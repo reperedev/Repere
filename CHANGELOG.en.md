@@ -7,8 +7,6 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ### Security
 - **Delete from AD… no longer shows BitLocker recovery passwords**: the confirmation gives the number of keys, their IDs and dates, and **Copy keys** reads the passwords only on request.
 - **BitLocker keys hides the recovery passwords** until you click the eye, as **LAPS password** does, and Narrator no longer reads them in each key's name.
-- **Generated passwords are stronger**: four words by default instead of three, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-Piano-47).
-  - **Settings › Passwords** chooses how many, from 2 to 6: fewer words are easier to dictate, but easier to guess. Never under 14 characters, and the person always changes it at their next logon.
 - **New password… hides the generated password** until you click the eye, as it does after the reset.
 - **New password… recognizes smart card accounts**: it warns that a known password still gives network access, and **Reset** waits for a ticked box.
 - **Remote PowerShell only trusts its own tasks to know how WinRM was**: a task created under a Repère name by a user of the computer could have WinRM stopped and disabled when Repère put it back.
@@ -16,6 +14,8 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
 
 ### Users
+- **Settings › Passwords chooses how many words a generated password has**: 2 to 6, 3 by default, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-47).
+  - Words that are hard to dictate are gone, such as one that sounds like another. Never under 14 characters, so the domain accepts it.
 - **Save no longer writes back to AD a value changed meanwhile**: only the values changed in the card are sent. A value changed on both sides isn't overwritten: the card shows it in red with AD's, and **Save** again writes yours.
 - **An expired account no longer shows "Active"**: the **Status** column says "Expired", in red, and **New password…** warns when the account is expired or disabled, since the new password alone won't let them sign in.
 - **Lockout takes fine-grained password policies into account**: when one applies to the account, the card names it and counts bad passwords against its threshold, duration and window. If it can't be read, it's named without a threshold.
