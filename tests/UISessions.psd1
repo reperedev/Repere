@@ -7,43 +7,43 @@
 # tests\Unit\TestMap.Tests.ps1 checks that this table and Test-RepereUI.ps1's sessions are the same.
 @{
     Sessions = @(
-        @{ Name = 'Search'; Seconds = 240 }
-        @{ Name = 'Address'; Seconds = 30 }
-        @{ Name = 'Unreachable'; Seconds = 30 }
-        @{ Name = 'Parallel'; Seconds = 60 }
-        @{ Name = 'Actions'; Seconds = 420 }
-        @{ Name = 'SpecsDelay'; Seconds = 60 }
+        @{ Name = 'Search'; Seconds = 215 }
+        @{ Name = 'Address'; Seconds = 40 }
+        @{ Name = 'Unreachable'; Seconds = 20 }
+        @{ Name = 'Parallel'; Seconds = 55 }
+        @{ Name = 'Actions'; Seconds = 310 }
+        @{ Name = 'SpecsDelay'; Seconds = 20 }
         @{ Name = 'MoveRootsLong'; Seconds = 30 }
-        @{ Name = 'SingleDomain'; Seconds = 15 }
-        @{ Name = 'Appearance'; Seconds = 180 }
-        @{ Name = 'Column'; Seconds = 120 }
-        @{ Name = 'Restart'; Seconds = 45 }
+        @{ Name = 'SingleDomain'; Seconds = 10 }
+        @{ Name = 'Appearance'; Seconds = 135 }
+        @{ Name = 'Column'; Seconds = 115 }
+        @{ Name = 'Restart'; Seconds = 80 }
         @{ Name = 'Safeguards'; Seconds = 90 }
-        @{ Name = 'Advanced'; Seconds = 60 }
-        @{ Name = 'SearchMemory'; Seconds = 60 }
-        @{ Name = 'UserPage'; Seconds = 300 }
-        @{ Name = 'UserDetail'; Seconds = 240 }
-        @{ Name = 'UserRemoval'; Seconds = 90 }
-        @{ Name = 'ComputerDetail'; Seconds = 90 }
-        @{ Name = 'GroupPage'; Seconds = 180 }
+        @{ Name = 'Advanced'; Seconds = 30 }
+        @{ Name = 'SearchMemory'; Seconds = 70 }
+        @{ Name = 'UserPage'; Seconds = 175 }
+        @{ Name = 'UserDetail'; Seconds = 205 }
+        @{ Name = 'UserRemoval'; Seconds = 40 }
+        @{ Name = 'ComputerDetail'; Seconds = 40 }
+        @{ Name = 'GroupPage'; Seconds = 185 }
         # Prendre la main… and Utilisateurs connectés…: Actions runs them.
-        @{ Name = 'Shadow'; Seconds = 60; Within = 'Actions' }
+        @{ Name = 'Shadow'; Seconds = 40; Within = 'Actions' }
         # The remote actions, which Actions runs too, then the prompts to turn WinRM on at larger text sizes, which only
         # this session runs: in a run with Actions, only those.
-        @{ Name = 'Remote'; Seconds = 60 }
-        @{ Name = 'WinRMError'; Seconds = 30 }
+        @{ Name = 'Remote'; Seconds = 30 }
+        @{ Name = 'WinRMError'; Seconds = 20 }
         # Caractéristiques: Actions runs it, after the right-click menu.
-        @{ Name = 'Specs'; Seconds = 60; Within = 'Actions' }
-        @{ Name = 'SpecsSccm'; Seconds = 90 }
-        @{ Name = 'Limit'; Seconds = 60 }
-        @{ Name = 'Settings'; Seconds = 120 }
-        @{ Name = 'Changelog'; Seconds = 30 }
-        @{ Name = 'SettingsSave'; Seconds = 90 }
-        @{ Name = 'Copy'; Seconds = 60 }
-        @{ Name = 'CopyButton'; Seconds = 60 }
-        @{ Name = 'UnusedBox'; Seconds = 45 }
-        @{ Name = 'BitLocker'; Seconds = 20 }
-        @{ Name = 'NextName'; Seconds = 120 }
+        @{ Name = 'Specs'; Seconds = 55; Within = 'Actions' }
+        @{ Name = 'SpecsSccm'; Seconds = 50 }
+        @{ Name = 'Limit'; Seconds = 85 }
+        @{ Name = 'Settings'; Seconds = 85 }
+        @{ Name = 'Changelog'; Seconds = 10 }
+        @{ Name = 'SettingsSave'; Seconds = 120 }
+        @{ Name = 'Copy'; Seconds = 40 }
+        @{ Name = 'CopyButton'; Seconds = 40 }
+        @{ Name = 'UnusedBox'; Seconds = 20 }
+        @{ Name = 'BitLocker'; Seconds = 10 }
+        @{ Name = 'NextName'; Seconds = 95 }
         @{ Name = 'Density'; Seconds = 45 }
     )
 }
