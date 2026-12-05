@@ -738,7 +738,17 @@ $domainSearchScript = {
         $find = {
             param($With)
             if ($null -ne $bases) {
-                foreach ($ou in $bases) { Get-ADComputer -Server $Domain -Filter $With -SearchBase $ou -Properties $properties @bounded -ErrorAction Stop | & $heard }
+                # Several OUs share the one bound: each is asked for what the OUs before it left, and the next ones
+                # aren't asked once it's reached. When each was asked for the whole bound, 12 OUs of 1,500 computers
+                # sent 18,000 to show 2,000.
+                $left = if ($bounded.Count) { [int]$bounded.ResultSetSize } else { -1 }
+                foreach ($ou in $bases) {
+                    if ($left -eq 0) { break }
+                    $each = if ($left -gt 0) { @{ ResultSetSize = $left } } else { @{} }
+                    $inOU = @(Get-ADComputer -Server $Domain -Filter $With -SearchBase $ou -Properties $properties @each -ErrorAction Stop | & $heard)
+                    if ($left -gt 0) { $left = [Math]::Max(0, $left - $inOU.Count) }
+                    $inOU
+                }
             }
             else { Get-ADComputer -Server $Domain -Filter $With -Properties $properties @bounded -ErrorAction Stop | & $heard }
         }
@@ -751,7 +761,7 @@ $domainSearchScript = {
             $bounded = @{ ResultSetSize = 301 }
             $computers = & $find $plainFilter
         }
-        # (Several OUs: each was asked for one more, so together they can have more again.)
+        # (Several OUs: together they found one more at most, as one OU does.)
         $truncated = -not $dnsEach -and $Limit -gt 0 -and @($computers).Count -gt $Limit
         if ($truncated) { $computers = @($computers | Select-Object -First $Limit) }
         if ($dnsEach) {
