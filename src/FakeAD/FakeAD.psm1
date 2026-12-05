@@ -93,7 +93,7 @@ $script:DefaultProperties = @{
 # RFC 4511 4.5.1.8; a constructed one isn't stored).
 $script:ConstructedProperties = 'tokenGroups', 'msDS-UserPasswordExpiryTimeComputed', 'msDS-ReplAttributeMetaData', 'msDS-ResultantPSO'
 # The fake's own bookkeeping (who may change what, a group's member list as it keeps it, the address its DNS gives…):
-# no cmdlet returns them, with * either.
+# no cmdlet returns them, with * either. But Members, which Get-ADGroup gives (the module's own name for member).
 $script:FakeOnlyProperties = 'DenyWrite', 'DenyAttributes', 'DenyTokenGroups', 'DenyDelete', 'UacChanged', 'FakeLapsDecrypted', 'FakeSaved', 'IPAddress', 'Members'
 # The properties the fake keeps under another name than the one they may be asked for by: the LDAP name of one it keeps
 # under the module's name (sn, Surname), or the module's name of one it keeps under the LDAP name (EmailAddress, mail).
@@ -744,6 +744,7 @@ function Select-FakeADProperty {
         $all = $Properties -contains '*'
         $named = @($Properties | Where-Object { $_ -and $_ -ne '*' })
         $defaults = $script:DefaultProperties[$Kind]
+        $fakeOnly = if ($Kind -eq 'Group') { @($script:FakeOnlyProperties | Where-Object { $_ -ne 'Members' }) } else { $script:FakeOnlyProperties }
     }
     process {
         if ($null -eq $InputObject) { return }
@@ -757,14 +758,14 @@ function Select-FakeADProperty {
         }
         if ($all) {
             foreach ($property in $stored) {
-                if ($script:FakeOnlyProperties -notcontains $property.Name -and $script:ConstructedProperties -notcontains $property.Name -and -not $out.Contains($property.Name)) {
+                if ($fakeOnly -notcontains $property.Name -and $script:ConstructedProperties -notcontains $property.Name -and -not $out.Contains($property.Name)) {
                     $out[$property.Name] = $property.Value
                 }
             }
         }
         foreach ($name in $named) {
             $property = $stored[$name]
-            if ($property -and $script:FakeOnlyProperties -notcontains $property.Name) {
+            if ($property -and $fakeOnly -notcontains $property.Name) {
                 if (-not $out.Contains($property.Name)) { $out[$property.Name] = $property.Value }
                 continue
             }
