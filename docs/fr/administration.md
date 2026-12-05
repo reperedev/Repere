@@ -78,7 +78,7 @@ Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fa
 | `parametres.json` | **Déplacer vers**, le site SCCM, la langue, et la dernière version lancée, pour montrer **Nouveautés** une fois par mise à jour |
 | `recherche.json` | le domaine, le type de recherche et les recherches récentes |
 | `redemarrage.json` | le délai et le message de **Redémarrer…** |
-| `motdepasse.json` | le choix de mot de passe, et le mot de passe par défaut, chiffré pour votre compte Windows |
+| `motdepasse.json` | le choix de mot de passe, le nombre de mots d'un mot de passe généré, et le mot de passe par défaut, chiffré pour votre compte Windows |
 | `prochainnom.json` | les modèles récents, les domaines cochés et les options de **Prochain nom…** |
 | `fenetre.json` | la taille et la place de la fenêtre, et la page affichée |
 

@@ -8038,6 +8038,21 @@ function Test-SettingsWindow {
         Start-Sleep -Milliseconds 300
         $saved = Read-SavedSetting 'motdepasse.json'
         if ($saved.Mode -ne 'Generated' -or $saved.MustChange -ne $false -or $saved.Default) { $problems.Add("then motdepasse.json holds: $($saved | ConvertTo-Json -Compress)") }
+        # How many words: 4 at first; 2 is saved, its example shows, and a note says what it costs; back to 4, no note.
+        $example = { (Get-DialogPart $settingsWindow 'settings_password_example').Current.Name }
+        if ((Get-ComboText 'settings_password_words') -ne '4' -or (& $example) -notlike 'Ex. Pomme-Nuage-Lapin-Piano-47,*') { $problems.Add("at first, $(Get-ComboText 'settings_password_words') words and '$(& $example)'") }
+        Select-ComboItem 'settings_password_words' '2'
+        Start-Sleep -Milliseconds 300
+        $saved = Read-SavedSetting 'motdepasse.json'
+        if ($saved.Words -ne 2) { $problems.Add("after 2 words, motdepasse.json holds: $($saved | ConvertTo-Json -Compress)") }
+        if ((& $example) -notlike 'Ex. Pomme-Nuage-47,*') { $problems.Add("after 2 words, the example is '$(& $example)'") }
+        $note = Get-DialogPart $settingsWindow 'settings_password_words_note'
+        if (-not $note -or $note.Current.Name -notlike '*trop court pour la stratégie du domaine*') { $problems.Add("after 2 words, the note is '$(if ($note) { $note.Current.Name })'") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'parametres-mots-de-passe-2-mots' $settingsWindow }
+        Select-ComboItem 'settings_password_words' '4'
+        Start-Sleep -Milliseconds 300
+        if ((Read-SavedSetting 'motdepasse.json').Words -ne 4) { $problems.Add('back to 4 words, it isn''t saved') }
+        if (Get-DialogPart $settingsWindow 'settings_password_words_note') { $problems.Add('back to 4 words, the note is still shown') }
         $settingsWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
     }
 

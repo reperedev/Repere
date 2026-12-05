@@ -271,4 +271,21 @@ Describe 'Paramètres › Mots de passe: as it is saved' {
         $setting.Mode | Should -BeExactly 'Generated'
         $setting.MustChange | Should -BeFalse
     }
+
+    It 'Gives 4 words without a file, or a file of an older Repère without them' {
+        (Read-PasswordSetting).Words | Should -Be 4
+        '{"Mode":"Generated","MustChange":true}' | Set-Content $script:PasswordSettingPath -Encoding utf8
+        (Read-PasswordSetting).Words | Should -Be 4
+    }
+
+    It 'Saves the number of words chosen, and reads it back: <Words>' -ForEach @(@{ Words = 2 }, @{ Words = 6 }) {
+        Save-PasswordSetting @{ Mode = 'Generated'; Default = $null; MustChange = $true; Words = $Words }
+        ([System.IO.File]::ReadAllText($script:PasswordSettingPath) | ConvertFrom-Json).Words | Should -Be $Words
+        (Read-PasswordSetting).Words | Should -Be $Words
+    }
+
+    It 'Takes a number of words not offered as 4: <Saved>' -ForEach @(@{ Saved = '1' }, @{ Saved = '7' }, @{ Saved = '"trois"' }, @{ Saved = 'null' }, @{ Saved = '3.5' }) {
+        "{""Mode"":""Generated"",""MustChange"":true,""Words"":$Saved}" | Set-Content $script:PasswordSettingPath -Encoding utf8
+        (Read-PasswordSetting).Words | Should -Be 4
+    }
 }

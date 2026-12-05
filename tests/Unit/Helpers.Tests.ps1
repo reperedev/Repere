@@ -127,6 +127,37 @@ Describe 'New-TemporaryPassword' {
     It 'Varies from one password to the next' {
         @($script:Passwords | Select-Object -Unique).Count | Should -BeGreaterThan 250
     }
+
+    It 'Has <Words> different words when asked, then two digits' -ForEach @(@{ Words = 2 }, @{ Words = 3 }, @{ Words = 6 }) {
+        $shape = '^' + ((1..$Words | ForEach-Object { '[A-Z][a-z]+' }) -join '-') + '-\d\d$'
+        foreach ($password in 1..100 | ForEach-Object { New-TemporaryPassword $Words }) {
+            $password | Should -MatchExactly $shape
+            $parts = @(($password -split '-')[0..($Words - 1)])
+            @($parts | Select-Object -Unique).Count | Should -Be $Words -Because $password
+            @($parts | Where-Object { $_ -notin $script:PasswordWords }) | Should -BeNullOrEmpty -Because $password
+        }
+    }
+
+    It 'Has four words for a number that is not offered: <Words>' -ForEach @(@{ Words = 0 }, @{ Words = 1 }, @{ Words = 7 }, @{ Words = 50 }) {
+        New-TemporaryPassword $Words | Should -MatchExactly '^([A-Z][a-z]+-){4}\d\d$'
+    }
+}
+
+Describe 'Get-PasswordExample: what Paramètres › Mots de passe shows' {
+    It '<Words> words in <Language>: <Expected>' -ForEach @(
+        @{ Words = 2; Language = 'fr'; Expected = 'Pomme-Nuage-47' }
+        @{ Words = 4; Language = 'fr'; Expected = 'Pomme-Nuage-Lapin-Piano-47' }
+        @{ Words = 6; Language = 'fr'; Expected = 'Pomme-Nuage-Lapin-Piano-Soleil-Jardin-47' }
+        @{ Words = 3; Language = 'en'; Expected = 'Apple-Cloud-Rabbit-47' }
+        @{ Words = 6; Language = 'en'; Expected = 'Apple-Cloud-Rabbit-Piano-Lemon-Garden-47' }
+    ) {
+        $saved = $script:UILanguage
+        try {
+            $script:UILanguage = $Language
+            Get-PasswordExample $Words | Should -BeExactly $Expected
+        }
+        finally { $script:UILanguage = $saved }
+    }
 }
 
 Describe 'Get-DomainOfDN' {

@@ -45,7 +45,8 @@ $script:UserSearchTypes = [ordered]@{
 
 # The words of a generated password: short, common, without accents, so it reads and types easily on any keyboard.
 # Written as they're said: none whose accent was dropped (Vélo typed Velo would have to be spelled out), and none that
-# sounds like another (Phare and Fard, Lion and Lyon). About 200, for four words and a number: some 37 bits.
+# sounds like another (Phare and Fard, Lion and Lyon). About 200: four words and a number, the default, make some 37
+# bits; Paramètres › Mots de passe takes from 2 (some 22 bits) to 6 ($script:PasswordWordCounts).
 $script:PasswordWords = 'Pomme', 'Nuage', 'Soleil', 'Lune', 'Jardin', 'Bateau', 'Plage', 'Neige', 'Orange', 'Citron', 'Fleur',
     'Arbre', 'Piano', 'Train', 'Avion', 'Lapin', 'Tigre', 'Cerise', 'Prune', 'Tomate', 'Melon', 'Olive', 'Biscuit', 'Sucre',
     'Vague', 'Sable', 'Roche', 'Colline', 'Pont', 'Route', 'Moulin', 'Ferme', 'Hibou', 'Renard', 'Castor', 'Canard', 'Mouton',
@@ -83,29 +84,49 @@ $script:PasswordWordsEnglish = 'Apple', 'Banana', 'Cherry', 'Lemon', 'Orange', '
     'Tunnel', 'Kayak', 'Scooter', 'Tent', 'Cabin', 'Tower', 'Igloo', 'Barn', 'Market', 'Hotel', 'Camera', 'Radio', 'Laptop',
     'Tablet', 'Paint', 'Brush', 'Banjo', 'Trumpet', 'Harp', 'Purple', 'Yellow', 'Green'
 
-function New-TemporaryPassword {
-    # Four different words and two digits, e.g. Pomme-Nuage-Lapin-Piano-47: 25 characters or so, with capitals, small
-    # letters, digits and a symbol, which Windows' complexity rules ask for, yet easy to dictate. Only a start: the person
-    # always changes it at the next logon (Show-UserResetDialog). Drawn with a cryptographic generator. The words are in
-    # this run's language.
-    $words = if ($script:UILanguage -eq 'en') { $script:PasswordWordsEnglish } else { $script:PasswordWords }
+# How many words a generated password may have (Paramètres › Mots de passe), and how many without a choice.
+$script:PasswordWordCounts = 2..6
+$script:PasswordWordDefault = 4
+
+function New-TemporaryPassword([int]$Words = $script:PasswordWordDefault) {
+    # $Words different words and two digits, e.g. Pomme-Nuage-Lapin-Piano-47 for four: 25 characters or so, with
+    # capitals, small letters, digits and a symbol, which Windows' complexity rules ask for, yet easy to dictate. Only a
+    # start: the person always changes it at the next logon (Show-UserResetDialog). Drawn with a cryptographic generator.
+    # The words are in this run's language. A number of words not offered gives the default.
+    if ($Words -notin $script:PasswordWordCounts) { $Words = $script:PasswordWordDefault }
+    $list = Get-PasswordWordList
     $picked = [System.Collections.Generic.List[string]]::new()
-    while ($picked.Count -lt 4) {
-        $word = $words[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($words.Count)]
+    while ($picked.Count -lt $Words) {
+        $word = $list[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($list.Count)]
         if (-not $picked.Contains($word)) { $picked.Add($word) }
     }
     "$($picked -join '-')-$([System.Security.Cryptography.RandomNumberGenerator]::GetInt32(10, 100))"
 }
 
+function Get-PasswordWordList {
+    # The words of a generated password, in this run's language.
+    if ($script:UILanguage -eq 'en') { $script:PasswordWordsEnglish } else { $script:PasswordWords }
+}
+
+function Get-PasswordExample([int]$Words) {
+    # What a password of $Words words looks like, for Paramètres › Mots de passe: always the same words (Pomme-Nuage-47).
+    $list = Get-PasswordWordList
+    $first = if ($script:UILanguage -eq 'en') { 'Apple', 'Cloud', 'Rabbit', 'Piano', 'Lemon', 'Garden' } else { 'Pomme', 'Nuage', 'Lapin', 'Piano', 'Soleil', 'Jardin' }
+    "$(@($first | Where-Object { $_ -in $list } | Select-Object -First $Words) -join '-')-47"
+}
+
 function Read-PasswordSetting {
     # Paramètres › Mots de passe: Mode (Generated, or Default: always the same temporary password), the default password
     # itself (kept encrypted for the Windows account, DPAPI; $null when none or unreadable), and MustChange (« doit le
-    # changer à sa prochaine connexion » for a password typed in « Autre », on by default: the other two always are).
-    $setting = @{ Mode = 'Generated'; Default = $null; MustChange = $true }
-    $saved = Read-JsonSetting $script:PasswordSettingPath Mode, MustChange, Default
+    # changer à sa prochaine connexion » for a password typed in « Autre », on by default: the other two always are), and
+    # Words, how many words a generated one has (4 without a choice, or for a number not offered).
+    $setting = @{ Mode = 'Generated'; Default = $null; MustChange = $true; Words = $script:PasswordWordDefault }
+    $saved = Read-JsonSetting $script:PasswordSettingPath Mode, MustChange, Default, Words
     if (-not $saved) { return $setting }
     if ($saved.Mode -eq 'Default') { $setting.Mode = 'Default' }
     if ($null -ne $saved.MustChange) { $setting.MustChange = [bool]$saved.MustChange }
+    $words = 0
+    if ([int]::TryParse("$($saved.Words)", [ref]$words) -and $words -in $script:PasswordWordCounts) { $setting.Words = $words }
     if ($saved.Default) {
         # Encrypted for another Windows account, or on another computer: none, and said in the console.
         try {
@@ -124,7 +145,9 @@ function Save-PasswordSetting($Setting) {
         foreach ($char in $Setting.Default.ToCharArray()) { $secure.AppendChar($char) }
         $protected = ConvertFrom-SecureString -SecureString $secure
     }
-    Save-JsonSetting $script:PasswordSettingPath ([ordered]@{ Mode = $Setting.Mode; MustChange = [bool]$Setting.MustChange; Default = $protected })
+    # Words: 4 when the caller doesn't say.
+    $words = if ($Setting['Words'] -in $script:PasswordWordCounts) { [int]$Setting['Words'] } else { $script:PasswordWordDefault }
+    Save-JsonSetting $script:PasswordSettingPath ([ordered]@{ Mode = $Setting.Mode; MustChange = [bool]$Setting.MustChange; Default = $protected; Words = $words })
 }
 
 function Get-UserPasswordText {
@@ -869,7 +892,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     }
     $setting = Read-PasswordSetting
     $hasDefault = [bool]$setting.Default
-    $generated = New-TemporaryPassword
+    $generated = New-TemporaryPassword $setting.Words
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Border x:Name="reset_warning" Visibility="Collapsed" Margin="0,0,0,12" Padding="12,9" CornerRadius="8" BorderThickness="1"
@@ -909,8 +932,8 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
 </StackPanel>
 '@))
     # « Généré »'s password hidden until its eye shows it, as Mot de passe réinitialisé has it (someone may be looking at
-    # the screen): one click to read it out. The eye's parts on the box (Tag), for Réinitialiser.
-    $eye = @{ Box = $content.FindName('reset_generated_value'); Show = $content.FindName('reset_generated_show'); Hide = $content.FindName('reset_generated_hide'); Password = $generated }
+    # the screen): one click to read it out. The eye's parts on the box (Tag), for Réinitialiser; Words, for « Un autre ».
+    $eye = @{ Box = $content.FindName('reset_generated_value'); Show = $content.FindName('reset_generated_show'); Hide = $content.FindName('reset_generated_hide'); Password = $generated; Words = $setting.Words }
     $eye.Box.Tag = $eye
     foreach ($part in $eye.Show, $eye.Hide, $content.FindName('reset_regenerate')) { $part.CommandParameter = $eye }
     $eye.Show.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $true })
@@ -941,7 +964,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     $unlock.Visibility = if ($row.IsLocked) { 'Visible' } else { 'Collapsed' }
     $content.FindName('reset_regenerate').Add_Click({
         param($button)
-        Set-ResetGenerated $button.CommandParameter (New-TemporaryPassword)
+        Set-ResetGenerated $button.CommandParameter (New-TemporaryPassword $button.CommandParameter.Words)
     })
     # « Autre »: typed hidden, like every password, with an eye to check its spelling.
     $custom = $content.FindName('reset_custom')

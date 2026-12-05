@@ -78,7 +78,7 @@ In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its 
 | `parametres.json` | **Move to**, the SCCM site, the language, and the last version started, to show **What's new** once per update |
 | `recherche.json` | the domain, the search type and the recent searches |
 | `redemarrage.json` | the delay and message of **Restart…** |
-| `motdepasse.json` | the password choice, and the default password, encrypted for your Windows account |
+| `motdepasse.json` | the password choice, how many words a generated password has, and the default password, encrypted for your Windows account |
 | `prochainnom.json` | the recent patterns, the domains checked and the options of **Next name…** |
 | `fenetre.json` | the window's size and place, and the page shown |
 

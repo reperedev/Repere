@@ -210,8 +210,13 @@ function Get-SettingsWindowXaml {
         <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
                    Text="Ce que « Nouveau mot de passe… » propose. La personne devra le changer à sa prochaine connexion."/>
         <RadioButton x:Name="settings_password_generated" GroupName="password" Margin="0,16,0,0" Content="Générer un mot de passe facile à dicter"/>
-        <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="28,2,0,0"
-                   Text="Ex. Pomme-Nuage-Lapin-Piano-47, conforme à la complexité de Windows."/>
+        <!-- How many words (Update-PasswordWords): its example, and what fewer than 4 means. -->
+        <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
+          <ComboBox x:Name="settings_password_words" Width="70" ItemContainerStyle="{StaticResource Combo.Item}" AutomationProperties.Name="Nombre de mots"/>
+          <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="mots, puis deux chiffres"/>
+        </StackPanel>
+        <TextBlock x:Name="settings_password_example" Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="28,4,0,0"/>
+        <TextBlock x:Name="settings_password_words_note" Foreground="{DynamicResource R.WarnText}" FontSize="12" TextWrapping="Wrap" Margin="28,4,0,0" Visibility="Collapsed"/>
         <RadioButton x:Name="settings_password_default" GroupName="password" Margin="0,12,0,0" Content="Toujours le même mot de passe temporaire"/>
         <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
           <Grid Width="260">
@@ -644,10 +649,15 @@ function Connect-PasswordSetting($Root) {
     $Root.FindName("settings_password_$(if ($setting.Mode -eq 'Default') { 'default' } else { 'generated' })").IsChecked = $true
     if ($setting.Default) { $Root.FindName('settings_password_value').Password = $setting.Default }
     $Root.FindName('settings_password_must_change').IsChecked = $setting.MustChange
+    $words = $Root.FindName('settings_password_words')
+    foreach ($count in $script:PasswordWordCounts) { $null = $words.Items.Add($count) }
+    $words.SelectedItem = $setting.Words
+    Update-PasswordWords
     $script:Settings.UpdatingPassword = $false
     foreach ($name in 'settings_password_generated', 'settings_password_default', 'settings_password_must_change') {
         $Root.FindName($name).Add_Checked({ Save-PasswordChoice })
     }
+    $words.Add_SelectionChanged({ Update-PasswordWords; Save-PasswordChoice })
     $Root.FindName('settings_password_must_change').Add_Unchecked({ Save-PasswordChoice })
     $Root.FindName('settings_password_value').Add_PasswordChanged({ Save-PasswordChoice })
     # The eye: what's typed in plain text goes to the PasswordBox, which saves it.
@@ -663,8 +673,26 @@ function Save-PasswordChoice {
         Mode       = if ($root.FindName('settings_password_default').IsChecked) { 'Default' } else { 'Generated' }
         Default    = $root.FindName('settings_password_value').Password
         MustChange = [bool]$root.FindName('settings_password_must_change').IsChecked
+        Words      = $root.FindName('settings_password_words').SelectedItem
     }
     Update-PasswordStatus
+}
+
+function Update-PasswordWords {
+    # The example for the number of words chosen; fewer than 4 says what that costs, without refusing it: easier to
+    # dictate, easier to guess, and with 2, maybe shorter than the domain's policy asks (12 characters at least).
+    $root = $script:Settings.Root
+    $words = [int]$root.FindName('settings_password_words').SelectedItem
+    $root.FindName('settings_password_example').Text = (Tr 'Ex. {0}, conforme à la complexité de Windows.') -f (Get-PasswordExample $words)
+    $note = $root.FindName('settings_password_words_note')
+    $note.Text = if ($words -le 2) {
+        Tr 'Plus facile à dicter, mais plus facile à deviner, et parfois 12 caractères seulement : peut-être trop court pour la stratégie du domaine. La personne le change à sa prochaine connexion.'
+    }
+    elseif ($words -lt $script:PasswordWordDefault) {
+        Tr 'Plus facile à dicter, mais plus facile à deviner. La personne le change à sa prochaine connexion.'
+    }
+    else { '' }
+    $note.Visibility = if ($note.Text) { 'Visible' } else { 'Collapsed' }
 }
 
 function Update-PasswordStatus {
