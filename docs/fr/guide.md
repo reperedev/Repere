@@ -122,7 +122,7 @@ Tapez le début du prénom, du nom, de l'identifiant ou du courriel : `bert` tro
 ![Les Bertrand de deux domaines](images/utilisateurs.png)
 
 - **Déverrouiller**, sans toucher au mot de passe.
-- **Nouveau mot de passe…** : un mot de passe généré et facile à dicter (`Pomme-Nuage-Lapin-Piano-47`), celui par défaut de **Paramètres**, ou un autre. Il s'affiche une fois et n'est enregistré nulle part.
+- **Nouveau mot de passe…** : un mot de passe généré et facile à dicter (`Pomme-Nuage-Lapin-47`), celui par défaut de **Paramètres**, ou un autre. Il s'affiche une fois et n'est enregistré nulle part.
 - **Désactiver…** et **Activer**.
 - **Supprimer de l'AD…**, après une confirmation qui dit ce que chaque compte emporte ou laisse derrière lui : voir [plus bas](#supprimer-de-lad).
 - **Propriétés…** : depuis quand le compte est verrouillé et pourquoi, l'expiration du compte et du mot de passe, et ses groupes, directs ou hérités, à ajouter ou retirer.
@@ -184,7 +184,7 @@ Le bouton **Paramètres**, en haut à droite, a ces pages :
 - **Apparence** : mode clair ou sombre, thèmes (ou les vôtres, avec l'éditeur), police, taille du texte, densité, et la langue, français ou anglais.
 - **Déplacer vers** : les OU proposées pour déplacer un ordinateur.
 - **Redémarrage** : le délai et le message proposés par **Redémarrer…**.
-- **Mots de passe** : un mot de passe généré, de 2 à 6 mots (4 par défaut, 14 caractères au moins ; moins de mots, plus facile à dicter, mais plus facile à deviner), ou toujours le même mot de passe temporaire, gardé chiffré pour votre compte Windows.
+- **Mots de passe** : un mot de passe généré, de 2 à 6 mots (3 par défaut ; 14 caractères au moins, pour que le domaine l'accepte), ou toujours le même mot de passe temporaire, gardé chiffré pour votre compte Windows.
 - **SCCM** : le code du site et le serveur où **Prochain nom…** vérifie et où **Caractéristiques** lit l'inventaire, tous les combien le site inventorie les ordinateurs (7 jours par défaut), et **Tester**, qui dit si le site répond, par quel serveur, et si l'inventaire de cet ordinateur est lisible.
 - **Raccourcis** : la liste des raccourcis clavier.
 

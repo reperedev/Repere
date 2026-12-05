@@ -45,9 +45,8 @@ $script:UserSearchTypes = [ordered]@{
 
 # The words of a generated password: short, common, without accents, so it reads and types easily on any keyboard.
 # Written as they're said: none whose accent was dropped (Vélo typed Velo would have to be spelled out), and none that
-# sounds like another (Phare and Fard, Lion and Lyon). About 200: four words and a number, the default, make some 37
-# bits; Paramètres › Mots de passe takes from 2 (some 22 bits) to 6 ($script:PasswordWordCounts). From 4 to 8 letters:
-# six make 56 characters at most, on two lines in Nouveau mot de passe… and Mot de passe réinitialisé.
+# sounds like another (Phare and Fard, Lion and Lyon). About 200, from 4 to 8 letters: six words make 56 characters at
+# most, on two lines in Nouveau mot de passe… and Mot de passe réinitialisé.
 $script:PasswordWords = 'Pomme', 'Nuage', 'Soleil', 'Lune', 'Jardin', 'Bateau', 'Plage', 'Neige', 'Orange', 'Citron', 'Fleur',
     'Arbre', 'Piano', 'Train', 'Avion', 'Lapin', 'Tigre', 'Cerise', 'Prune', 'Tomate', 'Melon', 'Olive', 'Biscuit', 'Sucre',
     'Vague', 'Sable', 'Roche', 'Colline', 'Pont', 'Route', 'Moulin', 'Ferme', 'Hibou', 'Renard', 'Castor', 'Canard', 'Mouton',
@@ -85,16 +84,18 @@ $script:PasswordWordsEnglish = 'Apple', 'Banana', 'Cherry', 'Lemon', 'Orange', '
     'Tunnel', 'Kayak', 'Scooter', 'Tent', 'Cabin', 'Tower', 'Igloo', 'Barn', 'Market', 'Hotel', 'Camera', 'Radio', 'Laptop',
     'Tablet', 'Paint', 'Brush', 'Banjo', 'Trumpet', 'Harp', 'Purple', 'Yellow', 'Green'
 
-# How many words a generated password may have (Paramètres › Mots de passe), and how many without a choice.
+# How many words a generated password may have (Paramètres › Mots de passe), and how many without a choice. Three are
+# plenty for what it is: a password given as the person is about to sign in, which they change there (some 30 bits,
+# against the domain's lockout after a few tries). Fewer to dictate, or more, as the admin likes.
 $script:PasswordWordCounts = 2..6
-$script:PasswordWordDefault = 4
-# Its fewest characters: the most a domain's Group Policy can ask for (14, unless its limits are relaxed; a fine-grained
-# password policy can ask more). Only two words can be shorter (Lune-Pont-47, 12): those
-# are drawn again, which costs a fraction of a bit (a quarter, at most, in English).
+$script:PasswordWordDefault = 3
+# Its fewest characters, so the domain takes it while the person waits: the most a domain's Group Policy can ask for
+# (14, unless its limits are relaxed; a fine-grained password policy can ask more). Only two words can be shorter
+# (Lune-Pont-47, 12): those are drawn again.
 $script:PasswordMinLength = 14
 
 function New-TemporaryPassword([int]$Words = $script:PasswordWordDefault) {
-    # $Words different words and two digits, e.g. Pomme-Nuage-Lapin-Piano-47 for four: 30 characters or so, with
+    # $Words different words and two digits, e.g. Pomme-Nuage-Lapin-47 for three: 23 characters or so, with
     # capitals, small letters, digits and a symbol, which Windows' complexity rules ask for, yet easy to dictate; never
     # under 14 characters ($script:PasswordMinLength). Only a start: the person always changes it at the next logon
     # (Show-UserResetDialog). Drawn with a cryptographic generator. The words are in this run's language. A number of
@@ -128,7 +129,7 @@ function Read-PasswordSetting {
     # Paramètres › Mots de passe: Mode (Generated, or Default: always the same temporary password), the default password
     # itself (kept encrypted for the Windows account, DPAPI; $null when none or unreadable), and MustChange (« doit le
     # changer à sa prochaine connexion » for a password typed in « Autre », on by default: the other two always are), and
-    # Words, how many words a generated one has (4 without a choice, or for a number not offered). Protected: the default
+    # Words, how many words a generated one has (3 without a choice, or for a number not offered). Protected: the default
     # password as saved, when it can't be read here, for Save-PasswordSetting to keep.
     $setting = @{ Mode = 'Generated'; Default = $null; MustChange = $true; Words = $script:PasswordWordDefault; Protected = $null }
     $saved = Read-JsonSetting $script:PasswordSettingPath Mode, MustChange, Default, Words
@@ -161,7 +162,7 @@ function Save-PasswordSetting($Setting) {
         $protected = ConvertFrom-SecureString -SecureString $secure
     }
     elseif ($Setting['Protected']) { $protected = [string]$Setting['Protected'] }
-    # Words: 4 when the caller doesn't say.
+    # Words: the default (3) when the caller doesn't say.
     $words = if ($Setting['Words'] -in $script:PasswordWordCounts) { [int]$Setting['Words'] } else { $script:PasswordWordDefault }
     Save-JsonSetting $script:PasswordSettingPath ([ordered]@{ Mode = $Setting.Mode; MustChange = [bool]$Setting.MustChange; Default = $protected; Words = $words })
 }

@@ -124,7 +124,7 @@ Type the start of the first name, last name, logon name or email: `bert` finds J
 ![The Bertrands of two domains](images/utilisateurs.png)
 
 - **Unlock**, without touching the password.
-- **New password…**: a generated password that's easy to dictate (`Apple-Cloud-Rabbit-Piano-47`), the default one from **Settings**, or another. It shows once and is saved nowhere.
+- **New password…**: a generated password that's easy to dictate (`Apple-Cloud-Rabbit-47`), the default one from **Settings**, or another. It shows once and is saved nowhere.
 - **Disable…** and **Enable**.
 - **Delete from AD…**, after a confirmation that says what each account takes with it or leaves behind: see [below](#delete-from-ad).
 - **Properties…**: since when the account is locked out and why, when the account and the password expire, and its groups, direct or inherited, to add or remove.
@@ -186,7 +186,7 @@ The **Settings** button, at the top right, has these pages:
 - **Appearance**: light or dark mode, themes (or your own, with the editor), font, text size, density, and the language, French or English.
 - **Move to**: the OUs offered to move a computer to.
 - **Restart**: the delay and message **Restart…** suggests.
-- **Passwords**: a generated password, of 2 to 6 words (4 by default, 14 characters at least; fewer words are easier to dictate, but easier to guess), or always the same temporary password, kept encrypted for your Windows account.
+- **Passwords**: a generated password, of 2 to 6 words (3 by default; at least 14 characters, so the domain accepts it), or always the same temporary password, kept encrypted for your Windows account.
 - **SCCM**: the site code and server **Next name…** checks and **Specifications** reads the inventory from, how often the site inventories computers (7 days by default), and **Test**, which says whether the site answers, through which server, and whether this computer's inventory can be read.
 - **Shortcuts**: the list of keyboard shortcuts.
 
