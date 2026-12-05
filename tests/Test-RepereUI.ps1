@@ -9740,6 +9740,12 @@ try {
         if ($selectedDomain -ne 'demo.local') { $startProblems.Add("Domaine list starts on '$selectedDomain', expected the user's domain, demo.local") }
         Write-Result 'Window opens on the fake AD, with every column, the user''s domain and 0 ordinateur' $startProblems
 
+        # The search box has no label of its own: a screen reader reads the hint drawn from its Tag (the TextBox style).
+        $boxProblems = [System.Collections.Generic.List[string]]::new()
+        $boxName = (Find-Control 'search_term').Current.Name
+        if (-not $boxName) { $boxProblems.Add('the search box has no accessible name') }
+        Write-Result 'The search box is announced by its hint, not as an unnamed edit box' $boxProblems
+
         $number = 0
         foreach ($scenario in $scenarios) {
             $number++

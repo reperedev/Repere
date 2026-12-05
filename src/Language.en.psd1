@@ -55,6 +55,7 @@
         @('LAPS', 'LAPS'),
         @('Copier le nom (Ctrl+C)', 'Copy name (Ctrl+C)'),
         @('Copier', 'Copy'),
+        @('Texte de la cellule', 'Cell text'),
         @('Supprimer de l''AD… (Suppr)', 'Delete from AD… (Del)'),
         @('Supprimer', 'Delete'),
         @('Aucune sélection', 'No selection'),

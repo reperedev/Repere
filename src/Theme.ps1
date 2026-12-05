@@ -515,11 +515,40 @@ function Get-ThemeBrush([string]$Variant, $Spec) {
     $brushes
 }
 
+function Get-SystemColorHex {
+    # Windows' own colors, as #RRGGBB, for Get-HighContrastBrush.
+    $sc = [System.Windows.SystemColors]
+    $hex = { param($Color) '#{0:X2}{1:X2}{2:X2}' -f $Color.R, $Color.G, $Color.B }
+    @{ Window = & $hex $sc::WindowColor; WindowText = & $hex $sc::WindowTextColor; GrayText = & $hex $sc::GrayTextColor
+       Highlight = & $hex $sc::HighlightColor; HighlightText = & $hex $sc::HighlightTextColor; HotTrack = & $hex $sc::HotTrackColor }
+}
+
+function Get-HighContrastBrush($Brushes, [hashtable]$System) {
+    # The colors of a theme (Get-ThemeBrush's) replaced by Windows' own, each by its role, when Windows' high contrast is
+    # on: whatever theme is chosen, the user's contrast theme is what they asked to see. Surfaces and states are the
+    # window's color, edges and text its text color (a state is told by its border and its text, as the contrast themes
+    # do), the accent the highlight color with the text on it.
+    $surface = $System.Window
+    $text = $System.WindowText
+    $role = @{ Accent = $System.Highlight; AccentHover = $System.Highlight; AccentPressed = $System.Highlight; OnAccent = $System.HighlightText
+               AccentText = $System.HotTrack; Faint = $System.GrayText }
+    $result = [ordered]@{}
+    foreach ($key in $Brushes.Keys) {
+        $name = $key -replace '^R\.', ''
+        $result[$key] = if ($role.ContainsKey($name)) { $role[$name] }
+                        elseif ($name -match '(Border|BorderStrong|Text|Muted)$') { $text }
+                        else { $surface }
+    }
+    $result
+}
+
 function Update-ThemeResource([string]$Scheme = $script:Appearance.Scheme) {
     # Replaces each color in the application's resources (every DynamicResource follows), then switches Fluent's
-    # controls to the same variant. -Scheme: a theme to show rather than the one chosen (Show-ThemePreview).
+    # controls to the same variant. -Scheme: a theme to show rather than the one chosen (Show-ThemePreview). In Windows'
+    # high contrast, the colors are Windows' (Get-HighContrastBrush), whatever the theme.
     $variant = Get-ThemeVariant
     $brushes = Get-ThemeBrush $variant (Get-SchemeSpec $Scheme)
+    if ([System.Windows.SystemParameters]::HighContrast) { $brushes = Get-HighContrastBrush $brushes (Get-SystemColorHex) }
     $app = [System.Windows.Application]::Current
     foreach ($key in $brushes.Keys) {
         $brush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString($brushes[$key]))
@@ -701,7 +730,11 @@ function Save-Appearance {
 }
 
 function Get-ThemeVariant {
-    # 'Light' or 'Dark'. Système reads Windows' setting for apps.
+    # 'Light' or 'Dark'. Système reads Windows' setting for apps. In high contrast, the variant of Windows' window color.
+    if ([System.Windows.SystemParameters]::HighContrast) {
+        $window = Get-SystemColorHex
+        return $(if ((Get-Contrast $window.Window '#FFFFFF') -gt (Get-Contrast $window.Window '#000000')) { 'Dark' } else { 'Light' })
+    }
     switch ($script:Appearance.Theme) {
         'Clair' { 'Light' }
         'Sombre' { 'Dark' }
@@ -1057,6 +1090,8 @@ $script:SharedResources = @'
 </Style>
 
 <Style TargetType="TextBox">
+  <!-- The hint drawn from Tag is the name a screen reader reads; a box's own AutomationProperties.Name wins. -->
+  <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
   <Setter Property="Background" Value="{DynamicResource R.Input}"/>
   <Setter Property="BorderBrush" Value="{DynamicResource R.Border}"/>
   <Setter Property="Foreground" Value="{DynamicResource R.Text}"/>
@@ -1920,6 +1955,14 @@ function Initialize-Theme {
         $script:Appearance.Scheme = 'Repere'
         Update-ThemeResource
     }
+    # Windows' high contrast switched on or off while Repère runs: the colors follow (once the system colors have changed).
+    [System.Windows.SystemParameters]::add_StaticPropertyChanged([System.ComponentModel.PropertyChangedEventHandler]{
+        param($Sender, $Event)
+        if ($Event.PropertyName -ne 'HighContrast') { return }
+        $null = [System.Windows.Application]::Current.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{
+            try { Update-ThemeResource; Update-AppearancePanel } catch { }
+        })
+    })
 }
 
 #endregion
