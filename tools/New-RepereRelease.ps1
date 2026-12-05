@@ -2,10 +2,13 @@
 # file it dot-sources, its English text, the Repère.cmd launcher, the icon, the fonts), the changelogs and the
 # licences; not the README and its screenshots, the tests, the tools or the sample data (FakeAD). The version is the
 # main script's $script:RepereVersion. Only files git tracks go in, as they are in the last commit: it refuses when one
-# of them has uncommitted changes, so a zip always matches a commit. The release notes are that version's CHANGELOG.md
-# entry and nothing else: it writes them to dist\Repere-<version>.md (for gh release create --notes-file), and refuses
-# when CHANGELOG.md has no entry for it.
+# of them has uncommitted changes, so a zip always matches a commit. That commit must be the one released: HEAD,
+# origin/master (fetched first) and the tag v<version> are the same commit, and CI passed on it (gh run list, so gh
+# must be signed in). The release notes are that version's CHANGELOG.md entry, then the commit and the zip's SHA-256:
+# it writes them to dist\Repere-<version>.md (for gh release create --notes-file), and refuses when CHANGELOG.md has
+# no entry for it. The zip is opened again once written: it must hold those files and nothing else.
 #
+#   git tag -a v<version> -m "Repère <version>"; git push origin v<version>
 #   .\tools\New-RepereRelease.ps1
 [CmdletBinding()]
 param(
@@ -83,6 +86,39 @@ if ($missing) { throw "Not tracked by git: $($missing -join ', ')." }
 $changed = @(git -C $repo status --porcelain -- $files)
 if ($changed) { throw "Uncommitted changes, commit them first:`n$($changed -join "`n")" }
 
+# The commit released: HEAD, as on GitHub's master and as tagged, and one CI passed on.
+function Get-CommitOf([string]$Ref) {
+    # The commit $Ref names, or $null when git doesn't know it.
+    $commit = git -C $repo rev-parse --verify --quiet "$Ref^{commit}" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $commit) { "$commit".Trim() }
+}
+git -C $repo fetch --quiet origin master
+if ($LASTEXITCODE) { throw "git fetch origin master failed: origin/master can't be compared with HEAD." }
+$commit = Get-CommitOf 'HEAD'
+$tag = "v$version"
+$masterCommit = Get-CommitOf 'refs/remotes/origin/master'
+if ($masterCommit -ne $commit) { throw "HEAD ($commit) isn't origin/master ($masterCommit): release what's on GitHub's master, pushed, and nothing else." }
+$tagCommit = Get-CommitOf "refs/tags/$tag"
+if (-not $tagCommit) { throw "No $tag tag: tag this commit first (git tag -a $tag -m `"Repère $version`"; git push origin $tag)." }
+if ($tagCommit -ne $commit) { throw "The $tag tag is on $tagCommit, not on HEAD ($commit)." }
+$remoteTag = @(git -C $repo ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
+if ($LASTEXITCODE) { throw "git ls-remote origin failed: can't check the $tag tag on GitHub." }
+# The commit an annotated tag points to is on its ^{} line; a lightweight one's on its own.
+$remoteTagCommit = @($remoteTag | Sort-Object { $_ -notmatch '\^\{\}$' } | ForEach-Object { ($_ -split '\s+')[0] })[0]
+if (-not $remoteTagCommit) { throw "The $tag tag isn't on GitHub: git push origin $tag." }
+if ($remoteTagCommit -ne $commit) { throw "GitHub's $tag tag is on $remoteTagCommit, not on HEAD ($commit)." }
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "gh (GitHub CLI) is needed to check that CI passed on $commit." }
+Push-Location -LiteralPath $repo
+try { $runs = gh run list --commit $commit --workflow lint.yml --json status,conclusion,event,url --limit 50 2>&1 }
+finally { Pop-Location }
+if ($LASTEXITCODE) { throw "gh run list failed (gh auth login?): $runs" }
+$runs = @($runs | ConvertFrom-Json)
+$passed = @($runs | Where-Object { $_.status -eq 'completed' -and $_.conclusion -eq 'success' })
+if (-not $passed) {
+    $seen = if ($runs) { ($runs | ForEach-Object { "$($_.event) $($_.status) $($_.conclusion) $($_.url)" }) -join "`n" } else { 'none' }
+    throw "No CI run passed on $commit (lint.yml). Its runs:`n$seen"
+}
+
 # A folder named after the release, zipped: extracted, it gives Repere-<version>\ with everything in it.
 $name = "Repere-$version"
 $staging = Join-Path ([System.IO.Path]::GetTempPath()) "repere-release-$PID"
@@ -101,12 +137,28 @@ try {
     Compress-Archive -Path $folder -DestinationPath $zip -CompressionLevel Optimal
 }
 finally { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
-$notesPath = Join-Path (Split-Path $zip) "$name.md"
-Set-Content -LiteralPath $notesPath -Value $notes -Encoding utf8NoBOM
+
+# The zip as written: every file above under Repere-<version>\, and nothing else (no tests, no plan or review notes).
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try { $entries = @($archive.Entries | Where-Object { $_.Name } | ForEach-Object { $_.FullName -replace '\\', '/' }) }
+finally { $archive.Dispose() }
+$expected = @($files | ForEach-Object { "$name/$_" })
+$absent = @($expected | Where-Object { $entries -notcontains $_ })
+$extra = @($entries | Where-Object { $expected -notcontains $_ })
+$forbidden = @($entries | Where-Object { $_ -match '^[^/]+/(tests|tools|docs|dist|\.github|\.claude)/|/FakeAD/|(^|/)(ROADMAP|REVIEW|SCCM-|SECURITY-REVIEW)[^/]*\.md$' })
+if ($absent -or $extra -or $forbidden) {
+    Remove-Item -LiteralPath $zip -ErrorAction SilentlyContinue
+    throw "The zip doesn't hold what it should (removed). Missing: $($absent -join ', '). Not expected: $(@($extra + $forbidden | Select-Object -Unique) -join ', ')."
+}
 
 $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+# Under the changelog's entry: the commit released and the zip's hash, to check a download against.
+$notes += "`r`n`r`n---`r`n`r`nCommit : ``$commit```r`nSHA-256 de $name.zip : ``$hash``"
+$notesPath = Join-Path (Split-Path $zip) "$name.md"
+Set-Content -LiteralPath $notesPath -Value $notes -Encoding utf8NoBOM
 Write-Host "$zip"
 Write-Host "  version $version, $($files.Count) fichiers ($($scripts.Count) scripts), $([Math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)) Mo"
 Write-Host "  SHA-256 $hash"
 Write-Host "$notesPath"
-Write-Host "  notes de la release : l'entrée $version de CHANGELOG.md"
+Write-Host "  notes de la release : l'entrée $version de CHANGELOG.md, le commit $commit et le SHA-256 du zip"

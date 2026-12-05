@@ -206,7 +206,8 @@ function Show-RestartDialog($Computer, $Owner, $Icon, [string[]]$Warnings = @())
 
     $defaults = Read-RestartSetting
     $controls.restart_question.Text = (Tr 'Redémarrer {0} ({1}) ?') -f $Computer.ComputerName, $Computer.HostName
-    if ($Warnings.Count) {
+    if ($Warnings) {
+        # Not .Count: with no warning (a workstation), Get-RestartWarning gives nothing and $Warnings is $null.
         $controls.restart_warning.Text = $Warnings -join "`n"
         $controls.restart_warning.Visibility = 'Visible'
     }

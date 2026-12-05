@@ -5,7 +5,8 @@
 .DESCRIPTION
     The files changed are those given with -Path, or by default what git says changed since -Base (the commits of the
     branch), in the index and in the working tree, new files included. Each file's tests come from TestMap.psd1; a
-    file of tests\Unit is its own test; a file of src that the map doesn't have runs every unit test, and says so.
+    file of tests\Unit is its own test; a file of src that the map doesn't have runs every unit test and every UI
+    session, and says so.
     TestMap.psd1's Always tests run as soon as one of Repère's files or tests changed. Without -UI, the UI sessions
     are only named, with the command that runs them: they open Repère's window, which takes the desktop meanwhile.
 .PARAMETER Path
@@ -31,6 +32,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $map = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'TestMap.psd1')
+# The UI sessions, in the order a run goes through them, and how long each takes.
+$sessionTable = @((Import-PowerShellDataFile (Join-Path $PSScriptRoot 'UISessions.psd1')).Sessions)
 $unitFolder = Join-Path $PSScriptRoot 'Unit'
 
 function ConvertTo-RepoPath([string]$File) {
@@ -39,15 +42,32 @@ function ConvertTo-RepoPath([string]$File) {
     [System.IO.Path]::GetRelativePath($repo, [System.IO.Path]::GetFullPath($full)) -replace '\\', '/'
 }
 
+function Get-GitName([string[]]$Arguments) {
+    # The file names a git command gives. Each call is checked on its own: a -Base git doesn't know fails only the
+    # first one, and the others' success would read as « nothing changed ». Names as they are (Repère.cmd, not
+    # "Rep\303\250re.cmd"), read as UTF-8 whatever the console's code page.
+    $consoleEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $output = @(& git -C $repo -c core.quotepath=off @Arguments 2>&1)
+    }
+    finally { [Console]::OutputEncoding = $consoleEncoding }
+    if ($LASTEXITCODE) {
+        $said = @($output | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }) -join ' '
+        throw "git $($Arguments -join ' ') failed (exit code $LASTEXITCODE): git couldn't say what changed since $Base. $said"
+    }
+    # Its warnings (line endings) aren't names.
+    $output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }
+}
+
 $files = if ($Path) { @($Path | ForEach-Object { ConvertTo-RepoPath $_ }) }
 else {
     $changed = @(
-        & git -C $repo diff --name-only "$Base...HEAD"
-        & git -C $repo diff --name-only --cached
-        & git -C $repo diff --name-only
-        & git -C $repo ls-files --others --exclude-standard
+        Get-GitName 'diff', '--name-only', "$Base...HEAD"
+        Get-GitName 'diff', '--name-only', '--cached'
+        Get-GitName 'diff', '--name-only'
+        Get-GitName 'ls-files', '--others', '--exclude-standard'
     )
-    if ($LASTEXITCODE) { throw "git couldn't say what changed since $Base." }
     @($changed | Where-Object { $_ })
 }
 $files = @($files | Sort-Object -Unique)
@@ -69,9 +89,9 @@ foreach ($file in $files) {
         $tested = $true
     }
     elseif ($file -match '^src/.+\.(ps1|psm1|psd1)$') {
-        # A file the map doesn't have yet: every unit test rather than none.
+        # A file the map doesn't have yet: every test rather than none.
         $unmapped.Add($file)
-        $allUnit = $tested = $true
+        $allUnit = $allUI = $tested = $true
     }
 }
 if ($tested) { foreach ($name in $map.Always) { $null = $unit.Add($name) } }
@@ -81,13 +101,13 @@ if ($allUnit) {
 }
 # A test file that was deleted has nothing to run.
 $unitNames = @($unit | Where-Object { Test-Path (Join-Path $unitFolder "$_.Tests.ps1") })
-$uiNames = if ($allUI) { @('*') } else { @($sessions) }
+$uiNames = if ($allUI) { @('*') } else { @($sessionTable | ForEach-Object { $_.Name } | Where-Object { $sessions.Contains($_) }) }
 
 if ($List) {
     return [pscustomobject]@{ Files = $files; Unit = $unitNames; UI = $uiNames; Unmapped = @($unmapped) }
 }
 
-foreach ($file in $unmapped) { Write-Warning "$file isn't in tests\TestMap.psd1: every unit test runs. Add its entry." }
+foreach ($file in $unmapped) { Write-Warning "$file isn't in tests\TestMap.psd1: every test runs. Add its entry." }
 if (-not $files.Count) { Write-Host 'Nothing changed.'; exit 0 }
 Write-Host "Changed: $($files -join ', ')"
 
@@ -106,16 +126,20 @@ else { Write-Host 'Unit tests: none for these files.' }
 
 # In a PowerShell of its own, as it exits with its result. Through -Command: -File can't give -Only a list.
 $uiCommand = "& '.\tests\Test-RepereUI.ps1'" + $(if (-not $allUI) { ' -Only ' + (@($uiNames | ForEach-Object { "'$_'" }) -join ', ') })
+# How long they take, about (UISessions.psd1; a session that runs within another one doesn't count).
+$runs = { param($name) $allUI -or $uiNames -contains $name }
+$uiSeconds = ($sessionTable | Where-Object { (& $runs $_.Name) -and -not ($_.Within -and (& $runs $_.Within)) } | ForEach-Object { [double]$_.Seconds } | Measure-Object -Sum).Sum
+$uiSaid = "$(if ($allUI) { 'all' } else { $uiNames -join ', ' }) (about $([Math]::Max(1, [Math]::Round($uiSeconds / 60))) min)"
 if (-not $uiNames.Count) { Write-Host 'UI sessions: none for these files.' }
 elseif ($UI) {
-    Write-Host "UI sessions: $(if ($allUI) { 'all' } else { $uiNames -join ', ' })"
+    Write-Host "UI sessions: $uiSaid"
     Push-Location $repo
     try { & (Get-Process -Id $PID).Path -NoProfile -Command $uiCommand }
     finally { Pop-Location }
     if ($LASTEXITCODE) { $failed++ }
 }
 else {
-    Write-Host "UI sessions: $(if ($allUI) { 'all' } else { $uiNames -join ', ' }). To run them (Repère's window takes the desktop meanwhile):"
+    Write-Host "UI sessions: $uiSaid. To run them (Repère's window takes the desktop meanwhile):"
     Write-Host "  pwsh -NoProfile -Command `"$uiCommand`""
 }
 exit [int]($failed -gt 0)
