@@ -552,6 +552,22 @@ Describe 'Get-SpecsReadWhy: why the window''s reading didn''t reach the computer
         $said.Why | Should -BeExactly $Why
         $said.Reached | Should -Be $Reached
     }
+
+    It 'Says access denied by the error''s codes, whatever the language of its message (B27): <Case>' -ForEach @(
+        @{ Case = 'ping blocked'; Message = "Impossible de joindre ord-06.demo.local : l'ordinateur semble hors ligne (pas de réponse au ping). WinRM : Zugriff verweigert | DCOM : Zugriff verweigert" }
+        @{ Case = 'ping answered'; Message = "Impossible de joindre ord-06.demo.local : l'ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d'administrateur. DCOM : Zugriff verweigert" }
+    ) {
+        (Get-SpecsReadWhy $Message @()).Why | Should -Not -BeExactly 'ne peut pas être lu : accès refusé'
+        $said = Get-SpecsReadWhy $Message @('AccessDenied')
+        $said.Why | Should -BeExactly 'ne peut pas être lu : accès refusé'
+        $said.Reached | Should -BeTrue
+    }
+
+    It 'Takes no other code for access denied, and still reads the text when the codes say nothing of it' {
+        $offline = "Impossible de joindre ord-06.demo.local : l'ordinateur semble hors ligne (pas de réponse au ping). WinRM : le port 5985 ne répond pas | DCOM : The RPC server is unavailable."
+        (Get-SpecsReadWhy $offline @('RpcUnavailable')).Why | Should -BeExactly 'ne répond pas'
+        (Get-SpecsReadWhy "Impossible de joindre ord-06.demo.local : DCOM : Access is denied." @('RpcUnavailable')).Why | Should -BeExactly 'ne peut pas être lu : accès refusé'
+    }
 }
 
 Describe 'Get-SpecsCheckWarning: what Caractéristiques says when a computer can''t be read' {
@@ -734,6 +750,15 @@ Describe 'Get-ErrorKind: an error known by its codes, whatever Windows'' languag
         @{ Case = 'wrapped in another exception'; Failure = { [System.Exception]::new('Fehler', [System.UnauthorizedAccessException]::new('Zugriff verweigert')) }; Expected = 'AccessDenied' }
     ) {
         Get-ErrorKind (& $Failure) | Should -Be $Expected
+    }
+
+    It 'Knows a CimException''s access denied by its StatusCode, which a CIM error made from its error instance has alone (B27)' {
+        $data = CimCmdlets\New-CimInstance -ClassName MSFT_WmiError -Namespace root/cimv2 -ClientOnly -Property @{ Message = 'Zugriff verweigert'; CIMStatusCode = [uint32]2 }
+        $failure = [Microsoft.Management.Infrastructure.CimException]::new($data)
+        "$($failure.NativeErrorCode)" | Should -Not -Be 'AccessDenied'
+        Get-ErrorKind $failure | Should -Be 'AccessDenied'
+        # Another status (1: failed) is no access denied.
+        Get-ErrorKind (New-CimError 'Fehler' 0) | Should -BeNullOrEmpty
     }
 
     It 'Knows nothing of a text, nor of an error without a code it knows, whatever its words' {

@@ -186,17 +186,29 @@ function Test-PCConnectionLost($Failure, [string]$Protocol, [string]$Target, [in
     -not (Test-PCSpecsPort $Target $(if ($Protocol -eq 'WinRM') { 5985 } else { 135 }))
 }
 
-function New-PCSpecsCimSession([string]$Target, [int]$Timeout) {
+function New-PCSpecsCimSession([string]$Target, [int]$Timeout, [string]$Protocol) {
     # The session (Session) and how it connects (Protocol): WinRM when its port answers, otherwise DCOM at once. A
-    # firewall that drops WinRM's port would make WinRM wait for its time limit before DCOM was tried.
+    # firewall that drops WinRM's port would make WinRM wait for its time limit before DCOM was tried. $Protocol: what
+    # Caractéristiques' check found ($specsCheckScript, ComputerActions.ps1), or Lire par DCOM. DCOM: WinRM isn't
+    # tried, its port not even asked (it refused, or its port is closed). WinRM: its port isn't asked again, and DCOM
+    # still follows a failure.
     $common = @{ ComputerName = $Target; OperationTimeoutSec = $Timeout; ErrorAction = 'Stop' }
+    $dcom = { New-CimSession @common -SessionOption (New-CimSessionOption -Protocol Dcom) }
+    if ($Protocol -eq 'DCOM') {
+        try { return @{ Session = & $dcom; Protocol = 'DCOM' } }
+        catch {
+            $failure = [System.Exception]::new(((Tr 'DCOM : {0}') -f $_.Exception.Message.Trim()), $_.Exception)
+            $failure.Data['Repere.Causes'] = @($_)
+            throw $failure
+        }
+    }
     $wsmanError = Tr 'le port 5985 ne répond pas'
     $wsmanCause = $null
-    if (Test-PCSpecsPort $Target 5985) {
+    if ($Protocol -eq 'WinRM' -or (Test-PCSpecsPort $Target 5985)) {
         try { return @{ Session = New-CimSession @common; Protocol = 'WinRM' } }
         catch { $wsmanError = $_.Exception.Message.Trim(); $wsmanCause = $_ }
     }
-    try { @{ Session = New-CimSession @common -SessionOption (New-CimSessionOption -Protocol Dcom); Protocol = 'DCOM' } }
+    try { @{ Session = & $dcom; Protocol = 'DCOM' } }
     catch {
         # The WinRM error is usually the more meaningful one. Both errors kept with the message, for their codes
         # (Get-ErrorKind, Errors.ps1).
@@ -440,13 +452,16 @@ function Get-PCSpec {
     # were read. How long each took
     # (Timings, in ms, Connexion first), how it connected (Protocol: WinRM, DCOM or Local) and how the software was read
     # (SoftwareVia: WinRM in one call, Registry value by value, or Local). SectionQueue: each section is added to it as
-    # soon as it's read (Name, Data, Error), so a window can show them one by one; « Connexion » first.
+    # soon as it's read (Name, Data, Error), so a window can show them one by one; « Connexion » first. Protocol: how to
+    # connect when Caractéristiques' check already knows (New-PCSpecsCimSession). ConnectionErrorKind: what the
+    # connection's failure was by its codes (Get-ErrorKind: AccessDenied…), whatever the language of its message.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SectionQueue', Justification = 'Read by the $report script block.')]
     [CmdletBinding()]
     param(
         [string]$ComputerName = '.',
         [int]$TimeoutSeconds = 15,
-        [System.Collections.Concurrent.ConcurrentQueue[object]]$SectionQueue
+        [System.Collections.Concurrent.ConcurrentQueue[object]]$SectionQueue,
+        [ValidateSet('', 'WinRM', 'DCOM')] [string]$Protocol = ''
     )
     Set-StrictMode -Version Latest
 
@@ -468,6 +483,7 @@ function Get-PCSpec {
         Software  = $null
         Timings   = [ordered]@{}
         Protocol  = $null
+        ConnectionErrorKind = @()
         SoftwareVia = $null
         # Where it comes from: Live, the computer itself, or SCCM (ConvertFrom-SccmInventory).
         Source    = 'Live'
@@ -491,18 +507,18 @@ function Get-PCSpec {
                 try { $null = Resolve-DnsName -Name $ComputerName -QuickTimeout -ErrorAction Stop }
                 catch { throw (Tr "nom '{0}' introuvable dans le DNS.") -f $ComputerName }
             }
-            # Ping may be blocked while WinRM or DCOM works, so a failed ping alone isn't fatal.
-            $pingOk = Test-Connection -TargetName $ComputerName -Count 1 -TimeoutSeconds 2 -Quiet -ErrorAction SilentlyContinue
             try {
-                $connection = New-PCSpecsCimSession -Target $ComputerName -Timeout $TimeoutSeconds
+                $connection = New-PCSpecsCimSession -Target $ComputerName -Timeout $TimeoutSeconds -Protocol $Protocol
                 $session = $connection.Session
                 $result.Protocol = $connection.Protocol
             }
             catch {
                 # A computer reached, but not the one the name stands for (Kerberos, WrongPrincipal): the DNS record is
-                # stale, so neither the firewall nor the rights are at fault.
+                # stale, so neither the firewall nor the rights are at fault. Otherwise ping says whether it's off: asked
+                # only now, as a computer that WinRM or DCOM reached needs no ping, and one whose ping is blocked would
+                # make every reading wait its 2 seconds.
                 $hint = if ((Get-PCErrorKind $_) -contains 'WrongPrincipal') { Tr "un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée. " }
-                        elseif (-not $pingOk) { Tr "l'ordinateur semble hors ligne (pas de réponse au ping). " }
+                        elseif (-not (Test-Connection -TargetName $ComputerName -Count 1 -TimeoutSeconds 2 -Quiet -ErrorAction SilentlyContinue)) { Tr "l'ordinateur semble hors ligne (pas de réponse au ping). " }
                         else { Tr "l'ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d'administrateur. " }
                 # The error kept inside, for its codes.
                 throw [System.Exception]::new("$hint$($_.Exception.Message)", $_.Exception)
@@ -514,6 +530,8 @@ function Get-PCSpec {
     }
     catch {
         $result.Errors.Connexion = (Tr 'Impossible de joindre {0} : {1}') -f $ComputerName, $_.Exception.Message.Trim()
+        # Its codes too: the message goes to the window as text, in Windows' language.
+        $result.ConnectionErrorKind = @(Get-PCErrorKind $_)
         $result.Timings.Connexion = $watch.ElapsedMilliseconds
         & $report 'Connexion' $null $result.Errors.Connexion
         return [pscustomobject]$result
@@ -523,6 +541,15 @@ function Get-PCSpec {
         $parameters = @{ CimSession = $session; ClassName = $ClassName; Namespace = $Namespace; OperationTimeoutSec = $TimeoutSeconds; ErrorAction = 'Stop' }
         if ($Filter) { $parameters.Filter = $Filter }
         Get-CimInstance @parameters
+    }
+
+    # The classes more than one section reads, read once a reading: Win32_ComputerSystem (Général and Réseau) and
+    # Win32_OperatingSystem (Général and Disques). The first instance, as each section takes it. One that failed isn't
+    # kept: the next section asks again, and says its own error.
+    $readOnce = @{}
+    function Invoke-CimOnce([string]$ClassName) {
+        if (-not $readOnce.ContainsKey($ClassName)) { $readOnce[$ClassName] = Invoke-Cim $ClassName | Select-Object -First 1 }
+        $readOnce[$ClassName]
     }
 
     # Set once a section shows the computer has stopped answering: the sections after it are then left unread.
@@ -548,8 +575,8 @@ function Get-PCSpec {
 
     try {
         Invoke-Section General {
-            $cs = Invoke-Cim Win32_ComputerSystem | Select-Object -First 1
-            $os = Invoke-Cim Win32_OperatingSystem | Select-Object -First 1
+            $cs = Invoke-CimOnce Win32_ComputerSystem
+            $os = Invoke-CimOnce Win32_OperatingSystem
             $bios = try { Invoke-Cim Win32_BIOS | Select-Object -First 1 } catch { $null }
             $product = try { Invoke-Cim Win32_ComputerSystemProduct | Select-Object -First 1 } catch { $null }
             $serial = if ($bios) { Get-CleanValue $bios.SerialNumber } else { Tr 'N/D' }
@@ -624,7 +651,7 @@ function Get-PCSpec {
             $ipv4 = '^\d{1,3}(\.\d{1,3}){3}$'
             $configs = @(Invoke-Cim Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = TRUE' |
                 Where-Object { $_.IPAddress | Where-Object { $_ -match $ipv4 -and $_ -notlike '169.254.*' } })
-            $cs = Invoke-Cim Win32_ComputerSystem | Select-Object -First 1
+            $cs = Invoke-CimOnce Win32_ComputerSystem
 
             # Each adapter's name, medium and link speed, by InterfaceIndex.
             $adapters = @{}
@@ -741,7 +768,7 @@ function Get-PCSpec {
 
         Invoke-Section Disk {
             $storage = 'root\Microsoft\Windows\Storage'
-            $systemDrive = (Invoke-Cim Win32_OperatingSystem | Select-Object -First 1).SystemDrive
+            $systemDrive = (Invoke-CimOnce Win32_OperatingSystem).SystemDrive
 
             # Fixed volumes (C:, D:…) and how full they are.
             $volumes = @(Invoke-Cim Win32_LogicalDisk -Filter 'DriveType = 3' | Sort-Object DeviceID | ForEach-Object {

@@ -922,7 +922,7 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
         $sccm = @{ OtherText = Tr 'Lire depuis SCCM'; OnOther = { param($state) Open-SpecsWindow $state.Computer -FromSccm -Why $state.SccmWhy -Failure $state.SccmFailure } }
     }
     Show-Dialog -Title $Title -Heading $Heading -Message $Message -Icon $Icon -Tone 'warn' @sccm `
-        -OkText (Tr 'Activer WinRM') -AltText $AltText -State $state -OnAlt { param($state) Open-WinRMClient $state.Computer $state.OpenWith } -OnOk {
+        -OkText (Tr 'Activer WinRM') -AltText $AltText -State $state -OnAlt { param($state) Open-WinRMClient $state.Computer $state.OpenWith -Dcom } -OnOk {
         param($state)
         # Turning it on takes up to a minute: « ORD-05 : activation de WinRM… » stays in the bar at the bottom, and the
         # pointer says something runs, until the terminal or the window opens, or the failure is said.
@@ -978,9 +978,9 @@ function Add-WinRMLease($Computer, $Until, [string]$Title) {
     $script:WinRMLeases[$Computer.HostName] = @{ Computer = $Computer; Holders = [System.Collections.Generic.List[object]]::new(); Until = $Until; Title = $Title }
 }
 
-function Open-WinRMClient($Computer, [string]$OpenWith) {
-    # What Request-TemporaryWinRM asked WinRM for, now that it's on (or without it, over DCOM).
-    if ($OpenWith -eq 'Specs') { Open-SpecsWindow $Computer }
+function Open-WinRMClient($Computer, [string]$OpenWith, [switch]$Dcom) {
+    # What Request-TemporaryWinRM asked WinRM for, now that it's on (or without it, over DCOM: -Dcom, Lire par DCOM).
+    if ($OpenWith -eq 'Specs') { Open-SpecsWindow $Computer -Protocol $(if ($Dcom) { 'DCOM' } else { '' }) }
     else { Open-RemoteTerminal $Computer }
 }
 
@@ -1096,7 +1096,8 @@ function Start-SpecsCheck($Computer) {
             return
         }
         if ($answer.State -eq 'Ready') {
-            Open-SpecsWindow $computer
+            # Over the protocol the check read it with: WinRM that refused isn't tried again first.
+            Open-SpecsWindow $computer -Protocol $answer.Protocol
             return
         }
         $hours = 4
@@ -1282,10 +1283,10 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
     $null
 }
 
-function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm) {
+function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol) {
     # The window, once the computer answered, or on SCCM's inventory (Show-SpecsWindow's -SccmRead and -FromSccm); it
-    # keeps WinRM on while it's open when Repère turned it on there.
-    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm
+    # keeps WinRM on while it's open when Repère turned it on there. $Protocol: how the check reached it (WinRM, DCOM).
+    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm -Protocol $Protocol
     $lease = $script:WinRMLeases[$Computer.HostName]
     $window = $script:SpecsWindows["$($Computer.Domain)|$($Computer.DistinguishedName)"]
     if (-not $lease -or -not $window) { return }

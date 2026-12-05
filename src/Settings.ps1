@@ -1,10 +1,10 @@
 ﻿# What Repère keeps from one launch to the next, in %APPDATA%\Repere: a JSON file per part, so a file that can't be
 # read only loses its own part. apparence.json (Theme.ps1), parametres.json (Paramètres' Déplacer vers and the
 # language: SettingsWindow.ps1, Language.ps1), recherche.json (ComputerPage.ps1, SearchPage.ps1), redemarrage.json
-# (RestartDialog.ps1), motdepasse.json (UserPage.ps1), fenetre.json and version.json (the main script). Each file's own
-# code says what its values may be, and keeps its defaults for the others; Read-JsonSetting and Save-JsonSetting read
-# and write them all the same way. prochainnom.json is Prochain nom…'s (NextName.ps1), and parametres.json also holds
-# its SCCM site. Dot-sourced by the main script, first.
+# (RestartDialog.ps1), motdepasse.json (UserPage.ps1), fenetre.json, version.json and domaines.json (the main
+# script). Each file's own code says what its values may be, and keeps its defaults for the others; Read-JsonSetting
+# and Save-JsonSetting read and write them all the same way. prochainnom.json is Prochain nom…'s (NextName.ps1), and
+# parametres.json also holds its SCCM site. Dot-sourced by the main script, first.
 
 $script:SettingsFolder = Join-Path $env:APPDATA 'Repere'
 # The files that were there but couldn't be read this run, by name, each with why (apparence.json -> its JSON error):
