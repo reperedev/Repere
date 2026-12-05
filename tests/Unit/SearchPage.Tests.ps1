@@ -655,7 +655,7 @@ Describe 'Get-ADFilterText: a text typed, in a -like clause of -Filter' {
     }
 
     It 'Finds that text only, in the fake AD' {
-        $all = @(Get-ADComputer -Server demo.local -Filter "Description -like '*'")
+        $all = @(Get-ADComputer -Server demo.local -Filter "Description -like '*'" -Properties Description)
         $all.Count | Should -BeGreaterThan 0
         @(Get-ADComputer -Server demo.local -Filter "Description -like '*$(Get-ADFilterText '*')*'").Count | Should -Be @($all | Where-Object { "$($_.Description)".Contains('*') }).Count
     }

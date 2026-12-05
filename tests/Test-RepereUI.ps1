@@ -4818,8 +4818,11 @@ function Test-UserPage {
 
     Invoke-Check 'Utilisateurs: a disabled account offers Activer, an enabled one Désactiver… after a confirmation, and a refusal is reported' {
         param($problems)
+        # Sophie Rey, and krbtgt, disabled in every domain.
         $rows = @(Invoke-UserSearch 'demo.local' 'Désactivés' '')
-        if ($rows.Count -ne 1 -or $rows[0] -notlike 'Désactivé | Sophie Rey | srey | *') { $problems.Add("rows: $($rows -join ' // ')") }
+        $sophie = @($rows | Where-Object { $_ -like 'Désactivé | Sophie Rey | srey | *' })
+        $krbtgt = @($rows | Where-Object { $_ -like 'Désactivé | krbtgt | krbtgt | *' })
+        if ($rows.Count -ne 2 -or $sophie.Count -ne 1 -or $krbtgt.Count -ne 1) { $problems.Add("rows: $($rows -join ' // ')") }
         Select-UserRow 'Sophie Rey'
         $text = (Find-Control 'user_toggle_text').Current.Name
         if ($text -ne 'Activer') { $problems.Add("for a disabled account, the button says '$text'") }
@@ -4829,7 +4832,7 @@ function Test-UserPage {
         if ($notice -ne 'Activé : ✔ srey') { $problems.Add("Activer's notice says '$notice'") }
         $calls = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -like '*-ADAccount')
         if ($calls.Count -ne 1 -or $calls[0].Command -ne 'Enable-ADAccount' -or $calls[0].Identity -ne 'CN=Sophie Rey,OU=Utilisateurs,DC=demo,DC=local') { $problems.Add("Activer sent: $($calls | ConvertTo-Json -Compress)") }
-        $row = @(Get-DialogRow (Find-Control 'user_grid'))[0]
+        $row = @(Get-DialogRow (Find-Control 'user_grid')) | Where-Object { $_ -like '* | Sophie Rey | *' } | Select-Object -First 1
         if ($row -notlike 'Actif | Sophie Rey | *') { $problems.Add("once enabled, the row says '$row'") }
 
         $text = (Find-Control 'user_toggle_text').Current.Name
@@ -4845,7 +4848,7 @@ function Test-UserPage {
         if ($notice -ne 'Désactivé : ✔ srey') { $problems.Add("Désactiver's notice says '$notice'") }
         $calls = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -like '*-ADAccount')
         if ($calls.Count -ne 1 -or $calls[0].Command -ne 'Disable-ADAccount') { $problems.Add("Désactiver sent: $($calls | ConvertTo-Json -Compress)") }
-        $row = @(Get-DialogRow (Find-Control 'user_grid'))[0]
+        $row = @(Get-DialogRow (Find-Control 'user_grid')) | Where-Object { $_ -like '* | Sophie Rey | *' } | Select-Object -First 1
         if ($row -notlike 'Désactivé | Sophie Rey | *') { $problems.Add("once disabled, the row says '$row'") }
 
         # Nathalie Lévy's account can't be changed by the user: the report says so, and the row stays.
@@ -6610,9 +6613,10 @@ function Test-GroupPage {
     Invoke-Check 'Groupes: Sans membres without text lists the empty groups of the domain, not the primary groups' {
         param($problems)
         # Ordinateurs du domaine, Utilisateurs du domaine and Labo-Principal (ORD-08's) list no member, and aren't empty.
+        # Admins du domaine holds the Administrateur.
         $rows = @(Invoke-GroupSearch 'demo.local' 'Sans membres' '')
         $names = ($rows | ForEach-Object { ($_ -split ' \| ')[0] }) -join ', '
-        if ($names -ne "Administrateurs de l'entreprise, Admins du domaine, GG-Projet-2019") { $problems.Add("groups: $names") }
+        if ($names -ne "Administrateurs de l'entreprise, GG-Projet-2019") { $problems.Add("groups: $names") }
     }
 
     Invoke-Check 'Groupes: Propriétés of a group lists its members (a limited search, and one by name), the groups it is in, and who manages it' {
@@ -6642,7 +6646,8 @@ function Test-GroupPage {
         # Utilisateurs du domaine: AD lists no member, Get-ADGroupMember gives those whose primary group it is, without a box.
         $details = Open-GroupDetail 'Nom contient' 'utilisateurs' 'Utilisateurs du domaine'
         $members = @(Get-DetailList $details 'group_member')
-        if ($members.Count -ne 9 -or $members -notcontains 'Julie Bertrand | Utilisateur | Principale') { $problems.Add("its members: $($members -join ', ')") }
+        # demo.local's 11 users, its Administrateur and krbtgt among them.
+        if ($members.Count -ne 11 -or $members -notcontains 'Julie Bertrand | Utilisateur | Principale' -or $members -notcontains 'krbtgt | Utilisateur | Principale') { $problems.Add("its members: $($members -join ', ')") }
         $picks = @($details.FindAll($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)))
         if ($picks.Count) { $problems.Add("$($picks.Count) of its members can be ticked") }
         Close-UserDetail $details

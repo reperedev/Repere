@@ -439,6 +439,15 @@ function Invoke-PageKey($Page, $e) {
     }
 }
 
+function Get-PageFilter($Page, $Type, [string]$Text, [string[]]$Entries) {
+    # The LDAP filter a page's search sends: its type's clause, then the text it matches (Match), or each entry of a list
+    # (ListMatch, ORed), escaped, in the page's own (Ldap). tests\Test-RepereAD.ps1 sends a real domain the same.
+    $clause = $Type.Clause
+    if ($Type['List']) { $clause += "(|$(-join @(foreach ($entry in $Entries) { & $Type.ListMatch (Get-LdapText $entry) })))" }
+    elseif ($Text) { $clause += $Type.Match -f (Get-LdapText $Text) }
+    $Page.Ldap -f $clause
+}
+
 function Invoke-PageSearch($Page) {
     $root = $Page.Root
     $prefix = $Page.Prefix
@@ -462,10 +471,7 @@ function Invoke-PageSearch($Page) {
         return
     }
     $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.Muted')
-    $clause = $type.Clause
-    if ($type['List']) { $clause += "(|$(-join @(foreach ($entry in $entries) { & $type.ListMatch (Get-LdapText $entry) })))" }
-    elseif ($text) { $clause += $type.Match -f (Get-LdapText $text) }
-    $filter = $Page.Ldap -f $clause
+    $filter = Get-PageFilter $Page $type $text $entries
     $domain = if ($script:showDomains) { [string]$root.FindName("$($prefix)_domain").SelectedItem } else { $script:defaultDomain }
     $domains = @(if ($domain -eq (Tr 'Tous les domaines')) { $script:domainList } else { $domain })
     # One search at a time, as on Ordinateurs: this one replaces the one under way (Entrée, a recent search), whose

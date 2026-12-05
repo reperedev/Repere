@@ -1,9 +1,10 @@
 ﻿# Where a real Active Directory answers differently from the fake AD (src\FakeAD\FakeAD.psm1), for the code that
 # depends on it: each Describe mocks the real behaviour (documented by Microsoft, cited) and runs Repère's own code on
-# it. A user's email is found although a real DC's anr leaves mail out, and a legacy LAPS password read through
+# it. A user's email is found on a real DC, whose anr leaves mail out, and a legacy LAPS password read through
 # Get-LapsADPassword names its account. Then the fake AD's own user delete (Supprimer de l'AD), pinned to what
 # Microsoft documents a DC does: [MS-ADTS] (learn.microsoft.com/openspecs/windows_protocols/ms-adts) and the
-# ActiveDirectory module's help. Each of those Describes reloads the fake AD before and after each test.
+# ActiveDirectory module's help. Each of those Describes reloads the fake AD before and after each test. Then the
+# properties each Get-AD* of the fake returns, the module's own, and tests\Test-RepereAD.ps1 run on the fake.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
@@ -50,9 +51,8 @@ BeforeAll {
 
     function Invoke-TestUserSearch([string]$Text) {
         # The Utilisateurs page's « Nom, identifiant ou courriel » search, its filter built as Invoke-PageSearch builds it
-        # (SearchPage.ps1:458-459), run by the page's own search script (UserPage.ps1's UserSearchScript).
-        $type = $script:UserSearchTypes['Nom, identifiant ou courriel']
-        $filter = $script:UserPage.Ldap -f ($type.Match -f (Get-LdapText $Text))
+        # (Get-PageFilter), run by the page's own search script (UserPage.ps1's UserSearchScript).
+        $filter = Get-PageFilter $script:UserPage $script:UserSearchTypes['Nom, identifiant ou courriel'] $Text
         $search = [scriptblock]::Create($script:UserSearchScript)
         & $search -Domain 'demo.local' -LdapFilter $filter -LockedOnly $false -RowBuilder '' -Today (Get-Date).Date -Limit 0 -Entries @() -Clock $null
     }
@@ -92,8 +92,8 @@ BeforeAll {
     }
 }
 
-Describe 'Users « Nom, identifiant ou courriel »: real ANR does not search mail (FakeAD.psm1:696 does)' {
-    It 'the fake finds a user by her email (passes: what hides the bug)' {
+Describe 'Users « Nom, identifiant ou courriel »: real ANR does not search mail, so the page asks for mail and userPrincipalName too' {
+    It 'the fake finds a user by her email, through (mail=…*) and (userPrincipalName=…*): its anr leaves both out, as a real DC''s' {
         $result = Invoke-TestUserSearch 'jbertrand@demo.local'
         @($result.Rows | ForEach-Object Login) | Should -Contain 'jbertrand'
     }
@@ -125,7 +125,7 @@ Describe 'Users « Nom, identifiant ou courriel »: real ANR does not search mai
     }
 }
 
-Describe 'Mot de passe LAPS: a legacy LAPS password read through Get-LapsADPassword (FakeAD.psm1:1205 returns nothing for it)' {
+Describe 'Mot de passe LAPS: a legacy LAPS password read through Get-LapsADPassword (the fake''s returns nothing for it)' {
     BeforeEach { $script:hasLapsCommand = $true }
 
     It 'names the account as it does when it reads ms-Mcs-AdmPwd itself' {
@@ -142,7 +142,7 @@ Describe 'Mot de passe LAPS: a legacy LAPS password read through Get-LapsADPassw
         $laps = Get-LapsPassword 'CN=LEGACY01,OU=Postes,DC=demo,DC=local' 'demo.local'
         $laps.Kind | Should -BeExactly 'LAPS hérité'
         $laps.Password | Should -BeExactly 'Z#x}&7BluHf3{r+C218'
-        # What Repère says for the same password read from the attribute (ComputerActions.ps1:360, Laps.Tests.ps1:68).
+        # What Repère says for the same password read from the attribute (Get-LapsPassword's ms-Mcs-AdmPwd read, Laps.Tests.ps1).
         $laps.Account | Should -BeExactly 'administrateur intégré (ou celui de la GPO LAPS)'
     }
 }
@@ -366,5 +366,162 @@ Describe 'Supprimer de l''AD: an account protected from accidental deletion is r
         $refused.Exception | Should -BeOfType [System.UnauthorizedAccessException]
         $refused.Exception.Message | Should -BeExactly 'Access is denied'
         (Get-ADUser -Identity $script:luc).DistinguishedName | Should -BeExactly $script:luc
+    }
+}
+
+Describe 'Fake AD: each Get-AD* returns what the ActiveDirectory module does, its default properties and those asked for' {
+    # The module's default property sets, what every read returns, empty when not set (learn.microsoft.com,
+    # archive/technet-wiki 12037 "Active Directory: Get-ADUser Default and Extended Properties", 12056 for Get-ADComputer,
+    # 12079 for Get-ADGroup; Get-ADObject's and Get-ADOrganizationalUnit's help). Any other property comes only when
+    # -Properties names it, under the name it was asked by; * gives every attribute but the constructed ones (RFC 4511
+    # 4.5.1.8: * is all user attributes; [MS-ADTS] 3.1.1.4.5, "Constructed Attributes"), which come only by name. Code
+    # that reads a property its query didn't ask for gets nothing on a real domain: the fake now gives it nothing too.
+    BeforeAll {
+        Import-RepereFakeAD
+        $script:Julie = 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'
+        $script:Accueil = 'CN=GG-Accueil,OU=Groupes,DC=demo,DC=local'
+        $script:Defaults = @{
+            User               = 'DistinguishedName', 'Enabled', 'GivenName', 'Name', 'ObjectClass', 'ObjectGUID', 'SamAccountName', 'SID', 'Surname', 'UserPrincipalName'
+            Computer           = 'DistinguishedName', 'DNSHostName', 'Enabled', 'Name', 'ObjectClass', 'ObjectGUID', 'SamAccountName', 'SID', 'UserPrincipalName'
+            Group              = 'DistinguishedName', 'GroupCategory', 'GroupScope', 'Name', 'ObjectClass', 'ObjectGUID', 'SamAccountName', 'SID'
+            Object             = 'DistinguishedName', 'Name', 'ObjectClass', 'ObjectGUID'
+            OrganizationalUnit = 'City', 'Country', 'DistinguishedName', 'LinkedGroupPolicyObjects', 'ManagedBy', 'Name', 'ObjectClass', 'ObjectGUID', 'PostalCode', 'State', 'StreetAddress'
+        }
+        $script:Constructed = 'tokenGroups', 'msDS-UserPasswordExpiryTimeComputed', 'msDS-ReplAttributeMetaData', 'msDS-ResultantPSO'
+        # What the fake keeps for itself (who may change what, its log of saves…), which no cmdlet returns.
+        $script:FakeOwn = 'DenyWrite', 'DenyAttributes', 'DenyTokenGroups', 'DenyDelete', 'UacChanged', 'FakeLapsDecrypted', 'FakeSaved', 'IPAddress'
+    }
+
+    It '<Kind> <Read>, without -Properties: its default set, nothing else' -ForEach @(
+        @{ Kind = 'User'; Read = 'by DN'; Get = { Get-ADUser -Server demo.local -Identity $script:Julie } }
+        @{ Kind = 'User'; Read = 'by LDAP filter'; Get = { Get-ADUser -Server demo.local -LDAPFilter '(&(objectCategory=person)(objectClass=user)(sAMAccountName=jbertrand))' } }
+        @{ Kind = 'Computer'; Read = 'by -Filter'; Get = { Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-01'" } }
+        @{ Kind = 'Computer'; Read = 'by LDAP filter'; Get = { Get-ADComputer -Server demo.local -LDAPFilter '(&(name=ORD-01*))' } }
+        @{ Kind = 'Group'; Read = 'by DN'; Get = { Get-ADGroup -Server demo.local -Identity $script:Accueil } }
+        @{ Kind = 'Group'; Read = 'by LDAP filter'; Get = { Get-ADGroup -Server demo.local -LDAPFilter '(&(objectCategory=group)(name=GG-Accueil))' } }
+        @{ Kind = 'Object'; Read = 'by DN'; Get = { Get-ADObject -Server demo.local -Identity $script:Julie } }
+        @{ Kind = 'Object'; Read = 'as a group''s members (memberOf)'; Get = { Get-ADObject -Server demo.local -LDAPFilter "(&(memberOf=$script:Accueil))" } }
+        @{ Kind = 'OrganizationalUnit'; Read = 'by -Filter'; Get = { Get-ADOrganizationalUnit -Server demo.local -Filter "Name -like 'Post*'" } }
+    ) {
+        $found = @(& $Get)
+        $found.Count | Should -BeGreaterThan 0
+        foreach ($object in $found) { @($object.PSObject.Properties.Name | Sort-Object) | Should -Be @($script:Defaults[$Kind] | Sort-Object) }
+    }
+
+    It 'leaves out what was not asked for, and gives what was: a user''s Title, mail and MemberOf' {
+        $plain = Get-ADUser -Server demo.local -Identity $script:Julie
+        foreach ($name in 'Title', 'mail', 'MemberOf', 'Description', 'LockedOut', 'whenCreated') {
+            $plain.PSObject.Properties[$name] | Should -BeNullOrEmpty -Because "$name was not asked for"
+        }
+        $asked = Get-ADUser -Server demo.local -Identity $script:Julie -Properties Title, mail, MemberOf
+        $asked.Title | Should -BeExactly "Agente d'accueil"
+        $asked.mail | Should -BeExactly 'jbertrand@demo.local'
+        @($asked.MemberOf) | Should -Contain $script:Accueil
+        $asked.PSObject.Properties['Description'] | Should -BeNullOrEmpty -Because 'Description was not asked for'
+    }
+
+    It 'gives a group''s Description, and a computer''s OperatingSystem, only when asked for' {
+        (Get-ADGroup -Server demo.local -Identity $script:Accueil).PSObject.Properties['Description'] | Should -BeNullOrEmpty
+        (Get-ADGroup -Server demo.local -Identity $script:Accueil -Properties Description).Description | Should -Not -BeNullOrEmpty
+        (Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-01'").PSObject.Properties['OperatingSystem'] | Should -BeNullOrEmpty
+        (Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-01'" -Properties OperatingSystem).OperatingSystem | Should -Not -BeNullOrEmpty
+    }
+
+    It '* gives every property a user has, but the constructed ones' {
+        $all = Get-ADUser -Server demo.local -Identity $script:Julie -Properties *
+        foreach ($name in @($script:Defaults.User) + 'Title', 'Department', 'mail', 'MemberOf', 'PrimaryGroup', 'PrimaryGroupID', 'whenCreated', 'userAccountControl', 'directReports') {
+            $all.PSObject.Properties[$name] | Should -Not -BeNullOrEmpty -Because "* gives $name"
+        }
+        foreach ($name in $script:Constructed) { $all.PSObject.Properties[$name] | Should -BeNullOrEmpty -Because "$name is constructed: only by name" }
+    }
+
+    It 'a constructed attribute comes when asked for by name: <Name>' -ForEach @(
+        @{ Name = 'tokenGroups' }
+        @{ Name = 'msDS-UserPasswordExpiryTimeComputed' }
+        @{ Name = 'msDS-ReplAttributeMetaData' }
+        @{ Name = 'msDS-ResultantPSO' }
+    ) {
+        (Get-ADUser -Server demo.local -Identity $script:Julie -Properties $Name).PSObject.Properties[$Name] | Should -Not -BeNullOrEmpty
+    }
+
+    It '* never gives what the fake keeps for itself, on any user, computer or group' {
+        $objects = @(Get-ADUser -Server demo.local -LDAPFilter '(&(objectCategory=person)(objectClass=user))' -Properties *) +
+                   @(Get-ADComputer -Server demo.local -Filter "Name -like '*'" -Properties *) +
+                   @(Get-ADGroup -Server demo.local -LDAPFilter '(objectCategory=group)' -Properties *)
+        $objects.Count | Should -BeGreaterThan 30
+        @($objects | ForEach-Object { $_.PSObject.Properties.Name } | Where-Object { $script:FakeOwn -contains $_ } | Sort-Object -Unique) | Should -BeNullOrEmpty
+        # Members is the module's own name for a group's member, and Get-ADGroup gives both; Get-ADUser has none.
+        $group = Get-ADGroup -Server demo.local -Identity $script:Accueil -Properties *
+        @($group.member) | Should -Contain $script:Julie
+        @($group.Members) | Should -Contain $script:Julie
+        (Get-ADUser -Server demo.local -Identity $script:Julie -Properties *).PSObject.Properties['Members'] | Should -BeNullOrEmpty
+    }
+
+    It 'gives a property asked for by its LDAP name under that name: sn, objectSid, physicalDeliveryOfficeName, member' {
+        $user = Get-ADUser -Server demo.local -Identity $script:Julie -Properties sn, objectSid, physicalDeliveryOfficeName
+        $names = @($user.PSObject.Properties.Name)
+        foreach ($name in 'sn', 'objectSid', 'physicalDeliveryOfficeName') { $names -ccontains $name | Should -BeTrue -Because "asked for as $name" }
+        $user.sn | Should -BeExactly $user.Surname
+        "$($user.objectSid)" | Should -BeExactly "$($user.SID)"
+        @((Get-ADGroup -Server demo.local -Identity $script:Accueil -Properties member).member) | Should -Contain $script:Julie
+    }
+
+    It 'leaves the stored objects whole: what a read left out is still there for the next one asking' {
+        $null = Get-ADUser -Server demo.local -Identity $script:Julie
+        (Get-ADUser -Server demo.local -Identity $script:Julie -Properties Title).Title | Should -BeExactly "Agente d'accueil"
+    }
+}
+
+Describe 'tests\Test-RepereAD.ps1: what it sends a real domain is Repère''s own code' {
+    # It checks, on a real domain, what the UI tests can't: so it must send what Repère sends. It reads Repère's functions
+    # and lists from src rather than copying them, and is run here on the fake AD, so a function renamed or a list moved
+    # in src fails here rather than on the day it's run against a domain.
+    It 'defines none of Repère''s functions itself: it imports them from src' {
+        $functions = { param($Path) @((Get-RepereScriptAst $Path).FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object Name) }
+        $repere = @(Get-ChildItem -LiteralPath $script:RepereSource -Filter *.ps1 | ForEach-Object { & $functions $_.FullName })
+        $own = & $functions (Join-Path $script:RepereRoot 'tests\Test-RepereAD.ps1')
+        $own.Count | Should -BeGreaterThan 3
+        @($own | Where-Object { $repere -contains $_ }) | Should -BeNullOrEmpty -Because 'a copy of a function of src tests the copy, not Repère'
+    }
+
+    It 'passes every check on the fake AD, the changes and Supprimer de l''AD included' {
+        $report = Join-Path $TestDrive 'verification.txt'
+        $user = $env:REPERE_FAKEAD_USER
+        $env:REPERE_FAKEAD_USER = 'admin@demo.local'
+        try {
+            $null = & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $script:RepereRoot 'tests\Test-RepereAD.ps1') -FakeAD -User jbertrand -Group GG-Accueil -Computer ORD-01 `
+                -Write -TestUser lperrin -TestGroup GG-VPN -TestOU 'OU=Utilisateurs,DC=demo,DC=local' -Report $report 2>&1
+            $code = $LASTEXITCODE
+        }
+        finally { $env:REPERE_FAKEAD_USER = $user }
+        $lines = @(Get-Content -LiteralPath $report -Encoding utf8)
+        $code | Should -Be 0 -Because (@($lines | Where-Object { $_ -like 'ÉCHEC*' }) -join "`n")
+        @($lines | Where-Object { $_ -like 'OK*' }).Count | Should -BeGreaterThan 35
+    }
+}
+
+Describe 'Fake AD: every domain has its built-in Administrateur (RID 500) and krbtgt (RID 502), as a real one' {
+    # The well-known RIDs (learn.microsoft.com, windows-server/identity/ad-ds/manage/understand-security-identifiers):
+    # S-<domain>-500, the domain's Administrator, a member of Domain Admins; S-<domain>-502, KRBTGT, the key distribution
+    # center's account, disabled and never signed in with. Both live in CN=Users, and AdminSDHolder protects them
+    # (adminCount 1; "AdminSDHolder, Protected Groups and SDPROP", which lists Administrator and Krbtgt).
+    BeforeAll { Import-RepereFakeAD }
+
+    It '<Login> of <Domain>: RID <Rid>, in CN=Users, adminCount 1, enabled: <Enabled>' -ForEach @(
+        @{ Domain = 'demo.local'; Base = 'DC=demo,DC=local'; Sid = 'S-1-5-21-1111-2222-3333'; Login = 'Administrateur'; Rid = 500; Enabled = $true }
+        @{ Domain = 'demo.local'; Base = 'DC=demo,DC=local'; Sid = 'S-1-5-21-1111-2222-3333'; Login = 'krbtgt'; Rid = 502; Enabled = $false }
+        @{ Domain = 'nord.demo.local'; Base = 'DC=nord,DC=demo,DC=local'; Sid = 'S-1-5-21-4444-5555-6666'; Login = 'Administrateur'; Rid = 500; Enabled = $true }
+        @{ Domain = 'nord.demo.local'; Base = 'DC=nord,DC=demo,DC=local'; Sid = 'S-1-5-21-4444-5555-6666'; Login = 'krbtgt'; Rid = 502; Enabled = $false }
+    ) {
+        $account = Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(sAMAccountName=$Login))" -Properties adminCount, MemberOf, LastLogonDate
+        $account.DistinguishedName | Should -BeExactly "CN=$Login,CN=Users,$Base"
+        "$($account.SID)" | Should -BeExactly "$Sid-$Rid"
+        $account.adminCount | Should -Be 1
+        $account.Enabled | Should -Be $Enabled
+        if ($Rid -eq 500) { @($account.MemberOf) | Should -Be @("CN=Admins du domaine,CN=Users,$Base") }
+        else {
+            @($account.MemberOf | Where-Object { $_ }) | Should -BeNullOrEmpty
+            $account.LastLogonDate | Should -BeNullOrEmpty
+        }
     }
 }
