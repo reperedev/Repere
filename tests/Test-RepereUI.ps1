@@ -9612,6 +9612,156 @@ function Get-ColumnHeader {
     (@((Find-Control 'data_grid').FindAll($Descendants, $isHeader) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })) -join ', '
 }
 
+function Start-AppBeforeWindow {
+    # Repère started as Start-App starts it, without waiting for its window: what it shows before (the forest's dialog).
+    $errors = @{}
+    if ($env:REPERE_STRICT -and $null -ne $script:StrictErrorFiles) {
+        $script:StrictErrorFiles.Add((Join-Path ([IO.Path]::GetTempPath()) "repere-errors-$PID-$($script:StrictErrorFiles.Count).txt"))
+        $errors.RedirectStandardError = $script:StrictErrorFiles[-1]
+    }
+    $script:app = Start-Process $pwsh -ArgumentList "-NoProfile -File `"$appScript`" -FakeAD -Language fr" -WindowStyle Hidden -PassThru @errors
+}
+
+function Wait-ForestDialog {
+    # The dialog Repère shows before its window when it has no list of the forest's domains yet and the forest gave
+    # none: a window of its own, named Repère.
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $app.Id),
+        [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'Repère'))
+    for ($i = 0; $i -lt 240; $i++) {
+        if ($app.HasExited) { throw "Repère exited before its dialog opened (exit code $($app.ExitCode))." }
+        $found = try { $AE::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition) } catch { $null }
+        if ($found -and (Get-DialogPart $found 'forest_retry')) { return $found }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "The forest's dialog didn't open within 60 seconds."
+}
+
+function Get-SavedDomain {
+    # The domains domaines.json keeps, as Source: domain, domain…; empty without the file.
+    $file = Join-Path $env:APPDATA 'Repere\domaines.json'
+    if (-not (Test-Path -LiteralPath $file)) { return '' }
+    $saved = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+    "$($saved.Source): $(@($saved.Domains) -join ', ')"
+}
+
+function Wait-DomainList([int]$Seconds = 20) {
+    # Whether the Ordinateurs page shows its Domaine list within $Seconds: the forest's answer, come once the window shows.
+    $condition = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'domain')
+    for ($i = 0; $i -lt $Seconds * 4; $i++) {
+        if ($window.FindFirst($Descendants, $condition)) { return $true }
+        Start-Sleep -Milliseconds 250
+    }
+    $false
+}
+
+function Test-ForestLookup {
+    # The forest's domains, read off the window's thread: Repère starts on the list it kept, and the forest's answer
+    # updates it once the window shows; with no list kept, a forest that fails or doesn't answer is said in a dialog
+    # (Réessayer, Continuer avec, Quitter) before the window. The fake AD's forest made failing (its first reading),
+    # slow, or given a shorter wait (REPERE_FOREST_FAILURE, REPERE_FOREST_DELAY, REPERE_FOREST_TIMEOUT).
+    $savedFile = Join-Path $env:APPDATA 'Repere\domaines.json'
+
+    Invoke-Check 'A first start whose forest fails says why before the window, and Quitter stops Repère' {
+        param($problems)
+        Remove-Item -LiteralPath $savedFile -ErrorAction SilentlyContinue
+        $env:REPERE_FOREST_FAILURE = 'Serveur introuvable (test)'
+        try {
+            Start-AppBeforeWindow
+            $dialog = Wait-ForestDialog
+            $message = (Get-DialogPart $dialog 'forest_message').Current.Name
+            if ($message -notlike '*Serveur introuvable (test)*') { $problems.Add("the dialog says: $message") }
+            foreach ($part in @(@('forest_retry', 'Réessayer'), @('forest_continue', 'Continuer avec demo.local'), @('forest_quit', 'Quitter'))) {
+                $button = Get-DialogPart $dialog $part[0]
+                $name = if ($button) { $button.Current.Name } else { '(none)' }
+                if ($name -ne $part[1]) { $problems.Add("$($part[0]) reads '$name', expected '$($part[1])'") }
+            }
+            Invoke-Element (Get-DialogPart $dialog 'forest_quit')
+            if (-not $app.WaitForExit(15000)) { $problems.Add('Repère still runs after Quitter') }
+            if (Test-Path -LiteralPath $savedFile) { $problems.Add("domaines.json was written: $(Get-SavedDomain)") }
+        }
+        finally {
+            $env:REPERE_FOREST_FAILURE = $null
+            if ($app -and -not $app.HasExited) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
+            $script:app = $null
+        }
+    }
+
+    Invoke-Check 'Réessayer asks the forest again: the window opens on its domains, kept for the next start' {
+        param($problems)
+        $env:REPERE_FOREST_FAILURE = 'Serveur introuvable (test)'
+        try {
+            Start-AppBeforeWindow
+            Invoke-Element (Get-DialogPart (Wait-ForestDialog) 'forest_retry')
+            $script:window = Wait-AppWindow
+            if (-not (Wait-DomainList 5)) { $problems.Add('no Domaine list') }
+            $saved = Get-SavedDomain
+            if ($saved -ne 'AD fictif: demo.local, nord.demo.local') { $problems.Add("domaines.json keeps '$saved'") }
+        }
+        finally {
+            $env:REPERE_FOREST_FAILURE = $null
+            Stop-App
+        }
+    }
+
+    Invoke-Check 'A slow forest: the window opens on the list kept, and the answer updates it, with a toast' {
+        param($problems)
+        # The list a forest of one domain gave last time.
+        Set-Content -LiteralPath $savedFile -Value '{ "Source": "AD fictif", "Domains": [ "demo.local" ] }' -Encoding utf8
+        $env:REPERE_FOREST_DELAY = '10000'
+        try {
+            $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            Start-App
+            $opened = $clock.Elapsed.TotalSeconds
+            if ($opened -gt 9) { $problems.Add("the window took $([int]$opened) s to open: it waited for the forest") }
+            elseif ($window.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'domain'))) {
+                $problems.Add('the Domaine list shows before the forest answered')
+            }
+            if (-not (Wait-DomainList 25)) { $problems.Add('no Domaine list once the forest answered') }
+            else {
+                $notice = ''
+                for ($i = 0; $i -lt 20 -and $notice -ne 'Domaines de la forêt : nord.demo.local ajouté'; $i++) {
+                    $shown = Find-ShownControl 'action_notice'
+                    $notice = if ($shown) { $shown.Current.Name } else { '' }
+                    Start-Sleep -Milliseconds 150
+                }
+                if ($notice -ne 'Domaines de la forêt : nord.demo.local ajouté') { $problems.Add("the toast says '$notice'") }
+                $headers = Get-ColumnHeader
+                if ($headers -notlike '*Domaine*') { $problems.Add("no Domaine column: $headers") }
+            }
+            $saved = Get-SavedDomain
+            if ($saved -ne 'AD fictif: demo.local, nord.demo.local') { $problems.Add("domaines.json keeps '$saved'") }
+        }
+        finally {
+            $env:REPERE_FOREST_DELAY = $null
+            Stop-App
+        }
+    }
+
+    Invoke-Check 'A first start whose forest does not answer in time: Continuer avec opens on that domain, then the answer adds the others' {
+        param($problems)
+        Remove-Item -LiteralPath $savedFile -ErrorAction SilentlyContinue
+        $env:REPERE_FOREST_TIMEOUT = '1'
+        $env:REPERE_FOREST_DELAY = '8000'
+        try {
+            Start-AppBeforeWindow
+            $dialog = Wait-ForestDialog
+            $message = (Get-DialogPart $dialog 'forest_message').Current.Name
+            if ($message -notlike '*pas de réponse en 1 secondes*') { $problems.Add("the dialog says: $message") }
+            Invoke-Element (Get-DialogPart $dialog 'forest_continue')
+            $script:window = Wait-AppWindow
+            if (-not (Wait-DomainList 25)) { $problems.Add('no Domaine list once the forest answered') }
+        }
+        finally {
+            $env:REPERE_FOREST_TIMEOUT = $null
+            $env:REPERE_FOREST_DELAY = $null
+            Stop-App
+            # The sessions after this one start as the others do: on the fake AD's forest, read at once.
+            Remove-Item -LiteralPath $savedFile -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 $script:StrictErrorFiles = [System.Collections.Generic.List[string]]::new()
 
 function Show-StrictError {
@@ -9823,6 +9973,8 @@ try {
         $number++
         Test-Scenario $singleDomainScenario $number
         Stop-App
+        # Without -Domains: the forest's domains, kept between starts, and what's said when the forest doesn't give them.
+        Test-ForestLookup
     }
 
     if (Test-Session 'Appearance') {

@@ -81,6 +81,7 @@ Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fa
 | `motdepasse.json` | le choix de mot de passe, le nombre de mots d'un mot de passe généré, et le mot de passe par défaut, chiffré pour votre compte Windows |
 | `prochainnom.json` | les modèles récents, les domaines cochés et les options de **Prochain nom…** |
 | `fenetre.json` | la taille et la place de la fenêtre, et la page affichée |
+| `domaines.json` | les domaines de la forêt lus la dernière fois, pour démarrer sans attendre le contrôleur de domaine |
 
 Supprimer un fichier, Repère fermé, remet sa partie par défaut. Un fichier illisible est gardé tel quel et mis de côté sous `.illisible` au prochain enregistrement.
 
