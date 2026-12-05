@@ -110,7 +110,7 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
                   'OfficePhone', 'MobilePhone', 'Description', 'Enabled', 'LockedOut', 'AccountLockoutTime', 'badPwdCount', 'LastBadPasswordAttempt',
                   'LastLogonDate', 'PasswordLastSet', 'PasswordExpired', 'PasswordNeverExpires', 'msDS-UserPasswordExpiryTimeComputed',
                   'AccountExpirationDate', 'whenCreated', 'whenChanged', 'HomeDirectory', 'HomeDrive', 'ProfilePath', 'ScriptPath', 'MemberOf',
-                  'PrimaryGroup', 'msDS-ResultantPSO'
+                  'PrimaryGroup', 'msDS-ResultantPSO', 'adminCount'
     $user, $pdcProblem, $pdcDown = $null, $null, $null
     if ($fallback) { $server, $pdcProblem, $pdcDown = $fallback, $Known.PdcProblem, $Known.PdcDown }
     elseif ($pdc) {
@@ -1408,8 +1408,13 @@ function Invoke-UserDetailToggle($State) {
             -Message ((Tr "Repère ne désactive pas votre propre compte ({0}) : vous ne pourriez plus ouvrir de session.") -f $row.Login)
         return
     }
+    # A sensitive account (adminCount = 1, the built-in Administrateur, krbtgt): said, not refused (Get-SensitiveAccount).
+    $message = Tr 'Un compte désactivé ne peut plus ouvrir de session. Rien n''est perdu : Activer le rétablit.'
+    $sensitive = Get-SensitiveDisableNote @($row)
+    if (-not $sensitive) { $sensitive = Get-SensitiveDisableNote @($State.Detail.User) }
+    if ($sensitive) { $message += "`n`n" + $sensitive }
     Show-Dialog -Title (Tr 'Désactiver') -Heading ((Tr 'Désactiver {0} ?') -f $row.Name) -Icon 'ban' -Tone 'danger' -Owner $State.Window `
-        -Message (Tr 'Un compte désactivé ne peut plus ouvrir de session. Rien n''est perdu : Activer le rétablit.') `
+        -Message $message `
         -OkText (Tr 'Désactiver') -CancelIsDefault -State @{ Detail = $State } -OnOk {
         param($dialog)
         $state = $dialog.Detail
@@ -1614,6 +1619,91 @@ function Test-AdminGroupSid([string]$Sid) {
     [bool]($Sid -match '-(\d+)$' -and [int]$Matches[1] -in 512, 516, 518, 519, 521, 526, 527, 544, 548, 549, 550, 551, 552)
 }
 
+function Get-SensitiveAccount($Account) {
+    # Whether $Account (a row, or an account as AD gives it: SID, adminCount, SamAccountName or Login) is one whose change
+    # deserves a word more, and why, or $null. Kind: Krbtgt (RID 502, or named krbtgt: the domain's Kerberos key),
+    # Administrator (RID 500, the built-in one) or Protected (adminCount = 1: in a protected group now, or once; AD never
+    # clears it). Said in the confirmations (Désactiver, Nouveau mot de passe…), never refused: as Supprimer de l'AD…, the
+    # technician acts on what they chose. An account without those properties (a row made elsewhere) is none of them.
+    if ($null -eq $Account) { return }
+    $value = { param($name) $property = $Account.PSObject.Properties[$name]; if ($property) { $property.Value } }
+    $sid = [string](& $value 'SID')
+    $login = [string](& $value 'SamAccountName')
+    if (-not $login) { $login = [string](& $value 'Login') }
+    $rid = if ($sid -match '-(\d+)$') { [int64]$Matches[1] }
+    $admin = 0
+    $null = [int]::TryParse([string](& $value 'adminCount'), [ref]$admin)
+    if ($rid -eq 502 -or $login -eq 'krbtgt') {
+        [pscustomobject]@{ Kind = 'Krbtgt'; Reason = Tr 'le compte krbtgt du domaine (les clés Kerberos)' }
+    }
+    elseif ($rid -eq 500) { [pscustomobject]@{ Kind = 'Administrator'; Reason = Tr 'le compte Administrateur intégré du domaine' } }
+    elseif ($admin -ge 1) { [pscustomobject]@{ Kind = 'Protected'; Reason = Tr 'adminCount = 1 : est ou a été dans un groupe protégé' } }
+}
+
+function Get-SensitiveDisableNote($Accounts) {
+    # What Désactiver says of the sensitive accounts among $Accounts, a line each (« ⚠ htremblay : adminCount = 1… »), or
+    # $null when none is.
+    $lines = @(foreach ($account in @($Accounts)) {
+        $sensitive = Get-SensitiveAccount $account
+        if ($sensitive) {
+            $login = $account.PSObject.Properties['Login']
+            if (-not $login) { $login = $account.PSObject.Properties['SamAccountName'] }
+            '⚠ ' + ((Tr '{0} : {1}') -f $login.Value, $sensitive.Reason)
+        }
+    })
+    if ($lines.Count) { $lines -join "`n" }
+}
+
+function Get-SensitiveResetNote($Account) {
+    # What Nouveau mot de passe… says of a sensitive account, or $null: krbtgt's reset invalidates the Kerberos tickets of
+    # the whole domain, and Microsoft's procedure does it twice.
+    $sensitive = Get-SensitiveAccount $Account
+    if ($sensitive) {
+        switch ($sensitive.Kind) {
+            'Krbtgt' { Tr "Compte krbtgt : réinitialiser son mot de passe invalide les tickets Kerberos de tout le domaine. Selon la procédure de réinitialisation de krbtgt de Microsoft, cela se fait deux fois, en attendant la réplication entre les deux." }
+            'Administrator' { Tr "Compte Administrateur intégré du domaine." }
+            default { Tr "adminCount = 1 : ce compte est ou a été dans un groupe protégé." }
+        }
+    }
+}
+
+function Test-OwnAccount($Account) {
+    # Whether $Account (a row or a member: SID, Login, Domain) is the account running Repère: by its SID when it has one,
+    # and by its name in its domain as the pages do (Test-SelfAccount), which is all a member listed has.
+    $value = { param($name) $property = $Account.PSObject.Properties[$name]; if ($property) { [string]$property.Value } }
+    $sid = & $value 'SID'
+    if ($sid) {
+        if (-not $script:SelfSid) { $script:SelfSid = try { [string][System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { '' } }
+        if ($script:SelfSid -and $sid -eq $script:SelfSid) { return $true }
+    }
+    Test-SelfAccount (& $value 'Login') (& $value 'Domain')
+}
+
+function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged) {
+    # What a removal from groups says besides what the groups give: that it takes the technician's own account out
+    # ($OwnLogin), and, of those groups, which are privileged ones (Test-PrivilegedGroup): they may no longer have the
+    # rights to put it back. Nothing for another account: the groups are marked in the list. $null when there is nothing
+    # to say.
+    $Privileged = @($Privileged | Where-Object { $_ })
+    $lines = @(
+        if ($OwnLogin) {
+            (Tr 'Vous retirez votre propre compte ({0}).') -f $OwnLogin
+            if ($Privileged.Count -eq 1) { (Tr 'Groupe privilégié : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f $Privileged[0] }
+            elseif ($Privileged.Count) { (Tr 'Groupes privilégiés : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f ($Privileged -join ', ') }
+        }
+    )
+    if ($lines.Count) { $lines -join "`n" }
+}
+
+function Get-PrivilegedGroupName([string[]]$GroupDNs) {
+    # Those of $GroupDNs that are privileged groups (Test-PrivilegedGroup), by name: each read in its domain for its
+    # adminCount and SID. One that can't be read is left out: the removal is said as it is, AD says what it refuses.
+    @(foreach ($dn in @($GroupDNs)) {
+        $group = try { Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop } catch { $null }
+        if ($group -and (Test-PrivilegedGroup $group)) { [string]$group.Name }
+    })
+}
+
 function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
     # The group picker of Ajouter à un groupe… (a user's Propriétés, and the pages' selection, SelectionGroups.ps1): a
     # search box and the groups found as the typing pauses (Find-UserGroupChoice), several ticked at once (its
@@ -1810,6 +1900,11 @@ function Remove-UserGroup($State) {
     }
     else {
         ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
+    }
+    # The technician's own account: said, with the privileged groups among those ticked (Get-GroupRemovalNote).
+    if (Test-OwnAccount $row) {
+        $own = Get-GroupRemovalNote $row.Login (Get-PrivilegedGroupName @($groups | ForEach-Object { $_.DistinguishedName }))
+        $message += "`n`n" + $own
     }
     Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
         -Message $message -OkText (Tr 'Retirer') -CancelIsDefault `

@@ -235,7 +235,7 @@ $script:UserSearchScript = {
         $heard = { process { if ($Clock -and -not $Clock.Answered) { $Clock.Answered = $true }; $_ } end { if ($Clock) { $Clock.Answered = $true } } }
         $properties = 'DisplayName', 'GivenName', 'Surname', 'mail', 'Title', 'Department', 'Description', 'Enabled', 'LockedOut', 'LastLogonDate',
                       'PasswordExpired', 'PasswordNeverExpires', 'PasswordLastSet', 'msDS-UserPasswordExpiryTimeComputed', 'UserPrincipalName',
-                      'AccountExpirationDate', 'SmartcardLogonRequired'
+                      'AccountExpirationDate', 'SmartcardLogonRequired', 'adminCount'
         # $Limit at most (none when 0): AD is asked for one more, to tell there are others. Not with LockedOnly: AD can't
         # tell who's still locked, and the limit counts only them.
         $bounded = if ($Limit -gt 0 -and -not $LockedOnly) { @{ ResultSetSize = $Limit + 1 } } else { @{} }
@@ -277,6 +277,10 @@ $script:UserSearchScript = {
                 IsLocked          = [bool]$user.LockedOut
                 IsExpired         = $expired
                 RequiresSmartcard = [bool]($smartcard -and $smartcard.Value)
+                # What makes an account sensitive (Get-SensitiveAccount): adminCount, and the SID whose RID says the built-in
+                # Administrateur and krbtgt. Read by name: a user made elsewhere than in AD (the tests') may not have them.
+                AdminCount        = [int]$(if ($user.PSObject.Properties['adminCount']) { $user.adminCount })
+                SID               = [string]$(if ($user.PSObject.Properties['SID']) { $user.SID })
                 LastLogon         = if ($lastLogon) { $lastLogon.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
                 LastLogonAgo      = Format-Age $lastLogon $Today
                 LastLogonTip      = Format-TextDate $lastLogon
@@ -812,6 +816,9 @@ function Invoke-UserDisable {
     $names = @($selected | ForEach-Object { $_.Name })
     $heading = if ($names.Count -eq 1) { (Tr 'Désactiver {0} ?') -f $names[0] } else { (Tr 'Désactiver {0} utilisateurs ?') -f $names.Count }
     $message = Tr 'Un compte désactivé ne peut plus ouvrir de session. Rien n''est perdu : Activer le rétablit.'
+    # The sensitive accounts among them, and why (Get-SensitiveAccount): said, not refused.
+    $sensitive = Get-SensitiveDisableNote $selected
+    if ($sensitive) { $message += "`n`n" + $sensitive }
     if ($own.Count) { $message += "`n`n" + ((Tr 'Laissé de côté : {0} (votre compte).') -f $own[0].Login) }
     Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault -State @{ Selected = $selected } -OnOk {
         param($state)
@@ -873,6 +880,7 @@ function Get-ResetWarning($Row) {
     # and an account the new password alone won't sign in to, disabled or expired. Said, not refused: the technician
     # may well mean it, or fix that next, and Annuler stays the default.
     @(
+        Get-SensitiveResetNote $Row
         if ($Row.RequiresSmartcard) { Tr "Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît." }
         if (-not $Row.IsEnabled) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
         if ($Row.IsExpired) { Tr "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…)." }
