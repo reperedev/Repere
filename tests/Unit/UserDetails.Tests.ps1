@@ -923,3 +923,79 @@ Describe 'Modifier…: Enregistrer on the fake AD, one Set-ADUser per card, and 
         $found.Unsearched | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, Retirer says it is the own account' {
+    BeforeAll {
+        # Test-SelfAccount is the main script's: the function alone, from its source.
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        $definition = $main.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-SelfAccount' }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+        function New-Account([string]$Login, [string]$Rid, $AdminCount = $null) {
+            $account = [ordered]@{ Login = $Login; Name = $Login; Domain = 'demo.local'; SID = "S-1-5-21-1-2-3-$Rid" }
+            if ($null -ne $AdminCount) { $account.AdminCount = $AdminCount }
+            [pscustomobject]$account
+        }
+    }
+
+    It 'Knows krbtgt by its RID or its name, the built-in Administrateur by its RID, and adminCount = 1, in that order' {
+        (Get-SensitiveAccount (New-Account 'krbtgt' 502 1)).Kind | Should -Be 'Krbtgt'
+        (Get-SensitiveAccount (New-Account 'renamed' 502)).Kind | Should -Be 'Krbtgt'
+        (Get-SensitiveAccount (New-Account 'krbtgt' 1204)).Kind | Should -Be 'Krbtgt'
+        (Get-SensitiveAccount (New-Account 'Administrateur' 500 1)).Kind | Should -Be 'Administrator'
+        (Get-SensitiveAccount (New-Account 'admin.paul' 1500 1)).Kind | Should -Be 'Protected'
+        (Get-SensitiveAccount (New-Account 'admin.paul' 1500 1)).Reason | Should -BeExactly 'adminCount = 1 : est ou a été dans un groupe protégé'
+        (Get-SensitiveAccount (New-Account 'Administrateur' 500)).Reason | Should -BeExactly 'le compte Administrateur intégré du domaine'
+    }
+
+    It 'Is none for an ordinary account, adminCount 0 or empty, a row without those properties, or nothing' {
+        Get-SensitiveAccount (New-Account 'jbertrand' 1301) | Should -BeNullOrEmpty
+        Get-SensitiveAccount (New-Account 'jbertrand' 1301 0) | Should -BeNullOrEmpty
+        Get-SensitiveAccount ([pscustomobject]@{ Login = 'jbertrand' }) | Should -BeNullOrEmpty
+        Get-SensitiveAccount $null | Should -BeNullOrEmpty
+    }
+
+    It 'Reads an account as AD gives it too (SamAccountName, adminCount)' {
+        (Get-SensitiveAccount ([pscustomobject]@{ SamAccountName = 'htremblay'; SID = 'S-1-5-21-1-2-3-1301'; adminCount = 1 })).Kind | Should -Be 'Protected'
+    }
+
+    It 'Désactiver names each sensitive account and why, and nothing for the others' {
+        $note = Get-SensitiveDisableNote @((New-Account 'jbertrand' 1301), (New-Account 'htremblay' 1302 1), (New-Account 'Administrateur' 500 1))
+        $note -split "`n" | Should -Be @('⚠ htremblay : adminCount = 1 : est ou a été dans un groupe protégé', '⚠ Administrateur : le compte Administrateur intégré du domaine')
+        Get-SensitiveDisableNote @((New-Account 'jbertrand' 1301)) | Should -BeNullOrEmpty
+    }
+
+    It 'Nouveau mot de passe… says krbtgt invalidates the domain''s Kerberos tickets, done twice; the built-in Administrateur; adminCount' {
+        Get-SensitiveResetNote (New-Account 'krbtgt' 502) | Should -BeLike '*invalide les tickets Kerberos de tout le domaine*deux fois*'
+        Get-SensitiveResetNote (New-Account 'Administrateur' 500) | Should -BeExactly 'Compte Administrateur intégré du domaine.'
+        Get-SensitiveResetNote (New-Account 'htremblay' 1302 1) | Should -BeLike 'adminCount = 1*'
+        Get-SensitiveResetNote (New-Account 'jbertrand' 1301) | Should -BeNullOrEmpty
+    }
+
+    It 'Nouveau mot de passe…''s warnings begin with it, before the smart card''s' {
+        $row = [pscustomobject]@{ IsEnabled = $true; IsExpired = $false; RequiresSmartcard = $true; AdminCount = 1; SID = 'S-1-5-21-1-2-3-1302'; Login = 'htremblay' }
+        $warnings = @(Get-ResetWarning $row)
+        $warnings.Count | Should -Be 2
+        $warnings[0] | Should -BeLike 'adminCount = 1*'
+    }
+
+    It 'Knows the account running Repère by its SID, or by its name in its domain' {
+        $script:Self = @{ Computer = @('X'); ComputerDN = ''; ComputerDomain = 'demo.local'; User = 'jebertrand'; UserDomain = 'DEMO.LOCAL' }
+        $script:SelfSid = 'S-1-5-21-9-9-9-1105'
+        Test-OwnAccount ([pscustomobject]@{ Login = 'x'; Domain = 'demo.local'; SID = 'S-1-5-21-9-9-9-1105' }) | Should -BeTrue
+        Test-OwnAccount ([pscustomobject]@{ Login = 'jebertrand'; Domain = 'demo.local' }) | Should -BeTrue
+        Test-OwnAccount ([pscustomobject]@{ Login = 'jbertrand'; Domain = 'demo.local'; SID = 'S-1-5-21-1-2-3-1301' }) | Should -BeFalse
+        $script:SelfSid = $null
+    }
+
+    It 'Retirer says it is the own account, and, for a privileged group, that the rights to undo may go' {
+        Get-GroupRemovalNote $null @('Admins du domaine') | Should -BeNullOrEmpty
+        Get-GroupRemovalNote 'jebertrand' @() | Should -BeExactly 'Vous retirez votre propre compte (jebertrand).'
+        ((Get-GroupRemovalNote 'jebertrand' @('Admins du domaine')) -split "`n")[1] | Should -BeExactly 'Groupe privilégié : Admins du domaine. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.'
+        ((Get-GroupRemovalNote 'jebertrand' @('A', 'B')) -split "`n")[1] | Should -BeLike 'Groupes privilégiés : A, B.*'
+    }
+
+    It 'Names the privileged groups among DNs, by adminCount, RID or name' {
+        $names = Get-PrivilegedGroupName @('CN=Admins du domaine,CN=Users,DC=demo,DC=local', 'CN=GG-Ventes,OU=Groupes,DC=demo,DC=local', 'CN=GG-Projet-2019,OU=Groupes,DC=demo,DC=local')
+        $names | Should -Be @('Admins du domaine', 'GG-Projet-2019')
+    }
+}

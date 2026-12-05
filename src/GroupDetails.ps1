@@ -30,7 +30,7 @@ function Read-GroupDetail($Row, [string]$Filter, [string]$Server) {
     $domain = $Row.Domain
     if (-not $Server) { $Server = $domain }
     $down = $null
-    $properties = 'Description', 'mail', 'ManagedBy', 'whenCreated', 'whenChanged', 'MemberOf'
+    $properties = 'Description', 'mail', 'ManagedBy', 'whenCreated', 'whenChanged', 'MemberOf', 'adminCount'
     $group = try { Get-ADGroup -Server $Server -Identity $Row.DistinguishedName -Properties $properties -ErrorAction Stop }
              catch {
                  if ($Server -eq $domain -or -not (Test-ServerDown $_)) { throw }
@@ -660,6 +660,12 @@ function Remove-GroupMember($State) {
     }
     elseif ($one) { Tr 'Il ne recevra plus ce qui est envoyé à la liste.' }
     else { Tr 'Ils ne recevront plus ce qui est envoyé à la liste.' }
+    # The technician's own account among them: said, and that this group is a privileged one (Get-GroupRemovalNote).
+    $own = @($members | Where-Object { $_.Kind -eq 'Utilisateur' -and (Test-OwnAccount $_) })
+    if ($own.Count) {
+        $privileged = if (Test-PrivilegedGroup $State.Detail.Group) { [string]$row.Name }
+        $message += "`n`n" + (Get-GroupRemovalNote $own[0].Login $privileged)
+    }
     Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($members.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
         -Message $message -OkText (Tr 'Retirer') -CancelIsDefault -State @{ Detail = $State; Members = $members } -OnOk {
         param($dialog)

@@ -5637,6 +5637,39 @@ function Test-UserDetail {
         if ($row -notlike 'Actif | Luc Lefebvre | * | À changer à la connexion | *') { $problems.Add("then the page's row says '$row'") }
     }
 
+    Invoke-Check 'Utilisateurs: Désactiver… and Nouveau mot de passe… say Hugo Tremblay (adminCount = 1) is a sensitive account, and an ordinary one has no such line' {
+        param($problems)
+        $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'htremblay'
+        Select-UserRow 'Hugo Tremblay'
+        Invoke-Element (Find-Control 'user_toggle')
+        $confirm = Wait-Dialog 'Désactiver'
+        $text = Get-DialogText $confirm
+        if ($text -notlike '*⚠ htremblay : adminCount = 1 : est ou a été dans un groupe protégé*') { $problems.Add("Désactiver says '$text'") }
+        Close-Dialog $confirm 'dialog_cancel'
+        Invoke-Element (Find-Control 'user_reset')
+        $dialog = Wait-Dialog 'Nouveau mot de passe'
+        $warning = Get-DialogPart $dialog 'reset_warning_text'
+        $line = if ($warning) { $warning.Current.Name } else { '' }
+        if ($line -notlike '*adminCount = 1 : ce compte est ou a été dans un groupe protégé.*') { $problems.Add("Nouveau mot de passe… says '$line'") }
+        Close-Dialog $dialog 'dialog_cancel'
+        $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'lefebvre'
+        Select-UserRow 'Luc Lefebvre'
+        Invoke-Element (Find-Control 'user_toggle')
+        $plain = Wait-Dialog 'Désactiver'
+        if ((Get-DialogText $plain) -like '*adminCount*') { $problems.Add("Désactiver Luc Lefebvre mentions adminCount: '$(Get-DialogText $plain)'") }
+        Close-Dialog $plain 'dialog_cancel'
+    }
+
+    Invoke-Check 'Propriétés: Désactiver… of Hugo Tremblay says why the account is sensitive' {
+        param($problems)
+        $details = Open-UserDetail 'Nom, identifiant ou courriel' 'htremblay' 'Hugo Tremblay'
+        Invoke-Element (Get-DialogPart $details 'user_detail_toggle')
+        $confirm = Wait-OwnedDialog $details 'Désactiver'
+        if ((Get-DialogText $confirm) -notlike '*⚠ htremblay : adminCount = 1 : est ou a été dans un groupe protégé*') { $problems.Add("the confirmation says '$(Get-DialogText $confirm)'") }
+        Close-OwnedDialog $confirm 'dialog_cancel'
+        Close-UserDetail $details
+    }
+
     Invoke-Check "Propriétés: Nouveau mot de passe… on the page while it's open, then Actualiser there: both show the new password's state" {
         param($problems)
         $details = Open-UserDetail 'Nom, identifiant ou courriel' 'lperrin' 'Léa Perrin'
