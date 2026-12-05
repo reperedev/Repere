@@ -14,7 +14,7 @@ BeforeAll {
     }
 
     function New-OuInfo([string]$DomainDN, [string[]]$OUs, [string]$Computers = "CN=Computers,$DomainDN") {
-        # A domain's OUs as the OU cache keeps them (ComputerActions.ps1's $ouLoadScript).
+        # A domain's OUs as the OU cache keeps them (OuTree.ps1's Read-DomainOU).
         [pscustomobject]@{
             DomainDN = $DomainDN; Computers = $Computers; Error = $null
             OUs = @(foreach ($ou in $OUs) { [pscustomobject]@{ Name = ($ou -split ',')[0] -replace '^OU=', ''; DistinguishedName = "$ou,$DomainDN" } })

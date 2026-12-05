@@ -1554,26 +1554,7 @@ function Show-ComputerDescriptionDialog($Computers, [hashtable]$Detail) {
     }
 }
 
-# Déplacer vers…: the OUs of each domain, looked up in the background the first time they're needed and kept for the
-# session, by domain: DomainDN, Computers (the default computers container), OUs (Name, DistinguishedName).
-$ouCache = @{}
-
-# Looks up a domain's OUs and its default computers container, in a background runspace. Returns them, or Error.
-$ouLoadScript = {
-    param([string]$Domain)
-    try {
-        $domainInfo = Get-ADDomain -Server $Domain -ErrorAction Stop
-        [pscustomobject]@{
-            DomainDN  = [string]$domainInfo.DistinguishedName
-            Computers = [string]$domainInfo.ComputersContainer
-            OUs       = @(Get-ADOrganizationalUnit -Server $Domain -Filter * -ErrorAction Stop | Select-Object Name, DistinguishedName)
-            Error     = $null
-        }
-    }
-    catch {
-        [pscustomobject]@{ Error = $_.Exception.Message }
-    }
-}.ToString()
+# Déplacer vers…: each domain's OUs are read and kept by OuTree.ps1 (Start-OuLoad, $ouCache).
 
 # The move dialog's window. Names double as UI Automation ids.
 $moveDialogXaml = @'
@@ -1639,7 +1620,8 @@ $moveDialogXaml = @'
 '@
 
 # The move dialog while it's open: its window and tree, the computers, their domain, their OU when they share one
-# (CurrentDN), the destination chosen (Target), the tree's items by DN, and the lookup of the domain's OUs (Job).
+# (CurrentDN), the destination chosen (Target), the tree's items by DN, the read of the domain's OUs under way (OuLoad)
+# and the Key of those the tree shows (OuKey, Start-OuLoad).
 # Pick: the same dialog as Chercher dans une OU (Show-OuPicker), for the Recherche avancée: no computers, every OU
 # offered, and the OU searched now as CurrentDN.
 $move = @{ Current = $null }
@@ -1691,9 +1673,13 @@ function Get-MoveTarget([string]$Domain, [switch]$All) {
 }
 
 function Update-OuTree {
-    # Fills the tree once the domain's OUs are known: each OU under its parent (at the top when its parent isn't
-    # offered), sorted by name, opened down to the computers' current OU, which is marked « (actuel) ».
+    # Fills the tree with the domain's OUs as last read: each OU under its parent (at the top when its parent isn't
+    # offered), sorted by name, opened down to the computers' current OU, which is marked « (actuel) ». Built again with
+    # OUs read since, it keeps the OUs opened and the one chosen, when they're still there, and the filter.
     $state = $script:move.Current
+    $shown = [bool]$state.OuKey
+    $opened = @(Get-OuOpened $state.Items)
+    $chosen = $state.Target
     $targets = @(Get-MoveTarget $state.Domain -All:$state.Pick)
     $items = @{}
     foreach ($target in $targets) {
@@ -1712,89 +1698,35 @@ function Update-OuTree {
         if ($parent) { $parent.Items.Add($items[$target.DN]) | Out-Null } else { $state.Tree.Items.Add($items[$target.DN]) | Out-Null }
     }
     $state.Items = $items
+    $state.OuKey = $script:ouCache[$state.Domain].Key
+    foreach ($dn in $opened) { if ($items[$dn]) { $items[$dn].IsExpanded = $true } }
     # No current OU (computers from several OUs): nothing to show (a $null key fails, strict mode or not).
     $current = if ($state.CurrentDN) { $items[$state.CurrentDN] }
     if ($current) {
         for ($parent = $current.Parent; $parent -is [System.Windows.Controls.TreeViewItem]; $parent = $parent.Parent) { $parent.IsExpanded = $true }
-        $null = $state.Dialog.Dispatcher.BeginInvoke([Action]{ $script:move.Current.Items[$script:move.Current.CurrentDN].BringIntoView() }, [System.Windows.Threading.DispatcherPriority]::Loaded)
+        # Scrolled to once: a tree built again stays where the user scrolled it.
+        if (-not $shown) { $null = $state.Dialog.Dispatcher.BeginInvoke([Action]{ $script:move.Current.Items[$script:move.Current.CurrentDN].BringIntoView() }, [System.Windows.Threading.DispatcherPriority]::Loaded) }
     }
+    if ($chosen -and $items[$chosen]) { $items[$chosen].IsSelected = $true }
+    $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim()
     $state.Status.Visibility = if ($targets.Count) { 'Collapsed' } else { 'Visible' }
     if (-not $targets.Count) { $state.Status.Text = Tr 'Aucune OU à proposer dans ce domaine.' }
 }
 
-# Whether each OU was open before a filter opened or closed it. Weak: a tree built again leaves nothing behind.
-$script:ouOpenBeforeFilter = [System.Runtime.CompilerServices.ConditionalWeakTable[object, object]]::new()
-
-function Test-OuSelectedWithin($Item) {
-    foreach ($child in $Item.Items) { if ($child.IsSelected -or (Test-OuSelectedWithin $child)) { return $true } }
-    $false
-}
-
-function Set-OuFilter($Items, [string]$Text) {
-    # Shows the OUs whose name contains the text, and their parents, opened. Returns whether any of them matched. By the
-    # name each item reads as: the header of Paramètres' tree is a check box. Each item remembers whether it was open, for
-    # when the text is erased. The OU selected is the destination, and closing a branch around it selects the branch: an
-    # OU the filter hides is unselected first (children before parents), and erasing the text leaves its parents open.
-    $any = $false
-    foreach ($item in $Items) {
-        $childMatch = Set-OuFilter $item.Items $Text
-        $match = -not $Text -or ([System.Windows.Automation.AutomationProperties]::GetName($item)).IndexOf($Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
-        $item.Visibility = if ($match -or $childMatch) { 'Visible' } else { 'Collapsed' }
-        if ($item.IsSelected -and -not ($match -or $childMatch)) { $item.IsSelected = $false }
-        $open = $null
-        $remembered = $script:ouOpenBeforeFilter.TryGetValue($item, [ref]$open)
-        if ($Text) {
-            if (-not $remembered) { $script:ouOpenBeforeFilter.Add($item, $item.IsExpanded) }
-            $item.IsExpanded = $childMatch
+function Start-MoveOuLoad($State) {
+    # The domain's OUs read for the dialog (Start-OuLoad): read again when the tree already shows them from the last read,
+    # so that an OU made since appears, and one deleted goes. Until a read comes, the tree says why it's empty: still
+    # reading, or why the OUs couldn't be read, a DC that doesn't answer included.
+    Start-OuLoad $State $State.Domain {
+        param($state, $domain, $problem, $changed)
+        if (-not [object]::ReferenceEquals($script:move.Current, $state)) { return }
+        if ($problem) {
+            # The OUs of the last read stay: a move to one deleted since is refused by AD, which the move says.
+            if (-not $state.OuKey) { $state.Status.Text = (Tr 'OU non lues : {0}') -f $problem }
+            return
         }
-        elseif ($remembered) {
-            $item.IsExpanded = $open -or (Test-OuSelectedWithin $item)
-            $null = $script:ouOpenBeforeFilter.Remove($item)
-        }
-        if ($match -or $childMatch) { $any = $true }
+        if ($changed) { Update-OuTree }
     }
-    $any
-}
-
-function Update-OuLoad {
-    # On each tick of the dialog's timer: starts the lookup of the domain's OUs once the runspaces are ready, then fills
-    # the tree, or shows the error.
-    $state = $script:move.Current
-    if (-not $state) { return }
-    if (-not $state.Job) {
-        if ($script:searchPool.RunspacePoolStateInfo.State -ne 'Opened') { return }
-        $shell = [powershell]::Create()
-        $shell.RunspacePool = $script:searchPool
-        $null = $shell.AddScript($script:ouLoadScript).AddParameter('Domain', $state.Domain)
-        $state.Job = @{ Shell = $shell; Handle = $shell.BeginInvoke(); Done = $false }
-        return
-    }
-    if ($state.Job.Done -or -not $state.Job.Handle.IsCompleted) { return }
-    $state.Timer.Stop()
-    try { $answer = @($state.Job.Shell.EndInvoke($state.Job.Handle))[0] }
-    catch { $answer = [pscustomobject]@{ Error = $_.Exception.Message } }
-    finally {
-        $state.Job.Shell.Dispose()
-        $state.Job.Done = $true
-    }
-    if ($answer.Error) {
-        $state.Status.Text = (Tr 'OU non lues : {0}') -f $answer.Error
-        return
-    }
-    $script:ouCache[$state.Domain] = $answer
-    Update-OuTree
-}
-
-function Stop-OuLoad($State) {
-    # A lookup of OUs no longer wanted (another domain chosen, or the dialog closed before they came): disposed when
-    # it's over, or stopped and left with the cancelled searches, which the next search disposes once they've ended
-    # (Remove-StoppedJob: one stuck on a DC may only end on its own).
-    $job = $State.Job
-    $State.Job = $null
-    if (-not $job -or $job['Done']) { return }
-    if ($job.Handle.IsCompleted) { $job.Shell.Dispose(); return }
-    $null = $job.Shell.BeginStop($null, $null)
-    $script:search.Stopping.Add($job)
 }
 
 function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
@@ -1807,7 +1739,7 @@ function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
     $currentOUs = @($Computers | ForEach-Object { Get-ParentDN $_.DistinguishedName } | Select-Object -Unique)
     $state = @{
         Dialog = $dialog; Tree = $dialog.FindName('move_tree'); Status = $dialog.FindName('move_status')
-        Computers = $Computers; Domain = $Computers[0].Domain; Items = @{}; Target = $null; Job = $null; Pick = $false
+        Computers = $Computers; Domain = $Computers[0].Domain; Items = @{}; Target = $null; OuLoad = $null; OuKey = $null; Pick = $false
         CurrentDN = if ($currentOUs.Count -eq 1) { $currentOUs[0] } else { $null }
     }
     $script:move.Current = $state
@@ -1845,7 +1777,6 @@ function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
     try { $confirmed = $dialog.ShowDialog() }
     finally {
         $script:search.Dialogs--
-        $state.Timer.Stop()
         Stop-OuLoad $state
         $script:move.Current = $null
     }
@@ -1862,7 +1793,7 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
     Set-WindowChrome $dialog
     $state = @{
         Dialog = $dialog; Tree = $dialog.FindName('move_tree'); Status = $dialog.FindName('move_status')
-        Computers = @(); Domain = $Domain; Items = @{}; Target = $null; Job = $null; Pick = $true; CurrentDN = $CurrentDN
+        Computers = @(); Domain = $Domain; Items = @{}; Target = $null; OuLoad = $null; OuKey = $null; Pick = $true; CurrentDN = $CurrentDN
     }
     $script:move.Current = $state
     $heading = $dialog.FindName('move_message')
@@ -1874,7 +1805,7 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
     $choose = Tr "Choisissez l'OU où chercher."
     Set-MoveTarget $dialog $choose $choose $false
     if ($script:showDomains) {
-        # Another domain: its OUs, from the cache or looked up, and nothing chosen.
+        # Another domain: its OUs, from the last read and read again, or read the first time, and nothing chosen.
         $domains = $dialog.FindName('move_domain')
         foreach ($name in $script:domainList) { $null = $domains.Items.Add($name) }
         $domains.SelectedItem = $Domain
@@ -1885,16 +1816,17 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
             $state.CurrentDN = $null
             Stop-OuLoad $state
             $state.Tree.Items.Clear()
+            $state.Items = @{}
+            $state.OuKey = $null
             $state.Status.Text = Tr 'Chargement des OU…'
             $state.Status.Visibility = 'Visible'
-            if ($script:ouCache.ContainsKey($state.Domain)) { Update-OuTree; $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim() }
-            else { $state.Timer.Start() }
+            if ($script:ouCache.ContainsKey($state.Domain)) { Update-OuTree }
+            Start-MoveOuLoad $state
         })
     }
     Initialize-OuDialog $state
     try { $confirmed = $dialog.ShowDialog() }
     finally {
-        $state.Timer.Stop()
         Stop-OuLoad $state
         $script:move.Current = $null
     }
@@ -1903,8 +1835,8 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
 
 function Initialize-OuDialog($State) {
     # The OU tree's dialog, to move computers or to choose where to search: the destination follows the OU selected,
-    # the filter box narrows the tree, and the domain's OUs come from the session's cache or are looked up in the
-    # background while it shows.
+    # the filter box narrows the tree, and the domain's OUs show at once from the last read, if any, and are read
+    # (again) in the background while it shows (Start-MoveOuLoad).
     $State.Tree.Add_SelectedItemChanged({
         $state = $script:move.Current
         $item = $state.Tree.SelectedItem
@@ -1933,16 +1865,20 @@ function Initialize-OuDialog($State) {
         Set-MoveTarget $state.Dialog (($destination -f (Get-OUPath "CN=x,$($state.Target)")) + $note) (($destination -f (Get-ShortPath "CN=x,$($state.Target)")) + $note) $true
         $ok.IsEnabled = $already -lt $state.Computers.Count
     })
-    $State.Dialog.FindName('move_filter').Add_TextChanged({
+    Register-OuFilter $State.Dialog.FindName('move_filter') {
+        # Its pause may come once the dialog has closed.
         $state = $script:move.Current
-        $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim()
+        if ($state) { $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim() }
+    }
+    $State.Dialog.FindName('move_ok').Add_Click({
+        # Text typed just before (Entrée included) may hide the OU chosen: applied first, the OU is then no longer chosen.
+        $state = $script:move.Current
+        Sync-OuFilter $state.Dialog.FindName('move_filter')
+        if ($state.Target) { $state.Dialog.DialogResult = $true }
     })
-    $State.Dialog.FindName('move_ok').Add_Click({ $script:move.Current.Dialog.DialogResult = $true })
 
-    $State.Timer = [System.Windows.Threading.DispatcherTimer]::new()
-    $State.Timer.Interval = [timespan]::FromMilliseconds(30)
-    $State.Timer.Add_Tick({ Update-OuLoad })
-    if ($script:ouCache.ContainsKey($State.Domain)) { Update-OuTree } else { $State.Timer.Start() }
+    if ($script:ouCache.ContainsKey($State.Domain)) { Update-OuTree }
+    Start-MoveOuLoad $State
 }
 
 function Set-RowLocation($Row, [string]$DistinguishedName) {

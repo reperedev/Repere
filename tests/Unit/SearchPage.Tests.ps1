@@ -506,6 +506,48 @@ Describe 'Ordinateurs › OU dont le nom commence par: the OUs each search looks
         $request.NamedOUs['demo.local'] = @('OU=Postes,DC=demo,DC=local')
         & $given $request.Clone() | Should -BeExactly 'demo.local=OU=Postes,DC=demo,DC=local | nord.demo.local='
     }
+
+    Context 'How many computers AD is asked for' {
+        BeforeAll {
+            function Search-Communs([int]$Limit, [string]$Address = '', [string]$Filter = "Name -like '*'") {
+                # demo.local's OUs named Communs…: OU=Communs,OU=Postes (ORD-05, and ORD-11 in its Communs-Entree), then
+                # OU=Communs-Kiosques,OU=Kiosques (ORD-04). Returns the search's answer and the ResultSetSize of each
+                # Get-ADComputer it sent, in order ('all' when unbounded).
+                Clear-FakeADLog
+                $answer = & $script:DomainSearch -Domain 'demo.local' -Filter $Filter -SearchBase '' -OUName 'Communs' -NamedOUs $null -CreatedBefore $null -Address $Address -KeyId '' `
+                    -HasPrefix ([bool]$Address) -RowBuilder '' -SpecsPath $script:SpecsCollectorPath -Today (Get-Date) -TextProperties @() -Limit $Limit -SortBy 'ComputerName' -Clock $null
+                $asked = @(Read-FakeADLog | Where-Object Command -eq 'Get-ADComputer' | ForEach-Object { if ($null -eq $_.ResultSetSize) { 'all' } else { $_.ResultSetSize } }) -join ','
+                @{ Answer = $answer; Asked = $asked }
+            }
+        }
+        BeforeEach {
+            $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'fakead.log'
+        }
+        AfterEach { $env:REPERE_FAKEAD_LOG = $null }
+
+        It 'Limit <Limit>: the OUs share Limit + 1, the next OUs not asked once it is reached (<Asked>)' -ForEach @(
+            # Each OU was asked for Limit + 1: 12 OUs of 1,500 computers sent 18,000 for 2,000 rows.
+            @{ Limit = 1; Asked = '2'; Rows = 'ORD-05'; Truncated = $true }
+            @{ Limit = 2; Asked = '3,1'; Rows = 'ORD-05,ORD-11'; Truncated = $true }
+            @{ Limit = 3; Asked = '4,2'; Rows = 'ORD-04,ORD-05,ORD-11'; Truncated = $false }
+            # Tout afficher: no bound.
+            @{ Limit = 0; Asked = 'all,all'; Rows = 'ORD-04,ORD-05,ORD-11'; Truncated = $false }
+        ) {
+            $search = Search-Communs $Limit
+            $search.Answer.Error | Should -BeNullOrEmpty
+            $search.Asked | Should -BeExactly $Asked
+            @($search.Answer.Rows.ComputerName) -join ',' | Should -BeExactly $Rows
+            $search.Answer.Truncated | Should -Be $Truncated
+        }
+
+        It 'Adresse IP without a PTR record: the OUs share the 301 computers looked up in the DNS, and the address is found in the last' {
+            # ORD-04's address, 10.0.1.14, has no PTR record: each computer the name finds is looked up instead, 300 at most.
+            $search = Search-Communs 1 '10.0.1.14' "Name -like 'ORD*'"
+            $search.Answer.Error | Should -BeNullOrEmpty
+            $search.Asked | Should -BeExactly '301,299'
+            @($search.Answer.Rows.ComputerName) -join ',' | Should -BeExactly 'ORD-04'
+        }
+    }
 }
 
 Describe 'The empty grid says why it is empty' {

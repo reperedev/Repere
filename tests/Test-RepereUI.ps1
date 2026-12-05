@@ -2273,16 +2273,24 @@ function Test-MoveDialog {
         if ($calls | Where-Object Command -eq 'Move-ADObject') { $problems.Add('something was moved') }
     }
 
-    Invoke-Check "Déplacer vers…: Annuler moves nothing, and the domain's OUs aren't looked up again" {
+    Invoke-Check "Déplacer vers…: Annuler moves nothing; opened again, the OUs show at once, and are read again for an OU made since" {
         param($problems)
         $queriesBefore = @(Get-LoggedQuery).Count
         Select-ResultRow 'ORD-06'
-        $dialog = Open-MoveDialog 'act_move'
-        $null = Select-MoveTarget $dialog 'Serveurs'
+        Invoke-Element (Find-Control 'act_move')
+        $dialog = Wait-Dialog 'Déplacer vers…'
+        # From the last read: no « Chargement des OU… » first. Until 0.16.2 they were never read again, and an OU made
+        # while Repère ran wasn't offered until it was restarted.
+        if (Get-DialogPart $dialog 'move_status') { $problems.Add("opened again, it says '$(Get-DialogPartName $dialog 'move_status')' first") }
+        $lookups = { @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in 'Get-ADDomain', 'Get-ADOrganizationalUnit' } | ForEach-Object { "$($_.Command) on $($_.Server)" }) -join ' | ' }
+        for ($i = 0; $i -lt 40 -and (& $lookups) -ne 'Get-ADDomain on demo.local | Get-ADOrganizationalUnit on demo.local'; $i++) { Start-Sleep -Milliseconds 125 }
+        if ((& $lookups) -ne 'Get-ADDomain on demo.local | Get-ADOrganizationalUnit on demo.local') { $problems.Add("OUs read again: $(& $lookups)") }
+        $target = Select-MoveTarget $dialog 'Serveurs'
+        if ($target -ne 'Destination : demo.local/Serveurs') { $problems.Add("the destination reads '$target'") }
         Close-Dialog $dialog 'move_cancel'
         if (@(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Déplacer vers…' }).Count) { $problems.Add('the window is still open') }
         $calls = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore)
-        foreach ($call in $calls | Where-Object { $_.Command -in 'Move-ADObject', 'Get-ADDomain', 'Get-ADOrganizationalUnit' }) { $problems.Add("$($call.Command) was sent") }
+        foreach ($call in $calls | Where-Object { $_.Command -eq 'Move-ADObject' }) { $problems.Add("$($call.Command) was sent") }
         if ((Get-ResultCell 'ORD-06' 6) -ne 'Postes') { $problems.Add("ORD-06 shows '$(Get-ResultCell 'ORD-06' 6)'") }
     }
 
@@ -2443,6 +2451,24 @@ function Test-MoveRootImposed {
     }
 }
 
+function Test-MoveRootUnreachable {
+    # Run with nord.demo.local unreachable.
+    Invoke-Check 'Paramètres › Déplacer vers: a domain that can''t be reached says so, in French, instead of loading forever' {
+        param($problems)
+        $settingsWindow = Open-SettingsSection 'move'
+        Select-ComboItem 'move_roots_domain' 'nord.demo.local'
+        $status = ''
+        for ($i = 0; $i -lt 40 -and $status -notlike 'OU non lues*'; $i++) { Start-Sleep -Milliseconds 250; $status = Get-DialogPartName $settingsWindow 'move_roots_status' }
+        if ($status -notlike 'OU non lues : Le serveur ne répond pas*') { $problems.Add("nord.demo.local says '$status'") }
+        Select-ComboItem 'move_roots_domain' 'demo.local'
+        $null = Get-MoveRootBox $settingsWindow 'Serveurs'
+        $status = Get-DialogPartName $settingsWindow 'move_roots_status'
+        if ($status) { $problems.Add("demo.local then says '$status'") }
+        $settingsWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+        Start-Sleep -Milliseconds 300
+    }
+}
+
 function Test-MoveRootLong {
     # Run with 40 more OUs under demo.local's Postes, and a -MoveRoots of nord.demo.local's OUs: too long for its banner,
     # one of them named {Bureau-1.
@@ -2497,6 +2523,27 @@ function Test-MoveRootLong {
         Select-ComboItem 'move_roots_domain' 'nord.demo.local'
         $null = Get-MoveRootBox $settingsWindow 'Postes'
         if ($settingsWindow.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'Serveurs'))) { $problems.Add('demo.local''s OUs stay in nord.demo.local') }
+        Select-ComboItem 'move_roots_domain' 'demo.local'
+        $settingsWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+    }
+    Invoke-Check 'Paramètres › Déplacer vers: a slow domain read before shows its OUs at once, and reads them again meanwhile' {
+        param($problems)
+        # nord.demo.local was read by the check above; each of its two queries takes 1.5 s.
+        $settingsWindow = Open-SettingsSection 'move'
+        $queriesBefore = @(Get-LoggedQuery).Count
+        Select-ComboItem 'move_roots_domain' 'nord.demo.local'
+        $status = Get-DialogPartName $settingsWindow 'move_roots_status'
+        if ($status) { $problems.Add("it says '$status' before showing the OUs read before") }
+        $isPostes = [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'Postes')
+        if (-not $settingsWindow.FindFirst($Descendants, $isPostes)) { $problems.Add("nord.demo.local's Postes isn't shown at once") }
+        $read = { @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -eq 'Get-ADOrganizationalUnit' -and $_.Server -eq 'nord.demo.local' }).Count }
+        for ($i = 0; $i -lt 40 -and -not (& $read); $i++) { Start-Sleep -Milliseconds 250 }
+        if (-not (& $read)) { $problems.Add("nord.demo.local's OUs aren't read again") }
+        # The same OUs: the tree isn't built again, and says nothing.
+        Start-Sleep -Milliseconds 1800
+        $status = Get-DialogPartName $settingsWindow 'move_roots_status'
+        if ($status) { $problems.Add("once read again, it says '$status'") }
+        if (-not $settingsWindow.FindFirst($Descendants, $isPostes)) { $problems.Add("once read again, Postes isn't shown") }
         Select-ComboItem 'move_roots_domain' 'demo.local'
         $settingsWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
     }
@@ -9788,6 +9835,7 @@ try {
             $number++
             Test-Scenario $scenario $number
         }
+        Test-MoveRootUnreachable
         Stop-App
         $env:REPERE_FAKEAD_NO_COMMON_OU = $previousNoCommonOU
         $env:REPERE_FAKEAD_UNREACHABLE = $previousUnreachable
