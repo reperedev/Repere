@@ -463,15 +463,41 @@ function Stop-App {
     }
 }
 
+function Get-UIPatience {
+    # How much longer the waits may be (Wait-Until): -Patience, REPERE_UI_PATIENCE for a script that only takes these
+    # helpers (Capture-Docs.ps1), 1 otherwise.
+    if ($script:Patience -ge 1) { return [double]$script:Patience }
+    if ($env:REPERE_UI_PATIENCE) { return [double]$env:REPERE_UI_PATIENCE }
+    1
+}
+
+function Wait-Until([scriptblock]$WaitCondition, [double]$WaitSeconds = 2, [int]$WaitEvery = 100) {
+    # Asks $WaitCondition again every $WaitEvery ms until it gives something true, for $WaitSeconds at most times the
+    # patience (-Patience, for a slow runner): returns what it gave, or $null once the time is up. It's asked once more
+    # at the end, so a slow look still counts. UI Automation can lose an element while a window is redrawn: an error
+    # counts as « not yet », and the last one is thrown when the time runs out on it. (The names are long so that the
+    # condition, which sees this function's variables, still sees its caller's.)
+    $waitLimit = $WaitSeconds * 1000 * (Get-UIPatience)
+    $waitWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $waitLast = $waitWatch.ElapsedMilliseconds -ge $waitLimit
+        $waitFailure = $null
+        $waitValue = try { & $WaitCondition } catch { $waitFailure = $_ }
+        if ($waitValue) { return $waitValue }
+        if ($waitLast) {
+            if ($waitFailure) { throw $waitFailure }
+            return $null
+        }
+        Start-Sleep -Milliseconds $WaitEvery
+    }
+}
+
 function Find-Control([string]$AutomationId) {
     # A control of the main window or of a window it owns. Just after a window opens, or while the grid is redrawn, UI
-    # Automation can miss it for a moment: looked for again for up to 2 s before giving up.
+    # Automation can miss it for a moment: looked for again for up to 2 s (Wait-Until) before giving up.
     $condition = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, $AutomationId)
-    for ($i = 0; $i -lt 8; $i++) {
-        $element = $window.FindFirst($Descendants, $condition)
-        if ($element) { return $element }
-        Start-Sleep -Milliseconds 250
-    }
+    $element = Wait-Until { $window.FindFirst($Descendants, $condition) } 2 250
+    if ($element) { return $element }
     throw "Control '$AutomationId' not found."
 }
 
@@ -495,17 +521,14 @@ function Select-ComboItem([string]$AutomationId, [string]$Type) {
     $byName = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Type),
         [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
-    $item = $null
-    for ($i = 0; $i -lt 20 -and -not $item; $i++) {
+    $item = Wait-Until {
         if ($expand.Current.ExpandCollapseState -ne 'Expanded') { $expand.Expand() }
-        Start-Sleep -Milliseconds 150
-        $item = $combo.FindFirst($Descendants, $byName)
-    }
+        $combo.FindFirst($Descendants, $byName)
+    } 3 150
     if (-not $item) { throw "'$Type' not found in the '$AutomationId' list." }
     $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     if ($expand.Current.ExpandCollapseState -eq 'Expanded') { $expand.Collapse() }
-    for ($i = 0; $i -lt 20 -and (Get-ComboText $AutomationId) -ne $Type; $i++) { Start-Sleep -Milliseconds 100 }
-    if ((Get-ComboText $AutomationId) -ne $Type) { throw "'$Type' couldn't be selected in the '$AutomationId' list." }
+    if (-not (Wait-Until { (Get-ComboText $AutomationId) -eq $Type })) { throw "'$Type' couldn't be selected in the '$AutomationId' list." }
 }
 
 function Get-ComboItemName([string]$AutomationId) {
@@ -513,12 +536,10 @@ function Get-ComboItemName([string]$AutomationId) {
     $combo = Find-Control $AutomationId
     $expand = $combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     $isItem = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
-    $items = $null
-    for ($i = 0; $i -lt 20 -and -not $items.Count; $i++) {
+    $items = Wait-Until {
         if ($expand.Current.ExpandCollapseState -ne 'Expanded') { $expand.Expand() }
-        Start-Sleep -Milliseconds 150
-        $items = $combo.FindAll($Descendants, $isItem)
-    }
+        @($combo.FindAll($Descendants, $isItem))
+    } 3 150
     if ($expand.Current.ExpandCollapseState -eq 'Expanded') { $expand.Collapse() }
     @($items | ForEach-Object { $_.Current.Name })
 }
@@ -529,8 +550,7 @@ function Select-Domain([string]$Domain) { Select-ComboItem 'domain' $Domain }
 function Open-AdvancedSearch {
     # Avancée's popup, once it shows.
     Invoke-Element (Find-Control 'advanced')
-    for ($i = 0; $i -lt 20 -and -not (Find-ShownControl 'advanced_reset'); $i++) { Start-Sleep -Milliseconds 150 }
-    if (-not (Find-ShownControl 'advanced_reset')) { throw "Avancée's popup didn't open." }
+    if (-not (Wait-Until { Find-ShownControl 'advanced_reset' } 3 150)) { throw "Avancée's popup didn't open." }
     Start-Sleep -Milliseconds 150
 }
 
@@ -545,8 +565,7 @@ function Close-AdvancedSearch {
     $reset = Find-ShownControl 'advanced_reset'
     if (-not $reset) { return }
     Send-Key 0x1B (Get-HolderWindow $reset)
-    for ($i = 0; $i -lt 20 -and (Find-ShownControl 'advanced_reset'); $i++) { Start-Sleep -Milliseconds 150 }
-    if (Find-ShownControl 'advanced_reset') { throw "Échap didn't close Avancée's popup." }
+    if (-not (Wait-Until { -not (Find-ShownControl 'advanced_reset') } 3 150)) { throw "Échap didn't close Avancée's popup." }
 }
 
 function Select-AdvancedButton([string]$Name) {
@@ -597,11 +616,7 @@ function Test-SearchRunning {
 
 function Wait-SearchEnd([int]$TimeoutSeconds = 30) {
     # Until Rechercher is back and Annuler gone, then a moment for the grid to draw its rows.
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    while (Test-SearchRunning) {
-        if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw "The search didn't end within $TimeoutSeconds seconds." }
-        Start-Sleep -Milliseconds 50
-    }
+    if (-not (Wait-Until { -not (Test-SearchRunning) } $TimeoutSeconds 50)) { throw "The search didn't end within $($TimeoutSeconds * (Get-UIPatience)) seconds." }
     Start-Sleep -Milliseconds 300
 }
 
@@ -612,11 +627,10 @@ function Invoke-Search {
     $countBefore = (Find-Control 'results_count').Current.Name
     $timeBefore = (Find-Control 'search_time').Current.Name
     (Find-Control 'button').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($watch.ElapsedMilliseconds -lt 1500 -and -not (Test-SearchRunning) -and -not (Find-ShownControl 'search_hint_text') -and
-           (Find-Control 'results_count').Current.Name -eq $countBefore -and (Find-Control 'search_time').Current.Name -eq $timeBefore) {
-        Start-Sleep -Milliseconds 20
-    }
+    $null = Wait-Until {
+        (Test-SearchRunning) -or (Find-ShownControl 'search_hint_text') -or
+        (Find-Control 'results_count').Current.Name -ne $countBefore -or (Find-Control 'search_time').Current.Name -ne $timeBefore
+    } 1.5 20
     Wait-SearchEnd
 }
 
@@ -630,10 +644,7 @@ function Start-SlowSearch([string]$Domain, [string]$Prefix) {
     Set-Text 'search_term' ''
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     (Find-Control 'button').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    while (-not (Find-ShownControl 'cancel_search')) {
-        if ($watch.ElapsedMilliseconds -ge 5000) { throw "Annuler didn't show up after Rechercher." }
-        Start-Sleep -Milliseconds 20
-    }
+    if (-not (Wait-Until { Find-ShownControl 'cancel_search' } 5 20)) { throw "Annuler didn't show up after Rechercher." }
     $watch
 }
 
@@ -687,16 +698,16 @@ function Wait-ResultName([string]$Expected, [int]$TimeoutMilliseconds = 10000) {
     # when those don't say it, from the grid's items (Get-ResultItemName). The grid draws the rows a filter brings back a
     # little after the filter closes; on CI's runner some stayed without readable cells however long it waited, though
     # the page counted them. When the time is up, both reads and the page's count go to the output.
-    $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    do {
-        $names = (Get-ResultName) -join ', '
-        if ($names -eq $Expected) { return $names }
-        $itemNames = (Get-ResultItemName) -join ', '
-        if ($itemNames -eq $Expected) { return $itemNames }
-        Start-Sleep -Milliseconds 150
-    } while ($watch.ElapsedMilliseconds -lt $TimeoutMilliseconds)
-    Write-Host "      (expected $Expected; the cells read $names; the items read $itemNames; the page's count says '$((Find-Control 'results_count').Current.Name)')"
-    $names
+    $read = @{ Names = ''; Items = ''; Found = $null }
+    $found = Wait-Until {
+        $read.Names = (Get-ResultName) -join ', '
+        if ($read.Names -eq $Expected) { $read.Found = $read.Names; return $true }
+        $read.Items = (Get-ResultItemName) -join ', '
+        if ($read.Items -eq $Expected) { $read.Found = $read.Items; return $true }
+    } ($TimeoutMilliseconds / 1000) 150
+    if ($found) { return $read.Found }
+    Write-Host "      (expected $Expected; the cells read $($read.Names); the items read $($read.Items); the page's count says '$((Find-Control 'results_count').Current.Name)')"
+    $read.Names
 }
 
 function Get-ResultRowElement {
@@ -722,10 +733,7 @@ function Get-LoggedQuery {
 function Wait-LoggedCommand([string]$Command, [int]$Skip, [int]$Count = 1) {
     # Until $Count $Command were sent since the query $Skip, or for 5 s: the check then says what it found. OK closes a
     # dialog first and acts after (Show-Dialog), so Close-OwnedDialog's fixed wait can end before anything was sent.
-    for ($i = 0; $i -lt 50; $i++) {
-        if (@(Get-LoggedQuery | Select-Object -Skip $Skip | Where-Object Command -eq $Command).Count -ge $Count) { return }
-        Start-Sleep -Milliseconds 100
-    }
+    $null = Wait-Until { @(Get-LoggedQuery | Select-Object -Skip $Skip | Where-Object Command -eq $Command).Count -ge $Count } 5
 }
 
 function Format-Query($Query) {
@@ -822,8 +830,7 @@ function Select-ResultRow([string]$Name) {
     if (-not $row) { throw "$Name isn't in the results." }
     $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     $selection = Find-Control 'selection_text'
-    for ($i = 0; $i -lt 30 -and $selection.Current.Name -ne "$Name sélectionné"; $i++) { Start-Sleep -Milliseconds 100 }
-    if ($selection.Current.Name -ne "$Name sélectionné") { throw "Couldn't select $Name (selection: '$($selection.Current.Name)')." }
+    if (-not (Wait-Until { $selection.Current.Name -eq "$Name sélectionné" } 3)) { throw "Couldn't select $Name (selection: '$($selection.Current.Name)')." }
 }
 
 function Add-ResultRow([string]$Name) {
@@ -836,7 +843,7 @@ function Add-ResultRow([string]$Name) {
     $before = (Find-Control 'selection_text').Current.Name
     $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
     $selection = Find-Control 'selection_text'
-    for ($i = 0; $i -lt 30 -and $selection.Current.Name -eq $before; $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Wait-Until { $selection.Current.Name -ne $before } 3
 }
 
 function Get-AppWindow {
@@ -869,11 +876,8 @@ function Open-ResultMenu {
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
         (Find-Control 'data_grid').SetFocus()
         Send-Key 0x5D
-        for ($i = 0; $i -lt 10; $i++) {
-            $items = Get-OpenMenuItem
-            if ($items.Count) { return $items }
-            Start-Sleep -Milliseconds 200
-        }
+        $items = Wait-Until { @(Get-OpenMenuItem) } 2 200
+        if ($items) { return $items }
     }
     throw "The right-click menu didn't open."
 }
@@ -899,15 +903,14 @@ function Open-MenuGroup([string]$Group) {
     if (-not $parent.Current.IsEnabled) { return @() }
     $parent.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     # The popup fills in over a few moments: wait until every item expected is listed (or what's there after 3 s).
-    $items = @()
-    for ($i = 0; $i -lt 20; $i++) {
+    $listed = @{ Items = @() }
+    $null = Wait-Until {
         # UI Automation lists a submenu's items twice (under the submenu and under its popup): each name once.
         $seen = @{}
-        $items = @(Get-OpenMenuItem | Where-Object { $menuGroups.Keys -notcontains $_.Current.Name -and -not $seen.ContainsKey($_.Current.Name) } | ForEach-Object { $seen[$_.Current.Name] = $true; $_ })
-        if ($items.Count -ge @($menuGroups[$Group]).Count) { return $items }
-        Start-Sleep -Milliseconds 150
-    }
-    if ($items.Count) { return $items }
+        $listed.Items = @(Get-OpenMenuItem | Where-Object { $menuGroups.Keys -notcontains $_.Current.Name -and -not $seen.ContainsKey($_.Current.Name) } | ForEach-Object { $seen[$_.Current.Name] = $true; $_ })
+        $listed.Items.Count -ge @($menuGroups[$Group]).Count
+    } 3 150
+    if ($listed.Items.Count) { return $listed.Items }
     throw "The '$Group' submenu didn't open."
 }
 
@@ -942,13 +945,12 @@ function Invoke-ResultMenuItem([string]$Header) {
 }
 
 function Wait-AnyDialog {
-    # A Repère dialog: a window owned by the main one that has the dialog's Annuler/Fermer button.
-    for ($i = 0; $i -lt 20; $i++) {
+    # A Repère dialog: a window owned by the main one that has the dialog's Annuler/Fermer button (5 s at most).
+    Wait-Until {
         foreach ($top in Get-AppWindow) {
             if (Get-DialogPart $top 'dialog_cancel') { return $top }
         }
-        Start-Sleep -Milliseconds 250
-    }
+    } 5 250
 }
 
 function Open-ActionDialog([string]$Name, [string]$MenuItem, [string]$Title, [string]$Expected) {
@@ -992,11 +994,7 @@ function Invoke-Check([string]$Name, [scriptblock]$Body) {
 function Test-Foreground($Window) {
     # Whether $Window is the one Windows has in front, once a window has closed (2 s at most): not another application's.
     $handle = [IntPtr]$Window.Current.NativeWindowHandle
-    for ($i = 0; $i -lt 20; $i++) {
-        if ([RepereFocus]::GetForegroundWindow() -eq $handle) { return $true }
-        Start-Sleep -Milliseconds 100
-    }
-    $false
+    [bool](Wait-Until { [RepereFocus]::GetForegroundWindow() -eq $handle } 2)
 }
 
 function Wait-Dialog([string]$Title, [int]$Seconds = 10) {
@@ -1004,25 +1002,21 @@ function Wait-Dialog([string]$Title, [int]$Seconds = 10) {
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window),
         [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Title))
-    for ($i = 0; $i -lt $Seconds * 4; $i++) {
-        $dialog = $window.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-        if ($dialog) { return $dialog }
-        Start-Sleep -Milliseconds 250
-    }
+    $dialog = Wait-Until { $window.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition) } $Seconds 250
+    if ($dialog) { return $dialog }
     throw "The '$Title' dialog didn't open."
 }
 
 function Wait-ActionNotice([string]$Expected) {
     # What the status bar says after an action that went well, once it says $Expected (or after 3 s): there's no window
     # then. A notice from an earlier action may still show meanwhile.
-    $text = ''
-    for ($i = 0; $i -lt 20; $i++) {
+    $said = @{ Text = '' }
+    $null = Wait-Until {
         $notice = Find-ShownControl 'action_notice'
-        $text = if ($notice) { $notice.Current.Name } else { '' }
-        if ($text -eq $Expected) { break }
-        Start-Sleep -Milliseconds 150
-    }
-    $text
+        $said.Text = if ($notice) { $notice.Current.Name } else { '' }
+        $said.Text -eq $Expected
+    } 3 150
+    $said.Text
 }
 
 function Test-ReportShown {
@@ -1033,13 +1027,13 @@ function Test-ReportShown {
 function Wait-FailureReport([string]$Title) {
     # The report of an action that failed somewhere: a dialog named after the action, like its confirmation was, so
     # it's told apart by its first line.
-    for ($i = 0; $i -lt 40; $i++) {
+    $report = Wait-Until {
         foreach ($top in Get-AppWindow) {
             $message = Get-DialogPart $top 'dialog_message'
             if ($top.Current.Name -eq $Title -and $message -and $message.Current.Name.StartsWith('✖')) { return $top }
         }
-        Start-Sleep -Milliseconds 250
-    }
+    } 10 250
+    if ($report) { return $report }
     throw "No '$Title' report of a failure opened."
 }
 
@@ -1055,11 +1049,8 @@ function Wait-OwnedDialog($Owner, [string]$Title) {
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window),
         [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Title))
-    for ($i = 0; $i -lt 40; $i++) {
-        $dialog = $Owner.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-        if ($dialog) { return $dialog }
-        Start-Sleep -Milliseconds 250
-    }
+    $dialog = Wait-Until { $Owner.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition) } 10 250
+    if ($dialog) { return $dialog }
     throw "The '$Title' dialog didn't open over '$($Owner.Current.Name)'."
 }
 
@@ -1156,7 +1147,7 @@ function Close-Dialog($Dialog, [string]$Button) {
 
 function Wait-DialogsClosed {
     # The main window is enabled again once every dialog is closed (they're modal).
-    for ($i = 0; $i -lt 40 -and -not (Test-WindowEnabled); $i++) { Start-Sleep -Milliseconds 250 }
+    $null = Wait-Until { Test-WindowEnabled } 10 250
     Start-Sleep -Milliseconds 300
 }
 
@@ -1173,7 +1164,7 @@ function Test-BitLockerNote {
     Invoke-Check 'Clés BitLocker says when there are none, in a toast rather than a window' {
         param($problems)
         Select-ResultRow 'ORD-02'
-        Invoke-ResultMenuItem $script:ResultMenuItems[2]
+        Invoke-ResultMenuItem 'Clés BitLocker…'
         $notice = Wait-ActionNotice 'Clés BitLocker : ORD-02 : aucune clé BitLocker'
         if ($notice -ne 'Clés BitLocker : ORD-02 : aucune clé BitLocker') { $problems.Add("the toast says '$notice'") }
         if (@(Get-AppWindow | Where-Object { Get-DialogPart $_ 'dialog_cancel' }).Count) { $problems.Add('a window opened') }
@@ -1184,7 +1175,7 @@ function Test-BitLockerNote {
         Select-ResultRow 'ORD-01'
         Add-ResultRow 'ORD-02'
         Add-ResultRow 'ORD-09'
-        Invoke-ResultMenuItem $script:ResultMenuItems[2]
+        Invoke-ResultMenuItem 'Clés BitLocker…'
         $dialog = Wait-Dialog 'Clés BitLocker'
         Start-Sleep -Milliseconds 300
         $notes = Get-DialogPart $dialog 'bitlocker_notes'
@@ -1195,7 +1186,8 @@ function Test-BitLockerNote {
     }
 }
 
-# The right-click menu's items, in order: Test-ResultMenu and Test-RemoteActions pick them by index.
+# The right-click menu's items, in order: Test-ResultMenu and Test-RemoteActions pick them by index, so don't insert any.
+# A new check names its item instead (Invoke-ResultMenuItem 'Groupes…').
 $script:ResultMenuItems = "Modifier la description…", "Déplacer vers…", "Clés BitLocker…", "Mot de passe LAPS…", "Activer", "Désactiver…", "Supprimer de l'AD…", "Vérifier en ligne", "Caractéristiques…", "Bureau à distance", "Gestion de l'ordinateur", "Ouvrir C$", "PowerShell à distance", "Services", "Observateur d'événements", "Redémarrer…", "Annuler le redémarrage", "Forcer les stratégies (gpupdate)", "Groupes…", "Prendre la main…", "Utilisateurs connectés…"
 
 function Test-ResultMenu {
@@ -1944,7 +1936,7 @@ function Wait-SpecsWindow([string]$Name, [int]$Seconds = 10) {
     # long it may take to open (Wait-Dialog).
     $specsWindow = Wait-Dialog "Caractéristiques — $Name" $Seconds
     $status = Get-DialogPart $specsWindow 'spec_status'
-    for ($i = 0; $i -lt 120 -and $status.Current.Name -notmatch '^(Lu en|Échec|Lecture annulée|Inventaire SCCM)'; $i++) { Start-Sleep -Milliseconds 250 }
+    $null = Wait-Until { $status.Current.Name -match '^(Lu en|Échec|Lecture annulée|Inventaire SCCM)' } 30 250
     $specsWindow
 }
 
@@ -1957,7 +1949,7 @@ function Get-SpecsValue($SpecsWindow, [string]$AutomationId) {
 function Close-SpecsWindow($SpecsWindow) {
     $title = $SpecsWindow.Current.Name
     $SpecsWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-    for ($i = 0; $i -lt 20 -and @(Get-AppWindow | Where-Object { $_.Current.Name -eq $title }).Count; $i++) { Start-Sleep -Milliseconds 250 }
+    $null = Wait-Until { -not @(Get-AppWindow | Where-Object { $_.Current.Name -eq $title }).Count } 5 250
 }
 
 function Test-SpecsWindow {
@@ -2233,7 +2225,7 @@ function Open-MoveDialog([string]$Via = 'menu') {
     # domain's OUs are shown (move_status is collapsed then, so UI Automation no longer finds it).
     if ($Via -eq 'menu') { Invoke-ResultMenuItem 'Déplacer vers…' } else { Invoke-Element (Find-Control 'act_move') }
     $dialog = Wait-Dialog 'Déplacer vers…'
-    for ($i = 0; $i -lt 40 -and (Get-DialogPart $dialog 'move_status'); $i++) { Start-Sleep -Milliseconds 250 }
+    $null = Wait-Until { -not (Get-DialogPart $dialog 'move_status') } 10 250
     $status = Get-DialogPart $dialog 'move_status'
     if ($status) { throw "The OUs aren't shown: '$($status.Current.Name)'." }
     $dialog
@@ -2597,11 +2589,8 @@ function Get-HeaderWidthRatio([string]$Grid, [string]$Name, [string]$Base) {
 function Open-ColumnMenu {
     # The Colonnes button's menu: its items.
     Invoke-Element (Find-Control 'columns')
-    for ($i = 0; $i -lt 20; $i++) {
-        $items = @(Get-OpenMenuItem)
-        if ($items.Count) { return $items }
-        Start-Sleep -Milliseconds 150
-    }
+    $items = Wait-Until { @(Get-OpenMenuItem) } 3 150
+    if ($items) { return $items }
     throw "The Colonnes menu didn't open."
 }
 
@@ -2770,8 +2759,7 @@ function Open-ColumnFilterList([string]$Key, [string]$Grid = 'data_grid', [strin
     $button = Find-ColumnFilterButton $Key $Grid
     if (-not $button) { throw "No funnel on the $Key column." }
     Invoke-Element $button
-    for ($i = 0; $i -lt 20 -and -not (Find-ShownControl "$($Prefix)colfilter_ok"); $i++) { Start-Sleep -Milliseconds 150 }
-    if (-not (Find-ShownControl "$($Prefix)colfilter_ok")) { throw "The $Key column's filter didn't open." }
+    if (-not (Wait-Until { Find-ShownControl "$($Prefix)colfilter_ok" } 3 150)) { throw "The $Key column's filter didn't open." }
     Start-Sleep -Milliseconds 200
 }
 
@@ -2825,7 +2813,7 @@ function Set-ColumnFilterTicked([string[]]$Ticked, [string]$Prefix = '') {
 function Close-ColumnFilterList([string]$Button = 'ok', [string]$Prefix = '') {
     # OK, Annuler or Effacer le filtre, then waits for the list to close and the grid to follow.
     Invoke-Element (Find-Control "$($Prefix)colfilter_$Button")
-    for ($i = 0; $i -lt 20 -and (Find-ShownControl "$($Prefix)colfilter_ok"); $i++) { Start-Sleep -Milliseconds 150 }
+    $null = Wait-Until { -not (Find-ShownControl "$($Prefix)colfilter_ok") } 3 150
     Start-Sleep -Milliseconds 300
 }
 
@@ -3588,12 +3576,9 @@ function Wait-ComputerDetailValue($Details, [string]$Id, [string]$Expected) {
     # A value the window shows once a change is made and it has read the computer again (15 s at most): what it shows.
     # The change runs in the background, then the window reads the computer again: on a slow runner, the window's
     # first change took more than 5 s.
-    for ($i = 0; $i -lt 75; $i++) {
-        $value = Get-ComputerDetailValue $Details $Id
-        if ($value -eq $Expected) { break }
-        Start-Sleep -Milliseconds 200
-    }
-    $value
+    $shown = @{ Value = $null }
+    $null = Wait-Until { $shown.Value = Get-ComputerDetailValue $Details $Id; $shown.Value -eq $Expected } 15 200
+    $shown.Value
 }
 
 function Get-ComputerDetailGroup($Details) {
@@ -3819,12 +3804,12 @@ function Select-DialogRow($Dialog, [string]$FirstCell) {
 
 function Wait-ReportDialog {
     # The dialog that reports an action (it has a message), once the one before it has closed.
-    for ($i = 0; $i -lt 20; $i++) {
+    $report = Wait-Until {
         foreach ($top in Get-AppWindow) {
             if (Get-DialogPart $top 'dialog_message') { return $top }
         }
-        Start-Sleep -Milliseconds 250
-    }
+    } 5 250
+    if ($report) { return $report }
     throw 'No report dialog opened.'
 }
 
@@ -4049,11 +4034,8 @@ function Get-RecentMenuItem([string]$Button = 'recent_searches') {
     # Opens Recherches récentes (the computers', or a page's: user_recent, group_recent) and returns its items (the
     # searches, then Effacer…), menu left open.
     Invoke-Element (Find-Control $Button)
-    for ($i = 0; $i -lt 20; $i++) {
-        $items = @(Get-OpenMenuItem)
-        if ($items.Count) { return $items }
-        Start-Sleep -Milliseconds 150
-    }
+    $items = Wait-Until { @(Get-OpenMenuItem) } 3 150
+    if ($items) { return $items }
     throw "Recherches récentes didn't open."
 }
 
@@ -4066,7 +4048,7 @@ function Open-OuPicker([string]$Via = 'scope_ou') {
     # Chercher dans une OU, from Une OU or Choisir…: its window, once the domain's OUs are shown.
     if ($Via -eq 'scope_ou') { Select-AdvancedButton 'scope_ou' } else { Invoke-Element (Find-Control 'advanced_ou_pick') }
     $dialog = Wait-Dialog 'Chercher dans une OU'
-    for ($i = 0; $i -lt 40 -and (Get-DialogPart $dialog 'move_status'); $i++) { Start-Sleep -Milliseconds 250 }
+    $null = Wait-Until { -not (Get-DialogPart $dialog 'move_status') } 10 250
     if (Get-DialogPart $dialog 'move_status') { throw "The OUs aren't shown: '$((Get-DialogPart $dialog 'move_status').Current.Name)'." }
     $dialog
 }
@@ -4075,8 +4057,7 @@ function Close-OuPicker($Dialog, [string]$Button = 'move_ok') {
     # Choisir or Annuler, then Avancée's popup opens again.
     Invoke-Element (Get-DialogPart $Dialog $Button)
     Wait-DialogsClosed
-    for ($i = 0; $i -lt 20 -and -not (Find-ShownControl 'advanced_reset'); $i++) { Start-Sleep -Milliseconds 150 }
-    if (-not (Find-ShownControl 'advanced_reset')) { throw "Avancée's popup didn't open again." }
+    if (-not (Wait-Until { Find-ShownControl 'advanced_reset' } 3 150)) { throw "Avancée's popup didn't open again." }
 }
 
 function Test-AdvancedSearch {
@@ -4628,11 +4609,8 @@ function Get-MoveRootBox($SettingsWindow, [string]$Name) {
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox),
         [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Name))
-    for ($i = 0; $i -lt 40; $i++) {
-        $box = $SettingsWindow.FindFirst($Descendants, $condition)
-        if ($box) { return $box }
-        Start-Sleep -Milliseconds 250
-    }
+    $box = Wait-Until { $SettingsWindow.FindFirst($Descendants, $condition) } 10 250
+    if ($box) { return $box }
     throw "No '$Name' check box in Déplacer vers."
 }
 
@@ -4652,7 +4630,7 @@ function Invoke-UserSearch([string]$Domain, [string]$Type, [string]$Text) {
     Select-ComboItem 'user_search_type' $Type
     (Find-Control 'user_query').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
     Invoke-Element (Find-Control 'user_search')
-    for ($i = 0; $i -lt 40 -and -not (Find-Control 'user_search').Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Wait-Until { (Find-Control 'user_search').Current.IsEnabled } 4
     Start-Sleep -Milliseconds 200
     @(Get-DialogRow (Find-Control 'user_grid'))
 }
@@ -5225,7 +5203,7 @@ function Test-ToolbarFit([string]$Prefix, [string]$LastButton, $Problems) {
 
 function Wait-UserComputer {
     # After Ordinateurs de l'utilisateur: until the Ordinateurs page shows and its search has ended.
-    for ($i = 0; $i -lt 20 -and -not (Find-ShownControl 'prefix'); $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Wait-Until { Find-ShownControl 'prefix' }
     Start-Sleep -Milliseconds 200
     Wait-SearchEnd
 }
@@ -5258,33 +5236,21 @@ function Open-UserMenuItem([string]$Name) {
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
         (Find-Control 'user_grid').SetFocus()
         Send-Key 0x5D
-        for ($i = 0; $i -lt 10; $i++) {
-            $item = @(Get-OpenMenuItem | Where-Object { $_.Current.Name -eq $top })[0]
-            if ($item) { break }
-            Start-Sleep -Milliseconds 200
-        }
+        $item = Wait-Until { @(Get-OpenMenuItem | Where-Object { $_.Current.Name -eq $top })[0] } 2 200
         if ($item) { break }
     }
     if (-not $item) { throw "No '$top' in the right-click menu." }
     if (-not $group -or -not $item.Current.IsEnabled) { return $item }
     $item.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    for ($i = 0; $i -lt 20; $i++) {
-        $found = @(Get-OpenMenuItem | Where-Object { $_.Current.Name -eq $Name })[0]
-        if ($found) { return $found }
-        Start-Sleep -Milliseconds 150
-    }
+    $found = Wait-Until { @(Get-OpenMenuItem | Where-Object { $_.Current.Name -eq $Name })[0] } 3 150
+    if ($found) { return $found }
     throw "No '$Name' in the '$group' submenu."
 }
 
 function Wait-UserRowGone([string]$Name) {
     # Whether the Utilisateurs grid lost the row named $Name (5 s at most): the delete is confirmed by then.
     $isCell = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock')
-    for ($i = 0; $i -lt 25; $i++) {
-        $names = @((Find-Control 'user_grid').FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name })
-        if ($names -notcontains $Name) { return $true }
-        Start-Sleep -Milliseconds 200
-    }
-    $false
+    [bool](Wait-Until { @((Find-Control 'user_grid').FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -notcontains $Name } 5 200)
 }
 
 function Test-UserRemoval {
@@ -5496,7 +5462,7 @@ function Show-UserPage {
     # The Utilisateurs tab, until its page shows (right after the app starts, a click can be lost).
     for ($i = 0; $i -lt 3 -and -not (Find-ShownControl 'user_query'); $i++) {
         Invoke-Element (Find-Control 'tab_users')
-        for ($j = 0; $j -lt 10 -and -not (Find-ShownControl 'user_query'); $j++) { Start-Sleep -Milliseconds 200 }
+        $null = Wait-Until { Find-ShownControl 'user_query' } 2 200
     }
 }
 
@@ -5514,7 +5480,7 @@ function Open-UserDetail([string]$Type, [string]$Text, [string]$Name) {
 function Wait-DetailRead($Window) {
     # A Propriétés window reads AD in the background, its status « Lecture » meanwhile: until it clears (10 s at most),
     # then a moment for the cards to be drawn.
-    for ($i = 0; $i -lt 100 -and $Window.Current.ItemStatus -eq 'Lecture'; $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Wait-Until { $Window.Current.ItemStatus -ne 'Lecture' } 10
     Start-Sleep -Milliseconds 200
 }
 
@@ -5536,7 +5502,7 @@ function Close-UserDetail($Details) {
     # until it's gone from the main window's.
     $name = $Details.Current.Name
     $Details.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-    for ($i = 0; $i -lt 20 -and @(Get-AppWindow | Where-Object { $_.Current.Name -eq $name }).Count; $i++) { Start-Sleep -Milliseconds 150 }
+    $null = Wait-Until { -not @(Get-AppWindow | Where-Object { $_.Current.Name -eq $name }).Count } 3 150
     Start-Sleep -Milliseconds 300
 }
 
@@ -6262,7 +6228,7 @@ function Show-GroupPage {
     # The Groupes tab, until its page shows.
     for ($i = 0; $i -lt 3 -and -not (Find-ShownControl 'group_query'); $i++) {
         Invoke-Element (Find-Control 'tab_groups')
-        for ($j = 0; $j -lt 10 -and -not (Find-ShownControl 'group_query'); $j++) { Start-Sleep -Milliseconds 200 }
+        $null = Wait-Until { Find-ShownControl 'group_query' } 2 200
     }
 }
 
@@ -6273,7 +6239,7 @@ function Invoke-GroupSearch([string]$Domain, [string]$Type, [string]$Text) {
     Select-ComboItem 'group_search_type' $Type
     (Find-Control 'group_query').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
     Invoke-Element (Find-Control 'group_search')
-    for ($i = 0; $i -lt 40 -and -not (Find-Control 'group_search').Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Wait-Until { (Find-Control 'group_search').Current.IsEnabled } 4
     Start-Sleep -Milliseconds 200
     @(Get-DialogRow (Find-Control 'group_grid'))
 }
@@ -6294,11 +6260,8 @@ function Open-GroupMenuItem([string]$Name) {
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
         (Find-Control 'group_grid').SetFocus()
         Send-Key 0x5D
-        for ($i = 0; $i -lt 10; $i++) {
-            $item = @(Get-OpenMenuItem | Where-Object { $_.Current.Name -eq $Name })[0]
-            if ($item) { return $item }
-            Start-Sleep -Milliseconds 200
-        }
+        $item = Wait-Until { @(Get-OpenMenuItem | Where-Object { $_.Current.Name -eq $Name })[0] } 2 200
+        if ($item) { return $item }
     }
     throw "No '$Name' in the right-click menu."
 }
@@ -6321,7 +6284,7 @@ function Open-GroupDetail([string]$Type, [string]$Text, [string]$Name, [string]$
 function Wait-PageSearch([string]$Prefix) {
     # Until a page's Rechercher is back (the search ended), then a moment for the grid.
     Start-Sleep -Milliseconds 200
-    for ($i = 0; $i -lt 50 -and -not (Find-Control "$($Prefix)_search").Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Wait-Until { (Find-Control "$($Prefix)_search").Current.IsEnabled } 5
     Start-Sleep -Milliseconds 300
 }
 
@@ -6407,10 +6370,7 @@ function Start-SlowPageSearch([string]$Prefix, [string]$Domain, [string]$Type, [
     (Find-Control "$($Prefix)_query").GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     Invoke-Element (Find-Control "$($Prefix)_search")
-    while (-not (Find-ShownControl "$($Prefix)_cancel")) {
-        if ($watch.ElapsedMilliseconds -ge 5000) { throw "Annuler didn't show up after Rechercher ($Prefix)." }
-        Start-Sleep -Milliseconds 20
-    }
+    if (-not (Wait-Until { Find-ShownControl "$($Prefix)_cancel" } 5 20)) { throw "Annuler didn't show up after Rechercher ($Prefix)." }
     $watch
 }
 
@@ -6956,13 +6916,9 @@ function Get-DialogPartName($Dialog, [string]$AutomationId) {
 
 function Wait-NextName($Dialog, [string]$Expected) {
     # The name shown, once it's $Expected or after 8 s: a read runs after the last key, in the background.
-    $shown = ''
-    for ($i = 0; $i -lt 32; $i++) {
-        $shown = Get-DialogPartName $Dialog 'next_name'
-        if ($shown -ceq $Expected) { break }
-        Start-Sleep -Milliseconds 250
-    }
-    $shown
+    $shown = @{ Name = '' }
+    $null = Wait-Until { $shown.Name = Get-DialogPartName $Dialog 'next_name'; $shown.Name -ceq $Expected } 8 250
+    $shown.Name
 }
 
 function Test-NextName {
@@ -7445,11 +7401,7 @@ function Get-NextNameQueryCount {
 
 function Wait-NextNameQuery([int]$Before) {
     # Whether AD was read since $Before, within 4 s.
-    for ($i = 0; $i -lt 16; $i++) {
-        if ((Get-NextNameQueryCount) -gt $Before) { return $true }
-        Start-Sleep -Milliseconds 250
-    }
-    $false
+    [bool](Wait-Until { (Get-NextNameQueryCount) -gt $Before } 4 250)
 }
 
 function Test-NextNameWindow {
@@ -8220,11 +8172,7 @@ function Test-ChangelogClosed($Owner) {
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window),
         [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'Nouveautés'))
-    for ($i = 0; $i -lt 20; $i++) {
-        if (-not $Owner.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)) { return $true }
-        Start-Sleep -Milliseconds 150
-    }
-    $false
+    [bool](Wait-Until { -not $Owner.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition) } 3 150)
 }
 
 function Test-ChangelogContent($Dialog, [string]$Current, [string[]]$Sections, $Problems) {
@@ -8479,11 +8427,7 @@ function Find-PopupElement([string]$AutomationId) {
 
 function Wait-ShownPopupControl([string]$AutomationId) {
     # Find-ShownPopupControl, waiting a few seconds for the control to show.
-    for ($i = 0; $i -lt 20; $i++) {
-        $found = Find-ShownPopupControl $AutomationId
-        if ($found) { return $found }
-        Start-Sleep -Milliseconds 250
-    }
+    Wait-Until { Find-ShownPopupControl $AutomationId } 5 250
 }
 
 function Invoke-PopupControl([string]$AutomationId) {
@@ -8578,22 +8522,22 @@ function Select-Theme([string]$Name) {
     $expand.Expand()
     (Find-ThemeRow $list $Name).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
     if ($expand.Current.ExpandCollapseState -eq 'Expanded') { $expand.Collapse() }
-    for ($i = 0; $i -lt 20 -and (Get-ChosenScheme) -ne $Name; $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Wait-Until { (Get-ChosenScheme) -eq $Name }
 }
 
 function Wait-WindowBackground($Target, [string]$Color) {
     # The color drawn near a window's bottom right corner, past its content, its theme's background: as #RRGGBB, once
     # it's $Color, or what it is after a few seconds.
     Initialize-WindowImage
-    for ($i = 0; $i -lt 30; $i++) {
+    $seen = @{ Drawn = '' }
+    $null = Wait-Until {
         $image = Get-WindowImage $Target
         $pixel = $image.Bitmap.GetPixel($image.Bitmap.Width - 24, $image.Bitmap.Height - 24)
         $image.Bitmap.Dispose()
-        $drawn = '#{0:X2}{1:X2}{2:X2}' -f $pixel.R, $pixel.G, $pixel.B
-        if ($drawn -eq $Color) { break }
-        Start-Sleep -Milliseconds 100
-    }
-    $drawn
+        $seen.Drawn = '#{0:X2}{1:X2}{2:X2}' -f $pixel.R, $pixel.G, $pixel.B
+        $seen.Drawn -eq $Color
+    } 3
+    $seen.Drawn
 }
 
 function Get-ChosenScheme {
@@ -8623,13 +8567,9 @@ function Read-SavedAppearance {
 
 function Wait-SavedAppearance([scriptblock]$Done) {
     # apparence.json once $Done (given its settings) is true, or what it holds after a few seconds.
-    $saved = $null
-    for ($i = 0; $i -lt 20; $i++) {
-        $saved = Read-SavedAppearance
-        if ($saved -and (& $Done $saved)) { break }
-        Start-Sleep -Milliseconds 250
-    }
-    $saved
+    $read = @{ Saved = $null }
+    $null = Wait-Until { $read.Saved = Read-SavedAppearance; $read.Saved -and (& $Done $read.Saved) } 5 250
+    $read.Saved
 }
 
 function Format-SavedTheme($Saved) {
@@ -8719,12 +8659,9 @@ function Test-ActionBar {
 function Wait-ResultsCount([string]$Expected) {
     # After the filter box changes, Repère shows the rows, updates the action bar, then the label: returns the label
     # once it reads $Expected, or after a few seconds.
-    for ($i = 0; $i -lt 20; $i++) {
-        $label = (Find-Control 'results_count').Current.Name
-        if ($label -eq $Expected) { break }
-        Start-Sleep -Milliseconds 250
-    }
-    $label
+    $shown = @{ Label = '' }
+    $null = Wait-Until { $shown.Label = (Find-Control 'results_count').Current.Name; $shown.Label -eq $Expected } 5 250
+    $shown.Label
 }
 
 function Test-NotFoundWidth {
@@ -10038,7 +9975,7 @@ try {
         }
         # Then its prompts to turn WinRM on, at larger text sizes, which no other session checks (Repère starts again
         # for each).
-        Test-WinRMPromptFit $script:ResultMenuItems[12]
+        Test-WinRMPromptFit 'PowerShell à distance'
         Stop-App
     }
 
@@ -10048,7 +9985,7 @@ try {
         $env:REPERE_FAKEAD_WINRM_ON_ERROR = '1'
         $env:REPERE_FAKEAD_SPECS_DELAY = '1500'
         Start-App
-        Test-WinRMEnableError $script:ResultMenuItems[12]
+        Test-WinRMEnableError 'PowerShell à distance'
         Stop-App
         $env:REPERE_FAKEAD_WINRM_ON_ERROR = $null
         $env:REPERE_FAKEAD_SPECS_DELAY = $previousSpecsDelay
