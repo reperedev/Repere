@@ -317,11 +317,6 @@ function Get-DefaultDomain([string[]]$Domains) {
     if ($own) { $own } else { $Domains | Select-Object -First 1 }
 }
 
-function Get-SearchThreadCount([int]$DomainCount) {
-    # The search runspaces opened at once (below): one per domain, at least 2 and at most 4.
-    [Math]::Min([Math]::Max($DomainCount, 2), 4)
-}
-
 function Show-DomainLookupDialog([string]$Reason, [string]$Domain) {
     # Said when Repère has no list of the forest's domains yet (a first start) and the forest gave none: why, with
     # Réessayer, Continuer avec $Domain (alone: its searches say whether it answers) and Quitter, which closing the
@@ -476,7 +471,7 @@ $searchSessionState.ImportPSModule($searchModule)
 # opened at once, one per domain, at least 2 and at most 4; up to 8 as needed. A forest of one domain then doesn't run
 # a search, a Propriétés read and a change one after the other, and a cancelled query stuck on a DC ends on its own
 # while the next searches go on.
-$searchThreadCount = Get-SearchThreadCount $domainList.Count
+$searchThreadCount = [Math]::Min([Math]::Max($domainList.Count, 2), 4)
 $searchPool = [runspacefactory]::CreateRunspacePool($searchThreadCount, 8, $searchSessionState, $Host)
 $null = $searchPool.BeginOpen($null, $null)
 
@@ -1782,7 +1777,8 @@ function Update-DomainList([string[]]$Domains) {
         }
         else { $script:win.MinWidth = $width }
     }
-    $null = $script:searchPool.SetMinRunspaces((Get-SearchThreadCount $Domains.Count))
+    # The search runspaces opened at once, as $searchThreadCount gives them for this many domains.
+    $null = $script:searchPool.SetMinRunspaces([Math]::Min([Math]::Max($Domains.Count, 2), 4))
     Write-Host ((Tr 'Domaines : {0}') -f ($Domains -join ', '))
     $added = @($Domains | Where-Object { $before -notcontains $_ })
     $removed = @($before | Where-Object { $Domains -notcontains $_ })

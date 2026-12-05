@@ -70,7 +70,7 @@ Describe 'The forest''s domains, read off the window''s thread' {
     BeforeAll {
         . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
         $ast = Get-RepereScriptAst $script:RepereMainScript
-        foreach ($name in 'Start-DomainLookup', 'Receive-DomainLookup', 'Read-SavedDomainList', 'Save-DomainList', 'Get-DefaultDomain', 'Get-SearchThreadCount',
+        foreach ($name in 'Start-DomainLookup', 'Receive-DomainLookup', 'Read-SavedDomainList', 'Save-DomainList', 'Get-DefaultDomain',
                           'Show-DomainLookupDialog', 'Resolve-DomainList', 'Update-DomainBox', 'Update-DomainList', 'Get-MainMinWidth', 'ConvertTo-Visibility') {
             $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
             . ([scriptblock]::Create($definition.Extent.Text))
