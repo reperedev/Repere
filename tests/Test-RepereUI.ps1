@@ -374,10 +374,22 @@ function Get-DesktopProblem {
     # Why the desktop can't be driven right now, or $null when it can. UI Automation and the windows of the tests live
     # on the desktop that receives the user's input, "Default". While the screen is locked, a screen saver runs or the
     # session is disconnected, that is another one (Winlogon, Screen-saver) or none this process may open, and every
-    # check that needs a window then fails as if Repère were broken. The type is defined here, not at the top of the
-    # script, so that Capture-Docs.ps1, which only takes this file's functions, has it too.
-    if (-not ('RepereDesktop' -as [type])) {
-        Add-Type @'
+    # check that needs a window then fails as if Repère were broken. Windows' lock screen (LockApp) can also come in
+    # front on "Default" itself, before that desktop loses the input: the focus is then on its InvokableLockContentControl.
+    Add-DesktopType
+    $name = [RepereDesktop]::InputDesktopName()
+    if ($null -eq $name) { return "the input desktop can't be opened, which is the case while Windows is locked or the session is disconnected" }
+    if ($name -ne 'Default') { return "the desktop that has the input is '$name', not the user's own ('Default'): Windows is locked or a screen saver is running" }
+    $foreground = [RepereDesktop]::ForegroundProcessId()
+    if ($foreground -and "$((Get-Process -Id $foreground -ErrorAction SilentlyContinue).ProcessName)" -eq 'LockApp') { return "Windows' lock screen (LockApp) is in front: Windows is locked, or locking" }
+    $null
+}
+
+function Add-DesktopType {
+    # What Get-DesktopProblem and Set-DisplayKeptOn ask Windows. Defined here, not at the top of the script, so that
+    # Capture-Docs.ps1, which only takes this file's functions, has it too.
+    if ('RepereDesktop' -as [type]) { return }
+    Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -385,6 +397,9 @@ public static class RepereDesktop {
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder info, int length, out int needed);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
     // The name of the desktop that has the input, or null when this process can't open it (as with the lock screen).
     public static string InputDesktopName() {
         IntPtr desktop = OpenInputDesktop(0, false, 0x0001);  // DESKTOP_READOBJECTS
@@ -396,13 +411,25 @@ public static class RepereDesktop {
         }
         finally { CloseDesktop(desktop); }
     }
+    // The process of the window in front, or 0.
+    public static uint ForegroundProcessId() {
+        uint processId = 0;
+        IntPtr window = GetForegroundWindow();
+        if (window != IntPtr.Zero) GetWindowThreadProcessId(window, out processId);
+        return processId;
+    }
+    // ES_CONTINUOUS, with ES_SYSTEM_REQUIRED and ES_DISPLAY_REQUIRED while on: the computer doesn't sleep and the
+    // screen doesn't turn off for being idle. Off: as Windows would have it.
+    public static void KeepDisplayOn(bool on) { SetThreadExecutionState(on ? 0x80000003u : 0x80000000u); }
 }
 '@
-    }
-    $name = [RepereDesktop]::InputDesktopName()
-    if ($null -eq $name) { return "the input desktop can't be opened, which is the case while Windows is locked or the session is disconnected" }
-    if ($name -ne 'Default') { return "the desktop that has the input is '$name', not the user's own ('Default'): Windows is locked or a screen saver is running" }
-    $null
+}
+
+function Set-DisplayKeptOn([bool]$On) {
+    # While the tests run, nobody touches the keyboard or the mouse: without this, Windows can turn the screen off and
+    # lock it in the middle of a run, and every check after that fails (Get-DesktopProblem then stops the run).
+    Add-DesktopType
+    [RepereDesktop]::KeepDisplayOn($On)
 }
 
 function Assert-DesktopUsable {
@@ -10157,6 +10184,7 @@ try {
     if ($missingSessions) { throw "No session '$($missingSessions -join "', '")' in Test-RepereUI.ps1, which tests\UISessions.psd1 lists." }
     $sessionEnvironment = @{}
     Get-ChildItem env: | Where-Object Name -like 'REPERE_*' | ForEach-Object { $sessionEnvironment[$_.Name] = $_.Value }
+    Set-DisplayKeptOn $true
     foreach ($sessionName in $sessionPlan.Run) {
         $currentSession = $sessionName
         $sessionChecks, $sessionFailed = $checks, $failed
@@ -10186,6 +10214,7 @@ catch {
 }
 finally {
     Stop-App
+    Set-DisplayKeptOn $false
     Remove-Item $queryLog -ErrorAction SilentlyContinue
     $env:APPDATA = $previousAppData
     Remove-Item $testAppData -Recurse -Force -ErrorAction SilentlyContinue
