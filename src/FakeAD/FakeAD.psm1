@@ -604,12 +604,13 @@ function Read-FakeADUnary($State) {
 }
 
 function Test-FakeADLike {
-    # AD's -like only knows the * wildcard (a literal * is \2a and a backslash \5c), and never matches an attribute that
-    # isn't set.
+    # AD's -like only knows the * wildcard (a literal * is \2a, a parenthesis \28 or \29, and a backslash \5c), and never
+    # matches an attribute that isn't set. An LDAP filter's value comes here as it was sent, still escaped: unescaped
+    # before, its \2a would be a wildcard.
     param($Value, [string]$Pattern)
 
     if ($null -eq $Value) { return $false }
-    $parts = foreach ($part in $Pattern -split '\*') { [regex]::Escape(($part -replace '\\2a', '*' -replace '\\5c', '\')) }
+    $parts = foreach ($part in $Pattern -split '\*') { [regex]::Escape(($part -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\')) }
     $regex = '^' + ($parts -join '.*') + '$'
     return [regex]::IsMatch($Value, $regex, 'IgnoreCase')
 }
@@ -870,7 +871,9 @@ function Test-FakeLdapUser($User, [string]$Filter) {
     }
     foreach ($clause in [regex]::Matches($Filter, '\(([^()&|!]+)\)')) {
         $text = $clause.Groups[1].Value
-        $value = if ($text -match '^[^=<>]+[<>]?=(.*)$') { $Matches[1] -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' } else { '' }
+        # As sent ($raw) for the -like clauses, which unescape it themselves (Test-FakeADLike); unescaped for the others.
+        $raw = if ($text -match '^[^=<>]+[<>]?=(.*)$') { $Matches[1] } else { '' }
+        $value = $raw -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\'
         $matched = switch -Regex ($text) {
             '^objectCategory=person$' { $true }
             '^objectClass=user$' { $true }
@@ -880,11 +883,11 @@ function Test-FakeLdapUser($User, [string]$Filter) {
             }
             '^lockoutTime>=1$' { [int64]$User.lockoutTime -ge 1 }
             '^userAccountControl:1\.2\.840\.113556\.1\.4\.803:=2$' { -not $User.Enabled }
-            '^description=' { Test-FakeADLike $User.Description $value }
+            '^description=' { Test-FakeADLike $User.Description $raw }
             '^distinguishedName=' { $User.DistinguishedName -eq $value }
             '^sAMAccountName=' { $User.SamAccountName -eq $value }
-            '^userPrincipalName=' { Test-FakeADLike $User.UserPrincipalName $value }
-            '^mail=' { Test-FakeADLike $User.mail $value }
+            '^userPrincipalName=' { Test-FakeADLike $User.UserPrincipalName $raw }
+            '^mail=' { Test-FakeADLike $User.mail $raw }
             '^displayName=' { $User.DisplayName -and $User.DisplayName -eq $value }
             '^name=' { $User.Name -eq $value }
             '^memberOf=' { [bool]@($script:Store.Groups | Where-Object { $_.DistinguishedName -eq $value -and $_.Members -contains $User.DistinguishedName }).Count }
@@ -2248,12 +2251,14 @@ function Test-FakeLdapGroup($Group, [string]$Filter) {
     }
     foreach ($clause in [regex]::Matches($Filter, '\(([^()&|!]+)\)')) {
         $text = $clause.Groups[1].Value
-        $value = if ($text -match '^[^=<>]+=(.*)$') { $Matches[1] -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' } else { '' }
+        # As sent ($raw) for the -like clauses, which unescape it themselves (Test-FakeADLike); unescaped for the others.
+        $raw = if ($text -match '^[^=<>]+=(.*)$') { $Matches[1] } else { '' }
+        $value = $raw -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\'
         $matched = switch -Regex ($text) {
             '^objectCategory=group$' { $true }
-            '^name=' { Test-FakeADLike $Group.Name $value }
+            '^name=' { Test-FakeADLike $Group.Name $raw }
             '^sAMAccountName=' { $Group.SamAccountName -eq $value }
-            '^description=' { Test-FakeADLike $Group.Description $value }
+            '^description=' { Test-FakeADLike $Group.Description $raw }
             '^anr=' { [bool]@($Group.Name, $Group.SamAccountName | Where-Object { $_ -and $_.StartsWith($value, [System.StringComparison]::OrdinalIgnoreCase) }).Count }
             '^member=' { $Group.Members -contains $value }
             # The groups in a group (Ajouter des membres… leaves its members out: (!(memberOf=<DN>))).
