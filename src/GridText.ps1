@@ -99,6 +99,8 @@ function Initialize-GridText($Grid) {
     $box.Padding = [System.Windows.Thickness]::new(0)
     $state = @{ Grid = $Grid; Box = $box; Press = $null; Block = $null; Anchor = 0; Dragging = $false }
     $box.Tag = $state
+    # Its Tag holds the state, not a hint: the TextBox style would name it from it.
+    [System.Windows.Automation.AutomationProperties]::SetName($box, (Tr 'Texte de la cellule'))
     $script:GridTexts[$Grid.Name] = $state
 
     # Its own menu, in Repère's language: the grid's actions aren't about this text.
