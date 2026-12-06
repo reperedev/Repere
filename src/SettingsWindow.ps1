@@ -114,10 +114,11 @@ $script:SettingsShortcuts = @(
     # On each page's grid (ComputerActions.ps1, SearchPage.ps1).
     ,@((Tr 'Résultats'), (Tr 'Double-clic'), (Tr 'Propriétés…'))
     # Only the Ordinateurs grid has F2 (ComputerActions.ps1); Suppr, Ordinateurs and Utilisateurs (UserPage.ps1); Groupes
-    # has neither.
+    # has neither. Accès rapide (QuickAccess.ps1) is only in the Ordinateurs right-click menu so far.
     ,@((Tr 'Ordinateurs'), 'F2', (Tr 'Modifier la description…'))
     ,@((Tr 'Ordinateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
     ,@((Tr 'Ordinateurs'), (Tr 'Alt+Entrée'), (Tr 'Propriétés…'))
+    ,@((Tr 'Ordinateurs'), 'Alt+↑, Alt+↓', (Tr "Déplacer une action d'Accès rapide, en haut du clic droit"))
     ,@((Tr 'Utilisateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
     ,@((Tr 'Caractéristiques'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Caractéristiques'), 'Ctrl+C', (Tr 'Copier le rapport'))

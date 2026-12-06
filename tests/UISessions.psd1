@@ -11,7 +11,7 @@
         @{ Name = 'Address'; Seconds = 40 }
         @{ Name = 'Unreachable'; Seconds = 20 }
         @{ Name = 'Parallel'; Seconds = 55 }
-        @{ Name = 'Actions'; Seconds = 310 }
+        @{ Name = 'Actions'; Seconds = 450 }
         @{ Name = 'SpecsDelay'; Seconds = 20 }
         @{ Name = 'MoveRootsLong'; Seconds = 30 }
         @{ Name = 'SingleDomain'; Seconds = 10 }

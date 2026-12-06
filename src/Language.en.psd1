@@ -1700,6 +1700,8 @@
         @('Retirer de l''accès rapide', 'Unpin from Quick access'),
         @('Vos actions épinglées. Clic droit sur une action, ou Maj+F10, pour l''épingler ici ou l''en retirer ; glissez-la, ou Alt+↑ et Alt+↓, pour changer sa place.', 'Your pinned actions. Right-click an action, or Shift+F10, to pin it here or unpin it; drag it, or Alt+↑ and Alt+↓, to move it.'),
         @('Accès rapide : Alt+↑ et Alt+↓ pour la déplacer, Maj+F10 pour la retirer', 'Quick access: Alt+↑ and Alt+↓ to move it, Shift+F10 to unpin it'),
+        # SettingsWindow.ps1: Paramètres › Raccourcis
+        @('Déplacer une action d''Accès rapide, en haut du clic droit', 'Move a Quick access action, at the top of the right-click menu'),
         # Said in the console (Write-Host), by every file
         @('Lecture en arrière-plan : {0}', 'Background read: {0}'),
         # And in the toast, as the console is hidden (Show-BackgroundError)

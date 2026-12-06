@@ -8539,7 +8539,7 @@ function Test-SettingsWindow {
         param($problems)
         $settingsWindow = Open-SettingsSection 'shortcuts'
         foreach ($text in 'Ctrl+F', 'Ctrl+N', 'F5', '↓ ↑', 'Suppr', 'Copier les noms sélectionnés (les identifiants sur Utilisateurs), ou le texte sélectionné', 'F2', 'Double-clic',
-                          'Propriétés…', 'Annuler la modification en cours, puis fermer la fenêtre') {
+                          'Propriétés…', 'Annuler la modification en cours, puis fermer la fenêtre', 'Alt+↑, Alt+↓') {
             if (-not $settingsWindow.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $text))) { $problems.Add("'$text' isn't listed") }
         }
         # F2 only under Ordinateurs, the one page that has it; Suppr under Ordinateurs and Utilisateurs, the two pages that
