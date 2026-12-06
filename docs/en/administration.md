@@ -80,6 +80,7 @@ In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its 
 | `redemarrage.json` | the delay and message of **Restart…** |
 | `motdepasse.json` | the password choice, how many words a generated password has, and the default password, encrypted for your Windows account |
 | `prochainnom.json` | the recent patterns, the domains checked and the options of **Next name…** |
+| `accesrapide.json` | the actions pinned in **Quick access**, at the top of the right-click menu, in their order |
 | `fenetre.json` | the window's size and place, and the page shown |
 | `domaines.json` | the forest's domains read last time, to start without waiting for the domain controller |
 

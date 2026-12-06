@@ -63,6 +63,8 @@ Sélectionnez un ou plusieurs ordinateurs, puis faites un clic droit (ou utilise
 
 Le sous-menu **Copier** copie le nom, les noms sur une ligne (séparés par des virgules) ou les lignes, avec les colonnes qu'enregistre Exporter.
 
+**Accès rapide**, en haut du menu, garde à portée d'un clic les actions que vous utilisez le plus : au départ **Propriétés…**, **Caractéristiques…**, **Bureau à distance** et **Copier le nom**. Pour y ajouter une action, faites un clic droit dessus dans son sous-menu (ou Maj+F10, ou la touche Menu, quand elle a le focus), puis **Épingler à l'accès rapide** ; pour l'en retirer, faites de même sur l'action épinglée, puis **Retirer de l'accès rapide**. Glissez une action épinglée pour changer sa place, ou utilisez Alt+↑ et Alt+↓. Les sous-menus gardent toutes les actions. Votre liste est gardée d'une fois à l'autre ; retirez toutes les actions et la section disparaît.
+
 ![Le clic droit, avec les outils à distance](images/menu.png)
 
 ### Clés BitLocker
@@ -216,6 +218,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | | Glisser sur un texte | Sélectionner ce texte, pour en copier une partie |
 | | Clic droit ou Maj+F10 | Toutes les actions |
 | | Double-clic | Propriétés… |
+| | Alt+↑, Alt+↓ | Déplacer une action d'Accès rapide, en haut du clic droit (page Ordinateurs) |
 | Ordinateurs | F2 | Modifier la description… |
 | | Suppr | Supprimer de l'AD… (avec confirmation) |
 | | Alt+Entrée | Propriétés… |

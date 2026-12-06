@@ -65,6 +65,8 @@ Select one or more computers, then right-click (or use the bar above the results
 
 The **Copy** submenu copies the name, the names on one line (separated by commas) or the rows, with the columns Export saves.
 
+**Quick access**, at the top of the menu, keeps the actions you use most one click away: to begin with **Properties…**, **Specifications…**, **Remote Desktop** and **Copy name**. To add an action, right-click it in its submenu (or press Shift+F10, or the Menu key, when it has the focus), then **Pin to Quick access**; to remove one, do the same on the pinned action, then **Unpin from Quick access**. Drag a pinned action to change its place, or use Alt+↑ and Alt+↓. The submenus keep every action. Your list is kept from one time to the next; unpin every action and the section goes away.
+
 ![The right-click menu, with the remote tools](images/menu.png)
 
 ### BitLocker keys
@@ -218,6 +220,7 @@ Under the version number, **What's new** shows what the version brought. That wi
 | | Drag over text | Select that text, to copy part of it |
 | | Right-click or Shift+F10 | All actions |
 | | Double-click | Properties… |
+| | Alt+↑, Alt+↓ | Move a Quick access action, at the top of the right-click menu (Computers page) |
 | Computers | F2 | Edit description… |
 | | Del | Delete from AD… (with confirmation) |
 | | Alt+Enter | Properties… |
