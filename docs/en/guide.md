@@ -50,6 +50,10 @@ A search that finds nothing says where it searched and suggests what to do next,
 
 The **Online** column says whether the computer answers, with its IP address: a search that finds a single computer checks it on its own, and **Check online** does it for the selection. The **Account** column says whether the account is enabled in AD.
 
+In orange: a Windows whose support has ended, and a computer with no logon for 90 days or more, or that never logged on. The tooltip says why: the end of support date for this version or this edition, or "probably unused".
+
+Double-click a computer (or press Alt+Enter) to open its **Properties**: what AD knows about it, even when it's off. **Specifications…**, in their **OS** card, reads the computer itself.
+
 ### Acting on results
 
 Select one or more computers, then right-click (or use the bar above the results). The actions are grouped in four menus:
@@ -79,7 +83,7 @@ The local administrator's password, from Windows LAPS or legacy LAPS, for one or
 
 ### Specifications
 
-A computer's hardware, Windows, network, monitors, battery, docking station and installed programs, with what needs attention: a nearly full disk, a worn battery, a computer that hasn't restarted in a long time. Double-click a result to open it.
+A computer's hardware, Windows, network, monitors, battery, docking station and installed programs, with what needs attention: a nearly full disk, a worn battery, a computer that hasn't restarted in a long time. **Specifications…** opens it, from the right-click menu, the action bar or the **OS** card of the computer's **Properties**.
 
 ![A laptop's specifications: its alerts, its folded sections and its three monitors](images/caracteristiques.png)
 
@@ -213,13 +217,13 @@ Under the version number, **What's new** shows what the version brought. That wi
 | | Ctrl+Shift+C | Copy the selected rows |
 | | Drag over text | Select that text, to copy part of it |
 | | Right-click or Shift+F10 | All actions |
+| | Double-click | Properties… |
 | Computers | F2 | Edit description… |
 | | Del | Delete from AD… (with confirmation) |
-| | Double-click | Specifications… |
+| | Alt+Enter | Properties… |
 | Specifications | F5 | Read again |
 | | Ctrl+C | Copy the report |
 | | Esc | Stop reading, then close the window |
 | Users | Del | Delete from AD… (with confirmation) |
-| Users and Groups | Double-click | Properties… |
 | Properties | F5 | Read again |
 | | Esc | Cancel the edit in progress, then close the window |

@@ -289,6 +289,70 @@ Describe 'Get-OUPath and Get-ShortPath' {
     }
 }
 
+Describe 'The Ordinateurs grid''s amber values say why in their tooltip (Get-SystemInfo, New-ResultRow)' {
+    BeforeAll {
+        $script:Today = [datetime]'2026-12-05'
+        $script:EsuNote = 'Un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.'
+
+        function New-TestRow($LastLogonDate) {
+            # A computer as Get-ADComputer returns it, its row as the search makes it.
+            $computer = [pscustomobject]@{
+                Name = 'ORD-01'; DNSHostName = 'ord-01.demo.local'; Description = $null; Enabled = $true; LastLogonDate = $LastLogonDate
+                OperatingSystem = 'Windows 11 Professionnel'; OperatingSystemVersion = '10.0 (26200)'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+            }
+            New-ResultRow $computer 'demo.local' $script:Today @('ComputerName')
+        }
+    }
+
+    It 'Système, <Case>: « <Line> »' -ForEach @(
+        # Professionnel and Entreprise end on different dates: the edition's.
+        @{ Case = 'ended for its edition'; OSName = 'Windows 11 Éducation'; Build = 22631; Outdated = $true; Line = 'Support terminé le 2026-11-10 pour cette édition.' }
+        @{ Case = 'ended for its edition, Professionnel a year before'; OSName = 'Windows 11 Professionnel'; Build = 22631; Outdated = $true; Line = 'Support terminé le 2025-11-11 pour cette édition.' }
+        @{ Case = 'still supported, its edition''s date'; OSName = 'Windows 11 Entreprise'; Build = 26100; Outdated = $false; Line = 'Fin de support le 2027-10-12 pour cette édition.' }
+        # Windows 10 22H2 ended for every edition at once: the version's.
+        @{ Case = 'ended for every edition at once'; OSName = 'Windows 10 Entreprise'; Build = 19045; Outdated = $true; Line = 'Support terminé le 2025-10-14 pour cette version.' }
+        # Older than the table: the date by which they all had ended, not one made up.
+        @{ Case = 'a build older than the table'; OSName = 'Windows 10 Professionnel'; Build = 18363; Outdated = $true; Line = 'Support terminé au plus tard le 2025-10-14 pour cette version.' }
+    ) {
+        $system = Get-SystemInfo $OSName "10.0 ($Build)" $script:Today
+        $system.Outdated | Should -Be $Outdated
+        @($system.Tip -split "`n")[0..1] | Should -Be @("$OSName 10.0 ($Build)", $Line)
+    }
+
+    It 'Système: the full value first, its support, then ESU' {
+        (Get-SystemInfo 'Windows 10 Professionnel' '10.0 (19045)' $script:Today).Tip |
+            Should -BeExactly "Windows 10 Professionnel 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$script:EsuNote"
+    }
+
+    It 'Système: no date where Repère has none, <OSName>' -ForEach @(
+        @{ OSName = 'Windows Server 2022 Standard'; Build = 20348 }
+        @{ OSName = 'Windows 10 Entreprise LTSC'; Build = 17763 }
+        # Between the table's builds: unknown, as before.
+        @{ OSName = 'Windows 11 Professionnel'; Build = 22100 }
+    ) {
+        (Get-SystemInfo $OSName "10.0 ($Build)" $script:Today).Tip | Should -BeExactly "$OSName 10.0 ($Build)"
+    }
+
+    It 'Dernière connexion: <Case>' -ForEach @(
+        @{ Case = 'seen 89 days ago, its date alone'; Days = 89; Stale = $false; Reason = $null }
+        @{ Case = 'not seen for 90 days, probably unused'; Days = 90; Stale = $true; Reason = 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.' }
+        @{ Case = 'not seen for 7 months'; Days = 210; Stale = $true; Reason = 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.' }
+    ) {
+        $date = $script:Today.AddDays(-$Days) + [timespan]'16:20'
+        $row = New-TestRow $date
+        $row.IsStale | Should -Be $Stale
+        $expected = @((Format-TextDate $date), $Reason | Where-Object { $_ }) -join "`n"
+        $row.LastLogonTip | Should -BeExactly $expected
+    }
+
+    It 'Dernière connexion: never, in amber, and says so' {
+        $row = New-TestRow $null
+        $row.IsStale | Should -BeTrue
+        $row.LastLogonAgo | Should -BeExactly 'Jamais'
+        $row.LastLogonTip | Should -BeExactly 'Jamais connecté : pas encore mis en service, ou inutilisé.'
+    }
+}
+
 Describe 'Format-SessionIdle' {
     It 'Reads quser''s « <Idle> » as « <Expected> »' -ForEach @(
         @{ Idle = '12'; Expected = '12 min' }

@@ -2211,8 +2211,8 @@ $dataGrid.Add_PreviewKeyDown({
         $e.Handled = $true
     }
 })
-# A double-click on a row opens its Caractéristiques, as one on a user or a group opens its Propriétés (one on a header
-# has no row behind it).
+# A double-click on a row opens its Propriétés, as Alt+Entrée does, and as one on a user or a group opens theirs (one on
+# a header has no row behind it). Caractéristiques… is in the window, as in the menu.
 $dataGrid.Add_MouseDoubleClick({
     param($grid, $e)
     $element = $e.OriginalSource
@@ -2220,7 +2220,7 @@ $dataGrid.Add_MouseDoubleClick({
         $element = if ($element -is [System.Windows.Media.Visual]) { [System.Windows.Media.VisualTreeHelper]::GetParent($element) }
                    else { [System.Windows.LogicalTreeHelper]::GetParent($element) }
     }
-    if ($element) { & $script:actions.Specs }
+    if ($element) { & $script:actions.Properties }
 })
 $actRemove.Add_Click($actions.Remove)
 

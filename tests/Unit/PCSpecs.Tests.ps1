@@ -777,7 +777,7 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
         (Get-WindowsRelease 26100 'Windows 11 Entreprise').End | Should -Be ([datetime]'2027-10-12')
         $system = Get-SystemInfo 'Windows 11 Professionnel' '10.0 (26100)' ([datetime]'2026-01-01')
         $system.Short | Should -BeExactly 'Win 11 24H2'
-        $system.Tip | Should -BeExactly 'Windows 11 Professionnel 10.0 (26100)'
+        $system.Tip | Should -BeExactly "Windows 11 Professionnel 10.0 (26100)`nFin de support le 2026-10-13 pour cette édition."
         $system.Outdated | Should -BeFalse
         (Get-SystemInfo 'Windows 11 Professionnel' '10.0 (26100)' ([datetime]'2026-11-01')).Outdated | Should -BeTrue
     }
@@ -852,7 +852,7 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
         $system = Get-SystemInfo 'Windows 10 Professionnel' '10.0 (19045)' ([datetime]'2026-01-01')
         $system.Short | Should -BeExactly 'Win 10 22H2'
         $system.Outdated | Should -BeTrue
-        $system.Tip | Should -BeExactly "Windows 10 Professionnel 10.0 (19045)`n$EsuNote"
+        $system.Tip | Should -BeExactly "Windows 10 Professionnel 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$EsuNote"
     }
 }
 

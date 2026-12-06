@@ -578,7 +578,7 @@ $windowXaml = @'
         <Button x:Name="act_ping" Margin="8,0,0,0" ToolTip="Dans la colonne En ligne, avec l'adresse IP (Ctrl+A pour tous les ordinateurs)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:activity}}<TextBlock x:Name="act_ping_label" Text="Vérifier en ligne" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="act_specs" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur (un à la fois, ou double-clic)" ToolTipService.ShowOnDisabled="True">
+        <Button x:Name="act_specs" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur (un à la fois)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:cpu}}<TextBlock x:Name="act_specs_label" Text="Caractéristiques" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <!-- Désactiver… or Activer, as the selected computers are (Update-MenuItem). -->
@@ -891,9 +891,9 @@ $windowXaml = @'
             <DataGridTemplateColumn Header="Système" SortMemberPath="OSBuild" Width="130">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <!-- Win 11 24H2, the full value in the tooltip, with what Repère adds about its support (a release it
-                       doesn't know yet, ESU). In orange once its support has ended; « Inconnu » when AD doesn't know
-                       (never logged on). Sorted by build. -->
+                  <!-- Win 11 24H2, the full value in the tooltip, with when its support ended or ends and what Repère adds
+                       about it (a release it doesn't know yet, ESU). In orange once its support has ended; « Inconnu »
+                       when AD doesn't know (never logged on). Sorted by build. -->
                   <TextBlock ToolTip="{Binding OSTip}">
                     <TextBlock.Text><Binding Path="OSShort"><Binding.TargetNullValue>Inconnu</Binding.TargetNullValue></Binding></TextBlock.Text>
                     <TextBlock.Style>
