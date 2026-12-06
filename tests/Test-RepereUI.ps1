@@ -2522,7 +2522,7 @@ function Test-MoveDialog {
         Select-ResultRow 'ORD-06'
         Invoke-Element (Find-Control 'act_move')
         $dialog = Wait-Dialog 'Déplacer vers…'
-        # From the last read: no « Chargement des OU… » first. Until 0.16.2 they were never read again, and an OU made
+        # From the last read: no « Chargement des OU… » first. Until 0.16.1 they were never read again, and an OU made
         # while Repère ran wasn't offered until it was restarted.
         if (Get-DialogPart $dialog 'move_status') { $problems.Add("opened again, it says '$(Get-DialogPartName $dialog 'move_status')' first") }
         $lookups = { @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in 'Get-ADDomain', 'Get-ADOrganizationalUnit' } | ForEach-Object { "$($_.Command) on $($_.Server)" }) -join ' | ' }

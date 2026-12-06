@@ -1,17 +1,11 @@
 ﻿# Journal des versions
 
-## 0.16.2 — à venir
-
-### Sécurité
-- **Supprimer de l'AD… n'affiche plus les mots de passe de récupération BitLocker** : la confirmation donne le nombre de clés, leur ID et leur date, et **Copier les clés** ne lit les mots de passe qu'à la demande.
-- **Clés BitLocker masque les mots de passe de récupération** jusqu'au clic sur l'œil, comme **Mot de passe LAPS**, et le Narrateur ne les lit plus dans le nom de chaque clé.
-- **Nouveau mot de passe… reconnaît les comptes à carte à puce** : il prévient qu'un mot de passe connu donne quand même accès au réseau, et **Réinitialiser** attend une case cochée.
-- **PowerShell à distance ne se fie plus qu'à ses propres tâches pour savoir comment était WinRM** : une tâche créée sous un nom de Repère par un utilisateur de l'ordinateur pouvait faire arrêter et désactiver WinRM quand Repère le remettait comme avant.
-- **Redémarrer… prévient pour un contrôleur de domaine, un serveur ou l'ordinateur où Repère est ouvert**, sans empêcher le redémarrage.
-- **Les variables d'environnement des tests de l'interface ne comptent qu'avec l'AD fictif** : sur un vrai domaine, elles ne changent ni le dossier d'export, ni les limites, ni les délais, ni la réponse de la mise à jour.
-- **Désactiver…, Nouveau mot de passe… et Retirer d'un groupe… disent ce que le compte a de sensible** : adminCount = 1, l'Administrateur intégré, krbtgt (sa réinitialisation invalide les tickets Kerberos du domaine et se fait deux fois), et, quand vous retirez votre propre compte d'un groupe privilégié, que vous pourriez ne plus pouvoir l'y remettre. Rien n'est refusé : la confirmation porte les faits.
+## 0.16.1 — à venir
 
 ### Utilisateurs
+- **Les utilisateurs se suppriment de l'AD** : **Supprimer de l'AD…**, au clic droit, dans la barre d'actions, avec Suppr ou dans **Propriétés**, pour un ou plusieurs comptes. La confirmation dit si la forêt peut rendre un compte supprimé (corbeille AD), et ce que chacun emporte ou laisse derrière lui : encore actif, groupes protégés, boîte aux lettres, Entra ID, subordonnés, dossier de base. **Annuler** est le bouton par défaut.
+  - Repère laisse de côté le compte qui l'ouvre, les comptes intégrés, les approbations entre domaines et les comptes protégés contre la suppression accidentelle ; le reste est votre décision.
+- **Avant chaque suppression, Repère enregistre la fiche du compte** (SID, groupes, responsable, dossiers…) en JSON dans `%APPDATA%\Repere\Suppressions`, pour le recréer ou remettre ce qu'une restauration sans la corbeille AD perd. Sans fiche, le compte n'est pas supprimé.
 - **Paramètres › Mots de passe choisit combien de mots a un mot de passe généré** : de 2 à 6, 3 par défaut, tirés de listes d'environ 200 mots faciles à dicter (Pomme-Nuage-Lapin-47).
   - Les mots qui se dictent mal n'y sont plus : un accent perdu (Velo pour Vélo) ou un mot qui sonne comme un autre. Jamais moins de 14 caractères, pour que le domaine l'accepte.
 - **Enregistrer ne remet plus dans l'AD une valeur changée entre-temps** : seules les valeurs modifiées dans la carte sont envoyées. Une valeur changée des deux côtés n'est pas écrasée : la carte la montre en rouge avec celle de l'AD, et **Enregistrer** de nouveau écrit la vôtre.
@@ -21,6 +15,15 @@
 - **Un long mot de passe passe à la ligne** dans **Mot de passe réinitialisé**, au lieu de pousser **Copier** hors de la fenêtre.
 - **Une recherche qui ne trouve qu'un compte le sélectionne**, et **Déverrouiller** devient le bouton principal quand ce compte est verrouillé (**Propriétés…** le reste dans les autres cas).
 - **Les Propriétés d'un utilisateur gardent une largeur confortable dans une fenêtre agrandie**, et le **Responsable** est un lien qui ouvre ses propriétés.
+
+### Sécurité
+- **Supprimer de l'AD… n'affiche plus les mots de passe de récupération BitLocker** : la confirmation donne le nombre de clés, leur ID et leur date, et **Copier les clés** ne lit les mots de passe qu'à la demande.
+- **Clés BitLocker masque les mots de passe de récupération** jusqu'au clic sur l'œil, comme **Mot de passe LAPS**, et le Narrateur ne les lit plus dans le nom de chaque clé.
+- **Nouveau mot de passe… reconnaît les comptes à carte à puce** : il prévient qu'un mot de passe connu donne quand même accès au réseau, et **Réinitialiser** attend une case cochée.
+- **PowerShell à distance ne se fie plus qu'à ses propres tâches pour savoir comment était WinRM** : une tâche créée sous un nom de Repère par un utilisateur de l'ordinateur pouvait faire arrêter et désactiver WinRM quand Repère le remettait comme avant.
+- **Redémarrer… prévient pour un contrôleur de domaine, un serveur ou l'ordinateur où Repère est ouvert**, sans empêcher le redémarrage.
+- **Les variables d'environnement des tests de l'interface ne comptent qu'avec l'AD fictif** : sur un vrai domaine, elles ne changent ni le dossier d'export, ni les limites, ni les délais, ni la réponse de la mise à jour.
+- **Désactiver…, Nouveau mot de passe… et Retirer d'un groupe… disent ce que le compte a de sensible** : adminCount = 1, l'Administrateur intégré, krbtgt (sa réinitialisation invalide les tickets Kerberos du domaine et se fait deux fois), et, quand vous retirez votre propre compte d'un groupe privilégié, que vous pourriez ne plus pouvoir l'y remettre. Rien n'est refusé : la confirmation porte les faits.
 
 ### Groupes
 - **Les groupes de domaine local d'un autre domaine, atteints par imbrication (AGDLP), sont listés comme hérités** dans **Groupes**, **Propriétés** et **Comparer les groupes**.
@@ -88,13 +91,6 @@
 - **Les actions, l'image et les versions de PowerShell, PSScriptAnalyzer et Pester de la CI sont figées.**
 - **`tools\New-RepereRelease.ps1` refuse une release** dont le commit n'est pas celui de master et du tag, ou que la CI n'a pas passée ; les notes donnent le commit et le SHA-256 du zip.
 - **La vérification sur un vrai domaine (`tests\Test-RepereAD.ps1`) envoie ce qu'envoie Repère**, avec son propre code, et cherche une description contenant * et \.
-
-## 0.16.1 — 2026-12-03
-
-### Utilisateurs
-- **Les utilisateurs se suppriment de l'AD** : **Supprimer de l'AD…**, au clic droit, dans la barre d'actions, avec Suppr ou dans **Propriétés**, pour un ou plusieurs comptes. La confirmation dit si la forêt peut rendre un compte supprimé (corbeille AD), et ce que chacun emporte ou laisse derrière lui : encore actif, groupes protégés, boîte aux lettres, Entra ID, subordonnés, dossier de base. **Annuler** est le bouton par défaut.
-  - Repère laisse de côté le compte qui l'ouvre, les comptes intégrés, les approbations entre domaines et les comptes protégés contre la suppression accidentelle ; le reste est votre décision.
-- **Avant chaque suppression, Repère enregistre la fiche du compte** (SID, groupes, responsable, dossiers…) en JSON dans `%APPDATA%\Repere\Suppressions`, pour le recréer ou remettre ce qu'une restauration sans la corbeille AD perd. Sans fiche, le compte n'est pas supprimé.
 
 ## 0.16.0 — 2026-12-01
 

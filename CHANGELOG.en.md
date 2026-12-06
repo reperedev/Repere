@@ -2,18 +2,12 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.16.2 — coming soon
-
-### Security
-- **Delete from AD… no longer shows BitLocker recovery passwords**: the confirmation gives the number of keys, their IDs and dates, and **Copy keys** reads the passwords only on request.
-- **BitLocker keys hides the recovery passwords** until you click the eye, as **LAPS password** does, and Narrator no longer reads them in each key's name.
-- **New password… recognizes smart card accounts**: it warns that a known password still gives network access, and **Reset** waits for a ticked box.
-- **Remote PowerShell only trusts its own tasks to know how WinRM was**: a task created under a Repère name by a user of the computer could have WinRM stopped and disabled when Repère put it back.
-- **Restart… warns for a domain controller, a server or the computer Repère runs on**, without preventing the restart.
-- **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
-- **Disable…, New password… and Remove from a group… say what makes an account sensitive**: adminCount = 1, the built-in Administrator, krbtgt (resetting it invalidates the domain's Kerberos tickets and is done twice), and, when you remove your own account from a privileged group, that you may not be able to put it back. Nothing is refused: the confirmation carries the facts.
+## 0.16.1 — coming soon
 
 ### Users
+- **Users can be deleted from AD**: **Delete from AD…**, from the right-click menu, the action bar, Del or **Properties**, for one or more accounts. The confirmation says whether the forest can give a deleted account back (AD Recycle Bin), and what each one takes with it or leaves behind: still enabled, protected groups, mailbox, Entra ID, direct reports, home folder. **Cancel** is the default button.
+  - Repère leaves out the account it runs as, built-in accounts, trusts between domains and accounts protected from accidental deletion; the rest is your call.
+- **Before each delete, Repère saves the account's record** (SID, groups, manager, folders…) as JSON in `%APPDATA%\Repere\Suppressions`, to recreate it or put back what a restore without the AD Recycle Bin loses. Without a record, the account isn't deleted.
 - **Settings › Passwords chooses how many words a generated password has**: 2 to 6, 3 by default, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-47).
   - Words that are hard to dictate are gone, such as one that sounds like another. Never under 14 characters, so the domain accepts it.
 - **Save no longer writes back to AD a value changed meanwhile**: only the values changed in the card are sent. A value changed on both sides isn't overwritten: the card shows it in red with AD's, and **Save** again writes yours.
@@ -23,6 +17,15 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **A long password goes on to a second line** in **Password reset**, instead of pushing **Copy** out of the window.
 - **A search that finds one account selects it**, and **Unlock** becomes the primary button when that account is locked out (**Properties…** stays primary otherwise).
 - **A user's Properties keep a comfortable width in a maximized window**, and the **Manager** is a link that opens their Properties.
+
+### Security
+- **Delete from AD… no longer shows BitLocker recovery passwords**: the confirmation gives the number of keys, their IDs and dates, and **Copy keys** reads the passwords only on request.
+- **BitLocker keys hides the recovery passwords** until you click the eye, as **LAPS password** does, and Narrator no longer reads them in each key's name.
+- **New password… recognizes smart card accounts**: it warns that a known password still gives network access, and **Reset** waits for a ticked box.
+- **Remote PowerShell only trusts its own tasks to know how WinRM was**: a task created under a Repère name by a user of the computer could have WinRM stopped and disabled when Repère put it back.
+- **Restart… warns for a domain controller, a server or the computer Repère runs on**, without preventing the restart.
+- **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
+- **Disable…, New password… and Remove from a group… say what makes an account sensitive**: adminCount = 1, the built-in Administrator, krbtgt (resetting it invalidates the domain's Kerberos tickets and is done twice), and, when you remove your own account from a privileged group, that you may not be able to put it back. Nothing is refused: the confirmation carries the facts.
 
 ### Groups
 - **Another domain's domain local groups, reached through nesting (AGDLP), are listed as inherited** in **Groups**, **Properties** and **Compare groups**.
@@ -90,13 +93,6 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **CI's actions, runner image and PowerShell, PSScriptAnalyzer and Pester versions are pinned.**
 - **`tools\New-RepereRelease.ps1` refuses a release** whose commit isn't master's and the tag's, or that CI hasn't passed; the notes give the commit and the zip's SHA-256.
 - **The real-domain check (`tests\Test-RepereAD.ps1`) sends what Repère sends**, from its own code, and searches a description holding * and \.
-
-## 0.16.1 — 2026-12-03
-
-### Users
-- **Users can be deleted from AD**: **Delete from AD…**, from the right-click menu, the action bar, Del or **Properties**, for one or more accounts. The confirmation says whether the forest can give a deleted account back (AD Recycle Bin), and what each one takes with it or leaves behind: still enabled, protected groups, mailbox, Entra ID, direct reports, home folder. **Cancel** is the default button.
-  - Repère leaves out the account it runs as, built-in accounts, trusts between domains and accounts protected from accidental deletion; the rest is your call.
-- **Before each delete, Repère saves the account's record** (SID, groups, manager, folders…) as JSON in `%APPDATA%\Repere\Suppressions`, to recreate it or put back what a restore without the AD Recycle Bin loses. Without a record, the account isn't deleted.
 
 ## 0.16.0 — 2026-12-01
 
