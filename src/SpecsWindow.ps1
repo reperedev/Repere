@@ -207,8 +207,9 @@ function Get-SpecsWindowXaml {
       <Border x:Name="spec_alert" Visibility="Collapsed" Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,12">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBlock x:Name="spec_alert_summary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+          <!-- The first alert (folded) or all of them, then the buttons under it: in one column, never over each other. -->
           <StackPanel>
+            <TextBlock x:Name="spec_alert_summary" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
             <TextBox x:Name="spec_alert_text" Style="{StaticResource Spec.Banner}"/>
             <!-- One button per section the alerts are in, to go to it (Update-SpecsAlertBanner). -->
             <WrapPanel x:Name="spec_alert_goto" Margin="-8,4,0,-4"/>
