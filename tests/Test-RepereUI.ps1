@@ -3661,6 +3661,46 @@ function Get-ResultCellTip([string]$Name, [int]$Column) {
     }
 }
 
+function Invoke-DoubleClick($Element) {
+    # A double-click with the mouse in the middle of $Element, which UI Automation has no pattern for: the pointer
+    # there, two clicks, then back where it was. Only once UI Automation finds $Element (or its cell, or its row) under
+    # that point, so the clicks can't land in another window in front.
+    if (-not ('RepereMouse' -as [type])) {
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RepereMouse {
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+}
+'@
+    }
+    $rect = $Element.Current.BoundingRectangle
+    $x = [int]($rect.Left + $rect.Width / 2)
+    $y = [int]($rect.Top + $rect.Height / 2)
+    $under = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x, $y))
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $mine = $false
+    for ($part = $Element; $part -and -not $mine; $part = $walker.GetParent($part)) {
+        $mine = [System.Windows.Automation.Automation]::Compare($part, $under)
+        if ($part.Current.ControlType -eq [System.Windows.Automation.ControlType]::DataItem) { break }
+    }
+    if (-not $mine) { throw "Not '$($Element.Current.Name)' under the pointer at ($x, $y), but '$($under.Current.Name)' ($($under.Current.ClassName))." }
+    $before = [RepereMouse+POINT]::new()
+    [RepereMouse]::GetCursorPos([ref]$before) | Out-Null
+    [RepereMouse]::SetCursorPos($x, $y) | Out-Null
+    try {
+        for ($click = 0; $click -lt 2; $click++) {
+            [RepereMouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)  # MOUSEEVENTF_LEFTDOWN
+            [RepereMouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)  # MOUSEEVENTF_LEFTUP
+            Start-Sleep -Milliseconds 60
+        }
+    }
+    finally { [RepereMouse]::SetCursorPos($before.X, $before.Y) | Out-Null }
+}
+
 function Wait-ComputerDetailValue($Details, [string]$Id, [string]$Expected) {
     # A value the window shows once a change is made and it has read the computer again (15 s at most): what it shows.
     # The change runs in the background, then the window reads the computer again: on a slow runner, the window's
@@ -3721,6 +3761,50 @@ function Test-ComputerDetail {
             $null = Open-ComputerDetail 'ORD-03' 'key'
             $open = @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Propriétés de ORD-03' })
             if ($open.Count -ne 1) { $problems.Add("$($open.Count) windows Propriétés de ORD-03") }
+        }
+        finally { Close-UserDetail $details }
+    }
+
+    Invoke-Check 'A double-click on a computer opens its Propriétés, as on a user or a group, not its Caractéristiques' {
+        param($problems)
+        (Find-Control 'data_grid').SetFocus()
+        $isName = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock'),
+            [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'ORD-02'))
+        $cell = @(Get-ResultRowElement | ForEach-Object { $_.FindFirst($Descendants, $isName) } | Where-Object { $_ })[0]
+        if (-not $cell) { throw "ORD-02 isn't in the results." }
+        Invoke-DoubleClick $cell
+        $details = Wait-Dialog 'Propriétés de ORD-02'
+        try {
+            Wait-DetailRead $details
+            Start-Sleep -Milliseconds 500
+            if (@(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Caractéristiques — ORD-02' }).Count) { $problems.Add('its Caractéristiques opened too') }
+            $notice = Find-ShownControl 'action_notice'
+            if ($notice -and $notice.Current.Name -like 'Caractéristiques*') { $problems.Add("the status bar says '$($notice.Current.Name)'") }
+        }
+        finally { Close-UserDetail $details }
+    }
+
+    Invoke-Check 'Caractéristiques… from Propriétés, by the keyboard, opens its computer''s, even with another one selected in the grid' {
+        param($problems)
+        $details = Open-ComputerDetail 'ORD-01'
+        try {
+            Select-ResultRow 'ORD-02'
+            $button = Get-DialogPart $details 'computer_detail_specs'
+            if (-not $button) { throw 'Système has no Caractéristiques… button.' }
+            $button.SetFocus()
+            Send-Key 0x20 $details
+            # While it connects, the window's toast says where that shows: in the main window's.
+            $said = @{ Text = '' }
+            $null = Wait-Until { $toast = Get-DialogPart $details 'computer_detail_status'; $said.Text = if ($toast) { $toast.Current.Name } else { '' }; $said.Text } 3 150
+            if ($said.Text -ne "Connexion à ORD-01… : son état s'affiche en bas de la fenêtre principale.") { $problems.Add("the window's toast says '$($said.Text)'") }
+            $specsWindow = Wait-SpecsWindow 'ORD-01'
+            try {
+                if (@(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Caractéristiques — ORD-02' }).Count) { $problems.Add("the selected computer's Caractéristiques opened") }
+                $model = Get-SpecsValue $specsWindow 'spec_General_Model'
+                if ($model -ne 'Latitude 5440') { $problems.Add("its model reads '$model'") }
+            }
+            finally { Close-SpecsWindow $specsWindow }
         }
         finally { Close-UserDetail $details }
     }
@@ -8273,7 +8357,7 @@ function Test-SettingsWindow {
         param($problems)
         $settingsWindow = Open-SettingsSection 'shortcuts'
         foreach ($text in 'Ctrl+F', 'Ctrl+N', 'F5', '↓ ↑', 'Suppr', 'Copier les noms sélectionnés (les identifiants sur Utilisateurs), ou le texte sélectionné', 'F2', 'Double-clic',
-                          'Caractéristiques…', 'Propriétés…', 'Annuler la modification en cours, puis fermer la fenêtre') {
+                          'Propriétés…', 'Annuler la modification en cours, puis fermer la fenêtre') {
             if (-not $settingsWindow.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $text))) { $problems.Add("'$text' isn't listed") }
         }
         # F2 only under Ordinateurs, the one page that has it; Suppr under Ordinateurs and Utilisateurs, the two pages that
@@ -8287,6 +8371,12 @@ function Test-SettingsWindow {
         $delete = @(for ($i = 0; $i -lt $texts.Count; $i++) { if ($texts[$i] -eq 'Suppr') { $i } })
         if ($delete.Count -ne 2 -or -not ($delete[0] -gt $computers -and $delete[0] -lt $users -and $delete[1] -gt $users -and $delete[1] -lt $specs)) {
             $problems.Add("'Suppr' isn't listed under Ordinateurs and Utilisateurs alone")
+        }
+        # The double-click opens Propriétés on every page: once, under Résultats.
+        $results = [array]::LastIndexOf([string[]]$texts, 'Résultats')
+        $double = @(for ($i = 0; $i -lt $texts.Count; $i++) { if ($texts[$i] -eq 'Double-clic') { $i } })
+        if ($double.Count -ne 1 -or -not ($double[0] -gt $results -and $double[0] -lt $computers) -or $texts[$double[0] + 1] -ne 'Propriétés…') {
+            $problems.Add("'Double-clic' isn't listed once, under Résultats, for Propriétés…")
         }
         if ([array]::IndexOf([string[]]$texts, 'Propriétés') -lt 0) { $problems.Add("there's no Propriétés group") }
         $settingsWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()

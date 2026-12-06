@@ -111,17 +111,17 @@ $script:SettingsShortcuts = @(
     ,@((Tr 'Résultats'), (Tr 'Ctrl+Maj+C'), (Tr 'Copier les lignes sélectionnées'))
     ,@((Tr 'Résultats'), (Tr 'Glisser sur un texte'), (Tr 'Sélectionner ce texte, pour en copier une partie'))
     ,@((Tr 'Résultats'), (Tr 'Clic droit ou Maj+F10'), (Tr 'Toutes les actions'))
+    # On each page's grid (ComputerActions.ps1, SearchPage.ps1).
+    ,@((Tr 'Résultats'), (Tr 'Double-clic'), (Tr 'Propriétés…'))
     # Only the Ordinateurs grid has F2 (ComputerActions.ps1); Suppr, Ordinateurs and Utilisateurs (UserPage.ps1); Groupes
     # has neither.
     ,@((Tr 'Ordinateurs'), 'F2', (Tr 'Modifier la description…'))
     ,@((Tr 'Ordinateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
-    ,@((Tr 'Ordinateurs'), (Tr 'Double-clic'), (Tr 'Caractéristiques…'))
     ,@((Tr 'Ordinateurs'), (Tr 'Alt+Entrée'), (Tr 'Propriétés…'))
     ,@((Tr 'Utilisateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
     ,@((Tr 'Caractéristiques'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Caractéristiques'), 'Ctrl+C', (Tr 'Copier le rapport'))
     ,@((Tr 'Caractéristiques'), (Tr 'Échap'), (Tr 'Arrêter la lecture, puis fermer la fenêtre'))
-    ,@((Tr 'Utilisateurs et Groupes'), (Tr 'Double-clic'), (Tr 'Propriétés…'))
     # Show-DetailWindow (UserDetails.ps1), for a user, a group or a computer.
     ,@((Tr 'Propriétés'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Propriétés'), (Tr 'Échap'), (Tr 'Annuler la modification en cours, puis fermer la fenêtre'))

@@ -1,10 +1,11 @@
-﻿# Propriétés… of a computer (the Ordinateurs page, #1): what AD knows of it, in the window a user's Propriétés uses
-# (UserDetails.ps1: Show-DetailWindow, the cards, chips and lists), read from AD only, so it opens for a computer that
-# is off (Caractéristiques, which reads the computer itself, stays the double-click). Its cards: Ordinateur (with
-# Activer / Désactiver…, Description… and Déplacer…, the page's own actions and checks), Système, Connexion, Sécurité
-# (whether it has a LAPS password and BitLocker keys, without reading the password: Mot de passe LAPS… and Clés
-# BitLocker… open them), and Groupes, each opening its group's Propriétés. Dot-sourced by the main script, after
-# GroupDetails.ps1; the actions it calls (ComputerActions.ps1) are loaded with the window.
+﻿# Propriétés… of a computer (the Ordinateurs page, #1, and its double-click, as a user's or a group's): what AD knows of
+# it, in the window a user's Propriétés uses (UserDetails.ps1: Show-DetailWindow, the cards, chips and lists), read from
+# AD only, so it opens for a computer that is off. Its cards: Ordinateur (with Activer / Désactiver…, Description… and
+# Déplacer…, the page's own actions and checks), Système (with Caractéristiques…, which reads the computer itself, as
+# the page's menu opens it), Connexion, Sécurité (whether it has a LAPS password and BitLocker keys, without reading the
+# password: Mot de passe LAPS… and Clés BitLocker… open them), and Groupes, each opening its group's Propriétés. A value
+# in amber says why in its tooltip, as the page's grid does. Dot-sourced by the main script, after GroupDetails.ps1; the
+# actions it calls (ComputerActions.ps1) are loaded with the window.
 #
 # Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
 
@@ -153,8 +154,9 @@ function Get-ComputerDetailChipXaml($Detail) {
 }
 
 function Get-ComputerDetailXaml($Detail) {
-    # The cards: Ordinateur (Activer or Désactiver…, Description…, Déplacer…), Système and Connexion (read only),
-    # Sécurité (Mot de passe LAPS… and Clés BitLocker…, each while there's something to show), then Groupes.
+    # The cards: Ordinateur (Activer or Désactiver…, Description…, Déplacer…), Système (read only, with
+    # Caractéristiques…) and Connexion (read only), Sécurité (Mot de passe LAPS… and Clés BitLocker…, each while there's
+    # something to show), then Groupes.
     $sections = Get-ComputerDetailSection $Detail
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add($script:DetailPanelXaml.Replace('user_detail_', 'computer_detail_'))
@@ -170,6 +172,10 @@ function Get-ComputerDetailXaml($Detail) {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">$toggle" +
                 '<Button x:Name="computer_detail_edit" Margin="8,0,0,0" ToolTip="Modifier la description"><StackPanel Orientation="Horizontal">{{icon:pencil:14}}<TextBlock Text="Description…" Margin="8,0,0,0"/></StackPanel></Button>' +
                 '<Button x:Name="computer_detail_move" Margin="8,0,0,0" ToolTip="Déplacer vers une autre OU"><StackPanel Orientation="Horizontal">{{icon:move:14}}<TextBlock Text="Déplacer…" Margin="8,0,0,0"/></StackPanel></Button></StackPanel>'
+            }
+            # What the computer itself says of its hardware and its Windows, beside what AD knows: read only, as the card.
+            'Système' {
+                '<Button x:Name="computer_detail_specs" Grid.Column="2" ToolTip="Matériel, Windows et réseau, lus sur l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:cpu:14}}<TextBlock Text="Caractéristiques…" Margin="8,0,0,0"/></StackPanel></Button>'
             }
             'Sécurité' {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">" +
@@ -247,6 +253,7 @@ function Update-ComputerDetail($State, $Detail) {
     $body.FindName('computer_detail_move').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'Move' })
     $body.FindName('computer_detail_laps_open').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'Laps' })
     $body.FindName('computer_detail_bitlocker_open').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'BitLocker' })
+    $body.FindName('computer_detail_specs').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'Specs' })
     $body.FindName('computer_detail_physical_edit').Add_Click({ param($button) Show-ComputerLocationDialog ([System.Windows.Window]::GetWindow($button).Tag) })
     $body.FindName('computer_detail_manager').Add_Click({ param($button) Show-ComputerManagerDialog ([System.Windows.Window]::GetWindow($button).Tag) })
     $body.FindName('computer_detail_protect').Add_Click({ param($button) Invoke-ComputerProtection ([System.Windows.Window]::GetWindow($button).Tag) })
@@ -306,7 +313,7 @@ function Invoke-ComputerDetailAction($State, [string]$Action) {
     # The window's buttons: the page's actions on its computer, their dialogs over the window, their report in its toast
     # (or a dialog over it for a failure: Complete-ComputerDetailChange), with the page's checks (a domain controller or
     # the computer Repère runs on are left alone). Mot de passe LAPS… and Clés BitLocker… open their window over it, or
-    # over the main one when it closed while they read.
+    # over the main one when it closed while they read. Caractéristiques…: Show-ComputerDetailSpecs.
     if (-not $State.Detail) { return }
     $target = Get-ComputerDetailTarget $State
     switch ($Action) {
@@ -315,6 +322,20 @@ function Invoke-ComputerDetailAction($State, [string]$Action) {
         'Move' { Request-ComputerMove @($target) $State }
         'Laps' { Show-LapsDialog @($target) $State.Window $State.Window.Icon -Detail $State }
         'BitLocker' { Show-BitLockerDialog @($target) $State.Window $State.Window.Icon -Detail $State }
+        'Specs' { Show-ComputerDetailSpecs $State $target }
+    }
+}
+
+function Show-ComputerDetailSpecs($State, $Computer) {
+    # Caractéristiques… for the window's computer, selected in the grid or not ($Computer: Get-ComputerDetailTarget's),
+    # as the page's menu opens it (Start-SpecsCheck, ComputerActions.ps1: the check of WinRM, SCCM's inventory, the
+    # dialogs, then its window). Its toast and its pointer are the main window's, which this window may cover: once a
+    # check starts, this window's toast says where to look. Not for a window already open, brought to the front, nor
+    # for a check already under way.
+    $checking = $script:SpecsChecks.Contains([string]$Computer.HostName)
+    Start-SpecsCheck $Computer
+    if (-not $checking -and $script:SpecsChecks.Contains([string]$Computer.HostName)) {
+        Show-DetailNotice $State ((Tr 'Connexion à {0}… : son état s''affiche en bas de la fenêtre principale.') -f $Computer.ComputerName)
     }
 }
 

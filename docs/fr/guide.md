@@ -50,6 +50,8 @@ La colonne **En ligne** dit si l'ordinateur répond, avec son adresse IP : une r
 
 En orange : un Windows dont le support est terminé, et un ordinateur sans connexion depuis 90 jours ou plus, ou jamais connecté. L'infobulle dit pourquoi : la date de fin de support de cette version ou de cette édition, ou « probablement inutilisé ».
 
+Un double-clic sur un ordinateur (ou Alt+Entrée) ouvre ses **Propriétés** : ce que l'AD sait de lui, même s'il est éteint. **Caractéristiques…**, dans leur carte **Système**, lit l'ordinateur lui-même.
+
 ### Agir sur les résultats
 
 Sélectionnez un ou plusieurs ordinateurs, puis faites un clic droit (ou utilisez la barre au-dessus des résultats). Les actions sont groupées en quatre menus :
@@ -79,7 +81,7 @@ Le mot de passe de l'administrateur local, de Windows LAPS comme du LAPS hérit�
 
 ### Caractéristiques
 
-Le matériel, Windows, le réseau, les écrans, la batterie, la station d'accueil et les logiciels installés d'un ordinateur, avec ce qui mérite attention : un disque presque plein, une batterie usée, un ordinateur pas redémarré depuis longtemps. Un double-clic sur un résultat l'ouvre.
+Le matériel, Windows, le réseau, les écrans, la batterie, la station d'accueil et les logiciels installés d'un ordinateur, avec ce qui mérite attention : un disque presque plein, une batterie usée, un ordinateur pas redémarré depuis longtemps. **Caractéristiques…** l'ouvre, au clic droit, dans la barre d'actions ou dans la carte **Système** des **Propriétés** de l'ordinateur.
 
 ![Les caractéristiques d'un portable : ses alertes, ses sections résumées et ses trois écrans](images/caracteristiques.png)
 
@@ -213,13 +215,13 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | | Ctrl+Maj+C | Copier les lignes sélectionnées |
 | | Glisser sur un texte | Sélectionner ce texte, pour en copier une partie |
 | | Clic droit ou Maj+F10 | Toutes les actions |
+| | Double-clic | Propriétés… |
 | Ordinateurs | F2 | Modifier la description… |
 | | Suppr | Supprimer de l'AD… (avec confirmation) |
-| | Double-clic | Caractéristiques… |
+| | Alt+Entrée | Propriétés… |
 | Caractéristiques | F5 | Lire de nouveau |
 | | Ctrl+C | Copier le rapport |
 | | Échap | Arrêter la lecture, puis fermer la fenêtre |
 | Utilisateurs | Suppr | Supprimer de l'AD… (avec confirmation) |
-| Utilisateurs et Groupes | Double-clic | Propriétés… |
 | Propriétés | F5 | Lire de nouveau |
 | | Échap | Annuler la modification en cours, puis fermer la fenêtre |

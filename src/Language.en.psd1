@@ -51,7 +51,7 @@
         @('Annuler le redémarrage', 'Cancel restart'),
         @('Dans la colonne En ligne, avec l''adresse IP (Ctrl+A pour tous les ordinateurs)', 'In the Online column, with the IP address (Ctrl+A for all computers)'),
         @('Vérifier en ligne', 'Check online'),
-        @('Matériel, Windows et réseau de l''ordinateur (un à la fois, ou double-clic)', 'The computer''s hardware, Windows and network (one at a time, or double-click)'),
+        @('Matériel, Windows et réseau de l''ordinateur (un à la fois)', 'The computer''s hardware, Windows and network (one at a time)'),
         @('Modifier la description… (F2)', 'Edit description… (F2)'),
         @('Caractéristiques', 'Specifications'),
         @('Désactiver…', 'Disable…'),
@@ -1248,6 +1248,8 @@
         @('Ne plus protéger…', 'Stop protecting…'),
         @('Empêcher de le supprimer ou de le déplacer', 'Prevent deleting or moving it'),
         @('Protéger', 'Protect'),
+        @('Matériel, Windows et réseau, lus sur l''ordinateur', 'Hardware, Windows and network, read from the computer'),
+        @('Connexion à {0}… : son état s''affiche en bas de la fenêtre principale.', 'Connecting to {0}…: its status shows at the bottom of the main window.'),
         # ComputerPage.ps1
         @('Adresse IP (ex. 10.0.1.14)', 'IP address (e.g. 10.0.1.14)'),
         @('ID de la clé, au moins 8 caractères (ex. 6F1C2E7A)', 'Key ID, at least 8 characters (e.g. 6F1C2E7A)'),

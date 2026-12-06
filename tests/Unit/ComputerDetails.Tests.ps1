@@ -125,7 +125,7 @@ Describe 'Get-ComputerDetailSection and its chips' {
         $detail = Read-TestComputer 'ORD-01'
         $xaml = Get-ComputerDetailXaml $detail
         foreach ($name in 'computer_detail_toggle', 'computer_detail_edit', 'computer_detail_move', 'computer_detail_laps_open', 'computer_detail_bitlocker_open', 'computer_detail_physical_edit',
-                          'computer_detail_manager', 'computer_detail_protect', 'computer_group_0', 'computer_group_pick_0', 'computer_group_add', 'computer_group_remove') {
+                          'computer_detail_manager', 'computer_detail_protect', 'computer_detail_specs', 'computer_group_0', 'computer_group_pick_0', 'computer_group_add', 'computer_group_remove') {
             $xaml | Should -Match "x:Name=`"$name`""
         }
         # Mot de passe LAPS… while it has one; Clés BitLocker… waits for a key.
@@ -170,6 +170,61 @@ Describe 'Mot de passe LAPS… and Clés BitLocker… from Propriétés: their w
         # $null: Show-LapsWindow and Show-BitLockerWindow then open over the main window.
         if ($Closed) { $script:Owner | Should -BeNullOrEmpty }
         else { [object]::ReferenceEquals($script:Owner, $script:Properties) | Should -BeTrue }
+    }
+}
+
+Describe 'Caractéristiques… from Propriétés: the page''s check, for the window''s computer, selected in the grid or not' {
+    BeforeAll {
+        # ComputerActions.ps1's, which loads only with the window: the check that opens Caractéristiques, and the
+        # computers it's checking.
+        function Start-SpecsCheck($Computer) { $Computer }
+        $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $script:WindowCopy = [pscustomobject]@{ ComputerName = 'ORD-01'; HostName = 'ord-01.demo.local'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $script:GridRow = [pscustomobject]@{ ComputerName = 'ORD-01'; HostName = 'ord-01.demo.local'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $script:OtherRow = [pscustomobject]@{ ComputerName = 'ORD-02'; HostName = 'ord-02.demo.local'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-02,OU=Postes,DC=demo,DC=local' }
+    }
+
+    BeforeEach {
+        $script:SpecsChecks.Clear()
+        $script:Checked = $null
+        $script:Notice = $null
+        # A check started: the computer is being checked until it ends.
+        Mock Start-SpecsCheck { $script:Checked = $Computer; $null = $script:SpecsChecks.Add($Computer.HostName) }
+        Mock Show-DetailNotice { $script:Notice = $Text }
+        $row = [pscustomobject]@{ Name = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = $script:WindowCopy.DistinguishedName; Computer = $script:WindowCopy }
+        $script:State = @{ Row = $row; Detail = @{ Computer = $null } }
+    }
+
+    AfterEach {
+        Remove-Variable results -Scope Script -ErrorAction Ignore
+    }
+
+    It 'checks <Case>, and the window''s toast says where the check shows' -ForEach @(
+        @{ Case = 'the window''s copy when the grid lists other computers'; Rows = 'OtherRow'; Expected = 'WindowCopy' }
+        @{ Case = 'the grid''s row while the grid lists it, whatever is selected'; Rows = 'OtherRow', 'GridRow'; Expected = 'GridRow' }
+    ) {
+        $script:results = @{ Rows = @($Rows | ForEach-Object { Get-Variable $_ -Scope Script -ValueOnly }) }
+        Invoke-ComputerDetailAction $script:State 'Specs'
+        Should -Invoke Start-SpecsCheck -Times 1 -Exactly
+        [object]::ReferenceEquals($script:Checked, (Get-Variable $Expected -Scope Script -ValueOnly)) | Should -BeTrue
+        $script:Notice | Should -BeExactly "Connexion à ORD-01… : son état s'affiche en bas de la fenêtre principale."
+    }
+
+    It 'says nothing when no check starts: <Case>' -ForEach @(
+        @{ Case = 'its window already open, brought to the front'; Checking = $false }
+        @{ Case = 'a check of it already under way'; Checking = $true }
+    ) {
+        Mock Start-SpecsCheck { }
+        if ($Checking) { $null = $script:SpecsChecks.Add('ord-01.demo.local') }
+        Invoke-ComputerDetailAction $script:State 'Specs'
+        Should -Invoke Start-SpecsCheck -Times 1 -Exactly
+        $script:Notice | Should -BeNullOrEmpty
+    }
+
+    It 'waits for the window to have read the computer' {
+        $script:State.Detail = $null
+        Invoke-ComputerDetailAction $script:State 'Specs'
+        Should -Invoke Start-SpecsCheck -Times 0 -Exactly
     }
 }
 
