@@ -3480,7 +3480,7 @@ function Test-CopyButton {
         if ($name -ne 'Copié') { $problems.Add("after the copy, its button says '$name'") }
         if ($ScreenshotDirectory) { Save-Screenshot 'cle-bitlocker-copiee' $dialog }
         $footer = Get-DialogPartName $dialog 'bitlocker_selection'
-        if ($footer -ne 'Mot de passe de la clé 6F1C2E7A copié') { $problems.Add("the footer says '$footer'") }
+        if ($footer -ne 'Mot de passe de récupération de la clé 6F1C2E7A copié') { $problems.Add("the footer says '$footer'") }
         # Another key within the 1.5 seconds: the first button is back at once, the second says it.
         Invoke-Element (Get-DialogPart $dialog 'bitlocker_copy_1')
         Start-Sleep -Milliseconds 300
@@ -5187,7 +5187,7 @@ function Test-UserPage {
         if ($copied -ne 'inconnu | Personne Absente') { $problems.Add("copied: '$copied'") }
         $recent = @(Get-RecentMenuItem 'user_recent')[0].Current.Name
         Close-Menu
-        if ($recent -ne 'liste : jbertrand, LPERRIN@demo.local, Paul Bertrand (+3)  —  Tous les domaines') { $problems.Add("the recent search says '$recent'") }
+        if ($recent -ne 'Liste : jbertrand, LPERRIN@demo.local, Paul Bertrand (+3)  —  Tous les domaines') { $problems.Add("the recent search says '$recent'") }
 
         # Lines pasted stay apart, a name with spaces whole.
         Set-Clipboard -Value "Julie Bertrand`r`nlperrin`r`n"
@@ -6454,7 +6454,7 @@ function Test-SearchLimit {
         $sizes = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Get-ADComputer' | ForEach-Object ResultSetSize)
         if (($sizes -join ',') -ne '2') { $problems.Add("ResultSetSize asked: '$($sizes -join ',')', expected 2") }
         $count = (Find-Control 'results_count').Current.Name
-        if (@(Get-ResultName).Count -ne 1 -or $count -notlike '1 ordinateur · limite de 1 atteinte : précisez la recherche, ou Tout afficher*') { $problems.Add("rows: $(@(Get-ResultName).Count), count: '$count'") }
+        if (@(Get-ResultName).Count -ne 1 -or $count -notlike '1 ordinateur · limite de 1 atteinte : précisez la recherche pour les voir tous*') { $problems.Add("rows: $(@(Get-ResultName).Count), count: '$count'") }
         if (-not (Find-ShownControl 'results_show_all')) { $problems.Add('Tout afficher is not shown') }
         # The boxes changed meanwhile: Tout afficher runs the search that was made.
         Set-Text 'prefix' 'NRD'
@@ -9555,12 +9555,19 @@ function Test-Appearance {
         $settingsWindow = Wait-Dialog 'Paramètres'
         Select-ComboItem 'language_list' 'English'
         Start-Sleep -Milliseconds 500
+        # Redémarrer Repère is offered beside the list (this run is in French). Not clicked: it would start a second Repère.
+        if (-not (Get-DialogPart $settingsWindow 'language_restart')) { $problems.Add('no Redémarrer Repère after English was picked') }
         $saved = Read-SavedSetting 'parametres.json'
         if ($saved.Language -ne 'en') { $problems.Add("after English, parametres.json holds: $($saved | ConvertTo-Json -Compress)") }
         Select-ComboItem 'language_list' 'Langue de Windows'
         Start-Sleep -Milliseconds 500
         $saved = Read-SavedSetting 'parametres.json'
         if ($saved.Language -ne '') { $problems.Add("after Langue de Windows, parametres.json holds: $($saved | ConvertTo-Json -Compress)") }
+        # Français is this run's language (-Language fr): nothing to restart for. Langue de Windows may be English here.
+        Select-ComboItem 'language_list' 'Français'
+        Start-Sleep -Milliseconds 500
+        if (Get-DialogPart $settingsWindow 'language_restart') { $problems.Add('Redémarrer Repère still offered with the language of this run chosen again') }
+        Select-ComboItem 'language_list' 'Langue de Windows'
         if (-not (Get-DialogPart $settingsWindow 'language_list')) { $problems.Add("the language's list isn't in Paramètres") }
     }
 

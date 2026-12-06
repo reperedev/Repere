@@ -1923,4 +1923,14 @@ if ($env:REPERE_STRICT) {
 $script:RepereStarting = $false
 $null = $win.ShowDialog()
 
+# Redémarrer Repère (Paramètres): the window is closed and everything saved, so the new one starts only now, with the
+# options this one had and the same environment. Never when the close was cancelled: ShowDialog hasn't returned then.
+if ($script:RestartRequested) {
+    try {
+        $start = Get-RepereRestartStart (Get-Process -Id $PID).Path $PSCommandPath $PSBoundParameters
+        $null = Start-Process -FilePath $start.FilePath -ArgumentList $start.Arguments -WindowStyle Hidden -ErrorAction Stop
+    }
+    catch { Exit-Repere ((Tr 'Repère n''a pas pu redémarrer : {0}. Relancez-le.') -f $_.Exception.Message) }
+}
+
 if ($env:REPERE_STRICT) { Write-StrictError }

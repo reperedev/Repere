@@ -590,6 +590,38 @@ Describe 'What a pin of the taskbar button starts (Get-RepereRelaunchCommand)' {
     }
 }
 
+Describe 'Redémarrer Repère starts Repère again with its options (Get-RepereRestartStart, Request-RepereRestart)' {
+    It 'Carries every option over but -Language, which would put the old language back' {
+        $options = @{ FakeAD = [switch]$true; ExtraFakeComputers = 50; Domains = @('a.local', 'b.local'); MoveRoots = @('OU=Postes,DC=x'); Language = 'fr'; NoUpdateCheck = [switch]$true }
+        $start = Get-RepereRestartStart 'C:\pwsh\pwsh.exe' 'C:\Repère\src\Repere.ps1' $options
+        $start.FilePath | Should -BeExactly "$env:windir\System32\conhost.exe"
+        $start.Arguments | Should -BeExactly '--headless "C:\pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -File "C:\Repère\src\Repere.ps1" -FakeAD -ExtraFakeComputers "50" -Domains "a.local,b.local" -MoveRoots "OU=Postes,DC=x" -NoUpdateCheck'
+    }
+
+    It 'Starts with no option when Repère was started with none' {
+        (Get-RepereRestartStart 'p.exe' 's.ps1' @{}).Arguments | Should -BeExactly '--headless "p.exe" -NoProfile -ExecutionPolicy Bypass -File "s.ps1"'
+    }
+
+    It 'Asks for the restart once the window is closed' {
+        $script:RestartRequested = $false
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:win | Add-Member ScriptMethod Close { $this.IsVisible = $false }
+        Request-RepereRestart
+        $script:RestartRequested | Should -BeTrue
+    }
+
+    It 'Asks for none when the close is cancelled or fails: a later close is only a close' {
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:win | Add-Member ScriptMethod Close { }
+        Request-RepereRestart
+        $script:RestartRequested | Should -BeFalse
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:win | Add-Member ScriptMethod Close { throw 'refused' }
+        Request-RepereRestart
+        $script:RestartRequested | Should -BeFalse
+    }
+}
+
 Describe 'Every window with a taskbar button gets Repère''s icon and ID (Set-RepereTaskbarWindow)' {
     BeforeEach {
         Mock Set-RepereRelaunch {}
