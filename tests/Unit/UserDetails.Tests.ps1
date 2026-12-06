@@ -1013,23 +1013,30 @@ Describe "Propriétés: the Responsable is a link to the manager's Propriétés"
     It 'Has a target (name, DN, domain, as a user) when the user has a manager' {
         $row = Get-SectionRow (New-TestDetail @{ Manager = 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local' }) 'Organisation' 'manager'
         $row[1] | Should -BeExactly 'Nathalie Lévy'
-        $row[4].Name | Should -BeExactly 'Nathalie Lévy'
-        $row[4].Domain | Should -BeExactly 'demo.local'
-        $row[4].Kind | Should -BeExactly 'Utilisateur'
-        $row[4].DistinguishedName | Should -BeExactly 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local'
+        $row[5].Name | Should -BeExactly 'Nathalie Lévy'
+        $row[5].Domain | Should -BeExactly 'demo.local'
+        $row[5].Kind | Should -BeExactly 'Utilisateur'
+        $row[5].DistinguishedName | Should -BeExactly 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local'
     }
 
     It 'Has no target without a manager, or with a value that is no DN' {
-        (Get-SectionRow (New-TestDetail) 'Organisation' 'manager')[4] | Should -BeNullOrEmpty
+        (Get-SectionRow (New-TestDetail) 'Organisation' 'manager')[5] | Should -BeNullOrEmpty
         Get-UserManagerTarget 'Nathalie' | Should -BeNullOrEmpty
     }
 
     It 'Shows the manager as a button named like the manager, and plain text without a target' {
-        $with = Get-DetailRowsXaml @(, @('Responsable', 'Nathalie Lévy', 'manager', $null, [pscustomobject]@{ Name = 'Nathalie Lévy' })) 'user_detail'
+        $with = Get-DetailRowsXaml @(, @('Responsable', 'Nathalie Lévy', 'manager', $null, $null, [pscustomobject]@{ Name = 'Nathalie Lévy' })) 'user_detail'
         $with | Should -Match '<Button x:Name="user_detail_manager"'
-        $without = Get-DetailRowsXaml @(, @('Responsable', 'Nathalie Lévy', 'manager', $null, $null)) 'user_detail'
+        $without = Get-DetailRowsXaml @(, @('Responsable', 'Nathalie Lévy', 'manager', $null, $null, $null)) 'user_detail'
         $without | Should -Match '<TextBlock x:Name="user_detail_manager"'
-        $empty = Get-DetailRowsXaml @(, @('Responsable', $null, 'manager', $null, $null)) 'user_detail'
+        $empty = Get-DetailRowsXaml @(, @('Responsable', $null, 'manager', $null, $null, [pscustomobject]@{ Name = 'Nathalie Lévy' })) 'user_detail'
         $empty | Should -Not -Match '<Button'
+    }
+
+    It 'Leaves a value with a tooltip as text, in its tone: a tooltip is no target' {
+        # A computer's amber Système, which says in its tooltip why (ComputerDetails.ps1).
+        $xaml = Get-DetailRowsXaml @(, @('Système', 'Win 10 22H2 (plus supporté)', 'system', 'warn', "Windows 10 Professionnel`nSupport terminé")) 'computer_detail'
+        $xaml | Should -Not -Match '<Button'
+        $xaml | Should -Match '<TextBlock x:Name="computer_detail_system"[^>]*Foreground="\{DynamicResource R\.WarnText\}"'
     }
 }

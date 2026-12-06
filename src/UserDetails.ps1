@@ -246,7 +246,7 @@ function Get-UserDetailSection($Detail) {
             , @((Tr 'Service'), $user.Department, 'department')
             , @((Tr 'Société'), $user.Company, 'company')
             , @((Tr 'Bureau'), $user.Office, 'office')
-            , @((Tr 'Responsable'), $(Get-DnName $user.Manager), 'manager', $null, $(Get-UserManagerTarget ([string]$user.Manager)))
+            , @((Tr 'Responsable'), $(Get-DnName $user.Manager), 'manager', $null, $null, $(Get-UserManagerTarget ([string]$user.Manager)))
             , @((Tr 'Téléphone'), $user.OfficePhone, 'phone')
             , @((Tr 'Mobile'), $user.MobilePhone, 'mobile')
             , @((Tr 'Description'), $user.Description, 'description')
@@ -458,6 +458,8 @@ function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$C
     # A label and its value per row (the value named $Prefix_<id>); a missing value is a faint « — », one that calls
     # for attention amber or red. The ids in $Copy, when they have a value, have a small Copier button after it
     # ($Prefix_copy_<id>; Register-DetailCopy wires it, and a right-click on the value).
+    # Each row: its label, value, id, then optionally its tone, its tooltip (which the window sets once the XAML is
+    # parsed, ComputerDetails.ps1) and its target. Two different things: a tooltip alone leaves the value as text.
     $x = { param($value) ConvertTo-XamlValue $value }
     $lines = for ($i = 0; $i -lt $Rows.Count; $i++) {
         $entry = $Rows[$i]
@@ -469,9 +471,9 @@ function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$C
                  elseif ($tone -eq 'warn') { ' Foreground="{DynamicResource R.WarnText}"' }
                  elseif ($tone -eq 'danger') { ' Foreground="{DynamicResource R.DangerText}"' }
         $label = "<TextBlock Grid.Row=`"$i`" Style=`"{StaticResource Txt.Muted}`" Text=`"$(& $x $entry[0])`" Margin=`"0,0,12,4`"/>"
-        # A row with a target, its fifth element (a user's Responsable): its value is a link to that object's
-        # Propriétés (Register-DetailOpen wires $Prefix_<id>, as the lists' buttons).
-        if (-not $missing -and $entry.Count -gt 4 -and $entry[4]) {
+        # A row with a target, its sixth element (a user's Responsable): its value is a link to that object's
+        # Propriétés (Update-UserDetail wires the Responsable's).
+        if (-not $missing -and $entry.Count -gt 5 -and $entry[5]) {
             $open = (Tr 'Propriétés de {0}') -f $value
             $label + "<Button x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Style=`"{StaticResource Btn.Ghost}`" HorizontalAlignment=`"Left`" MinHeight=`"0`" Padding=`"3,0`" Margin=`"-3,0,0,4`"" +
             " Foreground=`"{DynamicResource R.AccentText}`" ToolTip=`"$(& $x $open)`" AutomationProperties.Name=`"$(& $x $value)`"><TextBlock Text=`"$(& $x $value)`" TextDecorations=`"Underline`" TextWrapping=`"Wrap`"/></Button>"

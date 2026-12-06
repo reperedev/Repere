@@ -3995,6 +3995,11 @@ function Test-ComputerDetail {
             if ($system -ne "Windows 10 Entreprise 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$esu") { $problems.Add("Propriétés' Système: '$system'") }
             $logon = (Get-DialogPart $details 'computer_detail_last_logon').Current.HelpText
             if ($logon -ne $unused) { $problems.Add("Propriétés' Dernière connexion: '$logon'") }
+            # Text, not a link as a user's Responsable is: a tooltip is no target.
+            foreach ($id in 'system', 'last_logon') {
+                $type = (Get-DialogPart $details "computer_detail_$id").Current.ControlType.ProgrammaticName
+                if ($type -ne 'ControlType.Text') { $problems.Add("Propriétés' $id is a $type") }
+            }
         }
         finally { Close-UserDetail $details }
     }
