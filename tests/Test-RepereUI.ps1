@@ -445,10 +445,10 @@ function Assert-DesktopUsable {
 function Start-App([string]$Arguments, [switch]$KeepSettings) {
     # Not on a desktop that can't be driven: it would only fail to find the window.
     Assert-DesktopUsable
-    # Each session starts from the default search settings, Paramètres and window (size, place, page), unless asked to
-    # keep those the last one saved.
+    # Each session starts from the default search settings, Paramètres, window (size, place, page) and Accès rapide,
+    # unless asked to keep those the last one saved.
     if (-not $KeepSettings) {
-        foreach ($file in 'recherche.json', 'parametres.json', 'motdepasse.json', 'fenetre.json', 'prochainnom.json') { Remove-Item (Join-Path $env:APPDATA "Repere\$file") -ErrorAction SilentlyContinue }
+        foreach ($file in 'recherche.json', 'parametres.json', 'motdepasse.json', 'fenetre.json', 'prochainnom.json', 'accesrapide.json') { Remove-Item (Join-Path $env:APPDATA "Repere\$file") -ErrorAction SilentlyContinue }
     }
     # In strict mode, Repère's own errors go to a file for each start (Show-StrictError lists them at the end): one
     # inside an event handler only stops its statement, and the window carries on.
@@ -920,7 +920,9 @@ function Close-Menu {
     for ($i = 0; $i -lt 3 -and (Get-OpenMenuItem).Count; $i++) { Send-Key 0x1B }
 }
 
-# The right-click menu's submenus and their items, in order (separators aren't items).
+# The right-click menu's submenus and their items, in order (separators aren't items). Above them, Accès rapide's copies
+# of some of these items (QuickAccess.ps1), quick_ and the item's name their UI Automation id: by default these.
+$quickAccessDefault = "Propriétés…", "Caractéristiques…", "Bureau à distance", "Copier le nom"
 $menuGroups = [ordered]@{
     'Active Directory'      = "Propriétés…", "Modifier la description…", "Déplacer vers…", "Groupes…", "Ajouter à un groupe…", "Retirer d'un groupe…", "Prochain nom de cette série…", "Activer", "Désactiver…", "Supprimer de l'AD…"
     'Clés et mots de passe' = "Clés BitLocker…", "Mot de passe LAPS…"
@@ -930,7 +932,8 @@ $menuGroups = [ordered]@{
 }
 
 function Open-MenuGroup([string]$Group) {
-    # Opens a submenu of the open right-click menu and returns its items (the open menu's items that aren't submenus).
+    # Opens a submenu of the open right-click menu and returns its items (the open menu's items that aren't submenus,
+    # nor Accès rapide's copies).
     $parent = @(Get-OpenMenuItem) | Where-Object { $_.Current.Name -eq $Group } | Select-Object -First 1
     if (-not $parent) { throw "No '$Group' in the right-click menu." }
     if (-not $parent.Current.IsEnabled) { return @() }
@@ -940,7 +943,7 @@ function Open-MenuGroup([string]$Group) {
     $null = Wait-Until {
         # UI Automation lists a submenu's items twice (under the submenu and under its popup): each name once.
         $seen = @{}
-        $listed.Items = @(Get-OpenMenuItem | Where-Object { $menuGroups.Keys -notcontains $_.Current.Name -and -not $seen.ContainsKey($_.Current.Name) } | ForEach-Object { $seen[$_.Current.Name] = $true; $_ })
+        $listed.Items = @(Get-OpenMenuItem | Where-Object { $menuGroups.Keys -notcontains $_.Current.Name -and $_.Current.AutomationId -notlike 'quick_*' -and -not $seen.ContainsKey($_.Current.Name) } | ForEach-Object { $seen[$_.Current.Name] = $true; $_ })
         $listed.Items.Count -ge @($menuGroups[$Group]).Count
     } 3 150
     if ($listed.Items.Count) { return $listed.Items }
@@ -1220,7 +1223,8 @@ function Test-BitLockerNote {
 }
 
 # The right-click menu's items, in order: Test-ResultMenu and Test-RemoteActions pick them by index, so don't insert any.
-# A new check names its item instead (Invoke-ResultMenuItem 'Groupes…').
+# A new check names its item instead (Invoke-ResultMenuItem 'Groupes…'). Each is clicked in its submenu, by name
+# (Invoke-ResultMenuItem): Accès rapide, above the submenus, moves nothing here.
 $script:ResultMenuItems = "Modifier la description…", "Déplacer vers…", "Clés BitLocker…", "Mot de passe LAPS…", "Activer", "Désactiver…", "Supprimer de l'AD…", "Vérifier en ligne", "Caractéristiques…", "Bureau à distance", "Gestion de l'ordinateur", "Ouvrir C$", "PowerShell à distance", "Services", "Observateur d'événements", "Redémarrer…", "Annuler le redémarrage", "Forcer les stratégies (gpupdate)", "Groupes…", "Prendre la main…", "Utilisateurs connectés…"
 
 function Test-ResultMenu {
@@ -1228,12 +1232,13 @@ function Test-ResultMenu {
     $menuItems = $script:ResultMenuItems
     Invoke-PrefixSearch 'ORD-0'
 
-    Invoke-Check 'The right-click menu has four submenus, disabled without a selection' {
+    Invoke-Check "The right-click menu has Accès rapide's default actions, then its submenus, disabled without a selection" {
         param($problems)
         Clear-ResultSelection
         $items = @(Open-ResultMenu)
         $names = @($items | ForEach-Object { $_.Current.Name })
-        if (($names -join ', ') -ne ($menuGroups.Keys -join ', ')) { $problems.Add("menu items: $($names -join ', ')") }
+        $expected = @($quickAccessDefault) + @($menuGroups.Keys)
+        if (($names -join ', ') -ne ($expected -join ', ')) { $problems.Add("menu items: $($names -join ', ')") }
         foreach ($item in $items) {
             if ($item.Current.IsEnabled) { $problems.Add("'$($item.Current.Name)' is enabled") }
         }
@@ -1726,6 +1731,145 @@ function Test-ResultMenu {
         Select-Domain 'demo.local'
         Invoke-PrefixSearch 'ORD-01'
         if ((Get-ResultCell 'ORD-01' 2) -ne 'Accueil principal') { $problems.Add("demo.local's ORD-01 shows '$(Get-ResultCell 'ORD-01' 2)'") }
+    }
+}
+
+function Get-QuickAccessShown {
+    # The actions Accès rapide shows in the open right-click menu, by their item's name (menu_laps), in order.
+    @(Get-OpenMenuItem | Where-Object { $_.Current.AutomationId -like 'quick_menu_*' } | ForEach-Object { $_.Current.AutomationId -replace '^quick_' })
+}
+
+function Get-QuickAccessSaved {
+    # The Ordinateurs page's list as accesrapide.json has it.
+    $saved = Read-SavedSetting 'accesrapide.json'
+    if ($saved -and $saved.PSObject.Properties['Computers']) { @($saved.Computers) } else { $null }
+}
+
+function Find-OpenMenuItem([string]$AutomationId) {
+    Wait-Until { @(Get-OpenMenuItem | Where-Object { $_.Current.AutomationId -eq $AutomationId })[0] } 2 150
+}
+
+function Send-ModifiedKey([int]$Modifier, [int]$VirtualKey, [switch]$System) {
+    # $VirtualKey with $Modifier held for real (Alt: 0x12, Maj: 0x10), as Send-CtrlKey does with Ctrl; -System posts it
+    # as Windows does with Alt held, or for F10 (WM_SYSKEYDOWN).
+    $window.SetFocus()
+    [RepereWindows]::keybd_event($Modifier, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 200
+    try {
+        $handle = [IntPtr]$window.Current.NativeWindowHandle
+        $down, $up, $context = if ($System) { 0x0104, 0x0105, $(if ($Modifier -eq 0x12) { 0x20000000 } else { 0 }) } else { 0x0100, 0x0101, 0 }
+        [RepereWindows]::PostMessage($handle, $down, [IntPtr]$VirtualKey, [IntPtr](1 -bor $context)) | Out-Null
+        [RepereWindows]::PostMessage($handle, $up, [IntPtr]$VirtualKey, [IntPtr](0xC0000001 -bor $context)) | Out-Null
+        Start-Sleep -Milliseconds 300
+    }
+    finally { [RepereWindows]::keybd_event($Modifier, 0, 2, [UIntPtr]::Zero) }
+    Start-Sleep -Milliseconds 200
+}
+
+function Test-QuickAccess {
+    # Accès rapide, at the top of the right-click menu (QuickAccess.ps1), from the keyboard: an action pinned from its
+    # submenu with the menu key, which then runs from there; moved with Alt+↑ and Alt+↓; unpinned with Maj+F10; and the
+    # list as it was left after a restart. A drag isn't driven here: QuickAccess.Tests.ps1 moves a copy as a drag does.
+    # Starts Repère again, so it runs last in its session.
+    $default = 'menu_properties', 'menu_specs', 'menu_rdp', 'menu_copy'
+    # The pointer away from the menu: over it, the item that comes under it as the copies move would take the keyboard,
+    # as a menu does when the pointer goes over an item.
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new(0, 0)
+    Invoke-PrefixSearch 'ORD-0'
+
+    Invoke-Check 'Accès rapide: the menu key on an action of a submenu pins it last, without running it' {
+        param($problems)
+        Select-ResultRow 'ORD-01'
+        $queriesBefore = @(Get-LoggedQuery).Count
+        $null = Open-ResultMenu
+        $isHeader = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Separator),
+            [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'Accès rapide'))
+        $headers = @(foreach ($top in Get-AppWindow) { $top.FindFirst($Descendants, $isHeader) })
+        if (-not @($headers | Where-Object { $_ }).Count) { $problems.Add('no « Accès rapide » header named for UI Automation') }
+        if (((Get-QuickAccessShown) -join ', ') -ne ($default -join ', ')) { $problems.Add("Accès rapide shows: $((Get-QuickAccessShown) -join ', ')") }
+        $laps = @(Open-MenuGroup 'Clés et mots de passe') | Where-Object { $_.Current.AutomationId -eq 'menu_laps' } | Select-Object -First 1
+        $laps.SetFocus()
+        Send-Key 0x5D
+        $pin = Find-OpenMenuItem 'quick_access_pin'
+        $said = if ($pin) { $pin.Current.Name } else { '(no pin menu)' }
+        if ($said -ne "Épingler à l'accès rapide") { $problems.Add("the menu key on Mot de passe LAPS… opened: '$said'") }
+        if (@(Get-AppWindow | Where-Object { Get-DialogPart $_ 'dialog_cancel' }).Count -or @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Get-LapsADPassword').Count) {
+            $problems.Add('the pin menu ran Mot de passe LAPS…')
+        }
+        if ($pin) { $pin.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        $expected = @($default) + 'menu_laps'
+        $null = Wait-Until { ((Get-QuickAccessShown) -join ', ') -eq ($expected -join ', ') } 2
+        if (((Get-QuickAccessShown) -join ', ') -ne ($expected -join ', ')) { $problems.Add("after the pin, Accès rapide shows: $((Get-QuickAccessShown) -join ', ')") }
+        if ((@(Get-QuickAccessSaved) -join ', ') -ne ($expected -join ', ')) { $problems.Add("accesrapide.json has: $(@(Get-QuickAccessSaved) -join ', ')") }
+        Close-Menu
+    }
+
+    Invoke-Check 'Accès rapide: a pinned action runs its own, for the computer selected' {
+        param($problems)
+        Select-ResultRow 'ORD-01'
+        $null = Open-ResultMenu
+        $copy = Find-OpenMenuItem 'quick_menu_laps'
+        if (-not $copy) { $problems.Add('Mot de passe LAPS… is not in Accès rapide'); Close-Menu; return }
+        if ($copy.Current.Name -ne 'Mot de passe LAPS…') { $problems.Add("the pinned item is named '$($copy.Current.Name)'") }
+        $copy.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $dialog = Wait-Dialog 'Mot de passe LAPS'
+        if ((Get-DialogText $dialog) -notlike '*ORD-01 — Windows LAPS*') { $problems.Add("it opened: '$(Get-DialogText $dialog)'") }
+        Close-Dialog $dialog 'dialog_cancel'
+    }
+
+    Invoke-Check 'Accès rapide: Alt+↑ and Alt+↓ move a pinned action, the menu still open on it, and the order is saved' {
+        param($problems)
+        Select-ResultRow 'ORD-01'
+        $null = Open-ResultMenu
+        $orders = foreach ($key in 0x26, 0x26, 0x28) {
+            (Find-OpenMenuItem 'quick_menu_laps').SetFocus()
+            Send-ModifiedKey 0x12 $key -System
+            (Get-QuickAccessShown) -join ', '
+        }
+        # Mot de passe LAPS…, pinned last: a place up, another, then one down.
+        $expected = 'menu_properties, menu_specs, menu_rdp, menu_laps, menu_copy', 'menu_properties, menu_specs, menu_laps, menu_rdp, menu_copy', 'menu_properties, menu_specs, menu_rdp, menu_laps, menu_copy'
+        for ($i = 0; $i -lt 3; $i++) { if ($orders[$i] -ne $expected[$i]) { $problems.Add("after $(('Alt+↑', 'Alt+↑ twice', 'then Alt+↓')[$i]): $($orders[$i])") } }
+        $focused = $AE::FocusedElement.Current.AutomationId
+        if ($focused -ne 'quick_menu_laps') { $problems.Add("the focus is on '$focused'") }
+        if ((@(Get-QuickAccessSaved) -join ', ') -ne $expected[2]) { $problems.Add("accesrapide.json has: $(@(Get-QuickAccessSaved) -join ', ')") }
+        Close-Menu
+    }
+
+    Invoke-Check 'Accès rapide: Maj+F10 on a pinned action unpins it, the menu still open on the next one' {
+        param($problems)
+        Select-ResultRow 'ORD-01'
+        $null = Open-ResultMenu
+        (Find-OpenMenuItem 'quick_menu_specs').SetFocus()
+        Send-ModifiedKey 0x10 0x79 -System
+        $pin = Find-OpenMenuItem 'quick_access_pin'
+        $said = if ($pin) { $pin.Current.Name } else { '(no pin menu)' }
+        if ($said -ne "Retirer de l'accès rapide") { $problems.Add("Maj+F10 on Caractéristiques… opened: '$said'") }
+        if ($pin) { $pin.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        $expected = 'menu_properties, menu_rdp, menu_laps, menu_copy'
+        $null = Wait-Until { ((Get-QuickAccessShown) -join ', ') -eq $expected } 2
+        if (((Get-QuickAccessShown) -join ', ') -ne $expected) { $problems.Add("after it, Accès rapide shows: $((Get-QuickAccessShown) -join ', ')") }
+        if ((@(Get-QuickAccessSaved) -join ', ') -ne $expected) { $problems.Add("accesrapide.json has: $(@(Get-QuickAccessSaved) -join ', ')") }
+        # The keyboard on the one that took its place (left on nothing, it would close the menu).
+        $null = Wait-Until { $AE::FocusedElement.Current.AutomationId -eq 'quick_menu_rdp' } 1
+        $focused = $AE::FocusedElement.Current.AutomationId
+        if ($focused -ne 'quick_menu_rdp') { $problems.Add("the focus is on '$focused'") }
+        # Caractéristiques… is still in its submenu.
+        if (@(Open-MenuGroup 'Outils à distance' | Where-Object { $_.Current.AutomationId -eq 'menu_specs' }).Count -ne 1) { $problems.Add('Caractéristiques… left its submenu') }
+        Close-Menu
+    }
+
+    Invoke-Check 'Accès rapide: the list as the user left it after a restart' {
+        param($problems)
+        Stop-App
+        Start-App -KeepSettings
+        Invoke-PrefixSearch 'ORD-0'
+        Select-ResultRow 'ORD-01'
+        $null = Open-ResultMenu
+        $shown = (Get-QuickAccessShown) -join ', '
+        if ($shown -ne 'menu_properties, menu_rdp, menu_laps, menu_copy') { $problems.Add("after a restart, Accès rapide shows: $shown") }
+        Close-Menu
     }
 }
 
@@ -10062,8 +10206,10 @@ try {
         Test-GroupsDialog
         Test-ShadowSession
         Test-Shortcut
-        # Last: it moves computers.
+        # Near the end: it moves computers.
         Test-MoveDialog
+        # Last: it starts Repère again.
+        Test-QuickAccess
         Stop-App
         $env:REPERE_SESSION_TIMEOUT = $null
         $env:REPERE_FAKEAD_QUSER_HANG = $null
