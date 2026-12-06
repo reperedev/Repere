@@ -110,6 +110,9 @@ function Get-RepereRestartStart([string]$PwshPath, [string]$ScriptPath, [System.
     @{ FilePath = $program; Arguments = $command.Substring("`"$program`" ".Length) }
 }
 
+# Set by Request-RepereRestart; read by the main script where its window returns.
+$script:RestartRequested = $false
+
 function Request-RepereRestart {
     # Closes the main window the way its close button does (it saves the settings and puts WinRM back, Closing); the
     # script starts Repère again once its window is gone ($script:RestartRequested, read where ShowDialog returns).

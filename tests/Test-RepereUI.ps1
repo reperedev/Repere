@@ -9525,7 +9525,11 @@ function Test-Appearance {
         Start-Sleep -Milliseconds 500
         $saved = Read-SavedSetting 'parametres.json'
         if ($saved.Language -ne '') { $problems.Add("after Langue de Windows, parametres.json holds: $($saved | ConvertTo-Json -Compress)") }
+        # Français is this run's language (-Language fr): nothing to restart for. Langue de Windows may be English here.
+        Select-ComboItem 'language_list' 'Français'
+        Start-Sleep -Milliseconds 500
         if (Get-DialogPart $settingsWindow 'language_restart') { $problems.Add('Redémarrer Repère still offered with the language of this run chosen again') }
+        Select-ComboItem 'language_list' 'Langue de Windows'
         if (-not (Get-DialogPart $settingsWindow 'language_list')) { $problems.Add("the language's list isn't in Paramètres") }
     }
 
