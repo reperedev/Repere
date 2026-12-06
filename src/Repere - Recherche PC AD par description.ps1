@@ -891,9 +891,9 @@ $windowXaml = @'
             <DataGridTemplateColumn Header="Système" SortMemberPath="OSBuild" Width="130">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <!-- Win 11 24H2, the full value in the tooltip, with what Repère adds about its support (a release it
-                       doesn't know yet, ESU). In orange once its support has ended; « Inconnu » when AD doesn't know
-                       (never logged on). Sorted by build. -->
+                  <!-- Win 11 24H2, the full value in the tooltip, with when its support ended or ends and what Repère adds
+                       about it (a release it doesn't know yet, ESU). In orange once its support has ended; « Inconnu »
+                       when AD doesn't know (never logged on). Sorted by build. -->
                   <TextBlock ToolTip="{Binding OSTip}">
                     <TextBlock.Text><Binding Path="OSShort"><Binding.TargetNullValue>Inconnu</Binding.TargetNullValue></Binding></TextBlock.Text>
                     <TextBlock.Style>

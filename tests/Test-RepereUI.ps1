@@ -3652,6 +3652,15 @@ function Get-ComputerDetailValue($Details, [string]$Id) {
     (Get-DialogPart $Details "computer_detail_$Id").Current.Name
 }
 
+function Get-ResultCellTip([string]$Name, [int]$Column) {
+    # A cell's tooltip, which UI Automation gives as its help text. Column: as Get-ResultCell's.
+    $isCell = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock')
+    foreach ($row in Get-ResultRowElement) {
+        $cells = @($row.FindAll($Descendants, $isCell))
+        if ($cells.Count -gt $Column -and $cells[1].Current.Name -eq $Name) { return $cells[$Column].Current.HelpText }
+    }
+}
+
 function Wait-ComputerDetailValue($Details, [string]$Id, [string]$Expected) {
     # A value the window shows once a change is made and it has read the computer again (15 s at most): what it shows.
     # The change runs in the background, then the window reads the computer again: on a slow runner, the window's
@@ -3712,6 +3721,34 @@ function Test-ComputerDetail {
             $null = Open-ComputerDetail 'ORD-03' 'key'
             $open = @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Propriétés de ORD-03' })
             if ($open.Count -ne 1) { $problems.Add("$($open.Count) windows Propriétés de ORD-03") }
+        }
+        finally { Close-UserDetail $details }
+    }
+
+    Invoke-Check 'An amber value says why in its tooltip, in the grid and in Propriétés: a Windows past its support, a computer not seen for 90 days or never' {
+        param($problems)
+        $esu = 'Un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.'
+        $unused = 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.'
+        # Column 3: Dernière connexion; 4: Système. ORD-08's Éducation ended a year after Professionnel: its own date.
+        $tips = @(
+            @{ Name = 'ORD-04'; Column = 4; Like = "Windows 10 Professionnel 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$esu" }
+            @{ Name = 'ORD-08'; Column = 4; Like = "Windows 11 Éducation 10.0 (22631)`n* le 2026-11-10 pour cette édition." }
+            @{ Name = 'ORD-05'; Column = 3; Like = "* à *`n$unused" }
+            @{ Name = 'ORD-03'; Column = 3; Like = 'Jamais connecté : pas encore mis en service, ou inutilisé.' }
+        )
+        foreach ($tip in $tips) {
+            $shown = Get-ResultCellTip $tip.Name $tip.Column
+            if ($shown -notlike $tip.Like) { $problems.Add("$($tip.Name), column $($tip.Column): '$shown'") }
+        }
+        # Seen yesterday: its date alone.
+        $shown = Get-ResultCellTip 'ORD-01' 3
+        if ($shown -notlike '* à *' -or $shown -like "*`n*") { $problems.Add("ORD-01's last logon: '$shown'") }
+        $details = Open-ComputerDetail 'ORD-05'
+        try {
+            $system = (Get-DialogPart $details 'computer_detail_system').Current.HelpText
+            if ($system -ne "Windows 10 Entreprise 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$esu") { $problems.Add("Propriétés' Système: '$system'") }
+            $logon = (Get-DialogPart $details 'computer_detail_last_logon').Current.HelpText
+            if ($logon -ne $unused) { $problems.Add("Propriétés' Dernière connexion: '$logon'") }
         }
         finally { Close-UserDetail $details }
     }

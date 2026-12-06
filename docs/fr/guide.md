@@ -48,6 +48,8 @@ Une recherche qui ne trouve rien dit où elle a cherché et propose la suite, co
 
 La colonne **En ligne** dit si l'ordinateur répond, avec son adresse IP : une recherche qui en trouve un seul le vérifie d'elle-même, et **Vérifier en ligne** le fait pour la sélection. La colonne **Compte** dit si le compte est activé dans l'AD.
 
+En orange : un Windows dont le support est terminé, et un ordinateur sans connexion depuis 90 jours ou plus, ou jamais connecté. L'infobulle dit pourquoi : la date de fin de support de cette version ou de cette édition, ou « probablement inutilisé ».
+
 ### Agir sur les résultats
 
 Sélectionnez un ou plusieurs ordinateurs, puis faites un clic droit (ou utilisez la barre au-dessus des résultats). Les actions sont groupées en quatre menus :

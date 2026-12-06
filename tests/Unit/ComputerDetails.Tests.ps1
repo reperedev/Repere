@@ -64,20 +64,32 @@ Describe 'Read-ComputerDetail' {
 }
 
 Describe 'Get-ComputerDetailSection and its chips' {
-    It 'a computer that never logged on: Jamais, in amber, and a chip' {
+    It 'a computer that never logged on: Jamais, in amber, why in its tooltip, and a chip' {
         $detail = Read-TestComputer 'ORD-03'
         $logon = Get-SectionRow $detail 'Connexion' 'last_logon'
         $logon[1] | Should -BeExactly 'Jamais'
         $logon[3] | Should -BeExactly 'warn'
+        $logon[4] | Should -BeExactly 'Jamais connecté : pas encore mis en service, ou inutilisé.'
         # A chip's text starts with a character reference (ConvertTo-XamlValue).
         Get-ComputerDetailChipXaml $detail | Should -Match 'amais connecté'
     }
 
-    It 'a Windows past its support: said in Système, in amber, and a chip' {
+    It 'a computer not seen for 90 days or more: its date in amber, why in its tooltip' {
+        # ORD-05: 210 days ago.
+        $logon = Get-SectionRow (Read-TestComputer 'ORD-05') 'Connexion' 'last_logon'
+        $logon[1] | Should -BeLike '* (il y a 7 mois)'
+        $logon[3] | Should -BeExactly 'warn'
+        $logon[4] | Should -BeExactly 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.'
+    }
+
+    It 'a Windows past its support: said in Système, in amber, when in its tooltip, and a chip' {
         $detail = Read-TestComputer 'ORD-04'
         $system = Get-SectionRow $detail 'Système' 'system'
         $system[1] | Should -BeExactly 'Win 10 22H2 (plus supporté)'
         $system[3] | Should -BeExactly 'warn'
+        # As the grid's: the full value, when its support ended, for every edition of Windows 10 22H2, then ESU.
+        $system[4] | Should -BeExactly ("Windows 10 Professionnel 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n" +
+            'Un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.')
         Get-ComputerDetailChipXaml $detail | Should -Match 'indows plus supporté'
     }
 
@@ -91,6 +103,7 @@ Describe 'Get-ComputerDetailSection and its chips' {
     It 'a computer on the domain lately, on a supported Windows: no chip, its dates in the default color' {
         $detail = Read-TestComputer 'ORD-01'
         (Get-SectionRow $detail 'Connexion' 'last_logon')[3] | Should -BeNullOrEmpty
+        (Get-SectionRow $detail 'Connexion' 'last_logon')[4] | Should -BeNullOrEmpty
         (Get-SectionRow $detail 'Connexion' 'password_set')[3] | Should -BeNullOrEmpty
         Get-ComputerDetailChipXaml $detail | Should -Not -Match '<Border'
     }

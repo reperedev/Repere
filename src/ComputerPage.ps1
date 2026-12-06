@@ -367,8 +367,8 @@ $rowBuilderScript = {
     function Get-SystemInfo([string]$OperatingSystem, [string]$Version, [datetime]$Today) {
         # The Système column: a short name (Win 11 24H2, Server 2022), the full value for the tooltip, the build to sort
         # by, and whether its support has ended (same table as the Caractéristiques alerts, PCSpecs.ps1). Tip, the
-        # tooltip: the full value, then what Repère adds about its support (a release it doesn't know yet, ESU). All
-        # empty when AD doesn't know.
+        # tooltip: the full value, when its support ended or ends (Get-WindowsSupportText: why it's in amber), then what
+        # Repère adds about it (a release it doesn't know yet, ESU). All empty when AD doesn't know.
         if (-not $OperatingSystem) { return @{ Short = $null; Full = $null; Tip = $null; Build = $null; Outdated = $false } }
         $build = if ($Version -match '\((\d+)\)') { [int]$Matches[1] } else { 0 }
         $full = "$OperatingSystem $Version".Trim()
@@ -380,9 +380,34 @@ $rowBuilderScript = {
         $short = if ($release -and $release.Name -match ' (\d{2}H\d)$') { "Win $major $($Matches[1])" }
                  elseif ($build) { "Win $major (build $build)" }
                  else { $OperatingSystem }
-        $tip = if ($release -and $release.Note) { "$full`n$($release.Note)" } else { $full }
+        $tip = @($full, (Get-WindowsSupportText $release $build $Today), $(if ($release) { $release.Note }) | Where-Object { $_ }) -join "`n"
         # A release Repère doesn't know has no End: neutral, never out of support.
         @{ Short = $short; Full = $full; Tip = $tip; Build = $build; Outdated = [bool]($release -and $release.End -and $release.End -lt $Today) }
+    }
+
+    function Get-WindowsSupportText($Release, [int]$Build, [datetime]$Today) {
+        # When a release's support ended or ends ($Release: Get-WindowsRelease's), as the Système tooltips say it: « pour
+        # cette édition » when its editions end on different dates (Famille and Professionnel before Entreprise and
+        # Éducation), « pour cette version » when they end together. A build older than those the table names (named by
+        # its build) has the date by which all of them had ended: « au plus tard ». Nothing without a date (a release
+        # Repère doesn't know yet, LTSC, a server): no date is made up.
+        if (-not $Release -or -not $Release.End) { return $null }
+        $date = Format-TextDate $Release.End -Day
+        $ended = $Release.End -lt $Today
+        if ($ended -and $Release.Name -match '\(build \d+\)$') { return (Tr 'Support terminé au plus tard le {0} pour cette version.') -f $date }
+        $byEdition = (Get-WindowsRelease $Build 'Windows').End -ne (Get-WindowsRelease $Build 'Windows Enterprise').End
+        $format = if ($ended -and $byEdition) { Tr 'Support terminé le {0} pour cette édition.' }
+                  elseif ($ended) { Tr 'Support terminé le {0} pour cette version.' }
+                  elseif ($byEdition) { Tr 'Fin de support le {0} pour cette édition.' }
+                  else { Tr 'Fin de support le {0} pour cette version.' }
+        $format -f $date
+    }
+
+    function Get-LogonStaleText($Date) {
+        # Why a last logon is in amber, as its tooltips say it (the grid's IsStale, Propriétés' Connexion): never, or not
+        # for 90 days or more.
+        if (-not $Date) { return Tr 'Jamais connecté : pas encore mis en service, ou inutilisé.' }
+        (Tr 'Aucune connexion depuis {0} jours ou plus : probablement inutilisé.') -f 90
     }
 
     function New-ResultRow($Computer, [string]$Domain, [datetime]$Today, [string[]]$TextProperties, [hashtable]$Cache = @{}) {
@@ -401,6 +426,8 @@ $rowBuilderScript = {
         if ($null -eq $shortPath) { $shortPath = $Cache[$pathKey] = Get-ShortPath $dn }
         $ouPath = $Cache["path|$pathKey"]
         if ($null -eq $ouPath) { $ouPath = $Cache["path|$pathKey"] = Get-OUPath $dn }
+        # Not seen for 3 months or more, or never: probably unused. Its tooltip says so, after the date.
+        $stale = -not $lastLogonDate -or ($Today - $lastLogonDate.Date).TotalDays -ge 90
         $row = [pscustomobject]@{
             ComputerName = [string]$Computer.Name
             Domain       = $Domain
@@ -411,10 +438,9 @@ $rowBuilderScript = {
             # Sorts in date order. Null when it never logged on: shown as « Jamais » and sorted with the oldest.
             LastLogon    = if ($lastLogonDate) { $lastLogonDate.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
             LastLogonAgo = Format-Age $lastLogonDate $Today
-            LastLogonTip = Format-TextDate $lastLogonDate
+            LastLogonTip = if ($stale) { @((Format-TextDate $lastLogonDate), (Get-LogonStaleText $lastLogonDate) | Where-Object { $_ }) -join "`n" } else { Format-TextDate $lastLogonDate }
             # Its step, for the column's filter.
-            # Not seen for 3 months or more, or never: probably unused.
-            IsStale      = -not $lastLogonDate -or ($Today - $lastLogonDate.Date).TotalDays -ge 90
+            IsStale      = $stale
             # Null without a description: the grid shows « Aucune description » and sorts it first.
             Description  = $description
             # One value for the Compte column: null when enabled (sorted first), « Désactivé » otherwise.

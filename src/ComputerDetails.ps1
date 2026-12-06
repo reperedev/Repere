@@ -77,11 +77,14 @@ function Get-ComputerDetailAge($Date, [int]$StaleDays) {
 }
 
 function Get-ComputerDetailSection($Detail) {
-    # The cards, as [ordered] title -> rows (label, value, id, tone), as a user's (Get-UserDetailSection).
+    # The cards, as [ordered] title -> rows (label, value, id, tone), as a user's (Get-UserDetailSection); a fifth, its
+    # tooltip, for the values the grid has one for: Système's (its full name, and when its support ended or ends), and
+    # the last logon's once it's in amber (why: Get-LogonStaleText).
     $computer = $Detail.Computer
     $system = Get-SystemInfo $computer.OperatingSystem $computer.OperatingSystemVersion (Get-Date).Date
     $systemText = if ($system.Short -and $system.Outdated) { (Tr '{0} (plus supporté)') -f $system.Short } else { $system.Short }
     $logon = Get-ComputerDetailAge $computer.LastLogonDate $script:ComputerLogonStaleDays
+    $logonTip = if ($logon.Tone) { Get-LogonStaleText $computer.LastLogonDate }
     $password = Get-ComputerDetailAge $computer.PasswordLastSet $script:ComputerPasswordStaleDays
     $laps = if ($Detail.Laps.Kind) { @($Detail.Laps.Kind, (Format-LapsDate $Detail.Laps.Expires)) -join ' · ' } else { Tr 'Aucun mot de passe' }
     $keys = $Detail.BitLocker
@@ -111,11 +114,11 @@ function Get-ComputerDetailSection($Detail) {
             , @((Tr 'Géré par'), $(Get-DnName $computer.ManagedBy), 'managed_by')
         )
         Système = @(
-            , @((Tr 'Système'), $systemText, 'system', $(if ($system.Outdated) { 'warn' }))
+            , @((Tr 'Système'), $systemText, 'system', $(if ($system.Outdated) { 'warn' }), $system.Tip)
             , @((Tr 'Version'), $system.Full, 'version')
         )
         Connexion = @(
-            , @((Tr 'Dernière connexion'), $logon.Text, 'last_logon', $logon.Tone)
+            , @((Tr 'Dernière connexion'), $logon.Text, 'last_logon', $logon.Tone, $logonTip)
             , @((Tr 'Mot de passe du compte'), $password.Text, 'password_set', $password.Tone)
         )
         Sécurité = @(
@@ -261,7 +264,12 @@ function Update-ComputerDetail($State, $Detail) {
     Register-DetailOpen $body 'computer_group' $Detail.Groups
     Register-DetailFilter $body 'computer_group' $State
     Register-DetailSection $body
-    Register-DetailCopy $body (Get-ComputerDetailSection $Detail) @('dns') 'computer_detail'
+    $sections = Get-ComputerDetailSection $Detail
+    Register-DetailCopy $body $sections @('dns') 'computer_detail'
+    # The values' tooltips (a row's fifth item), which UI Automation gives as their help text.
+    foreach ($entry in @($sections.Values | ForEach-Object { $_ })) {
+        if ($entry.Count -gt 4 -and $entry[4]) { $body.FindName("computer_detail_$($entry[2])").ToolTip = [string]$entry[4] }
+    }
 }
 
 function Get-ComputerDetailTarget($State) {
