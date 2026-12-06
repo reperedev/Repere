@@ -5,7 +5,6 @@
 ### Sécurité
 - **Supprimer de l'AD… n'affiche plus les mots de passe de récupération BitLocker** : la confirmation donne le nombre de clés, leur ID et leur date, et **Copier les clés** ne lit les mots de passe qu'à la demande.
 - **Clés BitLocker masque les mots de passe de récupération** jusqu'au clic sur l'œil, comme **Mot de passe LAPS**, et le Narrateur ne les lit plus dans le nom de chaque clé.
-- **Nouveau mot de passe… masque le mot de passe généré** jusqu'au clic sur l'œil, comme après la réinitialisation.
 - **Nouveau mot de passe… reconnaît les comptes à carte à puce** : il prévient qu'un mot de passe connu donne quand même accès au réseau, et **Réinitialiser** attend une case cochée.
 - **PowerShell à distance ne se fie plus qu'à ses propres tâches pour savoir comment était WinRM** : une tâche créée sous un nom de Repère par un utilisateur de l'ordinateur pouvait faire arrêter et désactiver WinRM quand Repère le remettait comme avant.
 - **Redémarrer… prévient pour un contrôleur de domaine, un serveur ou l'ordinateur où Repère est ouvert**, sans empêcher le redémarrage.

@@ -5238,14 +5238,16 @@ function Test-UserPage {
         $generated = (Get-DialogPart $dialog 'reset_generated').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
         $mustChange = (Get-DialogPart $dialog 'reset_must_change').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
         if (-not $generated -or $mustChange -ne 'On') { $problems.Add("generated: $generated, must change: $mustChange") }
-        # The generated password hidden until its eye shows it, as after Réinitialiser (S9).
-        $before = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
-        if ($before -ne [string]::new([char]0x25CF, 12)) { $problems.Add("before its eye, the generated password reads '$before'") }
-        Invoke-Element (Get-DialogPart $dialog 'reset_generated_show')
-        Start-Sleep -Milliseconds 200
+        # The generated password shown at once, to read out; its eye hides it, and shows it again.
         $offered = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
+        if ($offered -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$') { $problems.Add("at first, the generated password reads '$offered'") }
         Invoke-Element (Get-DialogPart $dialog 'reset_generated_hide')
         Start-Sleep -Milliseconds 200
+        $hidden = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
+        if ($hidden -ne [string]::new([char]0x25CF, 12)) { $problems.Add("hidden by its eye, the generated password reads '$hidden'") }
+        Invoke-Element (Get-DialogPart $dialog 'reset_generated_show')
+        Start-Sleep -Milliseconds 200
+        if ((Get-DialogPart $dialog 'reset_generated_value').Current.Name -cne $offered) { $problems.Add('shown again, the generated password changed') }
         if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-reinitialiser' $dialog }
         Invoke-Element (Get-DialogPart $dialog 'dialog_ok')
         $shown = Wait-Dialog 'Mot de passe réinitialisé'
@@ -5273,8 +5275,6 @@ function Test-UserPage {
             Invoke-Element (Find-Control 'user_reset')
             $dialog = Wait-Dialog 'Nouveau mot de passe'
             Start-Sleep -Milliseconds 300
-            Invoke-Element (Get-DialogPart $dialog 'reset_generated_show')
-            Start-Sleep -Milliseconds 200
             $read = { (Get-DialogPart $dialog 'reset_generated_value').Current.Name }
             $first = & $read
             Invoke-Element (Get-DialogPart $dialog 'reset_regenerate')
@@ -5330,6 +5330,8 @@ function Test-UserPage {
         $note = Get-DialogPart $dialog 'reset_must_change_note'
         if (-not $note -or $note.Current.IsOffscreen) { $problems.Add("the note saying why isn't shown") }
         if ((Get-DialogPart $dialog 'reset_generated').Current.IsEnabled) { $problems.Add('a generated password is offered') }
+        $unoffered = (Get-DialogPart $dialog 'reset_generated_value').Current.Name
+        if ($unoffered -ne [string]::new([char]0x25CF, 12)) { $problems.Add("not offered, the generated password still reads '$unoffered'") }
         # Longer than six generated words can be (56): shown, it goes on to a second line, and Copier stays in the window.
         $long = 'Sauvegarde-Tracteur-Boussole-Pingouin-Chouette-Escargot-26'
         (Get-DialogPart $dialog 'reset_custom_value').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($long)

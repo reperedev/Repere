@@ -7,7 +7,6 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ### Security
 - **Delete from AD… no longer shows BitLocker recovery passwords**: the confirmation gives the number of keys, their IDs and dates, and **Copy keys** reads the passwords only on request.
 - **BitLocker keys hides the recovery passwords** until you click the eye, as **LAPS password** does, and Narrator no longer reads them in each key's name.
-- **New password… hides the generated password** until you click the eye, as it does after the reset.
 - **New password… recognizes smart card accounts**: it warns that a known password still gives network access, and **Reset** waits for a ticked box.
 - **Remote PowerShell only trusts its own tasks to know how WinRM was**: a task created under a Repère name by a user of the computer could have WinRM stopped and disabled when Repère put it back.
 - **Restart… warns for a domain controller, a server or the computer Repère runs on**, without preventing the restart.
