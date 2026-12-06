@@ -3582,12 +3582,13 @@ function Test-Copy {
         }
         finally { $transform.Resize($size.Width, $size.Height) }
     }
-    Invoke-Check 'Utilisateurs: a search selects nothing, ↓ selects the result, and Copier les lignes copies it' {
+    Invoke-Check 'Utilisateurs: a search that finds one account selects it, ↓ keeps it, and Copier les lignes copies it' {
         param($problems)
         Invoke-Element (Find-Control 'tab_users')
         $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'lperrin'
+        # The page selects a lone result (SelectSingle, SearchPage.ps1), so its actions are at hand.
         $selection = (Find-Control 'user_selection').Current.Name
-        if ($selection -ne 'Aucune sélection') { $problems.Add("after the search, selection text is '$selection'") }
+        if ($selection -ne 'Léa Perrin sélectionné') { $problems.Add("after the search, selection text is '$selection'") }
         Send-Key 0x28 # ↓
         $selection = (Find-Control 'user_selection').Current.Name
         if ($selection -ne 'Léa Perrin sélectionné') { $problems.Add("after ↓, selection text is '$selection'") }
