@@ -72,7 +72,7 @@ function Get-HelperText([System.Management.Automation.Language.Ast]$Node) {
     # What a helper doesn't build as Tr does: the language Repère starts in, and the end of a reading, by pattern.
     $patterns = [ordered]@{
         '-Language fr'                     = '-Language en'
-        "'^(Lu en|Échec|Lecture annulée)'" = "'^(Read in|Reading failed|Failed|Reading canceled)'"
+        "'^(Lu en|Échec|Lecture annulée|Inventaire SCCM)'" = "'^(Read in|Reading failed|Failed|Reading canceled|SCCM inventory|Undated SCCM inventory)'"
     }
     foreach ($french in $patterns.Keys) { $text = $text.Replace($french, $patterns[$french]) }
     $text
@@ -84,7 +84,7 @@ $functions = $ast.FindAll({ param($node) $node -is [System.Management.Automation
 $helpers = ($functions | ForEach-Object { Get-HelperText $_ }) -join "`n`n"
 # Each name these helpers build or match by pattern must still be there, or the English screenshots would wait in vain.
 if ($Language -eq 'en') {
-    foreach ($french in '-Language fr', "'^(Lu en|Échec|Lecture annulée)'") {
+    foreach ($french in '-Language fr', "'^(Lu en|Échec|Lecture annulée|Inventaire SCCM)'") {
         if (-not ($functions.Extent.Text -match [regex]::Escape($french))) { throw "Test-RepereUI.ps1 no longer has $($french): update Get-HelperText." }
     }
 }
