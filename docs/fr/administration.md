@@ -46,7 +46,7 @@ Repère ne demande aucun droit de plus que la console : chaque action réussit s
 | Utilisateurs : déverrouiller, nouveau mot de passe, groupes | les droits délégués au soutien sur ces comptes et ces groupes. |
 | Utilisateurs : supprimer de l'AD | *Supprimer* sur ces comptes, ou *Supprimer des objets Utilisateur* sur leur OU ; et *Supprimer la sous-arborescence* pour un compte qui contient des objets (appareils ActiveSync…). Voir [Supprimer des utilisateurs](#supprimer-des-utilisateurs). |
 | Outils à distance, Caractéristiques, Redémarrer | être administrateur de l'ordinateur. Caractéristiques et PowerShell à distance utilisent WinRM, ou DCOM. |
-| Prochain nom avec SCCM | la console Configuration Manager sur l'ordinateur où Repère est ouvert, et des droits de lecture sur SCCM. |
+| Prochain nom avec SCCM, Caractéristiques lues depuis SCCM | la console Configuration Manager sur l'ordinateur où Repère est ouvert, et des droits de lecture sur SCCM. |
 
 ### WinRM
 

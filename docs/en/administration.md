@@ -46,7 +46,7 @@ Repère needs no more rights than the console: each action works if your account
 | Users: unlock, new password, groups | the rights delegated to support on these accounts and groups. |
 | Users: delete from AD | *Delete* on these accounts, or *Delete User objects* on their OU; and *Delete subtree* for an account that holds objects (ActiveSync devices…). See [Deleting users](#deleting-users). |
 | Remote tools, Specifications, Restart | to be an administrator of the computer. Specifications and Remote PowerShell use WinRM, or DCOM. |
-| Next name with SCCM | the Configuration Manager console on the computer Repère runs on, and read access to SCCM. |
+| Next name with SCCM, Specifications read from SCCM | the Configuration Manager console on the computer Repère runs on, and read access to SCCM. |
 
 ### WinRM
 
