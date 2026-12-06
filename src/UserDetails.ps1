@@ -1667,6 +1667,10 @@ function Get-SensitiveResetNote($Account) {
     }
 }
 
+# The SID of the account running Repère, read the first time Test-OwnAccount needs it. Set here so strict mode can read
+# it before then.
+$script:SelfSid = $null
+
 function Test-OwnAccount($Account) {
     # Whether $Account (a row or a member: SID, Login, Domain) is the account running Repère: by its SID when it has one,
     # and by its name in its domain as the pages do (Test-SelfAccount), which is all a member listed has.

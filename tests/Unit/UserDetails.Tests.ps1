@@ -978,6 +978,15 @@ Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, R
         $warnings[0] | Should -BeLike 'adminCount = 1*'
     }
 
+    It 'Has the running account''s SID set from the start, so strict mode can read it before Test-OwnAccount asks Windows' {
+        # Before any test sets it: as loaded by UserDetails.ps1 (strict mode stopped Retirer d'un groupe… without it).
+        { & { Set-StrictMode -Version Latest; $null = $script:SelfSid } } | Should -Not -Throw
+        $own = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & { Set-StrictMode -Version Latest; Test-OwnAccount ([pscustomobject]@{ Login = 'x'; Domain = 'nulle-part.local'; SID = $own }) } | Should -BeTrue
+        $script:SelfSid | Should -BeExactly $own
+        $script:SelfSid = $null
+    }
+
     It 'Knows the account running Repère by its SID, or by its name in its domain' {
         $script:Self = @{ Computer = @('X'); ComputerDN = ''; ComputerDomain = 'demo.local'; User = 'jebertrand'; UserDomain = 'DEMO.LOCAL' }
         $script:SelfSid = 'S-1-5-21-9-9-9-1105'
