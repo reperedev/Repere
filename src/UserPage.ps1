@@ -327,6 +327,8 @@ $script:UserPage = @{ Root = $null; Shown = $false; Rows = $null; View = $null; 
                       Ldap = '(&(objectCategory=person)(objectClass=user){0})'; Script = $script:UserSearchScript
                       # The date the ages are counted from: the same for every domain of a search.
                       Parameters = { param($Type) @{ LockedOnly = [bool]$Type['LockedOnly']; Today = (Get-Date).Date } }
+                      # One account found: selected, so Déverrouiller and the rest act on it right away (Set-ResultFocus).
+                      SelectSingle = $true
                       Action = 'Update-UserAction'; Detail = 'Show-UserDetail'; RowProperty = 'Login'
                       Copy = 'Login'; Copied = @{ Login = (Tr 'identifiants'); Name = (Tr 'noms'); Mail = (Tr 'courriels') }
                       # The columns shown, each under its header (Get-ExportField). Dernière connexion writes the date
@@ -652,6 +654,13 @@ function Initialize-UserPage($HostControl) {
     })
 }
 
+function Get-UserPrimaryAction($Selected) {
+    # The accent button: Déverrouiller for exactly one account that is locked out (what its admin came for), else
+    # Propriétés…, as with several accounts or an account that isn't locked out.
+    $rows = @($Selected)
+    if ($rows.Count -eq 1 -and $rows[0].IsLocked) { 'Unlock' } else { 'Details' }
+}
+
 function Update-UserAction {
     # The actions follow the selection: Déverrouiller when a selected account is locked, Réinitialiser for one user,
     # Activer and Désactiver… for those it applies to, Comparer les groupes… for two, the groups' changes and Supprimer de
@@ -673,6 +682,13 @@ function Update-UserAction {
     foreach ($name in 'user_copy', 'user_menu_copy', 'user_menu_copy_name', 'user_menu_copy_rows', 'user_groups_add', 'user_menu_groups_add', 'user_groups_remove', 'user_menu_groups_remove', 'user_menu_group_groups', 'user_menu_group_copy', 'user_remove', 'user_menu_remove') { $root.FindName($name).IsEnabled = $selected.Count -gt 0 }
     # Copier le courriel once a selected user has one.
     $root.FindName('user_menu_copy_mail').IsEnabled = @($selected | Where-Object Mail).Count -gt 0
+    $primary = Get-UserPrimaryAction $selected
+    foreach ($pair in @(@('user_details', 'Details'), @('user_unlock', 'Unlock'))) {
+        $button = $root.FindName($pair[0])
+        # The accent says which one is primary; its status says it too, to a screen reader and to the UI tests.
+        if ($pair[1] -eq $primary) { $button.Style = $root.FindResource('Btn.Primary') } else { $button.ClearValue([System.Windows.Controls.Button]::StyleProperty) }
+        [System.Windows.Automation.AutomationProperties]::SetItemStatus($button, $(if ($pair[1] -eq $primary) { Tr 'Action principale' } else { '' }))
+    }
     $root.FindName('user_selection').Text = switch ($selected.Count) {
         0 { Tr 'Aucune sélection' }
         1 { (Tr '{0} sélectionné') -f $selected[0].Name }

@@ -4886,6 +4886,11 @@ function Test-UserPage {
         param($problems)
         $rows = @(Invoke-UserSearch 'demo.local' 'Verrouillés' '')
         if ($rows.Count -ne 1 -or $rows[0] -notlike 'Verrouillé | Marc Durand | mdurand | *') { $problems.Add("rows: $($rows -join ' // ')") }
+        # The one account found is selected, and Déverrouiller is the page's accent button, not Propriétés….
+        $selection = (Find-Control 'user_selection').Current.Name
+        if ($selection -ne 'Marc Durand sélectionné') { $problems.Add("the lone result: the selection says '$selection'") }
+        if ((Find-Control 'user_unlock').Current.ItemStatus -ne 'Action principale') { $problems.Add('Déverrouiller is not the primary button for a lone locked-out account') }
+        if ((Find-Control 'user_details').Current.ItemStatus) { $problems.Add('Propriétés… is still primary for a lone locked-out account') }
         $queriesBefore = @(Get-LoggedQuery).Count
         Select-UserRow 'Marc Durand'
         Invoke-Element (Find-Control 'user_unlock')
@@ -4899,6 +4904,8 @@ function Test-UserPage {
         $state = @(Get-DialogRow (Find-Control 'user_grid'))[0]
         if ($state -notlike 'Actif | Marc Durand | *') { $problems.Add("after it, the row says '$state'") }
         if ((Find-Control 'user_unlock').Current.IsEnabled) { $problems.Add('Déverrouiller is still enabled') }
+        # Unlocked, the account keeps Propriétés… as the primary button.
+        if ((Find-Control 'user_unlock').Current.ItemStatus -or (Find-Control 'user_details').Current.ItemStatus -ne 'Action principale') { $problems.Add('Propriétés… is not primary again once the account is unlocked') }
     }
 
     Invoke-Check 'Utilisateurs: a disabled account offers Activer, an enabled one Désactiver… after a confirmation, and a refusal is reported' {
@@ -5697,6 +5704,20 @@ function Test-UserDetail {
         $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'mdurand'
         $row = @(Get-DialogRow (Find-Control 'user_grid'))[0]
         if ($row -notlike 'Actif | Marc Durand | *') { $problems.Add("the page's row says '$row'") }
+        Close-UserDetail $details
+    }
+
+    Invoke-Check 'Propriétés: the Responsable is a link that opens the manager''s Propriétés' {
+        param($problems)
+        $details = Open-UserDetail 'Nom, identifiant ou courriel' 'jbertrand' 'Julie Bertrand'
+        $link = Get-DialogPart $details 'user_detail_manager'
+        if (-not $link) { $problems.Add('no Responsable control'); Close-UserDetail $details; return }
+        if ($link.Current.Name -ne 'Nathalie Lévy') { $problems.Add("the Responsable says '$($link.Current.Name)'") }
+        if ($link.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { $problems.Add('the Responsable is not a link (button)') }
+        Invoke-Element $link
+        $manager = Wait-Until { @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Propriétés de Nathalie Lévy' })[0] } 10
+        if (-not $manager) { $problems.Add("the manager's Propriétés did not open") }
+        else { Close-UserDetail $manager }
         Close-UserDetail $details
     }
 

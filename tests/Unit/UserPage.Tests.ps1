@@ -304,3 +304,22 @@ Describe 'Paramètres › Mots de passe: as it is saved' {
         (Read-PasswordSetting).Words | Should -Be 3
     }
 }
+
+Describe 'Get-UserPrimaryAction: Déverrouiller is the accent button for one locked-out account' {
+    It 'Is Déverrouiller for exactly one locked-out account' {
+        Get-UserPrimaryAction @([pscustomobject]@{ IsLocked = $true }) | Should -BeExactly 'Unlock'
+    }
+
+    It 'Stays Propriétés… for an account that is not locked out, for several, and for none' {
+        Get-UserPrimaryAction @([pscustomobject]@{ IsLocked = $false }) | Should -BeExactly 'Details'
+        Get-UserPrimaryAction @([pscustomobject]@{ IsLocked = $true }, [pscustomobject]@{ IsLocked = $true }) | Should -BeExactly 'Details'
+        Get-UserPrimaryAction @([pscustomobject]@{ IsLocked = $true }, [pscustomobject]@{ IsLocked = $false }) | Should -BeExactly 'Details'
+        Get-UserPrimaryAction @() | Should -BeExactly 'Details'
+    }
+}
+
+Describe 'Utilisateurs: a search that finds one account selects it' {
+    It 'Is asked for by the page, Groupes and Ordinateurs not' {
+        $script:UserPage['SelectSingle'] | Should -BeTrue
+    }
+}
