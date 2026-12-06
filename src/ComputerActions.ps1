@@ -2330,3 +2330,7 @@ $dataGrid.Add_PreviewMouseRightButtonDown({
 Update-MenuItem
 $dataGrid.Add_SelectionChanged({ Update-MenuItem })
 Initialize-GridText $dataGrid
+
+# Accès rapide at the top of the right-click menu (QuickAccess.ps1): until the user changes it, four actions often used,
+# so that someone who never pins one still sees what it is.
+$null = Initialize-QuickAccess $dataGrid.ContextMenu 'Computers' @('menu_properties', 'menu_specs', 'menu_rdp', 'menu_copy')

@@ -231,6 +231,8 @@ Initialize-Theme
 . "$PSScriptRoot\SelectionGroups.ps1"
 # Prochain nom…: the next free name of a series, in AD and SCCM.
 . "$PSScriptRoot\NextName.ps1"
+# Accès rapide: the actions each user pins at the top of a right-click menu (the Ordinateurs page's: ComputerActions.ps1).
+. "$PSScriptRoot\QuickAccess.ps1"
 
 # Off a domain there's no AD to search, so use the fake AD (demo.local and nord.demo.local) to try the app out.
 # This checks domain membership, not whether a DC answers, so an unreachable domain still shows an error. The fake AD
@@ -972,7 +974,8 @@ $windowXaml = @'
             </DataGridTemplateColumn>
           </DataGrid.Columns>
           <DataGrid.ContextMenu>
-            <!-- Grouped in submenus, Active Directory first. A group is enabled while one of its items is (Update-MenuItem). -->
+            <!-- Grouped in submenus, Active Directory first. A group is enabled while one of its items is (Update-MenuItem).
+                 Accès rapide, the actions the user pinned, goes above them (QuickAccess.ps1). -->
             <ContextMenu>
               <MenuItem x:Name="menu_group_ad" Header="Active Directory" HeaderTemplate="{StaticResource Menu.GroupHeader}"><MenuItem.Icon>{{icon:user}}</MenuItem.Icon>
                 <MenuItem x:Name="menu_properties" Header="Propriétés…" InputGestureText="Alt+Entrée" FontWeight="{DynamicResource R.FontWeightStrong}"><MenuItem.Icon>{{icon:monitor}}</MenuItem.Icon></MenuItem>

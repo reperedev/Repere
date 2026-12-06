@@ -4,7 +4,8 @@
 # (RestartDialog.ps1), motdepasse.json (UserPage.ps1), fenetre.json, version.json and domaines.json (the main
 # script). Each file's own code says what its values may be, and keeps its defaults for the others; Read-JsonSetting
 # and Save-JsonSetting read and write them all the same way. prochainnom.json is Prochain nom…'s (NextName.ps1), and
-# parametres.json also holds its SCCM site. Dot-sourced by the main script, first.
+# parametres.json also holds its SCCM site. accesrapide.json: the actions pinned in Accès rapide (QuickAccess.ps1).
+# Dot-sourced by the main script, first.
 
 $script:SettingsFolder = Join-Path $env:APPDATA 'Repere'
 # The files that were there but couldn't be read this run, by name, each with why (apparence.json -> its JSON error):
