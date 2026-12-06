@@ -319,6 +319,8 @@
         @('Tout réduire', 'Collapse all'),
         @('Tout voir ({0})', 'Show all ({0})'),
         @('Replier', 'Show less'),
+        @('Aller à {0}', 'Go to {0}'),
+        @('Cartes virtuelles', 'Virtual adapters'),
         @('Caractéristiques non lues', 'Specifications not read'),
         @('Non lue', 'Not read'),
         @('N/D', 'N/A'),

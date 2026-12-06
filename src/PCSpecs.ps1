@@ -333,6 +333,25 @@ function ConvertTo-PCBatteryHealth($Full, $Static, $Portable) {
     [pscustomobject]@{ Text = (Tr '{0:N0} % ({1:N0} / {2:N0} mWh)') -f $percent, $fullTotal, $designTotal; Percent = $percent }
 }
 
+function Test-PCVirtualAdapter([string]$Name, [string]$Description, [bool]$Flag) {
+    # Whether a network adapter is a virtual one (Hyper-V's vEthernet, a VPN or a virtual switch, WSL, a host-only
+    # VirtualBox or VMware network, a loopback) rather than the one the computer is on the network by. By what the
+    # reading already has: the name and description, and the flag Windows sets (MSFT_NetAdapter.Virtual), which a
+    # virtual machine's own network card (Hyper-V Network Adapter, VMXNET, VirtIO) also has: that one is its real one.
+    $text = "$Name $Description"
+    if ($text -match 'vEthernet|Hyper-V Virtual Ethernet|Virtual(Box)? Host-Only|VMware Virtual Ethernet|VMnet\d|WSL|TAP-Windows|Wintun|WireGuard|OpenVPN|NordLynx|AnyConnect|GlobalProtect|PANGP|Fortinet|Juniper|Pulse Secure|Check Point|SonicWALL|Loopback|Npcap|Docker|Teredo|ISATAP|6to4|Wi-Fi Direct|Personal Area Network|\bVPN\b|Virtual Switch') { return $true }
+    $Flag -and $text -notmatch 'Hyper-V Network Adapter|VMXNET|VirtIO|Xen|QEMU|Parallels|VirtualBox (PCI|Network|Adapter)'
+}
+
+function Format-PCBuildText($text, $Build) {
+    # « 10.0.26200 »: the version already ends with the build, which is said once. A version without it (10.0, or
+    # one in parentheses) gets it after.
+    $text = "$text".Trim()
+    if (-not $text) { return "build $Build" }
+    if ($text -match "(^|[.\s(])$([regex]::Escape("$Build"))\)?$") { return $text }
+    "$text (build $Build)"
+}
+
 function Test-PCMobileChassis($ChassisTypes, $PCSystemType) {
     # Whether the computer is a laptop ($true), a desktop or a server ($false), or $null when Windows doesn't say. First
     # its enclosure's chassis types (SMBIOS, Win32_SystemEnclosure), which its maker sets: 8 Portable, 9 Laptop,
@@ -624,7 +643,7 @@ function Get-PCSpec {
             # A release this Repère doesn't know yet: said under its build rather than as an alert, as it may well be
             # supported.
             $osName = $os.Caption -replace '^Microsoft\s+', ''
-            $buildText = "$($os.Version) (build $($os.BuildNumber))"
+            $buildText = Format-PCBuildText $os.Version $os.BuildNumber
             $release = Get-WindowsRelease ([int]$os.BuildNumber) $osName
             if ($release -and -not $release.End) { $buildText += "`n$($release.Note)" }
 
@@ -685,20 +704,32 @@ function Get-PCSpec {
                 if ($BitsPerSecond -ge 1e9) { '{0:0.#} Gbit/s' -f ($BitsPerSecond / 1e9) } else { '{0:N0} Mbit/s' -f ($BitsPerSecond / 1e6) }
             }
 
-            # The main adapter: the one with a default gateway, physical before virtual, then the lowest metric.
-            $ranked = @($configs | Sort-Object @{ Expression = { -not $_.DefaultIPGateway } },
-                                               @{ Expression = { $a = $adapters[[int]$_.InterfaceIndex]; [bool]($a -and $a.Virtual) } },
+            # The main adapter: a physical one before a virtual one (a VPN or a Hyper-V switch with a gateway isn't the
+            # computer's address), then the one with a default gateway, then the lowest metric.
+            $isVirtual = {
+                param($config)
+                $a = $adapters[[int]$config.InterfaceIndex]
+                Test-PCVirtualAdapter $(if ($a) { $a.Name }) $(if ($a) { $a.Description } else { $config.Description }) ([bool]($a -and $a.Virtual))
+            }
+            $ranked = @($configs | Sort-Object @{ Expression = { [bool](& $isVirtual $_) } },
+                                               @{ Expression = { -not $_.DefaultIPGateway } },
                                                @{ Expression = { [int]$_.IPConnectionMetric } })
             $primary = $ranked | Select-Object -First 1
             $primaryAdapter = if ($primary) { $adapters[[int]$primary.InterfaceIndex] } else { $null }
 
-            # The other adapters' addresses say which adapter they belong to.
-            $ipLines = foreach ($config in $ranked) {
+            # The other adapters' addresses say which adapter they belong to. The virtual ones are apart (when there's
+            # a physical one: a computer with only virtual ones, a virtual machine, has them all above).
+            $line = {
+                param($config)
                 $ips = @($config.IPAddress | Where-Object { $_ -match $ipv4 })
                 $adapter = $adapters[[int]$config.InterfaceIndex]
                 $label = if ($adapter) { $adapter.Name } else { $config.Description }
                 if ($config -eq $primary) { $ips -join ', ' } else { "$($ips -join ', ') ($label)" }
             }
+            $virtual = @($ranked | Where-Object { & $isVirtual $_ })
+            if ($virtual.Count -eq $ranked.Count) { $virtual = @() }
+            $ipLines = foreach ($config in $ranked) { if ($config -notin $virtual) { & $line $config } }
+            $virtualLines = foreach ($config in $virtual) { & $line $config }
 
             $adapterText = Tr 'N/D'
             $link = Tr 'N/D'
@@ -710,6 +741,8 @@ function Get-PCSpec {
             $fqdn = if ($cs.PartOfDomain -and $cs.DNSHostName) { "$($cs.DNSHostName).$($cs.Domain)" } else { $cs.DNSHostName }
             [pscustomobject]@{
                 IPAddress = if ($ipLines) { @($ipLines) -join "`n" } else { Tr 'N/D' }
+                # Hyper-V, VPN, WSL… adapters' addresses, shown apart and muted; empty when there are none.
+                VirtualIPAddress = if ($virtualLines) { @($virtualLines) -join "`n" } else { '' }
                 Adapter   = $adapterText
                 LinkType  = $link
                 MAC       = if ($primary -and $primary.MACAddress) { $primary.MACAddress } else { Tr 'N/D' }
@@ -1130,7 +1163,7 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $os = & $first 'Windows'
         $osName = if ($os -and $os.Caption) { "$($os.Caption)" -replace '^Microsoft\s+', '' } else { $na }
         $build = if ($os) { [int]"$($os.BuildNumber)" } else { 0 }
-        $buildText = if ($os -and $os.BuildNumber) { "$($os.Version) (build $($os.BuildNumber))" } else { $na }
+        $buildText = if ($os -and $os.BuildNumber) { (Format-PCBuildText $os.Version $os.BuildNumber) } else { $na }
         $release = Get-WindowsRelease $build $osName
         if ($release -and -not $release.End) { $buildText += "`n$($release.Note)" }
         $biosText = $na
@@ -1163,16 +1196,24 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $enabled = { param($row) "$($row.IPEnabled)" -in '1', 'True' }
         $addresses = { param($row) @(Get-SccmSpecText $row.IPAddress | Where-Object { $_ -match $ipv4 -and $_ -notlike '169.254.*' }) }
         $configs = @(Get-SccmSpecRow $inventory 'Network' | Where-Object { (& $enabled $_) -and @(& $addresses $_).Count })
-        # The main adapter: the one with a default gateway, then the first.
-        $ranked = @($configs | Sort-Object @{ Expression = { -not @(Get-SccmSpecText $_.DefaultIPGateway).Count } }, @{ Expression = { [int]"$($_.Index)" } })
+        # The main adapter: a physical one (the description is all the inventory says), the one with a default gateway,
+        # then the first.
+        $isVirtual = { param($row) Test-PCVirtualAdapter '' "$($row.Description)" $false }
+        $ranked = @($configs | Sort-Object @{ Expression = { [bool](& $isVirtual $_) } }, @{ Expression = { -not @(Get-SccmSpecText $_.DefaultIPGateway).Count } }, @{ Expression = { [int]"$($_.Index)" } })
         $primary = $ranked | Select-Object -First 1
-        $lines = foreach ($config in $ranked) {
+        $line = {
+            param($config)
             $ips = (& $addresses $config) -join ', '
             if ($config -eq $primary) { $ips } else { "$ips ($($config.Description))" }
         }
+        $virtual = @($ranked | Where-Object { & $isVirtual $_ })
+        if ($virtual.Count -eq $ranked.Count) { $virtual = @() }
+        $lines = foreach ($config in $ranked) { if ($config -notin $virtual) { & $line $config } }
+        $virtualLines = foreach ($config in $virtual) { & $line $config }
         $domain = if ($system -and $system.Domain) { "$($system.Domain)" }
         [pscustomobject]@{
             IPAddress = if ($lines) { @($lines) -join "`n" } else { $na }
+            VirtualIPAddress = if ($virtualLines) { @($virtualLines) -join "`n" } else { '' }
             Adapter   = if ($primary -and $primary.Description) { "$($primary.Description)" } else { $na }
             LinkType  = $na
             MAC       = if ($primary -and $primary.MACAddress) { "$($primary.MACAddress)" } else { $na }
@@ -1408,7 +1449,7 @@ function Get-PCSpecAlert($Specs) {
 # keys are the ids, the same in every language).
 $script:SpecsSections = [ordered]@{
     General   = @{ Title = Tr 'Général';    Fields = [ordered]@{ ComputerName = Tr "Nom d'ordinateur"; LoggedOnUser = Tr 'Utilisateur connecté'; LastBoot = Tr 'Dernier démarrage'; Manufacturer = Tr 'Fabricant'; Model = Tr 'Modèle'; SerialNumber = Tr 'Numéro de série'; OSName = Tr "Système d'exploitation"; BuildNumber = Tr 'Numéro de build'; OSType = Tr "Type d'OS"; Bios = 'BIOS (version / date)'; SKU = Tr 'SKU système' } }
-    Network   = @{ Title = Tr 'Réseau';     Fields = [ordered]@{ IPAddress = Tr 'Adresse IP'; DNS = Tr 'Serveurs DNS'; LinkType = Tr 'Type de lien'; Adapter = Tr 'Carte réseau'; MAC = Tr 'Adresse MAC'; FQDN = 'FQDN'; Domain = Tr 'Domaine' } }
+    Network   = @{ Title = Tr 'Réseau';     Fields = [ordered]@{ IPAddress = Tr 'Adresse IP'; VirtualIPAddress = Tr 'Cartes virtuelles'; DNS = Tr 'Serveurs DNS'; LinkType = Tr 'Type de lien'; Adapter = Tr 'Carte réseau'; MAC = Tr 'Adresse MAC'; FQDN = 'FQDN'; Domain = Tr 'Domaine' } }
     Processor = @{ Title = Tr 'Processeur'; Fields = [ordered]@{ Name = Tr 'Modèle'; Vendor = Tr 'Fabricant'; Extra = Tr 'Autres infos'; Cores = Tr 'Cœurs / threads'; Architecture = 'Architecture'; BaseClock = Tr 'Vitesse de base'; L3Cache = Tr 'Cache L3' } }
     Memory    = @{ Title = Tr 'Mémoire';    Fields = [ordered]@{ Total = Tr 'Capacité totale'; Type = 'Type'; Speed = Tr 'Vitesse'; Physical = 'Modules'; Maker = Tr 'Fabricant'; Part = Tr 'Référence' } }
     Disk      = @{ Title = Tr 'Disques';    Fields = [ordered]@{ Storage = Tr 'Stockage total'; Details = Tr 'Disques' } }
@@ -1421,6 +1462,7 @@ $script:SpecsSections = [ordered]@{
 # The fields shown only when they have a value, in the window and in the report: what a computer doesn't always say
 # (the processor's maker when its model names it, the memory's maker and part number when SMBIOS has none).
 $script:SpecsOptionalFields = @{
+    Network   = 'VirtualIPAddress'
     Processor = 'Vendor', 'Extra'
     Memory    = 'Maker', 'Part'
 }

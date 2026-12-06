@@ -624,10 +624,65 @@ Describe 'Format-PCSpecReport' {
         # Padded columns only line up in a monospace font; pasted in Teams or Outlook they don't.
         $lines = @((Format-PCSpecReport (Get-PCSpec 'ord-01.demo.local') 'Network') -split "`r?`n")
         $lines | Should -Contain '  Adresse MAC : 3C:21:9C:4E:7A:10'
-        $at = [array]::IndexOf($lines, '  Adresse IP :')
+        $at = [array]::IndexOf($lines, '  Serveurs DNS :')
         $at | Should -BeGreaterThan 0
-        $lines[($at + 1)..($at + 2)] | Should -Be @('    10.0.1.11', '    172.20.48.1 (vEthernet (Default Switch))')
+        $lines[($at + 1)..($at + 2)] | Should -Be @('    10.0.0.10', '    10.0.0.11')
+        $lines | Should -Contain '  Adresse IP : 10.0.1.11'
+        $lines | Should -Contain '  Cartes virtuelles : 172.20.48.1 (vEthernet (Default Switch))'
         @($lines | Where-Object { $_ -match '\S {2,}:' }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-PCVirtualAdapter' {
+    It 'Recognises virtual adapters by their name or description: <Description>' -ForEach @(
+        @{ Name = 'vEthernet (Default Switch)'; Description = 'Hyper-V Virtual Ethernet Adapter' }
+        @{ Name = 'vEthernet (WSL)'; Description = 'Hyper-V Virtual Ethernet Adapter #2' }
+        @{ Name = 'Ethernet 3'; Description = 'VirtualBox Host-Only Ethernet Adapter' }
+        @{ Name = 'VMware Network Adapter VMnet8'; Description = 'VMware Virtual Ethernet Adapter for VMnet8' }
+        @{ Name = 'Ethernet 2'; Description = 'TAP-Windows Adapter V9' }
+        @{ Name = 'Wi-Fi 2'; Description = 'Microsoft Wi-Fi Direct Virtual Adapter #2' }
+        @{ Name = 'Loopback'; Description = 'Microsoft KM-TEST Loopback Adapter' }
+        @{ Name = 'Contoso VPN'; Description = 'Fortinet Virtual Ethernet Adapter (NDIS 6.30)' }
+    ) {
+        Test-PCVirtualAdapter $Name $Description $false | Should -BeTrue
+    }
+
+    It 'Leaves physical adapters, and a virtual machine''s own network card: <Description>' -ForEach @(
+        @{ Name = 'Wi-Fi'; Description = 'Intel(R) Wi-Fi 6E AX211 160MHz'; Flag = $false }
+        @{ Name = 'Ethernet'; Description = 'Realtek PCIe GbE Family Controller'; Flag = $false }
+        @{ Name = 'Ethernet'; Description = 'Intel(R) Ethernet Connection (17) I219-LM'; Flag = $false }
+        @{ Name = 'Ethernet'; Description = 'Microsoft Hyper-V Network Adapter'; Flag = $true }
+        @{ Name = 'Ethernet0'; Description = 'vmxnet3 Ethernet Adapter'; Flag = $true }
+    ) {
+        Test-PCVirtualAdapter $Name $Description $Flag | Should -BeFalse
+    }
+
+    It 'Follows the flag Windows sets for an adapter it names nothing about' {
+        Test-PCVirtualAdapter 'Ethernet 9' 'Some Tunnel Adapter' $true | Should -BeTrue
+    }
+}
+
+Describe 'Format-PCBuildText' {
+    It 'Says the build once: <Version> / <Build>' -ForEach @(
+        @{ Version = '10.0.26200'; Build = 26200; Expected = '10.0.26200' }
+        @{ Version = '10.0 (17763)'; Build = 17763; Expected = '10.0 (17763)' }
+        @{ Version = '10.0'; Build = 19045; Expected = '10.0 (build 19045)' }
+        @{ Version = ''; Build = 19045; Expected = 'build 19045' }
+    ) {
+        Format-PCBuildText $Version $Build | Should -BeExactly $Expected
+    }
+}
+
+Describe 'Get-PCSpec: the virtual adapters in Réseau' {
+    It 'Puts the physical adapter first and the virtual ones apart, the summary''s IP being the physical one''s' {
+        $network = (Get-PCSpec 'ord-01.demo.local').Network
+        $network.IPAddress | Should -BeExactly '10.0.1.11'
+        $network.VirtualIPAddress | Should -BeExactly '172.20.48.1 (vEthernet (Default Switch))'
+        $network.Adapter | Should -BeLike 'Wi-Fi*'
+    }
+
+    It 'Has nothing apart for a computer with only a physical adapter' {
+        (Get-PCSpec 'ord-04.demo.local').Network.VirtualIPAddress | Should -BeNullOrEmpty
     }
 }
 
@@ -748,13 +803,13 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
     }
 
     It 'Says it under the build in Caractéristiques, for a computer whose release the table does not have' {
-        (Get-PCSpec 'ord-01.demo.local').General.BuildNumber | Should -BeExactly '10.0.26200 (build 26200)'
+        (Get-PCSpec 'ord-01.demo.local').General.BuildNumber | Should -BeExactly '10.0.26200'
         # ord-01 is on 26200: without it, the table's newest is older.
         $saved = $script:WindowsReleases[26200]
         $script:WindowsReleases.Remove(26200)
         try { $specs = Get-PCSpec 'ord-01.demo.local' }
         finally { $script:WindowsReleases[26200] = $saved }
-        $specs.General.BuildNumber | Should -BeExactly "10.0.26200 (build 26200)`n$UnknownNote"
+        $specs.General.BuildNumber | Should -BeExactly "10.0.26200`n$UnknownNote"
         @($specs.Alerts | Where-Object Field -eq 'BuildNumber') | Should -BeNullOrEmpty
     }
 

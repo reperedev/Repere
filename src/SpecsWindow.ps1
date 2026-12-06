@@ -16,7 +16,7 @@ $script:SpecsCollectorPath = "$PSScriptRoot\PCSpecs.ps1"
 # and the programs are in a grid of their own.
 $script:SpecsLayout = [ordered]@{
     General   = @(@('ComputerName', 'LoggedOnUser', 'LastBoot'), @('Manufacturer', 'Model', 'SerialNumber'), @('OSName', 'BuildNumber', 'OSType'), @('Bios', 'SKU'))
-    Network   = @(@('IPAddress', 'DNS'), @('LinkType', 'Adapter', 'MAC'), @('FQDN', 'Domain'))
+    Network   = @(@('IPAddress', 'VirtualIPAddress', 'DNS'), @('LinkType', 'Adapter', 'MAC'), @('FQDN', 'Domain'))
     Processor = @(@('Name', 'Vendor', 'Extra'), @('Cores', 'Architecture'), @('BaseClock', 'L3Cache'))
     Memory    = @(@('Total', 'Type'), @('Speed', 'Physical'), @('Maker', 'Part'))
     Disk      = @(, @(, 'Storage'))
@@ -208,7 +208,11 @@ function Get-SpecsWindowXaml {
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <TextBlock x:Name="spec_alert_summary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
-          <TextBox x:Name="spec_alert_text" Style="{StaticResource Spec.Banner}"/>
+          <StackPanel>
+            <TextBox x:Name="spec_alert_text" Style="{StaticResource Spec.Banner}"/>
+            <!-- One button per section the alerts are in, to go to it (Update-SpecsAlertBanner). -->
+            <WrapPanel x:Name="spec_alert_goto" Margin="-8,4,0,-4"/>
+          </StackPanel>
           <Button x:Name="spec_alert_toggle" Grid.Column="1" Style="{StaticResource Spec.Link}" Margin="12,-4,-8,-4" VerticalAlignment="Top" Visibility="Collapsed"/>
         </Grid>
       </Border>
@@ -385,6 +389,8 @@ function Set-SpecsSection($State, [string]$Key, $Data, $Alerts) {
             if ($field -in $script:SpecsOptionalFields[$Key]) { $box.Parent.Visibility = ConvertTo-Visibility (-not $Data -or [bool]$value) }
             $level = $Alerts | Where-Object { $_.Section -eq $Key -and $_.Field -eq $field } | ForEach-Object Level | Select-Object -First 1
             Set-SpecsLevel $box $level
+            # The virtual adapters' addresses count less than the real one's.
+            if ($field -eq 'VirtualIPAddress') { $box.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'R.Muted') }
         }
     }
     if ($Key -eq 'Disk') { Show-SpecsDisk $State $Data $Alerts }
@@ -452,6 +458,7 @@ function Show-SpecsBanner($State, [string]$Name, [string[]]$Lines) {
     $State.Controls["spec_$($Name)_text"].Text = $Lines -join "`n"
     if ($Name -eq 'alert') {
         $State.AlertLines = @($Lines)
+        if (-not $Lines) { $State.AlertSections = @() }
         Update-SpecsAlertBanner $State
     }
 }
@@ -468,6 +475,38 @@ function Update-SpecsAlertBanner($State) {
     $controls['spec_alert_text'].Visibility = ConvertTo-Visibility (-not $folded)
     $controls['spec_alert_toggle'].Visibility = ConvertTo-Visibility ($lines.Count -gt 1)
     $controls['spec_alert_toggle'].Content = if ($folded) { (Tr 'Tout voir ({0})') -f $lines.Count } else { Tr 'Replier' }
+
+    # A button per section the alerts are in (the first's alone while folded), to go to it: Tab and Entrée work, and
+    # so does a click on the folded alert. Nothing here acts on the computer: it only opens and shows the section.
+    $panel = $controls['spec_alert_goto']
+    $panel.Children.Clear()
+    $sections = @($State.AlertSections | Select-Object -Unique)
+    if ($folded) { $sections = @($sections | Select-Object -First 1) }
+    foreach ($section in $sections) {
+        $label = (Tr 'Aller à {0}') -f $script:SpecsSections[$section].Title
+        $button = [System.Windows.Controls.Button]::new()
+        $button.Name = "spec_alert_goto_$section"
+        $button.Content = $label
+        $button.Style = $panel.FindResource('Spec.Link')
+        [System.Windows.Automation.AutomationProperties]::SetName($button, $label)
+        $button.Add_Click({ param($control) # The section is in the name, the Tag being the style's corner radius.
+            Show-SpecsSectionOf (Get-SpecsState $control) $control.Name.Substring('spec_alert_goto_'.Length)
+        })
+        $null = $panel.Children.Add($button)
+    }
+    $panel.Visibility = ConvertTo-Visibility ($sections.Count -gt 0)
+    $controls['spec_alert_summary'].Cursor = if ($folded) { [System.Windows.Input.Cursors]::Hand } else { $null }
+}
+
+function Show-SpecsSectionOf($State, [string]$Key) {
+    # Opens a section when it's closed and brings it into view (once laid out, as it may have just opened), its title
+    # taking the keyboard's focus so Tab goes on from there.
+    if (-not $State.Controls.ContainsKey("card_$Key")) { return }
+    $State.Expanded[$Key] = $true
+    Update-SpecsSectionHeader $State $Key
+    $card = $State.Controls["card_$Key"]
+    $toggle = $State.Controls["toggle_$Key"]
+    $null = $card.Dispatcher.BeginInvoke([Action]{ $card.BringIntoView(); $null = $toggle.Focus() }.GetNewClosure(), [System.Windows.Threading.DispatcherPriority]::Loaded)
 }
 
 function Show-SpecsReading($State, $Specs) {
@@ -487,6 +526,7 @@ function Show-SpecsReading($State, $Specs) {
     }
     $State.Controls['label_General_LoggedOnUser'].Text = Get-PCSpecLabel 'General' 'LoggedOnUser' $sccm
     $sorted = @($alerts | Where-Object Level -eq 'crit') + @($alerts | Where-Object Level -ne 'crit')
+    $State.AlertSections = @($sorted | ForEach-Object Section)
     Show-SpecsBanner $State 'alert' @($sorted | ForEach-Object { "$(if ($_.Level -eq 'crit') { '⛔' } else { '⚠' })  $($_.Message)" })
     Show-SpecsBanner $State 'error' @($Specs.Errors.GetEnumerator() | ForEach-Object { (Tr '{0} non lu : {1}') -f $script:SpecsSections[$_.Key].Title, $_.Value })
     Show-SpecsSource $State $Specs
@@ -903,7 +943,7 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
 
     $controls = @{}
     $names = 'spec_title', 'spec_subtitle', 'spec_cancel', 'spec_refresh', 'spec_copy', 'spec_export', 'spec_open_folder', 'spec_status', 'spec_source', 'spec_source_text', 'label_General_LoggedOnUser',
-             'spec_toolbar', 'spec_expand_all', 'spec_collapse_all', 'spec_error', 'spec_error_text', 'spec_alert', 'spec_alert_text', 'spec_alert_summary', 'spec_alert_toggle',
+             'spec_toolbar', 'spec_expand_all', 'spec_collapse_all', 'spec_error', 'spec_error_text', 'spec_alert', 'spec_alert_text', 'spec_alert_summary', 'spec_alert_toggle', 'spec_alert_goto',
              'spec_empty', 'spec_empty_text', 'spec_sections', 'disk_panel', 'monitor_panel', 'software_filter', 'software_count', 'software_grid'
     foreach ($name in $names) { $controls[$name] = $root.FindName($name) }
     $values = [System.Collections.Generic.List[object]]::new()
@@ -923,7 +963,7 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
         # Whether it's a laptop (General's Mobile) and each section read so far, by key: Update-SpecsOptionalCard.
         Mobile = $null; Read = @{}
         # The alerts of the banner, and whether its list is open (Update-SpecsAlertBanner).
-        AlertLines = @(); AlertsOpen = $false
+        AlertLines = @(); AlertSections = @(); AlertsOpen = $false
         # Once the window closed: WinRM, when Repère turned it on for the window, can be put back (Update-WinRMLease).
         Closed = $false
         # Where the reading shown comes from (Live or SCCM), how old SCCM's is (SourceLevel: info, warn, crit), the
@@ -947,6 +987,11 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
     $controls['spec_cancel'].Add_Click({ param($control) Stop-SpecsReading (Get-SpecsState $control) })
     $controls['spec_copy'].Add_Click({ param($control) Copy-SpecsReport (Get-SpecsState $control) })
     $controls['spec_export'].Add_Click({ param($control) Export-SpecsReport (Get-SpecsState $control) })
+    $controls['spec_alert_summary'].Add_MouseLeftButtonUp({
+        param($control)
+        $state = Get-SpecsState $control
+        if ($state.AlertSections.Count) { Show-SpecsSectionOf $state "$($state.AlertSections[0])" }
+    })
     $controls['spec_alert_toggle'].Add_Click({
         param($control)
         $state = Get-SpecsState $control
