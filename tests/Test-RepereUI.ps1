@@ -9517,12 +9517,15 @@ function Test-Appearance {
         $settingsWindow = Wait-Dialog 'Paramètres'
         Select-ComboItem 'language_list' 'English'
         Start-Sleep -Milliseconds 500
+        # Redémarrer Repère is offered beside the list (this run is in French). Not clicked: it would start a second Repère.
+        if (-not (Get-DialogPart $settingsWindow 'language_restart')) { $problems.Add('no Redémarrer Repère after English was picked') }
         $saved = Read-SavedSetting 'parametres.json'
         if ($saved.Language -ne 'en') { $problems.Add("after English, parametres.json holds: $($saved | ConvertTo-Json -Compress)") }
         Select-ComboItem 'language_list' 'Langue de Windows'
         Start-Sleep -Milliseconds 500
         $saved = Read-SavedSetting 'parametres.json'
         if ($saved.Language -ne '') { $problems.Add("after Langue de Windows, parametres.json holds: $($saved | ConvertTo-Json -Compress)") }
+        if (Get-DialogPart $settingsWindow 'language_restart') { $problems.Add('Redémarrer Repère still offered with the language of this run chosen again') }
         if (-not (Get-DialogPart $settingsWindow 'language_list')) { $problems.Add("the language's list isn't in Paramètres") }
     }
 

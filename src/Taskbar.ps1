@@ -79,13 +79,13 @@ function Get-RepereTaskbarIcon([string]$IconPath, [string]$Folder = (Join-Path $
     }
 }
 
-function Get-RepereRelaunchCommand([string]$PwshPath, [string]$ScriptPath, [System.Collections.IDictionary]$Options) {
+function Get-RepereRelaunchCommand([string]$PwshPath, [string]$ScriptPath, [System.Collections.IDictionary]$Options, [string[]]$Without = @()) {
     # What a pin starts: Repère as Repère.cmd starts it, without a console (conhost --headless) and with the execution
     # policy bypassed (a marked script would be refused, unseen, with no console), and the options it was started with
-    # ($Options: the script's bound parameters, as PowerShell has them).
+    # ($Options: the script's bound parameters, as PowerShell has them), but those named in $Without.
     $arguments = foreach ($name in 'FakeAD', 'ExtraFakeComputers', 'Domains', 'MoveRoots', 'Language', 'NoUpdateCheck') {
         # By its keys: $PSBoundParameters, a Dictionary, has no Contains of its own.
-        if ($Options.Keys -notcontains $name) { continue }
+        if ($Options.Keys -notcontains $name -or $Without -contains $name) { continue }
         $value = $Options[$name]
         if ($value -is [System.Management.Automation.SwitchParameter]) { if ($value.IsPresent) { "-$name" } ; continue }
         # The lists as the script reads them back: domains between commas, OUs between semicolons.
@@ -98,6 +98,26 @@ function Get-RepereRelaunchCommand([string]$PwshPath, [string]$ScriptPath, [Syst
     if ($PwshPath -like '*\WindowsApps\*' -and (Test-Path -LiteralPath $alias)) { $PwshPath = $alias }
     $command = "`"$env:windir\System32\conhost.exe`" --headless `"$PwshPath`" -NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
     (@($command) + @($arguments)) -join ' '
+}
+
+function Get-RepereRestartStart([string]$PwshPath, [string]$ScriptPath, [System.Collections.IDictionary]$Options) {
+    # What Redémarrer Repère (Paramètres › Apparence, after a language change) starts once this Repère is closed: the
+    # program and its arguments, as a pin of the taskbar button starts them, with every option this run was given
+    # (-FakeAD, -Domains, -MoveRoots…) except -Language: the language was just chosen in Paramètres, and -Language
+    # would put the old one back.
+    $command = Get-RepereRelaunchCommand $PwshPath $ScriptPath $Options -Without 'Language'
+    $program = "$env:windir\System32\conhost.exe"
+    @{ FilePath = $program; Arguments = $command.Substring("`"$program`" ".Length) }
+}
+
+function Request-RepereRestart {
+    # Closes the main window the way its close button does (it saves the settings and puts WinRM back, Closing); the
+    # script starts Repère again once its window is gone ($script:RestartRequested, read where ShowDialog returns).
+    # A close that is cancelled or fails leaves the window open and no restart asked: a later close is a close.
+    $script:RestartRequested = $true
+    try { $script:win.Close() }
+    catch { Write-Verbose "Fermeture de Repère impossible : $_" }
+    if ($script:win.IsVisible) { $script:RestartRequested = $false }
 }
 
 function Set-RepereRelaunch([System.Windows.Window]$Window, [string]$Command, [string]$IconPath) {

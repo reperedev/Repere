@@ -2156,7 +2156,8 @@ function Get-AppearanceXaml {
   </ComboBox.ItemTemplate>
 </ComboBox>
 "@
-    $languageList = "<ComboBox x:Name=`"language_list`" Height=`"{DynamicResource R.ControlHeight}`" FontFamily=`"Segoe UI`" ItemContainerStyle=`"{StaticResource Combo.Item}`" AutomationProperties.Name=`"Langue`"/>"
+    # The restart button shows once the language chosen isn't the one this run is in (Update-LanguageRestart).
+    $languageList = "<StackPanel><ComboBox x:Name=`"language_list`" Height=`"{DynamicResource R.ControlHeight}`" FontFamily=`"Segoe UI`" ItemContainerStyle=`"{StaticResource Combo.Item}`" AutomationProperties.Name=`"Langue`"/><Button x:Name=`"language_restart`" Content=`"Redémarrer Repère`" HorizontalAlignment=`"Left`" Margin=`"0,6,0,0`" Padding=`"10,3`" Visibility=`"Collapsed`"/></StackPanel>"
     Expand-Icon @"
 <Grid>
   <!-- All of it in Segoe UI whatever font is chosen: a font that can't be read must not hide the way back. Each list is
@@ -2485,7 +2486,9 @@ function Connect-AppearancePanel($Root) {
         if ($choice -eq $script:LanguageChoice) { return }
         $script:LanguageChoice = $choice
         Save-LanguageChoice $choice
+        Update-LanguageRestart
     })
+    $Root.FindName('language_restart').Add_Click({ Request-RepereRestart })
     $Root.FindName('text_reset').Add_Click({
         $script:Appearance.FontFamily = 'Segoe UI'
         $script:Appearance.TextScale = 1.0
@@ -2586,6 +2589,13 @@ function Update-TextSetting {
     # Par défaut has nothing to do once the font, size and weight are the defaults: its state says so (#186).
     $root.FindName('text_reset').IsEnabled = $script:Appearance.FontFamily -ne 'Segoe UI' -or $script:Appearance.TextScale -ne 1.0 -or $script:Appearance.FontWeight -ne 'SemiBold'
     $root.FindName('language_list').SelectedItem = @($script:LanguageChoices.Keys | Where-Object { $script:LanguageChoices[$_] -eq $script:LanguageChoice })[0]
+    Update-LanguageRestart
+}
+
+function Update-LanguageRestart {
+    # Redémarrer Repère is offered once the language chosen would change this run's (Langue de Windows may be the one
+    # it is in already).
+    $script:AppearanceRoot.FindName('language_restart').Visibility = if ((Resolve-Language $script:LanguageChoice) -ne $script:UILanguage) { 'Visible' } else { 'Collapsed' }
 }
 
 function ConvertTo-HexInput([string]$Text) {

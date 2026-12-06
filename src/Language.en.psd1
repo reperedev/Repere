@@ -214,6 +214,8 @@
         @('Épaisseur', 'Weight'),
         @('Affichage et langue', 'Display and language'),
         @('Au prochain lancement', 'The next time Repère starts'),
+        @('Redémarrer Repère', 'Restart Repère'),
+        @('Repère n''a pas pu redémarrer : {0}. Relancez-le.', 'Repère could not restart: {0}. Start it again.'),
         @('Thème', 'Theme'),
         @('Mes thèmes', 'My themes'),
         @('Créer un thème', 'Create a theme'),
