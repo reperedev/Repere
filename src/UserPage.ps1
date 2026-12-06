@@ -895,11 +895,14 @@ function Get-ResetWarning($Row) {
     # What Nouveau mot de passe… says before Réinitialiser: an account meant to sign in only with a smart card, which a
     # known password still opens on the network (NTLM), so Réinitialiser waits for a tick (Register-ResetSmartcard);
     # and an account the new password alone won't sign in to, disabled or expired. Said, not refused: the technician
-    # may well mean it, or fix that next, and Annuler stays the default.
+    # may well mean it, or fix that next, and Annuler stays the default. Never that krbtgt is disabled: it is for good,
+    # and its own note says what its reset does.
+    $sensitive = Get-SensitiveAccount $Row
+    $krbtgt = [bool]($sensitive -and $sensitive.Kind -eq 'Krbtgt')
     @(
         Get-SensitiveResetNote $Row
         if ($Row.RequiresSmartcard) { Tr "Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît." }
-        if (-not $Row.IsEnabled) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
+        if (-not $Row.IsEnabled -and -not $krbtgt) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
         if ($Row.IsExpired) { Tr "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…)." }
     )
 }

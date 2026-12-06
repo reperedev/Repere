@@ -139,6 +139,13 @@ Describe "État: an expired account says so, in the page's search and in Nouveau
     It 'Warns of nothing for an account enabled and not expired' {
         @(Get-ResetWarning ([pscustomobject]@{ IsEnabled = $true; IsExpired = $false; RequiresSmartcard = $false })).Count | Should -Be 0
     }
+
+    It 'Never says krbtgt is disabled, which it is for good: only what its reset does' {
+        $krbtgt = [pscustomobject]@{ IsEnabled = $false; IsExpired = $false; RequiresSmartcard = $false; Login = 'krbtgt'; SID = 'S-1-5-21-1-2-3-502' }
+        $warnings = @(Get-ResetWarning $krbtgt)
+        $warnings.Count | Should -Be 1
+        $warnings[0] | Should -BeLike 'Compte krbtgt : *'
+    }
 }
 
 Describe 'Nouveau mot de passe…: the generated password hidden until its eye shows it, as after Réinitialiser (S9)' {
