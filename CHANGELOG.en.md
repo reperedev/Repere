@@ -21,6 +21,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **An expired account no longer shows "Active"**: the **Status** column says "Expired", in red, and **New password…** warns when the account is expired or disabled, since the new password alone won't let them sign in.
 - **Lockout takes fine-grained password policies into account**: when one applies to the account, the card names it and counts bad passwords against its threshold, duration and window. If it can't be read, it's named without a threshold.
 - **New password… says why "Must change it at next logon" is forced** for a generated or default password.
+- **New password… can enable a disabled account**: the **Also enable the account** box, unticked at first, enables it once the password is set. Never offered for krbtgt, disabled for good.
 - **A long password goes on to a second line** in **Password reset**, instead of pushing **Copy** out of the window.
 - **A search that finds one account selects it**, and **Unlock** becomes the primary button when that account is locked out (**Properties…** stays primary otherwise).
 - **A user's Properties keep a comfortable width in a maximized window**, and the **Manager** is a link that opens their Properties.

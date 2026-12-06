@@ -19,6 +19,7 @@
 - **Un compte expiré n'apparaît plus « Actif »** : la colonne **État** dit « Expiré », en rouge, et **Nouveau mot de passe…** prévient quand le compte est expiré ou désactivé, car le nouveau mot de passe ne suffira pas pour ouvrir une session.
 - **Le verrouillage tient compte des stratégies de mot de passe affinées** : quand l'une s'applique au compte, la carte la nomme et compte les mauvais mots de passe selon son seuil, sa durée et sa fenêtre. Si elle ne peut pas être lue, elle est nommée sans seuil.
 - **Nouveau mot de passe… dit pourquoi « Doit le changer » est imposé** pour un mot de passe généré ou celui par défaut.
+- **Nouveau mot de passe… peut réactiver un compte désactivé** : la case **Réactiver aussi le compte**, décochée au départ, l'active une fois le mot de passe changé. Jamais proposée pour krbtgt, désactivé pour de bon.
 - **Un long mot de passe passe à la ligne** dans **Mot de passe réinitialisé**, au lieu de pousser **Copier** hors de la fenêtre.
 - **Une recherche qui ne trouve qu'un compte le sélectionne**, et **Déverrouiller** devient le bouton principal quand ce compte est verrouillé (**Propriétés…** le reste dans les autres cas).
 - **Les Propriétés d'un utilisateur gardent une largeur confortable dans une fenêtre agrandie**, et le **Responsable** est un lien qui ouvre ses propriétés.
