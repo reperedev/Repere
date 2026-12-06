@@ -2001,8 +2001,8 @@ function Test-SpecsWindow {
            Values = [ordered]@{
                spec_General_ComputerName = 'ORD-01'; spec_General_Manufacturer = 'Dell Inc.'; spec_General_Model = 'Latitude 5440'
                spec_General_SerialNumber = '7H2KQ54'; spec_General_LoggedOnUser = 'DEMO\accueil'; spec_General_OSName = 'Windows 11 Professionnel'
-               spec_General_BuildNumber = '10.0.26200 (build 26200)'; spec_General_LastBoot = '* (il y a 20 j *'
-               spec_Network_IPAddress = '10.0.1.11*172.20.48.1 (vEthernet (Default Switch))'; spec_Network_LinkType = 'Wi-Fi · 1,2 Gbit/s'
+               spec_General_BuildNumber = '10.0.26200'; spec_General_LastBoot = '* (il y a 20 j *'
+               spec_Network_IPAddress = '10.0.1.11'; spec_Network_VirtualIPAddress = '172.20.48.1 (vEthernet (Default Switch))'; spec_Network_LinkType = 'Wi-Fi · 1,2 Gbit/s'
                spec_Network_FQDN = 'ORD-01.demo.local'; spec_Processor_Name = '13th Gen Intel Core i5-1345U'; spec_Processor_Cores = '10 / 12'; spec_Memory_Total = '16 Go'; spec_Memory_Type = 'DDR5'
                spec_Memory_Physical = '2 × 8,0 Go'; spec_Memory_Maker = 'Samsung'; spec_Memory_Part = 'M425R1GB4BB0-CWM'; vol_C = '* (86 %)'; spec_Battery_Health = '62 %*'; spec_Battery_Cycles = '412'
                # Its own screen first, then the Dell and the Samsung; not the LG, no longer connected.
@@ -2102,6 +2102,23 @@ function Test-SpecsWindow {
                 $alerts = (Get-SpecsValue $specsWindow 'spec_alert_text') -replace "`r", ''
                 if ($alerts -ne $specsCheck.Alerts) { $problems.Add("alerts are '$alerts'") }
                 if ((Get-DialogPart $specsWindow 'spec_alert_toggle').Current.Name -ne 'Replier') { $problems.Add('the open banner has no Replier') }
+                if ($specsCheck.Name -eq 'ORD-01') {
+                    # The virtual adapter's addresses come after the real one's, under it.
+                    $real = (Get-DialogPart $specsWindow 'spec_Network_IPAddress').Current.BoundingRectangle
+                    $virtual = (Get-DialogPart $specsWindow 'spec_Network_VirtualIPAddress').Current.BoundingRectangle
+                    if ($virtual.Top -le $real.Top) { $problems.Add("the virtual adapters (top $($virtual.Top)) aren't under the real address (top $($real.Top))") }
+                    # An alert leads to its section: Disques closed, its alert's button opens it again.
+                    Invoke-Element (Get-DialogPart $specsWindow 'toggle_Disk')
+                    Start-Sleep -Milliseconds 300
+                    if (Get-DialogPart $specsWindow 'vol_C') { $problems.Add('Disques did not close') }
+                    $goto = Get-DialogPart $specsWindow 'spec_alert_goto_Disk'
+                    if (-not $goto -or $goto.Current.Name -ne 'Aller à Disques') { $problems.Add("the Disques alert's button is '$(if ($goto) { $goto.Current.Name })'") }
+                    else {
+                        Invoke-Element $goto
+                        Start-Sleep -Milliseconds 500
+                        if (-not (Get-DialogPart $specsWindow 'vol_C')) { $problems.Add('the alert did not open Disques') }
+                    }
+                }
                 $subtitle = (Get-DialogPart $specsWindow 'spec_subtitle').Current.Name
                 if ($subtitle -notlike $specsCheck.Subtitle) { $problems.Add("subtitle is '$subtitle'") }
                 foreach ($id in 'spec_copy', 'spec_export', 'spec_refresh') {
