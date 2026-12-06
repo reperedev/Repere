@@ -141,7 +141,7 @@ Describe "État: an expired account says so, in the page's search and in Nouveau
     }
 }
 
-Describe 'Nouveau mot de passe…: the generated password hidden until its eye shows it, as after Réinitialiser (S9)' {
+Describe 'Nouveau mot de passe…: the generated password shown at once, its eye hiding it' {
     BeforeAll {
         # The main script's (not loaded here), as it is there.
         function ConvertTo-Visibility([bool]$Visible) { if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed } }
@@ -154,15 +154,15 @@ Describe 'Nouveau mot de passe…: the generated password hidden until its eye s
         $script:Dots = [string]::new([char]0x25CF, 12)
     }
 
-    It 'Shows dots at first, then the password with one click, then dots again' {
-        Set-NewPasswordShown $script:Eye $false
-        $script:Eye.Box.Text | Should -BeExactly $script:Dots
-        $script:Eye.Show.Visibility | Should -Be 'Visible'
+    It 'Shows the password, then dots with one click, then the password again' {
         Set-NewPasswordShown $script:Eye $true
         $script:Eye.Box.Text | Should -BeExactly 'Pomme-Nuage-Lapin-Piano-47'
         $script:Eye.Hide.Visibility | Should -Be 'Visible'
         Set-NewPasswordShown $script:Eye $false
         $script:Eye.Box.Text | Should -BeExactly $script:Dots
+        $script:Eye.Show.Visibility | Should -Be 'Visible'
+        Set-NewPasswordShown $script:Eye $true
+        $script:Eye.Box.Text | Should -BeExactly 'Pomme-Nuage-Lapin-Piano-47'
     }
 
     It 'Keeps another one hidden when it was, and shows it when it was shown' {
