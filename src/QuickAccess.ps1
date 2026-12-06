@@ -1,7 +1,8 @@
 ﻿# Accès rapide: the actions a user pins at the top of a results grid's right-click menu, above its submenus, which keep
 # every action where it was. A right click on an action, in a submenu or in Accès rapide (or Maj+F10, or the menu key,
-# on it) opens a small menu that pins it (last) or unpins it: never the action itself. A pinned action is dragged to
-# another place within Accès rapide, or moved there with Alt+↑ and Alt+↓.
+# on it) opens a small menu that pins it (last) or unpins it: never the action itself, and the right-click menu stays
+# open, so that another can be pinned. A pinned action is dragged to another place within Accès rapide, or moved there
+# with Alt+↑ and Alt+↓.
 # A pinned action is a copy of the submenu's item: its header, icon, gesture text and weight, enabled while the item is
 # (bound to it: Update-MenuItem's changes show in both), and a click on it raises the item's own Click, so the same
 # handler runs. The list is the user's own, in %APPDATA%\Repere\accesrapide.json: the names (x:Name) of each menu's
@@ -85,6 +86,13 @@ function Get-QuickAccessAction($Menu) {
     $actions
 }
 
+function Get-QuickAccessSubmenu($Menu) {
+    # A menu's submenus (the items that have items), and theirs.
+    foreach ($entry in $Menu.Items) {
+        if ($entry -is [System.Windows.Controls.MenuItem] -and $entry.Items.Count) { $entry; Get-QuickAccessSubmenu $entry }
+    }
+}
+
 function New-QuickAccessIcon([string]$Name, [int]$Size = 16) {
     # Icon $Name (Theme.ps1's), in the text color around it.
     [System.Windows.Markup.XamlReader]::Parse(((Get-IconXaml $Name $Size) -replace '^<Viewbox', '<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"'))
@@ -134,18 +142,34 @@ function New-QuickAccessItem($State, [string]$Name) {
 }
 
 function Update-QuickAccess($State) {
-    # Accès rapide as $State.Pinned has it: the copies under its header, then its separator; neither without a copy.
-    # Made again from the list: what the copies were (a drag's order) is the list's by then.
-    foreach ($copy in $State.Copies) { $State.Menu.Items.Remove($copy) }
-    $State.Copies.Clear()
-    foreach ($name in $State.Pinned) {
-        $copy = New-QuickAccessItem $State $name
-        $State.Menu.Items.Insert(1 + $State.Copies.Count, $copy)
-        $State.Copies.Add($copy)
+    # Accès rapide as $State.Pinned has it: a copy of each action under its header, then its separator; neither without
+    # a copy. The copies of the actions still pinned stay as they are, the keyboard on one too. When the one it was on
+    # goes, it goes to the copy that takes its place, or the one above, or the menu's first item: left on nothing, it
+    # would leave the menu, which closes then.
+    $focused = -1
+    for ($index = $State.Copies.Count - 1; $index -ge 0; $index--) {
+        $copy = $State.Copies[$index]
+        if ($State.Pinned -ccontains [string]$copy.Tag) { continue }
+        if ($copy.IsKeyboardFocusWithin) { $focused = $index }
+        $State.Menu.Items.Remove($copy)
+        $State.Copies.RemoveAt($index)
+    }
+    $names = @($State.Pinned)
+    for ($index = 0; $index -lt $names.Count; $index++) {
+        if ($index -lt $State.Copies.Count -and [string]$State.Copies[$index].Tag -ceq $names[$index]) { continue }
+        $copy = $null
+        foreach ($other in $State.Copies) { if ([string]$other.Tag -ceq $names[$index]) { $copy = $other } }
+        if ($copy) { $State.Menu.Items.Remove($copy); $null = $State.Copies.Remove($copy) }
+        else { $copy = New-QuickAccessItem $State $names[$index] }
+        $State.Menu.Items.Insert(1 + $index, $copy)
+        $State.Copies.Insert($index, $copy)
     }
     $visibility = if ($State.Copies.Count) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $State.Header.Visibility = $visibility
     $State.Separator.Visibility = $visibility
+    if ($focused -lt 0) { return }
+    if ($State.Copies.Count) { $null = $State.Copies[[Math]::Min($focused, $State.Copies.Count - 1)].Focus() }
+    else { $null = $State.Menu.MoveFocus([System.Windows.Input.TraversalRequest]::new([System.Windows.Input.FocusNavigationDirection]::First)) }
 }
 
 function Set-QuickAccessList($State, [string[]]$Names) {
@@ -261,20 +285,35 @@ function Initialize-QuickAccess($Menu, [string]$Key, [string[]]$Default) {
     $state.PinMenu.Add_Closed({
         param($pinMenu)
         # Back in the right-click menu, still open: its mouse capture, which the pin menu took (a click outside it closes
-        # it again), and the keyboard on the action, or, when it left Accès rapide, on Accès rapide's first one, or the
-        # menu's first item. Once the entry's Click has run: a menu raises it after it has closed. $state.Target stays
-        # until then.
+        # it again), and, unless the keyboard is back in it already, the keyboard on the action, or, when it left Accès
+        # rapide, on Accès rapide's first one, or the menu's first item. Once the entry's Click has run: a menu raises it
+        # after it has closed. $state.Target stays until then.
         $state = $script:QuickAccessMenus[$pinMenu]
         $target = $state.Target
         if (-not $state.Menu.IsOpen) { return }
         $null = $state.Menu.Dispatcher.BeginInvoke([Action]{
             if (-not $state.Menu.IsOpen) { return }
             if (-not [System.Windows.Input.Mouse]::Captured) { $null = [System.Windows.Input.Mouse]::Capture($state.Menu, [System.Windows.Input.CaptureMode]::SubTree) }
+            if ($state.Menu.IsKeyboardFocusWithin) { return }
             $focus = if ($target -and $target.Item.IsVisible) { $target.Item } elseif ($state.Copies.Count) { $state.Copies[0] }
             if ($focus) { $null = $focus.Focus() }
             else { $state.Menu.MoveFocus([System.Windows.Input.TraversalRequest]::new([System.Windows.Input.FocusNavigationDirection]::First)) }
         }.GetNewClosure(), [System.Windows.Threading.DispatcherPriority]::Input)
     })
+
+    # The pin menu takes the mouse: the submenu around the action sees the pointer leave it for the menu's other items,
+    # and WPF would close it a moment later (MenuShowDelay), the pin menu with it. Told the pointer is back, it stays
+    # open while the pin menu is (the only submenus open then are the action's).
+    $pinMenu = $state.PinMenu
+    foreach ($submenu in @(Get-QuickAccessSubmenu $Menu)) {
+        $submenu.Add_MouseLeave({
+            param($submenu)
+            if (-not ($pinMenu.IsOpen -and $submenu.IsSubmenuOpen)) { return }
+            $back = [System.Windows.Input.MouseEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0)
+            $back.RoutedEvent = [System.Windows.Input.Mouse]::MouseEnterEvent
+            $submenu.RaiseEvent($back)
+        }.GetNewClosure())
+    }
 
     # A right click on an action, disabled or not, opens its pin menu: handled from the press, or the menu would click
     # the item as the button comes up, as it does for the left one.

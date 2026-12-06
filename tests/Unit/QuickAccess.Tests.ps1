@@ -224,6 +224,26 @@ Describe 'Initialize-QuickAccess: the section at the top of a menu' {
         (Get-Content $script:QuickAccessPath -Raw | ConvertFrom-Json).Computers.Count | Should -Be 0
     }
 
+    It 'Pinning or unpinning one keeps the others'' copies as they are (the keyboard on one stays there)' {
+        $menu = New-TestMenu
+        $state = Initialize-QuickAccess $menu 'Computers' $Default
+        $specs, $copy = $state.Copies[1], $state.Copies[3]
+        Set-QuickAccessList $state (Remove-QuickAccessName $state.Pinned 'menu_properties')
+        Set-QuickAccessList $state (Add-QuickAccessName $state.Pinned 'menu_edit_description')
+        Get-MenuText $menu | Should -BeExactly 'header menu_specs menu_rdp menu_copy menu_edit_description - [menu_group_ad] [menu_group_remote] [menu_group_copy]'
+        [object]::ReferenceEquals($state.Copies[0], $specs) | Should -BeTrue
+        [object]::ReferenceEquals($state.Copies[2], $copy) | Should -BeTrue
+        # Another order: followed.
+        $state.Pinned = 'menu_copy', 'menu_specs'
+        Update-QuickAccess $state
+        Get-MenuText $menu | Should -BeExactly 'header menu_copy menu_specs - [menu_group_ad] [menu_group_remote] [menu_group_copy]'
+        $state.Copies.Count | Should -Be 2
+    }
+
+    It 'Get-QuickAccessSubmenu: the submenus, which stay open while the pin menu is' {
+        (@(Get-QuickAccessSubmenu (New-TestMenu)) | ForEach-Object Name) -join ' ' | Should -BeExactly 'menu_group_ad menu_group_remote menu_group_copy'
+    }
+
     It 'Move-QuickAccessCopy (a drag, Alt+↑ and Alt+↓) moves the copy itself among the others, and the list with it' {
         $menu = New-TestMenu
         $state = Initialize-QuickAccess $menu 'Computers' $Default
