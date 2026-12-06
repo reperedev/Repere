@@ -233,7 +233,8 @@ function Initialize-QuickAccess($Menu, [string]$Key, [string[]]$Default) {
         # The action the pin menu is open for, and the drag under way (the copy, where it started, whether it moved).
         Target = $null; Drag = $null
     }
-    $state.Pinned = @(Read-QuickAccess $Key @($state.Items.Keys) $Default)
+    # As it comes: a list, already (in @() it would be a list of one, the list).
+    $state.Pinned = Read-QuickAccess $Key @($state.Items.Keys) $Default
 
     $state.Header = [System.Windows.Controls.Separator]::new()
     $state.Header.Template = [System.Windows.Markup.XamlReader]::Parse($script:QuickAccessHeaderTemplate)
