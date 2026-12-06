@@ -355,7 +355,7 @@ Describe 'A page''s search as recherche.json keeps it' {
         @{ Entry = @{ Domain = '*'; Type = 'Disabled'; Text = 'bert' }; Expected = 'Désactivés · Nom « bert »  —  Tous les domaines' }
         @{ Entry = @{ Domain = 'demo.local'; Type = 'Description'; Text = 'sauvegarde' }; Expected = 'Description contient « sauvegarde »  —  demo.local' }
         # A list: its first entries, then how many more.
-        @{ Entry = @{ Domain = '*'; Type = 'List'; Text = 'jbertrand, lperrin, mdurand, srey, nlevy' }; Expected = 'liste : jbertrand, lperrin, mdurand (+2)  —  Tous les domaines' }
+        @{ Entry = @{ Domain = '*'; Type = 'List'; Text = 'jbertrand, lperrin, mdurand, srey, nlevy' }; Expected = 'Liste : jbertrand, lperrin, mdurand (+2)  —  Tous les domaines' }
     ) {
         Format-PageRecent $Page $Entry | Should -BeExactly $Expected
     }

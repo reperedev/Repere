@@ -32,7 +32,7 @@ Windows's animations are turned off (Settings › Accessibility › Visual effec
 **"No computers found"**
 The message says where Repère searched. Try **Search all domains**, check the search type (**Name contains** or **Description contains**), or **Remove the advanced criteria** if **Advanced** is on.
 
-**"Narrow the search, or Show all"**
+**"Narrow the search to see them all"**
 The search found more results than the limit. Add letters, or click **Show all**: the same search, without a limit, may take a while.
 
 **"No answer from…" or "Search canceled"**
