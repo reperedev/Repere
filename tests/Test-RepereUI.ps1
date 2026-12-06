@@ -5316,57 +5316,6 @@ function Test-UserPage {
         Close-Dialog $dialog 'dialog_cancel'
     }
 
-    Invoke-Check 'Utilisateurs: Nouveau mot de passe… offers « Réactiver aussi le compte » for a disabled account, unticked, and enables it after the password' {
-        param($problems)
-        # Léa Perrin is enabled, and krbtgt disabled for good: no box, and krbtgt isn't said to be disabled.
-        foreach ($account in @{ Login = 'lperrin'; Name = 'Léa Perrin' }, @{ Login = 'krbtgt'; Name = 'krbtgt' }) {
-            $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' $account.Login
-            Select-UserRow $account.Name
-            Invoke-Element (Find-Control 'user_reset')
-            $dialog = Wait-Dialog 'Nouveau mot de passe'
-            Start-Sleep -Milliseconds 300
-            if (Get-DialogPart $dialog 'reset_enable') { $problems.Add("$($account.Name) is offered « Réactiver aussi le compte »") }
-            $banner = Get-DialogPart $dialog 'reset_warning_text'
-            if ($banner -and $banner.Current.Name -like '*Ce compte est désactivé*') { $problems.Add("$($account.Name)'s banner says it's disabled") }
-            Close-Dialog $dialog 'dialog_cancel'
-        }
-        # Sophie Rey, disabled: the box, unticked; ticked, the banner no longer says she's disabled.
-        $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'srey'
-        Select-UserRow 'Sophie Rey'
-        Invoke-Element (Find-Control 'user_reset')
-        $dialog = Wait-Dialog 'Nouveau mot de passe'
-        Start-Sleep -Milliseconds 300
-        $box = Get-DialogPart $dialog 'reset_enable'
-        if (-not $box) { $problems.Add('Sophie Rey, disabled, is not offered « Réactiver aussi le compte »'); Close-Dialog $dialog 'dialog_cancel'; return }
-        $toggle = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-        if ($toggle.Current.ToggleState -ne 'Off') { $problems.Add("« Réactiver aussi le compte » is $($toggle.Current.ToggleState) at first") }
-        $banner = Get-DialogPart $dialog 'reset_warning_text'
-        if (-not $banner -or $banner.Current.Name -notlike '*Ce compte est désactivé*') { $problems.Add("unticked, the banner says '$(if ($banner) { $banner.Current.Name })'") }
-        $toggle.Toggle()
-        Start-Sleep -Milliseconds 200
-        $banner = Get-DialogPart $dialog 'reset_warning_text'
-        if ($banner -and $banner.Current.Name -like '*Ce compte est désactivé*') { $problems.Add('ticked, the banner still says the account is disabled') }
-        if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-reactiver' $dialog }
-        $queriesBefore = @(Get-LoggedQuery).Count
-        Invoke-Element (Get-DialogPart $dialog 'dialog_ok')
-        $shown = Wait-Dialog 'Mot de passe réinitialisé'
-        Start-Sleep -Milliseconds 300
-        $said = Get-DialogText $shown
-        if ($said -like '*réactivé*') { $problems.Add("Mot de passe réinitialisé says: '$said'") }
-        Close-Dialog $shown 'dialog_cancel'
-        $calls = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -match '^(Set-|Unlock-|Enable-)')
-        $sent = @($calls | ForEach-Object Command) -join ', '
-        if ($sent -ne 'Set-ADAccountPassword, Set-ADUser, Enable-ADAccount') { $problems.Add("sent: $sent") }
-        $enabled = @($calls | Where-Object Command -eq 'Enable-ADAccount')
-        if ($enabled.Count -eq 1 -and ($enabled[0].Identity -ne 'CN=Sophie Rey,OU=Utilisateurs,DC=demo,DC=local' -or $enabled[0].Server -ne 'dc1.demo.local')) { $problems.Add("enabled: $($enabled[0] | ConvertTo-Json -Compress)") }
-        $row = @(Get-DialogRow (Find-Control 'user_grid'))[0]
-        if ($row -notlike 'Actif | Sophie Rey | *') { $problems.Add("after it, the row says '$row'") }
-        # Disabled again, as the other checks know her.
-        Invoke-Element (Find-Control 'user_toggle')
-        Close-Dialog (Wait-AnyDialog) 'dialog_ok'
-        $null = Wait-ActionNotice 'Désactivé : ✔ srey'
-    }
-
     Invoke-Check "Utilisateurs: Réinitialiser doesn't offer « Doit le changer » when the password never expires, and a long password keeps Copier in the window" {
         param($problems)
         $null = Invoke-UserSearch 'demo.local' 'Description contient' 'sauvegarde'

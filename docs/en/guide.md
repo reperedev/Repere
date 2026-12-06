@@ -130,7 +130,7 @@ Type the start of the first name, last name, logon name or email: `bert` finds J
 ![The Bertrands of two domains](images/utilisateurs.png)
 
 - **Unlock**, without touching the password.
-- **New password…**: a generated password that's easy to dictate (`Apple-Cloud-Rabbit-47`), the default one from **Settings**, or another. It shows once and is saved nowhere. For a disabled account, **Also enable the account** enables it once the password is set.
+- **New password…**: a generated password that's easy to dictate (`Apple-Cloud-Rabbit-47`), the default one from **Settings**, or another. It shows once and is saved nowhere.
 - **Disable…** and **Enable**.
 - **Delete from AD…**, after a confirmation that says what each account takes with it or leaves behind: see [below](#delete-from-ad).
 - **Properties…**: since when the account is locked out and why, when the account and the password expire, and its groups, direct or inherited, to add or remove.

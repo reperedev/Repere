@@ -128,7 +128,7 @@ Tapez le début du prénom, du nom, de l'identifiant ou du courriel : `bert` tro
 ![Les Bertrand de deux domaines](images/utilisateurs.png)
 
 - **Déverrouiller**, sans toucher au mot de passe.
-- **Nouveau mot de passe…** : un mot de passe généré et facile à dicter (`Pomme-Nuage-Lapin-47`), celui par défaut de **Paramètres**, ou un autre. Il s'affiche une fois et n'est enregistré nulle part. Pour un compte désactivé, **Réactiver aussi le compte** l'active une fois le mot de passe changé.
+- **Nouveau mot de passe…** : un mot de passe généré et facile à dicter (`Pomme-Nuage-Lapin-47`), celui par défaut de **Paramètres**, ou un autre. Il s'affiche une fois et n'est enregistré nulle part.
 - **Désactiver…** et **Activer**.
 - **Supprimer de l'AD…**, après une confirmation qui dit ce que chaque compte emporte ou laisse derrière lui : voir [plus bas](#supprimer-de-lad).
 - **Propriétés…** : depuis quand le compte est verrouillé et pourquoi, l'expiration du compte et du mot de passe, et ses groupes, directs ou hérités, à ajouter ou retirer.

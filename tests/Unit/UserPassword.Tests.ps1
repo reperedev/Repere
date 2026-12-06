@@ -34,16 +34,16 @@ BeforeAll {
         $secure
     }
 
-    function Invoke-TestWrite($Row, [string]$Typed, [bool]$MustChange, [bool]$Unlock, [bool]$Enable) {
+    function Invoke-TestWrite($Row, [string]$Typed, [bool]$MustChange, [bool]$Unlock) {
         # Set-UserPasswordWrite as its runspace runs it, for the password $Typed: its progress, step by step.
         $script:WriteProgress = [hashtable]::Synchronized(@{})
-        Set-UserPasswordWrite (ConvertTo-WriteUser $Row) (ConvertTo-TestSecure $Typed) $MustChange $Unlock $Enable
+        Set-UserPasswordWrite (ConvertTo-WriteUser $Row) (ConvertTo-TestSecure $Typed) $MustChange $Unlock
         $script:WriteProgress
     }
 
     function Get-Sent {
         # The changes the fake AD received, in their order.
-        @(Read-FakeADLog | Where-Object Command -in 'Set-ADAccountPassword', 'Set-ADUser', 'Unlock-ADAccount', 'Enable-ADAccount')
+        @(Read-FakeADLog | Where-Object Command -in 'Set-ADAccountPassword', 'Set-ADUser', 'Unlock-ADAccount')
     }
 
     function New-Outcome([hashtable]$Progress, [bool]$TimedOut, [string]$Problem) {
@@ -51,16 +51,8 @@ BeforeAll {
         @{ Result = $null; Problem = $Problem; TimedOut = $TimedOut; Progress = $Progress; Timeout = 45 }
     }
 
-    function New-Write($Row, [bool]$MustChange, [bool]$Unlock, [bool]$Enable) {
-        @{ Row = $Row; Password = 'Tigre-Bleu-42'; MustChange = $MustChange; Unlock = $Unlock; Enable = $Enable; Owner = $null; Detail = $null }
-    }
-
-    function New-DisabledRow {
-        # Sophie Rey, disabled in the fake AD, as the page shows her.
-        $row = New-UserRow 'srey'
-        $row.IsEnabled = $false
-        $row.State = 'Désactivé'
-        $row
+    function New-Write($Row, [bool]$MustChange, [bool]$Unlock) {
+        @{ Row = $Row; Password = 'Tigre-Bleu-42'; MustChange = $MustChange; Unlock = $Unlock; Owner = $null; Detail = $null }
     }
 }
 
@@ -124,7 +116,7 @@ Describe 'Set-UserPasswordWrite: what goes to AD, and in what order' {
         @{ Case = 'an account the user may not reset'; Login = 'nlevy'; Password = 'Tigre-Bleu-42'; Why = 'Access is denied' }
     ) {
         $row = New-UserRow $Login
-        $progress = Invoke-TestWrite $row $Password $true $true $true
+        $progress = Invoke-TestWrite $row $Password $true $true
         $progress.Password.Problem | Should -BeLike $Why
         $progress.Keys | Should -Be @('Password')
         (Get-Sent).Command | Should -Be @('Set-ADAccountPassword')
@@ -144,32 +136,6 @@ Describe 'Set-UserPasswordWrite: what goes to AD, and in what order' {
         $progress = Invoke-TestWrite (New-UserRow 'mdurand') 'Tigre-Bleu-42' $false $true
         $progress.Password.Problem | Should -BeNullOrEmpty
         $progress.Unlock.Problem | Should -BeExactly 'Insufficient access rights to perform the operation'
-    }
-
-    It 'Enables a disabled account last, once the password is set, on the PDC' {
-        $row = New-DisabledRow
-        (Get-ADUser -Server demo.local -Identity $row.DistinguishedName).Enabled | Should -BeFalse
-        $progress = Invoke-TestWrite $row 'Tigre-Bleu-42' $true $false $true
-        foreach ($step in 'Password', 'MustChange', 'Enable') { $progress[$step].Problem | Should -BeNullOrEmpty -Because $step }
-        $sent = Get-Sent
-        $sent.Command | Should -Be 'Set-ADAccountPassword', 'Set-ADUser', 'Enable-ADAccount'
-        $sent.Server | Sort-Object -Unique | Should -Be 'dc1.demo.local'
-        $sent[2].Identity | Should -BeExactly $row.DistinguishedName
-        (Get-ADUser -Server demo.local -Identity $row.DistinguishedName).Enabled | Should -BeTrue
-    }
-
-    It 'Enables nothing unless asked' {
-        $row = New-DisabledRow
-        $progress = Invoke-TestWrite $row 'Tigre-Bleu-42' $false $false $false
-        $progress.Keys | Should -Be @('Password')
-        (Get-ADUser -Server demo.local -Identity $row.DistinguishedName).Enabled | Should -BeFalse
-    }
-
-    It 'Says an enabling that failed, the password being set' {
-        Mock Enable-ADAccount { throw 'Insufficient access rights to perform the operation' }
-        $progress = Invoke-TestWrite (New-DisabledRow) 'Tigre-Bleu-42' $false $false $true
-        $progress.Password.Problem | Should -BeNullOrEmpty
-        $progress.Enable.Problem | Should -BeExactly 'Insufficient access rights to perform the operation'
     }
 
     It "Sets the password on another DC when the PDC doesn't answer" {
@@ -238,24 +204,5 @@ Describe 'Complete-UserPassword: what it shows, and the row' {
         Complete-UserPassword (New-Write $row $true $true) (New-Outcome @{ Password = @{ Problem = $null } } $true 'délai dépassé')
         $script:Shown | Should -Be @('Password: Tigre-Bleu-42 | Unsure=False | « doit le changer » peut-être non appliqué (délai dépassé) ; compte peut-être non déverrouillé (délai dépassé)')
         $row.IsLocked | Should -BeTrue
-    }
-
-    It 'Shows the row « Actif » once the account is enabled' {
-        $row = New-DisabledRow
-        Complete-UserPassword (New-Write $row $true $false $true) (New-Outcome @{ Password = @{ Problem = $null }; MustChange = @{ Problem = $null }; Enable = @{ Problem = $null } })
-        $script:Shown | Should -Be @('Password: Tigre-Bleu-42 | Unsure=False | ')
-        $row.IsEnabled | Should -BeTrue
-        $row.State | Should -BeExactly 'Actif'
-    }
-
-    It 'Leaves the row « Désactivé », saying why, when enabling failed or may not be done' -TestCases @(
-        @{ Case = 'refused'; Progress = @{ Password = @{ Problem = $null }; Enable = @{ Problem = 'Accès refusé' } }; TimedOut = $false; Said = 'compte non réactivé (Accès refusé)' }
-        @{ Case = 'no answer'; Progress = @{ Password = @{ Problem = $null } }; TimedOut = $true; Said = 'compte peut-être non réactivé (délai dépassé)' }
-    ) {
-        $row = New-DisabledRow
-        Complete-UserPassword (New-Write $row $false $false $true) (New-Outcome $Progress $TimedOut $(if ($TimedOut) { 'délai dépassé' }))
-        $script:Shown | Should -Be @("Password: Tigre-Bleu-42 | Unsure=False | $Said")
-        $row.IsEnabled | Should -BeFalse
-        $row.State | Should -BeExactly 'Désactivé'
     }
 }

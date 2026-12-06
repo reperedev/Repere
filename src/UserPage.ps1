@@ -891,32 +891,17 @@ function Set-ResetCustomUse($Eye, [bool]$Used, [switch]$Focus) {
     if ($Focus) { $null = $Eye.Box.Focus() }
 }
 
-function Get-ResetWarning($Row, [switch]$Enabling) {
+function Get-ResetWarning($Row) {
     # What Nouveau mot de passe… says before Réinitialiser: an account meant to sign in only with a smart card, which a
     # known password still opens on the network (NTLM), so Réinitialiser waits for a tick (Register-ResetSmartcard);
-    # and an account the new password alone won't sign in to, disabled (unless « Réactiver aussi le compte » is ticked:
-    # -Enabling) or expired. Said, not refused: the technician may well mean it, or fix that next, and Annuler stays the
-    # default. krbtgt is disabled for good and never signs in: not said to be disabled, nor to enable.
+    # and an account the new password alone won't sign in to, disabled or expired. Said, not refused: the technician
+    # may well mean it, or fix that next, and Annuler stays the default.
     @(
         Get-SensitiveResetNote $Row
         if ($Row.RequiresSmartcard) { Tr "Ce compte doit ouvrir sa session avec une carte à puce. Un mot de passe connu donne quand même accès au réseau (partages, applications) à qui le connaît." }
-        if (-not $Row.IsEnabled -and -not $Enabling -and -not (Test-KrbtgtAccount $Row)) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
+        if (-not $Row.IsEnabled) { Tr "Ce compte est désactivé : il ne pourra pas ouvrir de session avant d'être activé (Activer)." }
         if ($Row.IsExpired) { Tr "Ce compte a expiré : il ne pourra pas ouvrir de session tant que son expiration n'est pas repoussée (Propriétés, Modifier l'expiration…)." }
     )
-}
-
-function Test-KrbtgtAccount($Account) {
-    # The domain's krbtgt (Get-SensitiveAccount): disabled for good, so Nouveau mot de passe… never offers to enable it.
-    $sensitive = Get-SensitiveAccount $Account
-    [bool]($sensitive -and $sensitive.Kind -eq 'Krbtgt')
-}
-
-function Update-ResetWarning($Content, $Row, [bool]$Enabling) {
-    # Nouveau mot de passe…'s banner (Get-ResetWarning), shown only when it has something to say: again when
-    # « Réactiver aussi le compte » is ticked or unticked.
-    $warnings = @(Get-ResetWarning $Row -Enabling:$Enabling)
-    $Content.FindName('reset_warning_text').Text = $warnings -join "`n"
-    $Content.FindName('reset_warning').Visibility = if ($warnings.Count) { 'Visible' } else { 'Collapsed' }
 }
 
 function Update-ResetOk($Box) {
@@ -939,7 +924,7 @@ function Register-ResetSmartcard($Box) {
 
 function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     # Nouveau mot de passe…, for one user: the new password (generated, the default one of Paramètres, or
-    # typed), whether they must change it at their next logon, and unlocking or enabling the account at the same time. For the
+    # typed), whether they must change it at their next logon, and unlocking the account at the same time. For the
     # page's selected user, or $Row from its Propriétés: $Owner is that window, and $Detail its state, read again after.
     if (-not $Row) {
         $selected = Get-PageSelection $script:UserPage
@@ -986,7 +971,6 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
   <TextBlock x:Name="reset_must_change_note" Style="{StaticResource Txt.Muted}" Margin="28,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"
              Text="Le mot de passe de ce compte n'expire jamais : AD ne permet pas de demander de le changer. Ni un mot de passe généré ni celui par défaut ne sont donc proposés."/>
   <CheckBox x:Name="reset_unlock" Content="Déverrouiller aussi le compte" Margin="0,8,0,0"/>
-  <CheckBox x:Name="reset_enable" Content="Réactiver aussi le compte" Margin="0,8,0,0" Visibility="Collapsed"/>
 </StackPanel>
 '@))
     # « Généré »'s password hidden until its eye shows it, as Mot de passe réinitialisé has it (someone may be looking at
@@ -1000,7 +984,11 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     $eye.Hide.Add_Click({ param($button) Set-NewPasswordShown $button.CommandParameter $false })
     Set-NewPasswordShown $eye $false
     # What the new password alone won't do, said before Réinitialiser (Get-ResetWarning).
-    Update-ResetWarning $content $row $false
+    $warnings = @(Get-ResetWarning $row)
+    if ($warnings.Count) {
+        $content.FindName('reset_warning_text').Text = $warnings -join "`n"
+        $content.FindName('reset_warning').Visibility = 'Visible'
+    }
     if ($row.RequiresSmartcard) { Register-ResetSmartcard $content.FindName('reset_smartcard_confirm') }
     $default = $content.FindName('reset_default')
     $default.Content = if ($hasDefault) { Tr 'Le mot de passe par défaut (Paramètres)' } else { Tr 'Le mot de passe par défaut : aucun dans Paramètres › Mots de passe' }
@@ -1018,16 +1006,6 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
     $unlock = $content.FindName('reset_unlock')
     $unlock.IsChecked = $row.IsLocked
     $unlock.Visibility = if ($row.IsLocked) { 'Visible' } else { 'Collapsed' }
-    # A disabled account, enabled too once the password is set when this is ticked. Unticked at first: an account is
-    # usually disabled on purpose (someone who left), unlike a lockout. Ticked, the banner no longer says it's disabled.
-    # Never krbtgt, disabled for good.
-    if (-not $row.IsEnabled -and -not (Test-KrbtgtAccount $row)) {
-        $enable = $content.FindName('reset_enable')
-        $enable.Visibility = 'Visible'
-        $enable.Tag = @{ Content = $content; Row = $row }
-        $enable.Add_Checked({ param($box) Update-ResetWarning $box.Tag.Content $box.Tag.Row $true })
-        $enable.Add_Unchecked({ param($box) Update-ResetWarning $box.Tag.Content $box.Tag.Row $false })
-    }
     $content.FindName('reset_regenerate').Add_Click({
         param($button)
         Set-ResetGenerated $button.CommandParameter (New-TemporaryPassword $button.CommandParameter.Words)
@@ -1060,8 +1038,7 @@ function Show-UserResetDialog($Row, [System.Windows.Window]$Owner, $Detail) {
         $password = if ($content.FindName('reset_default').IsChecked) { $state.Default }
                     elseif ($content.FindName('reset_custom').IsChecked) { $content.FindName('reset_custom_value').Password }
                     else { $content.FindName('reset_generated_value').Tag.Password }
-        Set-UserPassword $state.Row $password ([bool]$content.FindName('reset_must_change').IsChecked) ([bool]$content.FindName('reset_unlock').IsChecked) $state.Owner $state.Detail `
-            -Enable ([bool]$content.FindName('reset_enable').IsChecked)
+        Set-UserPassword $state.Row $password ([bool]$content.FindName('reset_must_change').IsChecked) ([bool]$content.FindName('reset_unlock').IsChecked) $state.Owner $state.Detail
     }
 }
 
@@ -1086,13 +1063,12 @@ function Set-NewPasswordShown($Eye, [bool]$Shown) {
 }
 
 function Set-UserPassword {
-    # Sets the password, then « must change it », then unlocks and enables (-Enable), in the background
-    # (Set-UserPasswordWrite, Start-ADWrite):
+    # Sets the password, then « must change it », then unlocks, in the background (Set-UserPasswordWrite, Start-ADWrite):
     # $Owner (the main window when $null) stays usable meanwhile, its pointer saying it runs. Then
     # Complete-UserPassword says the password once, or why it failed. The password goes to AD as a SecureString and
     # isn't kept anywhere. From a user's Propriétés ($Detail, its state), the window reads the account again.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Password', Justification = 'A temporary password the technician reads out to the person: it is shown on purpose.')]
-    param($Row, [string]$Password, [bool]$MustChange, [bool]$Unlock, [System.Windows.Window]$Owner, $Detail, [bool]$Enable)
+    param($Row, [string]$Password, [bool]$MustChange, [bool]$Unlock, [System.Windows.Window]$Owner, $Detail)
     if (-not $Password) {
         Show-Dialog -Title (Tr 'Nouveau mot de passe') -Message ((Tr "✖ {0} : aucun mot de passe entré, rien n'a changé.") -f $Row.Login) -Owner $Owner
         return
@@ -1100,10 +1076,8 @@ function Set-UserPassword {
     $secure = [securestring]::new()
     foreach ($char in $Password.ToCharArray()) { $secure.AppendChar($char) }
     $secure.MakeReadOnly()
-    # Enabling takes Activer's key too: an Activer or a Désactiver… of the account can't run meanwhile.
-    $keys = @(Get-UserWriteKey 'Password' $Row; if ($Enable) { Get-UserWriteKey 'Enable' $Row })
-    $started = Start-ADWrite -Keys $keys -Command 'Set-UserPasswordWrite' -Arguments @((ConvertTo-WriteUser $Row), $secure, $MustChange, $Unlock, $Enable) `
-        -Window $Owner -Context @{ Row = $Row; Password = $Password; MustChange = $MustChange; Unlock = $Unlock; Enable = $Enable; Owner = $Owner; Detail = $Detail } -OnDone {
+    $started = Start-ADWrite -Keys @(Get-UserWriteKey 'Password' $Row) -Command 'Set-UserPasswordWrite' -Arguments @((ConvertTo-WriteUser $Row), $secure, $MustChange, $Unlock) `
+        -Window $Owner -Context @{ Row = $Row; Password = $Password; MustChange = $MustChange; Unlock = $Unlock; Owner = $Owner; Detail = $Detail } -OnDone {
         param($write, $outcome)
         Complete-UserPassword $write $outcome
     }
@@ -1113,12 +1087,11 @@ function Set-UserPassword {
     }
 }
 
-function Set-UserPasswordWrite($Row, [securestring]$Secure, [bool]$MustChange, [bool]$Unlock, [bool]$Enable) {
-    # On a search runspace (Set-UserPassword): the password, then « must change it », then the unlock, then enabling
-    # the account, each on the DC the account's Propriétés read from (Invoke-UserChange): the domain's PDC, or the DC
-    # in its place, where a PDC down during the password leaves the rest. The others only once the password is set:
-    # never an account enabled with its old password. Each step's Problem as it goes (Add-WriteProgress: Password,
-    # MustChange, Unlock, Enable), $null when done.
+function Set-UserPasswordWrite($Row, [securestring]$Secure, [bool]$MustChange, [bool]$Unlock) {
+    # On a search runspace (Set-UserPassword): the password, then « must change it », then the unlock, each on the DC
+    # the account's Propriétés read from (Invoke-UserChange): the domain's PDC, or the DC in its place, where a PDC
+    # down during the password leaves the rest. The others only once the password is set. Each step's Problem as it
+    # goes (Add-WriteProgress: Password, MustChange, Unlock), $null when done.
     $problem = try {
         $null = Invoke-UserChange $Row.Domain { param($server) Set-ADAccountPassword -Server $server -Identity $Row.DistinguishedName -Reset -NewPassword $Secure -ErrorAction Stop }
         $null
@@ -1141,14 +1114,6 @@ function Set-UserPasswordWrite($Row, [securestring]$Secure, [bool]$MustChange, [
         }
         catch { $_.Exception.Message }
         Add-WriteProgress 'Unlock' @{ Problem = $problem }
-    }
-    if ($Enable) {
-        $problem = try {
-            $null = Invoke-UserChange $Row.Domain { param($server) Enable-ADAccount -Server $server -Identity $Row.DistinguishedName -ErrorAction Stop }
-            $null
-        }
-        catch { $_.Exception.Message }
-        Add-WriteProgress 'Enable' @{ Problem = $problem }
     }
 }
 
@@ -1191,16 +1156,6 @@ function Complete-UserPassword($Write, $Outcome) {
                 $row.State = Get-UserState $row.IsEnabled $false $row.IsExpired
             }
         }
-        if ($Write.Enable) {
-            $answer = Get-WriteAnswer $Outcome 'Enable'
-            if ($answer.Unsure) { $problems.Add(((Tr 'compte peut-être non réactivé ({0})') -f $Outcome.Problem)) }
-            elseif ($answer.Problem) { $problems.Add(((Tr 'compte non réactivé ({0})') -f $answer.Problem)) }
-            else {
-                $row.IsEnabled = $true
-                # Désactivé until now: Actif, or Verrouillé or Expiré when it still is.
-                $row.State = Get-UserState $true $row.IsLocked $row.IsExpired
-            }
-        }
     }
     # From Propriétés, $Row is the window's copy: the page's row of the account follows at once, not only once the
     # window has read it again.
@@ -1211,7 +1166,7 @@ function Complete-UserPassword($Write, $Outcome) {
 }
 
 function Show-NewPassword {
-    # Mot de passe réinitialisé: the password, once, over $Owner, with what of « must change it », the unlock and enabling wasn't
+    # Mot de passe réinitialisé: the password, once, over $Owner, with what of « must change it » and the unlock wasn't
     # done ($Problems). -Unsure: the DC didn't answer in time ($Timeout seconds) before saying whether it was set.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Password', Justification = 'A temporary password the technician reads out to the person: it is shown on purpose.')]
     param($Row, [string]$Password, [bool]$MustChange, [string[]]$Problems, [System.Windows.Window]$Owner, [switch]$Unsure, [int]$Timeout)
