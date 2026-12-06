@@ -999,3 +999,28 @@ Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, R
         $names | Should -Be @('Admins du domaine', 'GG-Projet-2019')
     }
 }
+
+Describe "Propriétés: the Responsable is a link to the manager's Propriétés" {
+    It 'Has a target (name, DN, domain, as a user) when the user has a manager' {
+        $row = Get-SectionRow (New-TestDetail @{ Manager = 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local' }) 'Organisation' 'manager'
+        $row[1] | Should -BeExactly 'Nathalie Lévy'
+        $row[4].Name | Should -BeExactly 'Nathalie Lévy'
+        $row[4].Domain | Should -BeExactly 'demo.local'
+        $row[4].Kind | Should -BeExactly 'Utilisateur'
+        $row[4].DistinguishedName | Should -BeExactly 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local'
+    }
+
+    It 'Has no target without a manager, or with a value that is no DN' {
+        (Get-SectionRow (New-TestDetail) 'Organisation' 'manager')[4] | Should -BeNullOrEmpty
+        Get-UserManagerTarget 'Nathalie' | Should -BeNullOrEmpty
+    }
+
+    It 'Shows the manager as a button named like the manager, and plain text without a target' {
+        $with = Get-DetailRowsXaml @(, @('Responsable', 'Nathalie Lévy', 'manager', $null, [pscustomobject]@{ Name = 'Nathalie Lévy' })) 'user_detail'
+        $with | Should -Match '<Button x:Name="user_detail_manager"'
+        $without = Get-DetailRowsXaml @(, @('Responsable', 'Nathalie Lévy', 'manager', $null, $null)) 'user_detail'
+        $without | Should -Match '<TextBlock x:Name="user_detail_manager"'
+        $empty = Get-DetailRowsXaml @(, @('Responsable', $null, 'manager', $null, $null)) 'user_detail'
+        $empty | Should -Not -Match '<Button'
+    }
+}

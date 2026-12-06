@@ -71,7 +71,9 @@ $script:UserDetailXaml = @'
   <!-- No bottom bar: Échap or the title bar's × close the window. What a change did shows in a toast, bottom right. -->
   <Grid>
     <ScrollViewer x:Name="user_detail_scroll" VerticalScrollBarVisibility="Auto">
-      <ContentControl x:Name="user_detail_body" Margin="28,0,28,16" Focusable="False"/>
+      <!-- The cards stop growing at a comfortable width, centred when the window is wider: their rows are a label and a
+           value, which a maximized window would stretch into long lines with the value far from its label. -->
+      <ContentControl x:Name="user_detail_body" Margin="28,0,28,16" MaxWidth="1100" Focusable="False"/>
     </ScrollViewer>
     <Border x:Name="user_detail_toast" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,20" Padding="12,9,14,9" MaxWidth="460"
             CornerRadius="10" BorderThickness="1" Background="{DynamicResource R.Surface}" BorderBrush="{DynamicResource R.BorderStrong}" Visibility="Collapsed">
@@ -160,6 +162,14 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     }
 }
 
+function Get-UserManagerTarget([string]$DistinguishedName) {
+    # What Open-DetailTarget opens for a user's Responsable: the manager's name, DN and domain (the DNS name its DC=
+    # parts make), as a user. $null without a DN, or one that isn't an object's: the name stays plain text.
+    if ($DistinguishedName -notmatch '^[^=]+=.+?,(?<dc>DC=.+)$') { return $null }
+    $domain = (($Matches.dc -split '(?<!\\),') | ForEach-Object { $_ -replace '^DC=' }) -join '.'
+    [pscustomobject]@{ Name = (Get-DnName $DistinguishedName); DistinguishedName = $DistinguishedName; Domain = $domain; Kind = 'Utilisateur' }
+}
+
 function Get-UserDetailSection($Detail) {
     # The cards, as [ordered] title -> rows (label, value, id); a value of $null shows « — ». The titles are ids, in
     # French (Get-DetailCardXaml shows them in this run's language); the labels and values are in this run's language.
@@ -236,7 +246,7 @@ function Get-UserDetailSection($Detail) {
             , @((Tr 'Service'), $user.Department, 'department')
             , @((Tr 'Société'), $user.Company, 'company')
             , @((Tr 'Bureau'), $user.Office, 'office')
-            , @((Tr 'Responsable'), $(Get-DnName $user.Manager), 'manager')
+            , @((Tr 'Responsable'), $(Get-DnName $user.Manager), 'manager', $null, $(Get-UserManagerTarget ([string]$user.Manager)))
             , @((Tr 'Téléphone'), $user.OfficePhone, 'phone')
             , @((Tr 'Mobile'), $user.MobilePhone, 'mobile')
             , @((Tr 'Description'), $user.Description, 'description')
@@ -459,6 +469,14 @@ function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$C
                  elseif ($tone -eq 'warn') { ' Foreground="{DynamicResource R.WarnText}"' }
                  elseif ($tone -eq 'danger') { ' Foreground="{DynamicResource R.DangerText}"' }
         $label = "<TextBlock Grid.Row=`"$i`" Style=`"{StaticResource Txt.Muted}`" Text=`"$(& $x $entry[0])`" Margin=`"0,0,12,4`"/>"
+        # A row with a target, its fifth element (a user's Responsable): its value is a link to that object's
+        # Propriétés (Register-DetailOpen wires $Prefix_<id>, as the lists' buttons).
+        if (-not $missing -and $entry.Count -gt 4 -and $entry[4]) {
+            $open = (Tr 'Propriétés de {0}') -f $value
+            $label + "<Button x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Style=`"{StaticResource Btn.Ghost}`" HorizontalAlignment=`"Left`" MinHeight=`"0`" Padding=`"3,0`" Margin=`"-3,0,0,4`"" +
+            " Foreground=`"{DynamicResource R.AccentText}`" ToolTip=`"$(& $x $open)`" AutomationProperties.Name=`"$(& $x $value)`"><TextBlock Text=`"$(& $x $value)`" TextDecorations=`"Underline`" TextWrapping=`"Wrap`"/></Button>"
+            continue
+        }
         if ($missing -or $Copy -notcontains $entry[2]) {
             $label + "<TextBlock x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Text=`"$(& $x $value)`" TextWrapping=`"Wrap`" Margin=`"0,0,0,4`"$color/>"
             continue
@@ -769,6 +787,12 @@ function Update-UserDetail($State, $Detail) {
         $pick.Add_Unchecked({ param($box) Update-UserGroupPick ([System.Windows.Window]::GetWindow($box).Tag) })
     }
     Register-DetailOpen $body 'user_group' $State.Detail.Groups
+    # The Responsable, when it has a target: a link to its Propriétés (Get-DetailRowsXaml).
+    $manager = $body.FindName('user_detail_manager')
+    if ($manager -is [System.Windows.Controls.Button]) {
+        $manager.CommandParameter = Get-UserManagerTarget ([string]$State.Detail.User.Manager)
+        $manager.Add_Click({ param($control) Open-DetailTarget $control })
+    }
     Register-DetailFilter $body 'user_group' $State
     Register-DetailSection $body
     Register-DetailCopy $body (Get-UserDetailSection $State.Detail) $script:UserDetailCopy

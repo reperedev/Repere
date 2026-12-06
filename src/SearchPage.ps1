@@ -373,13 +373,14 @@ function Get-TypedSearch($Controls) {
     @($Controls | Where-Object { $_ -is [System.Windows.Controls.TextBox] } | ForEach-Object { $_.Text }) -join "`n"
 }
 
-function Set-ResultFocus($Grid, $SearchControls, [string]$Typed) {
+function Set-ResultFocus($Grid, $SearchControls, [string]$Typed, [switch]$SelectOnly) {
     # After a search: nothing is selected, so no action is ready to act on a row nobody chose, but the keys go to the
     # grid, so ↓ or ↑ starts from the first or last row right away (Enter-GridByKey). No row stays current either: a
     # row kept from before (Tout afficher, F5) would be where ↓ went on from, out of sight.
     # The keys stay put if the search's controls are no longer where they are: someone typing the next search while this
     # one ran, or who went to another control, or to another page or window. The search's button has no focus to give:
     # it's disabled while the search runs, which leaves the focus nowhere.
+    # -SelectOnly (a page's SelectSingle): a search that found exactly one row selects it, and the keys start in it.
     $Grid.UnselectAll()
     # An empty cell: the struct has no parameterless constructor PowerShell can call.
     $Grid.CurrentCell = [Activator]::CreateInstance([System.Windows.Controls.DataGridCellInfo])
@@ -387,6 +388,12 @@ function Set-ResultFocus($Grid, $SearchControls, [string]$Typed) {
     $focus = [System.Windows.Input.Keyboard]::FocusedElement
     $inSearch = -not $focus -or $focus -is [System.Windows.Window] -or $focus -in $SearchControls -or $Grid.IsKeyboardFocusWithin
     if (-not $inSearch -or (Get-TypedSearch $SearchControls) -ne $Typed) { return }
+    if ($SelectOnly -and $Grid.Items.Count -eq 1) {
+        $Grid.SelectedItem = $Grid.Items[0]
+        $Grid.ScrollIntoView($Grid.Items[0])
+        Set-GridFocus $Grid $Grid.Items[0]
+        return
+    }
     $Grid.ScrollIntoView($Grid.Items[0])
     $null = $Grid.Focus()
 }
@@ -918,7 +925,7 @@ function Complete-PageSearch($Page) {
     $Page.Unanswered = @($errors.Keys)
     Update-PageNotFound $Page
     Update-PageCount $Page
-    Set-ResultFocus $root.FindName("$($prefix)_grid") (Get-PageSearchControl $Page) $search.Typed
+    Set-ResultFocus $root.FindName("$($prefix)_grid") (Get-PageSearchControl $Page) $search.Typed -SelectOnly:([bool]$Page['SelectSingle'])
     & $Page.Action
     $time = $root.FindName("$($prefix)_time")
     $time.Text = (Tr 'en {0} ms') -f $search.Watch.ElapsedMilliseconds.ToString('N0', (Get-TextCulture))

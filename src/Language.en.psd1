@@ -72,6 +72,7 @@
         @('Supprimer de l''AD… (Suppr)', 'Delete from AD… (Del)'),
         @('Supprimer', 'Delete'),
         @('Aucune sélection', 'No selection'),
+        @('Action principale', 'Main action'),
         @('Domaine', 'Domain'),
         @('à 2 semaines près', 'give or take 2 weeks'),
         @('Partie du nom des ordinateurs, ex. ORD- (Ctrl+F)', 'Part of the computer name, e.g. ORD- (Ctrl+F)'),
