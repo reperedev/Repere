@@ -206,13 +206,13 @@ function Add-RecentSearch($Entry) {
 function Get-ComputerSearchPart($Entry, [switch]$WithDomain) {
     # What a search looked for, as the recent searches and the empty grid (#193) say it: each search type in words, then
     # its text (Nom contient « ORD », Description commence par « acc »), then the Recherche avancée's criteria. A list and
-    # an address say what they are: « liste : a, b, c (+12) », « IP 10.0.1.14 ». -WithDomain: an OU chosen says its
+    # an address say what they are: « Liste : a, b, c (+12) », « IP 10.0.1.14 ». -WithDomain: an OU chosen says its
     # domain.
     $type = [string]$Entry.Type
     $parts = @(if ($Entry.Prefix) { Format-RecentPart (Tr 'Nom contient') $Entry.Prefix })
     $parts += switch ($type) {
         'Sans description' { $searchChoices[$type] }
-        'Liste de noms' { (Tr 'liste : {0}') -f (Get-ListText @(ConvertTo-ComputerNameList $Entry.Term)) }
+        'Liste de noms' { (Tr 'Liste : {0}') -f (Get-ListText @(ConvertTo-ComputerNameList $Entry.Term)) }
         'Adresse IP' { "IP $($Entry.Term)" }
         # Description contient, commence par, termine par (none when only the name was searched); ID de clé BitLocker.
         default { if ($Entry.Term) { Format-RecentPart $searchChoices[$type] $Entry.Term } }

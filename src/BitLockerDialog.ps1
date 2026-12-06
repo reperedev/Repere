@@ -231,7 +231,7 @@ function Update-BitLockerBody($State) {
                 Show-CopyFeedback $button $copied
                 $state = [System.Windows.Window]::GetWindow($button).Tag
                 $id = $key.KeyId.Split('-')[0]
-                $state.Selection.Text = if ($copied) { (Tr 'Mot de passe de la clé {0} copié') -f $id } else { (Tr 'Clé {0} non copiée : presse-papiers occupé par un autre programme') -f $id }
+                $state.Selection.Text = if ($copied) { (Tr 'Mot de passe de récupération de la clé {0} copié') -f $id } else { (Tr 'Clé {0} non copiée : presse-papiers occupé par un autre programme') -f $id }
             })
         }
         Set-BitLockerRowLook $body $i $State.Rows[$i].Selected

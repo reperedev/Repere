@@ -590,13 +590,13 @@ function Set-RecentHeader($Item, [string]$Text) {
 
 function Format-PageRecent($Page, $Entry) {
     # The search type in words, then its text: Nom contient « vpn »  —  demo.local, Verrouillés · Nom « bert ». A list
-    # says it's one: « liste : a, b, c (+12) », as the computers' Liste de noms. $null for a type this version doesn't
+    # says it's one: « Liste : a, b, c (+12) », as the computers' Liste de noms. $null for a type this version doesn't
     # have.
     $typeName = @($Page.Types.Keys | Where-Object { $Page.Types[$_].Id -eq $Entry.Type })
     if (-not $typeName) { return }
     $type = $Page.Types[$typeName[0]]
     $parts = @(
-        if ($type['List']) { (Tr 'liste : {0}') -f (Get-ListText @(& $type['List'] $Entry.Text)) }
+        if ($type['List']) { (Tr 'Liste : {0}') -f (Get-ListText @(& $type['List'] $Entry.Text)) }
         elseif ($type.NeedsText -and $Entry.Text) { Format-RecentPart $typeName[0] $Entry.Text }
         else {
             # Verrouillés, Désactivés, Sans membres: their box only narrows them down, by name.
@@ -968,7 +968,7 @@ function Get-SearchLimitText($Truncated) {
     $limit = ([int]$Truncated.Limit).ToString('N0', (Get-TextCulture))
     $text = (Tr 'limite de {0} atteinte') -f $limit
     if ($Truncated.MultiDomain) { $text += " ($(@($Truncated.Domains) -join ', '))" }
-    (Tr '{0} : précisez la recherche, ou Tout afficher') -f $text
+    (Tr '{0} : précisez la recherche pour les voir tous') -f $text
 }
 
 function Update-PageCount($Page) {
