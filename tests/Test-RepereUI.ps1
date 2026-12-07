@@ -5122,15 +5122,18 @@ function Test-UserPage {
         $mail.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Milliseconds 300
         Close-Menu
-        $row = @(Get-DialogRow (Find-Control 'user_grid'))[1]
-        if ($row -notlike 'Actif | Julie Bertrand | jbertrand | jbertrand@demo.local | *') { $problems.Add("with Courriel, the row says '$row'") }
+        # Waited for: Courriel makes the columns wider than the grid, and on a slow runner the row read just after had
+        # only its fixed-width columns' cells and Courriel's (« Actif | jbertrand@demo.local | hier | … »).
+        $julieRow = { @(Get-DialogRow (Find-Control 'user_grid'))[1] }
+        $withMail = Wait-Until { $shownRow = & $julieRow; if ($shownRow -like 'Actif | Julie Bertrand | jbertrand | jbertrand@demo.local | *') { $shownRow } } 3
+        if (-not $withMail) { $problems.Add("with Courriel, the row says '$(& $julieRow)'") }
         Invoke-Element (Find-Control 'user_columns')
         for ($i = 0; $i -lt 20 -and -not @(Get-OpenMenuItem).Count; $i++) { Start-Sleep -Milliseconds 150 }
         @(Get-OpenMenuItem | Where-Object { $_.Current.AutomationId -eq 'user_column_reset' })[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Milliseconds 300
         Close-Menu
-        $row = @(Get-DialogRow (Find-Control 'user_grid'))[1]
-        if ($row -like '*@demo.local*') { $problems.Add("after Réinitialiser, the row says '$row'") }
+        $withoutMail = Wait-Until { $shownRow = & $julieRow; if ($shownRow -like 'Actif | Julie Bertrand | jbertrand | *' -and $shownRow -notlike '*@demo.local*') { $shownRow } } 3
+        if (-not $withoutMail) { $problems.Add("after Réinitialiser, the row says '$(& $julieRow)'") }
     }
 
     Invoke-Check "Utilisateurs: Copier le courriel copies the selected users' emails, one per line, and waits for a user who has one" {
