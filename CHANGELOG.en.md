@@ -34,7 +34,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - **Account password**, in **Properties**: unchanged for 60 days, the computer probably hasn't contacted the domain since.
 - **Windows 11 26H2 and 26H1 are recognized**: the **OS** column, **Properties** and Specifications name them and say when their support ends, instead of only their build.
 - **Specifications now opens faster**: Repère no longer pings before each read (only to explain a failure), goes straight through the connection the check settled on (WinRM, DCOM, or **Read over DCOM**), and no longer reads the computer and its system twice.
-- **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted, after the physical adapter's, which is the one in the section's summary.
+- **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted. The main address, on top, is that of the adapter with the default gateway.
 - **Each alert in Specifications leads to its section**: "Go to …" (click, or Tab then Enter) opens the section if it's collapsed and brings it into view.
 - **Repère points out a stale DNS record**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
 

@@ -32,7 +32,7 @@
   - **Mot de passe du compte**, dans **Propriétés** : inchangé depuis 60 jours, l'ordinateur n'a sans doute pas contacté le domaine depuis.
 - **Windows 11 26H2 et 26H1 sont reconnus** : la colonne **Système**, **Propriétés** et Caractéristiques les nomment et disent quand leur support se termine, au lieu de leur seul build.
 - **Caractéristiques s'ouvre plus vite** : Repère ne fait plus de ping avant chaque lecture (seulement pour expliquer un échec), passe directement par la connexion retenue à la vérification (WinRM, DCOM, ou **Lire par DCOM**), et ne lit plus deux fois l'ordinateur et son système.
-- **Caractéristiques met à part les cartes réseau virtuelles** : les adresses des cartes virtuelles (Hyper-V vEthernet, VPN, WSL, VirtualBox ou VMware en réseau privé hôte, bouclage) sont sous « Cartes virtuelles », en grisé, après celle de la carte physique, qui est celle du résumé de la section.
+- **Caractéristiques met à part les cartes réseau virtuelles** : les adresses des cartes virtuelles (Hyper-V vEthernet, VPN, WSL, VirtualBox ou VMware en réseau privé hôte, bouclage) sont sous « Cartes virtuelles », en grisé. L'adresse principale, en tête, est celle de la carte qui a la passerelle par défaut.
 - **Chaque alerte de Caractéristiques mène à sa section** : « Aller à … » (clic, ou Tab puis Entrée) déplie la section si besoin et l'affiche.
 - **Repère signale un enregistrement DNS périmé** : quand un autre ordinateur répond au nom (erreur Kerberos 0x80090322), Caractéristiques et les actions à distance le disent, au lieu d'un ordinateur éteint ou d'un pare-feu.
 

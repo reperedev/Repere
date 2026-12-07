@@ -343,6 +343,20 @@ function Test-PCVirtualAdapter([string]$Name, [string]$Description, [bool]$Flag)
     $Flag -and $text -notmatch 'Hyper-V Network Adapter|VMXNET|VirtIO|Xen|QEMU|Parallels|VirtualBox (PCI|Network|Adapter)'
 }
 
+function Split-PCNetworkAdapter($Configs, [scriptblock]$IsVirtual, [scriptblock]$HasGateway, [scriptblock]$Order) {
+    # Réseau's adapters, live or from SCCM: Main, whose address, MAC and DNS the section gives; Listed, those under
+    # Adresse IP, Main first; Virtual, those under Cartes virtuelles. Main is the one with a default gateway (on a Hyper-V
+    # or cluster host, the vEthernet: a physical card without one is a storage or iSCSI network), a physical one before a
+    # virtual one (a Wi-Fi before a VPN, both with one), then the first by $Order (the metric). It's never apart, even
+    # virtual: the computer's address stays on top. The virtual ones are apart when there's a physical one: a computer
+    # with only virtual ones, a virtual machine, has them all above.
+    $ranked = @($Configs | Sort-Object @{ Expression = { -not (& $HasGateway $_) } }, @{ Expression = { [bool](& $IsVirtual $_) } }, @{ Expression = { & $Order $_ } })
+    $main = $ranked | Select-Object -First 1
+    $virtual = @($ranked | Where-Object { & $IsVirtual $_ })
+    $virtual = @(if ($virtual.Count -lt $ranked.Count) { $virtual | Where-Object { $_ -ne $main } })
+    [pscustomobject]@{ Main = $main; Listed = @($ranked | Where-Object { $_ -notin $virtual }); Virtual = $virtual }
+}
+
 function Format-PCBuildText($text, $Build) {
     # « 10.0.26200 »: the version already ends with the build, which is said once. A version without it (10.0, or
     # one in parentheses) gets it after.
@@ -704,21 +718,20 @@ function Get-PCSpec {
                 if ($BitsPerSecond -ge 1e9) { '{0:0.#} Gbit/s' -f ($BitsPerSecond / 1e9) } else { '{0:N0} Mbit/s' -f ($BitsPerSecond / 1e6) }
             }
 
-            # The main adapter: a physical one before a virtual one (a VPN or a Hyper-V switch with a gateway isn't the
-            # computer's address), then the one with a default gateway, then the lowest metric.
+            # The main adapter (Split-PCNetworkAdapter): the one with a default gateway (on a Hyper-V host, the vEthernet
+            # rather than a storage card without one), a physical one before a virtual one (a Wi-Fi before a VPN), then
+            # the lowest metric.
             $isVirtual = {
                 param($config)
                 $a = $adapters[[int]$config.InterfaceIndex]
                 Test-PCVirtualAdapter $(if ($a) { $a.Name }) $(if ($a) { $a.Description } else { $config.Description }) ([bool]($a -and $a.Virtual))
             }
-            $ranked = @($configs | Sort-Object @{ Expression = { [bool](& $isVirtual $_) } },
-                                               @{ Expression = { -not $_.DefaultIPGateway } },
-                                               @{ Expression = { [int]$_.IPConnectionMetric } })
-            $primary = $ranked | Select-Object -First 1
+            $split = Split-PCNetworkAdapter $configs $isVirtual { param($config) [bool]$config.DefaultIPGateway } { param($config) [int]$config.IPConnectionMetric }
+            $primary = $split.Main
             $primaryAdapter = if ($primary) { $adapters[[int]$primary.InterfaceIndex] } else { $null }
 
-            # The other adapters' addresses say which adapter they belong to. The virtual ones are apart (when there's
-            # a physical one: a computer with only virtual ones, a virtual machine, has them all above).
+            # The other adapters' addresses say which adapter they belong to. The virtual ones are apart, never the main
+            # one: its address stays on top.
             $line = {
                 param($config)
                 $ips = @($config.IPAddress | Where-Object { $_ -match $ipv4 })
@@ -726,10 +739,8 @@ function Get-PCSpec {
                 $label = if ($adapter) { $adapter.Name } else { $config.Description }
                 if ($config -eq $primary) { $ips -join ', ' } else { "$($ips -join ', ') ($label)" }
             }
-            $virtual = @($ranked | Where-Object { & $isVirtual $_ })
-            if ($virtual.Count -eq $ranked.Count) { $virtual = @() }
-            $ipLines = foreach ($config in $ranked) { if ($config -notin $virtual) { & $line $config } }
-            $virtualLines = foreach ($config in $virtual) { & $line $config }
+            $ipLines = foreach ($config in $split.Listed) { & $line $config }
+            $virtualLines = foreach ($config in $split.Virtual) { & $line $config }
 
             $adapterText = Tr 'N/D'
             $link = Tr 'N/D'
@@ -1196,20 +1207,18 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $enabled = { param($row) "$($row.IPEnabled)" -in '1', 'True' }
         $addresses = { param($row) @(Get-SccmSpecText $row.IPAddress | Where-Object { $_ -match $ipv4 -and $_ -notlike '169.254.*' }) }
         $configs = @(Get-SccmSpecRow $inventory 'Network' | Where-Object { (& $enabled $_) -and @(& $addresses $_).Count })
-        # The main adapter: a physical one (the description is all the inventory says), the one with a default gateway,
-        # then the first.
+        # The main adapter (Split-PCNetworkAdapter): the one with a default gateway, a physical one (the description is
+        # all the inventory says) before a virtual one, then the first.
         $isVirtual = { param($row) Test-PCVirtualAdapter '' "$($row.Description)" $false }
-        $ranked = @($configs | Sort-Object @{ Expression = { [bool](& $isVirtual $_) } }, @{ Expression = { -not @(Get-SccmSpecText $_.DefaultIPGateway).Count } }, @{ Expression = { [int]"$($_.Index)" } })
-        $primary = $ranked | Select-Object -First 1
+        $split = Split-PCNetworkAdapter $configs $isVirtual { param($row) [bool]@(Get-SccmSpecText $row.DefaultIPGateway).Count } { param($row) [int]"$($row.Index)" }
+        $primary = $split.Main
         $line = {
             param($config)
             $ips = (& $addresses $config) -join ', '
             if ($config -eq $primary) { $ips } else { "$ips ($($config.Description))" }
         }
-        $virtual = @($ranked | Where-Object { & $isVirtual $_ })
-        if ($virtual.Count -eq $ranked.Count) { $virtual = @() }
-        $lines = foreach ($config in $ranked) { if ($config -notin $virtual) { & $line $config } }
-        $virtualLines = foreach ($config in $virtual) { & $line $config }
+        $lines = foreach ($config in $split.Listed) { & $line $config }
+        $virtualLines = foreach ($config in $split.Virtual) { & $line $config }
         $domain = if ($system -and $system.Domain) { "$($system.Domain)" }
         [pscustomobject]@{
             IPAddress = if ($lines) { @($lines) -join "`n" } else { $na }

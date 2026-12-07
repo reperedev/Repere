@@ -201,6 +201,21 @@ Describe 'Get-RestartWarning: what Redémarrer… warns of (S6)' {
     It 'Says the read failed, and still lets the restart go' {
         Get-RestartWarning 'ORD-05' $null 'pas de réponse' | Should -Be '⚠ ORD-05 : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur (pas de réponse)'
     }
+
+    It 'Takes the system the row has when AD could not be asked it, and still warns of a server' {
+        $guard = @{ Skipped = @(); System = ''; SystemProblem = 'le serveur ne répond pas' }
+        Get-RestartWarning 'SRV-FICHIERS' $guard '' 'Windows Server 2019 Standard' |
+            Should -Be '⚠ SRV-FICHIERS est un serveur (Windows Server 2019 Standard) : son redémarrage coupe les services qu''il rend.'
+        Get-RestartWarning 'ORD-05' $guard '' 'Windows 11 Pro' | Should -BeNullOrEmpty
+    }
+
+    It 'Says it could not tell, rather than nothing, when AD could not be asked the system and the row has none' {
+        Get-RestartWarning 'SRV-FICHIERS' @{ Skipped = @(); System = ''; SystemProblem = 'le serveur ne répond pas' } '' '' |
+            Should -Be '⚠ SRV-FICHIERS : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur (le serveur ne répond pas)'
+        # A domain controller is said as one, whatever its system.
+        @(Get-RestartWarning 'DC-01' @{ Skipped = @('DC-01 (contrôleur de domaine)'); System = ''; SystemProblem = 'le serveur ne répond pas' } '' '') |
+            Should -HaveCount 1
+    }
 }
 
 Describe 'Invoke-ComputerRestart: what the computer is is read before the dialog (S6)' {
@@ -232,6 +247,14 @@ Describe 'Invoke-ComputerRestart: what the computer is is read before the dialog
         Invoke-ComputerRestart $script:Computer $null $null
         $script:Confirmed | Should -BeLike '⚠ DC-01 : Repère n''a pas pu vérifier*(pas de réponse)'
     }
+
+    It 'Warns of a server by the system its row has, without the version, when AD cannot be asked it' {
+        $row = [pscustomobject]@{ ComputerName = 'SRV-01'; HostName = 'SRV-01.demo.local'; DistinguishedName = 'CN=SRV-01,OU=Serveurs,DC=demo,DC=local'; Domain = 'demo.local'; OSFull = 'Windows Server 2019 Standard 10.0 (17763)' }
+        $script:Guard = @{ Skipped = @(); System = ''; SystemProblem = 'le serveur ne répond pas' }
+        $script:Problem = $null
+        Invoke-ComputerRestart $row $null $null
+        $script:Confirmed | Should -Be '⚠ SRV-01 est un serveur (Windows Server 2019 Standard) : son redémarrage coupe les services qu''il rend.'
+    }
 }
 
 Describe 'Read-RestartGuard, with the fake AD' {
@@ -256,6 +279,13 @@ Describe 'Read-RestartGuard, with the fake AD' {
         $workstation = Read-RestartGuard @(@{ ComputerName = 'ORD-02'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-02,OU=Postes,DC=demo,DC=local' })
         @($workstation.Skipped) | Should -HaveCount 0
         $workstation.System | Should -BeOfType [string]
+        $workstation.SystemProblem | Should -BeExactly ''
+    }
+
+    It 'Says why the system could not be read, rather than an empty one alone' {
+        $gone = Read-RestartGuard @(@{ ComputerName = 'ORD-PARTI'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-PARTI,OU=Postes,DC=demo,DC=local' })
+        $gone.System | Should -BeExactly ''
+        $gone.SystemProblem | Should -Not -BeNullOrEmpty
     }
 }
 
