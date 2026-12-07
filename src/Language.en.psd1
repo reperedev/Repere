@@ -1353,6 +1353,8 @@
         # ComputerActions.ps1
         @('protégé contre la suppression accidentelle, non supprimé', 'protected from accidental deletion, not deleted'),
         @('impossible de supprimer l''objet {0} qu''il contient, ordinateur non supprimé : {1}', 'couldn''t delete the object {0} it holds, computer not deleted: {1}'),
+        @('impossible de supprimer l''objet {0} qu''il contient, ordinateur non supprimé (1 objet enfant déjà supprimé) : {1}', 'couldn''t delete the object {0} it holds, computer not deleted (1 child object already deleted): {1}'),
+        @('impossible de supprimer l''objet {0} qu''il contient, ordinateur non supprimé ({2} objets enfants déjà supprimés) : {1}', 'couldn''t delete the object {0} it holds, computer not deleted ({2} child objects already deleted): {1}'),
         @('{0} : aucune clé BitLocker', '{0}: no BitLocker key'),
         @('{0} : 1 clé BitLocker', '{0}: 1 BitLocker key'),
         @('{0} : {1} clés BitLocker', '{0}: {1} BitLocker keys'),

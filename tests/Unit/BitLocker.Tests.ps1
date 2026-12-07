@@ -249,4 +249,21 @@ Describe 'Copier les clés: what the copy says it holds (Copy-BitLockerKeyText)'
         Test-Amber | Should -BeFalse
         $script:Status.Text | Should -BeExactly '2 clés copiées'
     }
+
+    It 'Says in Supprimer des clés BitLocker which ticked keys were copied without their password (Remove-BitLockerKey)' {
+        # The main script's Show-Dialog, which loads only with the window: what it was given.
+        function Show-Dialog { param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $OkText, [switch]$CancelIsDefault, $Owner, $State, $OnOk) $script:Content = $Content }
+        # This account may read one key's recovery password, not the other's.
+        $unreadable = New-TestKey '2024-03-02T11:05:00-05:00' 'A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54' $script:VolumeC
+        $unreadable.'msFVE-RecoveryPassword' = $null
+        $rows = Get-TestRow @((New-TestKey '2026-01-15T09:30:00-05:00' '6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61' $script:VolumeC), $unreadable)
+        foreach ($row in $rows) { $row.Selected = $true }
+        Remove-BitLockerKey @{ Rows = $rows; Window = $null }
+        $copy = [System.Windows.LogicalTreeHelper]::FindLogicalNode($script:Content, 'dialog_keys_copy')
+        $copy.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $script:Clipboard | Should -BeLike '*ID A2E47C19-*non lisible (droits insuffisants)'
+        $script:Status = $copy.CommandParameter.Status
+        $script:Status.Text | Should -BeExactly '2 clés copiées, dont 1 sans mot de passe (droits insuffisants)'
+        Test-Amber | Should -BeTrue
+    }
 }

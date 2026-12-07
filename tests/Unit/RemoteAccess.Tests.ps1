@@ -394,6 +394,9 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         function Show-OpenSpecsWindow($Computer) { $false }
         function Enter-BusyWindow($Window) { }
         function Show-SpecsCheckNotice([string]$HostName, [string]$Text) { $script:Said.Add("CHECK: $Text") }
+        function Exit-SpecsCheck([string]$HostName) { $null = $script:SpecsChecks.Remove($HostName) }
+        function Get-SpecsCheckWarning { $null }
+        function Open-SpecsWindow($Computer, [string]$Protocol) { $script:Said.Add("WINDOW: $($Computer.ComputerName)") }
         $script:winrmTimer = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Start -Value { } -PassThru | Add-Member -MemberType ScriptMethod -Name Stop -Value { } -PassThru
         $script:winrmCheckScript = 'check'
         $script:winrmRestoreScript = 'restore'
@@ -466,6 +469,34 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         $script:WinRMRestoring.Count | Should -Be 0
     }
 
+    It 'Checks Caractéristiques again, rather than open its window, when WinRM begins being put back while it is checked' {
+        # Read with nothing under way: its window opens.
+        $ready = [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM' }
+        Start-SpecsCheck $script:Computer
+        & $script:Started[0].OnDone @($ready) $null $script:Started[0].State
+        $script:Said[-1] | Should -Be 'WINDOW: ORD-04'
+        $script:Started.Clear()
+        $script:Said.Clear()
+        # Its window, which held Repère's WinRM, closed, and reopened before the timer's tick: the check starts.
+        Add-TestLease
+        Start-SpecsCheck $script:Computer
+        $check = $script:Started[0]
+        $check.Script | Should -Be 'specs'
+        # The tick, meanwhile, starts putting WinRM back; the check then says it can be read.
+        Update-WinRMLease
+        $restore = $script:Started[1]
+        $restore.Script | Should -Be 'restore'
+        & $check.OnDone @($ready) $null $check.State
+        $script:Said | Should -Not -Contain 'WINDOW: ORD-04'
+        $script:Said[-1] | Should -Be "NOTICE: ORD-04 : WinRM est en train d'être remis comme avant. Caractéristiques reprend ensuite."
+        $script:SpecsChecks.Count | Should -Be 0
+        # Put back: checked again, as for any computer.
+        & $restore.OnDone $null $null $restore.State
+        $script:Started | Should -HaveCount 3
+        $script:Started[2].Script | Should -Be 'specs'
+        $script:WinRMRestoring.Count | Should -Be 0
+    }
+
     It 'Asks again for both a terminal and Caractéristiques asked for meanwhile' {
         Add-TestLease
         Update-WinRMLease
@@ -510,7 +541,7 @@ Describe 'Repère closing puts WinRM back where only its windows used it (Comput
         $script:WinRMLeases['ord-04.demo.local'] = New-TestLease @([pscustomobject]@{ Closed = $false })
         $script:WinRMLeases['ord-05.demo.local'] = New-TestLease @((Get-Process -Id $PID), [pscustomobject]@{ Closed = $false })
         $script:WinRMLeases['ord-07.demo.local'] = New-TestLease @($exited)
-        $script:WinRMRestoring['ord-08.demo.local'] = $null
+        $script:WinRMRestoring['ord-08.demo.local'] = @{ Terminal = $null; Specs = $null }
         @(Get-WinRMExitHost | Sort-Object) | Should -Be 'ord-04.demo.local', 'ord-07.demo.local', 'ord-08.demo.local'
     }
 

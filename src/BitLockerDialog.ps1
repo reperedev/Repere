@@ -364,12 +364,13 @@ function Remove-BitLockerKey($State) {
 </Border>
 "@))
     }
-    # The keys by their date and ID, their passwords hidden as in the window: Copier les clés copies them.
+    # The keys by their date and ID, their passwords hidden as in the window: Copier les clés copies them, and says in
+    # amber how many went without their password, as Supprimer de l'AD's copy does.
     $details = ($keys | ForEach-Object { "$($_.ComputerName)  $($_.DateLabel)  ID $($_.KeyId)" }) -join "`n"
     $copyRow = New-BitLockerCopyRow (Tr 'Clés supprimées (à copier avant au besoin)') -Context $keys -OnCopy {
         param($button, $keys)
         $text = @($keys | ForEach-Object { "$($_.ComputerName)  $($_.DateLabel)  ID $($_.KeyId)`n  $($_.Password)" }) -join "`n`n"
-        Copy-BitLockerKeyText $button $text @($keys).Count
+        Copy-BitLockerKeyText $button $text @($keys).Count @($keys | Where-Object { -not $_.Readable }).Count
     }
     $content = $copyRow
     if ($warning) {

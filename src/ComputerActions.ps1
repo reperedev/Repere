@@ -124,13 +124,20 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
     # BitLocker's keys last: a child that can't be deleted then leaves them where they are.
     $children = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop |
         Sort-Object { @($_.ObjectClass)[-1] -eq 'msFVE-RecoveryInformation' })
+    $gone = 0
     foreach ($child in $children) {
         try {
             Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Confirm:$false -ErrorAction Stop
         }
         catch {
-            throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}") -f $child.Name, $_.Exception.Message)
+            # The objects removed before it stay removed (BitLocker's keys among them): said, or the report would read
+            # as if nothing changed.
+            $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé (1 objet enfant déjà supprimé) : {1}" }
+                    elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé ({2} objets enfants déjà supprimés) : {1}" }
+                    else { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}" }
+            throw ($text -f $child.Name, $_.Exception.Message, $gone)
         }
+        $gone++
     }
     Remove-ADComputer -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
     $children.Count
@@ -1081,6 +1088,14 @@ function Start-SpecsCheck($Computer) {
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
         Exit-SpecsCheck $computer.HostName
+        # WinRM began being put back there while the check ran (its window, which held it, closed just before): what
+        # the check found may be gone already, and a window opened now would hold no lease. Checked again once that's
+        # done, as above.
+        if ($script:WinRMRestoring.ContainsKey($computer.HostName)) {
+            $script:WinRMRestoring[$computer.HostName].Specs = $computer
+            Show-ActionNotice (Tr 'Caractéristiques') ((Tr '{0} : WinRM est en train d''être remis comme avant. Caractéristiques reprend ensuite.') -f $computer.ComputerName)
+            return
+        }
         $title = Tr 'Caractéristiques'
         $answer = if (-not $failure) { @($output)[-1] }
         $name = $computer.ComputerName
