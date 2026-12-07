@@ -943,7 +943,7 @@ Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, R
         (Get-SensitiveAccount (New-Account 'krbtgt' 1204)).Kind | Should -Be 'Krbtgt'
         (Get-SensitiveAccount (New-Account 'Administrateur' 500 1)).Kind | Should -Be 'Administrator'
         (Get-SensitiveAccount (New-Account 'admin.paul' 1500 1)).Kind | Should -Be 'Protected'
-        (Get-SensitiveAccount (New-Account 'admin.paul' 1500 1)).Reason | Should -BeExactly 'adminCount = 1 : est ou a été dans un groupe protégé'
+        (Get-SensitiveAccount (New-Account 'admin.paul' 1500 1)).Reason | Should -BeExactly 'est ou a été dans un groupe protégé (adminCount = 1)'
         (Get-SensitiveAccount (New-Account 'Administrateur' 500)).Reason | Should -BeExactly 'le compte Administrateur intégré du domaine'
     }
 
@@ -960,14 +960,14 @@ Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, R
 
     It 'Désactiver names each sensitive account and why, and nothing for the others' {
         $note = Get-SensitiveDisableNote @((New-Account 'jbertrand' 1301), (New-Account 'htremblay' 1302 1), (New-Account 'Administrateur' 500 1))
-        $note -split "`n" | Should -Be @('⚠ htremblay : adminCount = 1 : est ou a été dans un groupe protégé', '⚠ Administrateur : le compte Administrateur intégré du domaine')
+        $note -split "`n" | Should -Be @('⚠ htremblay : est ou a été dans un groupe protégé (adminCount = 1)', '⚠ Administrateur : le compte Administrateur intégré du domaine')
         Get-SensitiveDisableNote @((New-Account 'jbertrand' 1301)) | Should -BeNullOrEmpty
     }
 
     It 'Nouveau mot de passe… says krbtgt invalidates the domain''s Kerberos tickets, done twice; the built-in Administrateur; adminCount' {
         Get-SensitiveResetNote (New-Account 'krbtgt' 502) | Should -BeLike '*invalide les tickets Kerberos de tout le domaine*deux fois*'
         Get-SensitiveResetNote (New-Account 'Administrateur' 500) | Should -BeExactly 'Compte Administrateur intégré du domaine.'
-        Get-SensitiveResetNote (New-Account 'htremblay' 1302 1) | Should -BeLike 'adminCount = 1*'
+        Get-SensitiveResetNote (New-Account 'htremblay' 1302 1) | Should -BeLike 'Ce compte est ou a été dans un groupe protégé (adminCount = 1)*'
         Get-SensitiveResetNote (New-Account 'jbertrand' 1301) | Should -BeNullOrEmpty
     }
 
@@ -975,7 +975,7 @@ Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, R
         $row = [pscustomobject]@{ IsEnabled = $true; IsExpired = $false; RequiresSmartcard = $true; AdminCount = 1; SID = 'S-1-5-21-1-2-3-1302'; Login = 'htremblay' }
         $warnings = @(Get-ResetWarning $row)
         $warnings.Count | Should -Be 2
-        $warnings[0] | Should -BeLike 'adminCount = 1*'
+        $warnings[0] | Should -BeLike 'Ce compte est ou a été dans un groupe protégé (adminCount = 1)*'
     }
 
     It 'Has the running account''s SID set from the start, so strict mode can read it before Test-OwnAccount asks Windows' {

@@ -137,8 +137,8 @@ function Format-UserRemovalFact($Fact) {
     $lines.Add(('  {0} {1}' -f $state[0], $state[1]))
     if ($Fact.Expired) { $lines.Add('  · ' + ((Tr 'Expiré depuis le {0}') -f (& $date ([datetime]$Fact.Expired).AddDays(-1)))) }
     if (@($Fact.Privileged).Count) { $lines.Add('  ⚠ ' + ((Tr 'Membre de {0}') -f (@($Fact.Privileged) -join ', '))) }
-    elseif ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "adminCount = 1 : a été dans un groupe protégé ; ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
-    elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'groupes protégés non lus (tokenGroups refusé)')) }
+    elseif ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
+    elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'Appartenance aux groupes protégés non vérifiée (lecture de tokenGroups refusée)')) }
     if ($Fact.Mailbox -eq 'Exchange') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres Exchange : la suppression la déconnecte')) }
     elseif ($Fact.Mailbox -eq 'Online') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres dans Exchange Online')) }
     if ($Fact.Synced) { $lines.Add('  ⚠ ' + (Tr 'Synchronisé avec Entra ID : le compte cloud sera supprimé à la prochaine synchronisation')) }
@@ -148,9 +148,9 @@ function Format-UserRemovalFact($Fact) {
         $text = if ($reports.Count -eq 1) { (Tr '1 subordonné perd son responsable : {0}') -f $names } else { (Tr '{0} subordonnés perdent leur responsable : {1}') -f $reports.Count, $names }
         $lines.Add("  ⚠ $text")
     }
-    if (@($Fact.Children).Count) { $lines.Add('  · ' + ((Tr 'Contient, supprimé avec lui : {0}') -f (@($Fact.Children) -join ', '))) }
+    if (@($Fact.Children).Count) { $lines.Add('  · ' + ((Tr 'Objets qu''il contient, supprimés avec lui : {0}') -f (@($Fact.Children) -join ', '))) }
     $left = @(if ($Fact.Home) { (Tr 'dossier de base {0}') -f $Fact.Home }; if ($Fact.Profile) { (Tr 'profil itinérant {0}') -f $Fact.Profile })
-    if ($left.Count) { $lines.Add('  · ' + ((Tr 'Restent derrière : {0}') -f ($left -join ' ; '))) }
+    if ($left.Count) { $lines.Add('  · ' + ((Tr 'Restent après la suppression : {0}') -f ($left -join ' ; '))) }
     if ($Fact.Groups -eq 1) { $lines.Add('  · ' + (Tr 'Membre de 1 groupe')) }
     elseif ($Fact.Groups -gt 1) { $lines.Add('  · ' + ((Tr 'Membre de {0} groupes') -f $Fact.Groups)) }
     $lines -join "`n"
@@ -278,7 +278,7 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
     # account. Then looked for on $Server by its objectGUID. Without $Self (not passed to this runspace), it can't say
     # which account is its own: refused, rather than deleted. Children: how many objects it held. Record: the record's
     # path. Unconfirmed: why $Server couldn't say it's gone, when it couldn't.
-    if (-not $script:Self) { throw (Tr 'le compte qui ouvre Repère inconnu, non supprimé') }
+    if (-not $script:Self) { throw (Tr 'impossible de savoir quel compte ouvre Repère, non supprimé') }
     $user = Get-ADUser -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop
     $why = Get-UserRemovalRefusal $user (Get-DomainOfDN $DistinguishedName)
     if ($why) { throw ((Tr '{0}, non supprimé') -f $why) }

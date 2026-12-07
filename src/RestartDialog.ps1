@@ -329,7 +329,7 @@ function Get-RestartWarning([string]$Name, $Guard, [string]$Problem) {
     $isController = $false
     if ($Problem -or -not $Guard) {
         $why = if ($Problem) { $Problem } else { Tr 'AD n''a rien renvoyé' }
-        $lines.Add(((Tr '⚠ {0} : on ne sait pas si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $why))
+        $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $why))
     }
     else {
         foreach ($skipped in @($Guard.Skipped)) {

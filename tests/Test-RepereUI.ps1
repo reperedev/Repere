@@ -5668,7 +5668,7 @@ function Test-UserRemoval {
         $text = Get-DialogText $dialog
         foreach ($expected in "Supprimer Julie Bertrand de l'AD ?*", '*Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant 180 jours*',
                               '*Julie Bertrand (jbertrand) · demo.local · Utilisateurs*', '*⚠ Encore actif, dernière connexion le*',
-                              '*⚠ Boîte aux lettres Exchange*', '*⚠ Synchronisé avec Entra ID*', '*Contient, supprimé avec lui : ExchangeActiveSyncDevices*',
+                              '*⚠ Boîte aux lettres Exchange*', '*⚠ Synchronisé avec Entra ID*', '*Objets qu''il contient, supprimés avec lui : ExchangeActiveSyncDevices*',
                               '*Repere\Suppressions*') {
             if ($text -notlike $expected) { $problems.Add("the confirmation doesn't say '$expected': '$text'") }
         }
@@ -6075,13 +6075,13 @@ function Test-UserDetail {
         Invoke-Element (Find-Control 'user_toggle')
         $confirm = Wait-Dialog 'Désactiver'
         $text = Get-DialogText $confirm
-        if ($text -notlike '*⚠ htremblay : adminCount = 1 : est ou a été dans un groupe protégé*') { $problems.Add("Désactiver says '$text'") }
+        if ($text -notlike '*⚠ htremblay : est ou a été dans un groupe protégé (adminCount = 1)*') { $problems.Add("Désactiver says '$text'") }
         Close-Dialog $confirm 'dialog_cancel'
         Invoke-Element (Find-Control 'user_reset')
         $dialog = Wait-Dialog 'Nouveau mot de passe'
         $warning = Get-DialogPart $dialog 'reset_warning_text'
         $line = if ($warning) { $warning.Current.Name } else { '' }
-        if ($line -notlike '*adminCount = 1 : ce compte est ou a été dans un groupe protégé.*') { $problems.Add("Nouveau mot de passe… says '$line'") }
+        if ($line -notlike '*Ce compte est ou a été dans un groupe protégé (adminCount = 1).*') { $problems.Add("Nouveau mot de passe… says '$line'") }
         Close-Dialog $dialog 'dialog_cancel'
         $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'lefebvre'
         Select-UserRow 'Luc Lefebvre'
@@ -6096,7 +6096,7 @@ function Test-UserDetail {
         $details = Open-UserDetail 'Nom, identifiant ou courriel' 'htremblay' 'Hugo Tremblay'
         Invoke-Element (Get-DialogPart $details 'user_detail_toggle')
         $confirm = Wait-OwnedDialog $details 'Désactiver'
-        if ((Get-DialogText $confirm) -notlike '*⚠ htremblay : adminCount = 1 : est ou a été dans un groupe protégé*') { $problems.Add("the confirmation says '$(Get-DialogText $confirm)'") }
+        if ((Get-DialogText $confirm) -notlike '*⚠ htremblay : est ou a été dans un groupe protégé (adminCount = 1)*') { $problems.Add("the confirmation says '$(Get-DialogText $confirm)'") }
         Close-OwnedDialog $confirm 'dialog_cancel'
         Close-UserDetail $details
     }
