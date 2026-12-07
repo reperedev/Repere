@@ -62,7 +62,7 @@ Il faut être administrateur de l'ordinateur, et :
 
 ### Supprimer des utilisateurs
 
-Repère lit chaque compte et le supprime sur le PDC de son domaine, comme ses autres modifications d'utilisateurs. Pour savoir si un compte est dans un groupe protégé, même par un groupe imbriqué, il lit son attribut `tokenGroups` : un domaine durci peut le refuser, et la confirmation dit alors que les groupes protégés n'ont pas été lus. Ce n'est pas une erreur.
+Repère lit chaque compte et le supprime sur le PDC de son domaine, comme ses autres modifications d'utilisateurs. Pour savoir si un compte est dans un groupe protégé, même par un groupe imbriqué, il lit son attribut `tokenGroups` : un domaine durci peut le refuser, et la confirmation dit alors *Groupes protégés non vérifiés*. Ce n'est pas une erreur.
 
 Restaurer un compte supprimé demande plus que le supprimer : par défaut, seuls les administrateurs du domaine voient le conteneur **Deleted Objects** et ont le droit *Reanimate Tombstones* sur le domaine. Ces droits peuvent se déléguer (`dsacls`), mais Repère ne le suppose pas : la confirmation dit qu'un administrateur du domaine peut récupérer le compte, pas celui qui le supprime.
 

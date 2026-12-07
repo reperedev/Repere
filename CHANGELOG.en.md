@@ -27,7 +27,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - To pin or unpin an action, right-click it, in its submenu or in Quick access (or Shift+F10, or the Menu key): the menu stays open.
   - To change its place, drag it, or use Alt+↑ and Alt+↓.
   - Each user has their own list, kept in `accesrapide.json`.
-- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in their **OS** card, and opens that computer's, even if another one is selected in the grid.
+- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in its **OS** card, and opens that computer's, even if another one is selected in the grid.
 - **Values in orange say why in their tooltip**, in the grid as in **Properties**:
   - **OS**: the end of support date for this version or this edition of Windows;
   - **Last logon**: "probably unused" after 90 days without a logon, or "never logged on";
@@ -107,7 +107,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Quality
 - **The interface tests run in strict mode on GitHub**, in four parts side by side: a pull request runs only the sessions its changes touch, master runs them all.
-- **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
+- **The interface tests' environment variables only count with the sample AD**: on a real domain, they don't change the export folder, the limits, the timeouts or the update answer.
 - **CI's actions, runner image and PowerShell, PSScriptAnalyzer and Pester versions are pinned.**
 - **`tools\New-RepereRelease.ps1` refuses a release** whose commit isn't master's and the tag's, or that CI hasn't passed; the notes give the commit and the zip's SHA-256.
 - **The real-domain check (`tests\Test-RepereAD.ps1`) sends what Repère sends**, from its own code, and searches a description holding `*` and `\`.

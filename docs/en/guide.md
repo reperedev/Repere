@@ -52,7 +52,7 @@ The **Online** column says whether the computer answers, with its IP address: a 
 
 In orange: a Windows whose support has ended, and a computer with no logon for 90 days or more, or that never logged on. The tooltip says why: the end of support date for this version or this edition, "probably unused" or "never logged on".
 
-Double-click a computer (or press Alt+Enter) to open its **Properties**: what AD knows about it, even when it's off. **Specifications…**, in their **OS** card, reads the computer itself.
+Double-click a computer (or press Alt+Enter) to open its **Properties**: what AD knows about it, even when it's off. **Specifications…**, in its **OS** card, reads the computer itself.
 
 ### Acting on results
 
