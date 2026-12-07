@@ -93,7 +93,10 @@ function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
     $enabled = [bool](Get-ADEntryValue $User 'Enabled')
     $expires = Get-ADEntryValue $User 'AccountExpirationDate'
     $privileged = @(if ($null -ne $Tokens) { Get-UserRemovalPrivilege $Tokens })
-    $wasPrivileged = [int](Get-ADEntryValue $User 'adminCount') -eq 1 -and -not $privileged.Count
+    # adminCount = 1: in a protected group, or once in one (AD doesn't clear it). Only tokenGroups tell which: unread,
+    # it's said as it is, never as the past.
+    $adminCount = [int](Get-ADEntryValue $User 'adminCount') -eq 1
+    $wasPrivileged = $null -ne $Tokens -and $adminCount -and -not $privileged.Count
     # A mailbox in Exchange (user, linked, shared, room, equipment: 1, 2, 4, 16, 32), or in Exchange Online (the remote
     # mailboxes, 2^31 and above); a mail user or contact has none.
     $type = [int64](Get-ADEntryValue $User 'msExchRecipientTypeDetails')
@@ -102,7 +105,7 @@ function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
     $reports = @(Get-ADEntryValue $User 'directReports' | Where-Object { $_ } | ForEach-Object { Get-UserRemovalDNName ([string]$_) })
     $flags = [System.Collections.Generic.List[string]]::new()
     if ($enabled) { $flags.Add('Enabled') }
-    if ($privileged.Count -or $wasPrivileged) { $flags.Add('Privileged') }
+    if ($privileged.Count -or $adminCount) { $flags.Add('Privileged') }
     if ($mailbox) { $flags.Add('Mailbox') }
     if ($synced) { $flags.Add('Synced') }
     if ($reports.Count) { $flags.Add('Reports') }
@@ -110,7 +113,7 @@ function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
         Name = $name; Login = [string](Get-ADEntryValue $User 'SamAccountName'); Domain = Get-DomainOfDN $dn; Place = Get-OUPath $dn
         Enabled = $enabled; StateChanged = Get-UserRemovalChangeTime (Get-ADEntryValue $User 'msDS-ReplAttributeMetaData')
         LastLogon = Get-ADEntryValue $User 'LastLogonDate'; Expired = $(if ($expires -and [datetime]$expires -le $Now) { [datetime]$expires })
-        Privileged = $privileged; PrivilegedUnknown = $null -eq $Tokens; WasPrivileged = $wasPrivileged
+        Privileged = $privileged; PrivilegedUnknown = $null -eq $Tokens; WasPrivileged = $wasPrivileged; AdminCount = $adminCount
         Groups = @(Get-ADEntryValue $User 'MemberOf' | Where-Object { $_ }).Count; Mailbox = $mailbox; Synced = $synced; Reports = $reports
         Home = [string](Get-ADEntryValue $User 'HomeDirectory'); Profile = [string](Get-ADEntryValue $User 'ProfilePath')
         Children = @($Children | ForEach-Object { '{0} ({1})' -f $_.Name, @($_.ObjectClass)[-1] }); Flags = @($flags)
@@ -138,6 +141,7 @@ function Format-UserRemovalFact($Fact) {
     if ($Fact.Expired) { $lines.Add('  · ' + ((Tr 'Expiré depuis le {0}') -f (& $date ([datetime]$Fact.Expired).AddDays(-1)))) }
     if (@($Fact.Privileged).Count) { $lines.Add('  ⚠ ' + ((Tr 'Membre de {0}') -f (@($Fact.Privileged) -join ', '))) }
     elseif ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
+    elseif ($Fact.PrivilegedUnknown -and $Fact.AdminCount) { $lines.Add('  ⚠ ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé), adminCount = 1')) }
     elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé)')) }
     if ($Fact.Mailbox -eq 'Exchange') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres Exchange : la suppression la déconnecte')) }
     elseif ($Fact.Mailbox -eq 'Online') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres dans Exchange Online')) }
@@ -252,6 +256,7 @@ function Save-UserRemovalRecord($User, [string]$Server, [string]$Folder) {
         SamAccountName = & $value 'SamAccountName'; UserPrincipalName = & $value 'UserPrincipalName'; DisplayName = & $value 'DisplayName'
         GivenName = & $value 'GivenName'; Surname = & $value 'Surname'; Mail = & $value 'mail'; EmployeeID = & $value 'EmployeeID'
         Title = & $value 'Title'; Department = & $value 'Department'; Company = & $value 'Company'; Office = & $value 'Office'; Description = & $value 'Description'
+        OfficePhone = & $value 'OfficePhone'; MobilePhone = & $value 'MobilePhone'; ProxyAddresses = @(& $value 'proxyAddresses' | Where-Object { $_ } | ForEach-Object { [string]$_ })
         Manager = & $value 'Manager'; DirectReports = @(& $value 'directReports' | Where-Object { $_ } | ForEach-Object { [string]$_ })
         MemberOf = @(& $value 'MemberOf' | Where-Object { $_ } | ForEach-Object { [string]$_ }); PrimaryGroupID = & $value 'PrimaryGroupID'
         HomeDirectory = & $value 'HomeDirectory'; HomeDrive = & $value 'HomeDrive'; ProfilePath = & $value 'ProfilePath'; ScriptPath = & $value 'ScriptPath'
@@ -277,7 +282,7 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
     # deleted. When AD refuses it for the objects it holds, those are removed, each with what it holds, then the
     # account. Then looked for on $Server by its objectGUID. Without $Self (not passed to this runspace), it can't say
     # which account is its own: refused, rather than deleted. Children: how many objects it held. Record: the record's
-    # path. Unconfirmed: why $Server couldn't say it's gone, when it couldn't.
+    # path. Unconfirmed: why $Server couldn't say it's gone (no answer, or it still finds it), when it couldn't.
     if (-not $script:Self) { throw (Tr 'impossible de savoir quel compte ouvre Repère, non supprimé') }
     $user = Get-ADUser -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop
     $why = Get-UserRemovalRefusal $user (Get-DomainOfDN $DistinguishedName)
@@ -289,9 +294,17 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
         catch {
             if (-not (Test-GroupRefusal $_.Exception $script:UserNotLeaf)) { throw }
             $held = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop)
+            $gone = 0
             foreach ($child in $held) {
                 try { Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Recursive -Confirm:$false -ErrorAction Stop }
-                catch { throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé : {1}") -f $child.Name, $_.Exception.Message) }
+                catch {
+                    # The objects removed before it stay removed: said, or the report would read as if nothing changed.
+                    $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé (1 objet enfant déjà supprimé) : {1}" }
+                            elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé ({2} objets enfants déjà supprimés) : {1}" }
+                            else { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé : {1}" }
+                    throw ($text -f $child.Name, $_.Exception.Message, $gone)
+                }
+                $gone++
             }
             $children = $held.Count
             Remove-ADUser -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
@@ -304,12 +317,13 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
     }
     $unconfirmed = $null
     try {
+        # Still found after a delete that returned without error: unconfirmed, not failed. When $Server is only the
+        # domain's name (Get-UserServer's fallback), the lookup can reach a DC the delete hasn't replicated to yet.
         if (Get-ADObject -Server $Server -Identity ([string](Get-ADEntryValue $user 'ObjectGUID')) -ErrorAction Stop) {
-            throw [System.InvalidOperationException]::new(((Tr 'toujours trouvé sur {0} après sa suppression') -f $Server))
+            $unconfirmed = (Tr 'supprimé, mais {0} ne le confirme pas : {1}') -f $Server, (Tr 'toujours trouvé')
         }
     }
     catch {
-        if ($_.Exception -is [System.InvalidOperationException] -and $_.Exception.Message -eq ((Tr 'toujours trouvé sur {0} après sa suppression') -f $Server)) { throw }
         if (-not (Test-UserNotFound $_.Exception)) { $unconfirmed = (Tr 'supprimé, mais {0} ne le confirme pas : {1}') -f $Server, (ConvertTo-FrenchError $_.Exception.Message) }
     }
     @{ Children = $children; Record = $record; Unconfirmed = $unconfirmed }
@@ -358,11 +372,22 @@ function Get-UserRemovalOwner($Detail, [System.Windows.Window]$Owner) {
     if ($Detail) { Get-DetailOwner $Detail } else { $Owner }
 }
 
+function Get-UserRemovalSkipText([string[]]$Skipped) {
+    # Those left out (« login (why) »), for a dialog, which grows with its text: Shown, for its sentence, the first 15
+    # and how many others, as Format-ComputerList, so a long list can't push its buttons off the screen; Details, all of
+    # them a line each, when some aren't shown. 16 are all shown: never « et 1 autres ».
+    $Skipped = @($Skipped)
+    if ($Skipped.Count -le 16) { return @{ Shown = $Skipped -join ', '; Details = $null } }
+    $shown = (@($Skipped | Select-Object -First 15) -join ', ') + ' ' + ((Tr 'et {0} autres') -f ($Skipped.Count - 15))
+    @{ Shown = $shown; Details = $Skipped -join "`n" }
+}
+
 function Show-UserRemovalConfirmation($Context, $Read, [string]$Problem) {
     # The confirmation, where the technician decides: each account named, whether the forest gets it back, the counts of
     # what to weigh, where its record goes, those left out and why; and in its details, each account's facts, those
-    # with something to weigh first. Annuler is the default; above $TypeToConfirmAbove accounts, their number is typed.
-    # When every account is left out, it says so and nothing else happens.
+    # with something to weigh first, then all those left out when the message names only some (Get-UserRemovalSkipText).
+    # Annuler is the default; above $TypeToConfirmAbove accounts, their number is typed. When every account is left out,
+    # it says so, the full list in its details when long, and nothing else happens.
     $title = Tr "Supprimer de l'AD"
     $owner = Get-UserRemovalOwner $Context.Detail $Context.Owner
     if ($Problem -or -not $Read) {
@@ -380,9 +405,10 @@ function Show-UserRemovalConfirmation($Context, $Read, [string]$Problem) {
             $facts.Add($answer.Fact)
         }
     }
+    $skip = Get-UserRemovalSkipText $skipped
     if (-not $allowed.Count) {
         Show-Dialog -Title $title -Icon 'trash' -Tone 'warn' -Heading ((Tr '{0} : rien à faire') -f $title) -Owner $owner `
-            -Message ((Tr 'Repère ne supprime pas ces comptes : {0}.') -f ($skipped -join ', '))
+            -Message ((Tr 'Repère ne supprime pas ces comptes : {0}.') -f $skip.Shown) -Details $skip.Details
         return
     }
     $names = @($allowed | ForEach-Object { $_.Name })
@@ -391,10 +417,11 @@ function Show-UserRemovalConfirmation($Context, $Read, [string]$Problem) {
         Get-UserRecoveryText $Read.Recoveries
         if ($facts.Count -gt 1) { Get-UserRemovalSummary $facts }
         (Tr 'Avant chaque suppression, Repère enregistre la fiche du compte (SID, groupes, responsable, dossiers) dans {0}.') -f $script:UserRemovalFolder
-        if ($skipped.Count) { (Tr 'Laissés de côté : {0}.') -f ($skipped -join ', ') }
+        if ($skipped.Count) { (Tr 'Laissés de côté : {0}.') -f $skip.Shown }
     ) | Where-Object { $_ }
     $ordered = @($facts | Where-Object { @($_.Flags).Count }) + @($facts | Where-Object { -not @($_.Flags).Count })
     $details = (@($ordered | ForEach-Object { Format-UserRemovalFact $_ }) -join "`n`n") + "`n`n" + (Tr "La dernière connexion vient de lastLogonTimestamp, qui peut avoir jusqu'à 14 jours de retard.")
+    if ($skip.Details) { $details += "`n`n" + ((Tr 'Laissés de côté ({0}) :') -f $skipped.Count) + "`n" + $skip.Details }
     $label = if ($facts.Count -eq 1) { Tr 'Ce que ce compte emporte ou laisse derrière lui' } else { Tr 'Ce que chaque compte emporte ou laisse derrière lui' }
     $typed = if ($allowed.Count -gt $script:TypeToConfirmAbove) { [string]$allowed.Count }
     Show-Dialog -Title $title -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message ($parts -join "`n`n") -Icon 'trash' -Tone 'danger' `

@@ -662,6 +662,66 @@ Describe 'Test-PCVirtualAdapter' {
     }
 }
 
+Describe 'Split-PCNetworkAdapter: Réseau''s main adapter, and the virtual ones apart' {
+    BeforeAll {
+        function New-Adapter([string]$Name, [string]$Description, [bool]$Gateway, [int]$Metric) {
+            [pscustomobject]@{ Name = $Name; Description = $Description; Gateway = $Gateway; Metric = $Metric }
+        }
+        function Split-Adapter($Adapters) {
+            # The adapters' names: as a live reading tells them apart, by name and description, gateway and metric.
+            $split = Split-PCNetworkAdapter $Adapters { param($a) Test-PCVirtualAdapter $a.Name $a.Description $false } { param($a) $a.Gateway } { param($a) $a.Metric }
+            @{ Main = $(if ($split.Main) { $split.Main.Name }); Listed = @($split.Listed | ForEach-Object { $_.Name }); Virtual = @($split.Virtual | ForEach-Object { $_.Name }) }
+        }
+    }
+
+    It 'Takes a Hyper-V host''s vEthernet, which has the gateway, over its storage card without one, and keeps it on top' {
+        $split = Split-Adapter @(
+            New-Adapter 'iSCSI' 'Intel(R) Ethernet Controller X710' $false 5
+            New-Adapter 'vEthernet (Interne)' 'Hyper-V Virtual Ethernet Adapter #2' $false 15
+            New-Adapter 'vEthernet (Externe)' 'Hyper-V Virtual Ethernet Adapter' $true 25
+        )
+        $split.Main | Should -BeExactly 'vEthernet (Externe)'
+        $split.Listed | Should -Be @('vEthernet (Externe)', 'iSCSI')
+        $split.Virtual | Should -Be @('vEthernet (Interne)')
+    }
+
+    It 'Takes a laptop''s Wi-Fi over its VPN, both with a gateway, whatever their metric, and puts the VPN apart' {
+        $split = Split-Adapter @(
+            New-Adapter 'VPN' 'PANGP Virtual Ethernet Adapter' $true 1
+            New-Adapter 'Wi-Fi' 'Intel(R) Wi-Fi 6E AX211 160MHz' $true 35
+        )
+        $split.Main | Should -BeExactly 'Wi-Fi'
+        $split.Listed | Should -Be @('Wi-Fi')
+        $split.Virtual | Should -Be @('VPN')
+    }
+
+    It 'Takes the lowest metric among adapters alike' {
+        $split = Split-Adapter @(
+            New-Adapter 'Wi-Fi' 'Intel(R) Wi-Fi 6E AX211 160MHz' $true 35
+            New-Adapter 'Ethernet' 'Intel(R) Ethernet Connection (17) I219-LM' $true 25
+        )
+        $split.Main | Should -BeExactly 'Ethernet'
+        $split.Listed | Should -Be @('Ethernet', 'Wi-Fi')
+    }
+
+    It 'Lists them all above for a computer with only virtual adapters' {
+        $split = Split-Adapter @(
+            New-Adapter 'vEthernet (WSL)' 'Hyper-V Virtual Ethernet Adapter #2' $false 5000
+            New-Adapter 'vEthernet (Externe)' 'Hyper-V Virtual Ethernet Adapter' $true 25
+        )
+        $split.Main | Should -BeExactly 'vEthernet (Externe)'
+        $split.Listed | Should -Be @('vEthernet (Externe)', 'vEthernet (WSL)')
+        $split.Virtual | Should -HaveCount 0
+    }
+
+    It 'Has no main adapter without any address' {
+        $split = Split-Adapter @()
+        $split.Main | Should -BeNullOrEmpty
+        $split.Listed | Should -HaveCount 0
+        $split.Virtual | Should -HaveCount 0
+    }
+}
+
 Describe 'Format-PCBuildText' {
     It 'Says the build once: <Version> / <Build>' -ForEach @(
         @{ Version = '10.0.26200'; Build = 26200; Expected = '10.0.26200' }
@@ -683,6 +743,23 @@ Describe 'Get-PCSpec: the virtual adapters in Réseau' {
 
     It 'Has nothing apart for a computer with only a physical adapter' {
         (Get-PCSpec 'ord-04.demo.local').Network.VirtualIPAddress | Should -BeNullOrEmpty
+    }
+
+    It 'Gives a Hyper-V host''s vEthernet, which has the gateway, as its address, MAC and DNS, on top: not its storage card''s' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_NetworkAdapterConfiguration' } -MockWith {
+            [pscustomobject]@{ IPEnabled = $true; IPAddress = @('10.10.0.11'); InterfaceIndex = 4; DefaultIPGateway = $null; IPConnectionMetric = 5; Description = 'Intel(R) Ethernet Controller X710'; MACAddress = '3C:FD:FE:00:00:04'; DNSServerSearchOrder = $null }
+            [pscustomobject]@{ IPEnabled = $true; IPAddress = @('10.0.1.11'); InterfaceIndex = 9; DefaultIPGateway = @('10.0.1.1'); IPConnectionMetric = 15; Description = 'Hyper-V Virtual Ethernet Adapter'; MACAddress = '00:15:5D:01:22:09'; DNSServerSearchOrder = @('10.0.0.10') }
+        }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'MSFT_NetAdapter' } -MockWith {
+            [pscustomobject]@{ InterfaceIndex = 4; Name = 'iSCSI'; InterfaceDescription = 'Intel(R) Ethernet Controller X710'; NdisPhysicalMedium = 14; Virtual = $false; ReceiveLinkSpeed = 10000000000 }
+            [pscustomobject]@{ InterfaceIndex = 9; Name = 'vEthernet (Externe)'; InterfaceDescription = 'Hyper-V Virtual Ethernet Adapter'; NdisPhysicalMedium = 14; Virtual = $true; ReceiveLinkSpeed = 10000000000 }
+        }
+        $network = (Get-PCSpec 'ord-01.demo.local').Network
+        $network.IPAddress | Should -BeExactly "10.0.1.11`n10.10.0.11 (iSCSI)"
+        $network.VirtualIPAddress | Should -BeNullOrEmpty
+        $network.Adapter | Should -BeExactly 'vEthernet (Externe) — Hyper-V Virtual Ethernet Adapter'
+        $network.MAC | Should -BeExactly '00:15:5D:01:22:09'
+        $network.DNS | Should -BeExactly '10.0.0.10'
     }
 }
 
@@ -959,6 +1036,20 @@ Describe 'Caractéristiques from SCCM''s inventory (ConvertFrom-SccmInventory)' 
         $network.MAC | Should -BeExactly 'BB'
         $network.DNS | Should -BeExactly "192.0.2.2`n192.0.2.3"
         $network.FQDN | Should -BeExactly 'PC-7.demo.local'
+    }
+
+    It 'Takes a Hyper-V host''s vEthernet, which has the gateway, over its storage card, and keeps it out of the virtual ones' {
+        $rows = Get-FullRow
+        $rows.Network = @(
+            New-SccmRow @{ Description = 'Intel(R) Ethernet Controller X710'; IPAddress = @('10.10.0.20'); MACAddress = 'AA'; DefaultIPGateway = $null; DNSServerSearchOrder = $null; Index = 1; IPEnabled = 1 }
+            New-SccmRow @{ Description = 'Hyper-V Virtual Ethernet Adapter'; IPAddress = @('192.0.2.20'); MACAddress = 'BB'; DefaultIPGateway = @('192.0.2.1'); DNSServerSearchOrder = @('192.0.2.2'); Index = 2; IPEnabled = 1 }
+            New-SccmRow @{ Description = 'Hyper-V Virtual Ethernet Adapter #2'; IPAddress = @('172.20.48.1'); MACAddress = 'CC'; DefaultIPGateway = $null; DNSServerSearchOrder = $null; Index = 3; IPEnabled = 1 }
+        )
+        $network = (ConvertFrom-SccmInventory (New-SccmRead $rows) 'PC-7').Network
+        $network.IPAddress | Should -BeExactly "192.0.2.20`n10.10.0.20 (Intel(R) Ethernet Controller X710)"
+        $network.VirtualIPAddress | Should -BeExactly '172.20.48.1 (Hyper-V Virtual Ethernet Adapter #2)'
+        $network.Adapter | Should -BeExactly 'Hyper-V Virtual Ethernet Adapter'
+        $network.MAC | Should -BeExactly 'BB'
     }
 
     It 'Reads addresses given as one text with commas, as some sites do' {

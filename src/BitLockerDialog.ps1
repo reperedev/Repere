@@ -316,21 +316,33 @@ function New-BitLockerCopyRow([string]$Label, [scriptblock]$OnCopy, $Context) {
     $row
 }
 
-function Set-BitLockerCopyStatus([System.Windows.Controls.Button]$Button, [bool]$Copied, [string]$Text) {
-    # What Copier les clés did: on the button (Show-CopyFeedback), and in words under the label.
+function Set-BitLockerCopyStatus([System.Windows.Controls.Button]$Button, [bool]$Copied, [string]$Text, [switch]$Warn) {
+    # What Copier les clés did: on the button (Show-CopyFeedback), and in words under the label; in amber with -Warn,
+    # when the copy lacks keys' passwords or a computer's keys, to be seen before they're deleted.
     Show-CopyFeedback $Button $Copied
     $status = $Button.CommandParameter.Status
     $status.Text = $Text
+    if ($Warn) { $status.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.WarnText') }
+    else { $status.ClearValue([System.Windows.Controls.TextBlock]::ForegroundProperty) }
     $status.Visibility = 'Visible'
 }
 
-function Copy-BitLockerKeyText([System.Windows.Controls.Button]$Button, [string]$Text, [int]$Count) {
+function Copy-BitLockerKeyText([System.Windows.Controls.Button]$Button, [string]$Text, [int]$Count, [int]$NoPassword, [int]$Unread) {
     # Copier les clés' keys to the clipboard as a secret (Set-SecretClipboard): out of its history, cleared after a
-    # minute. Then Set-BitLockerCopyStatus.
-    $copied = Set-SecretClipboard $Text
-    $said = if (-not $copied) { Tr 'Non copié : le presse-papiers est occupé par un autre programme' }
-            elseif ($Count -eq 1) { Tr '1 clé copiée' } else { (Tr '{0} clés copiées') -f $Count }
-    Set-BitLockerCopyStatus $Button $copied $said
+    # minute. Then Set-BitLockerCopyStatus: how many, and what they lack, in amber: the keys AD gave without their
+    # recovery password ($NoPassword: this account may not read it), the computers whose keys weren't read ($Unread).
+    # No key at all: nothing is copied.
+    $copied = $Count -and (Set-SecretClipboard $Text)
+    if ($Count -and -not $copied) {
+        Set-BitLockerCopyStatus $Button $false (Tr 'Non copié : le presse-papiers est occupé par un autre programme')
+        return
+    }
+    $said = @(switch ($Count) { 0 { Tr 'Aucune clé copiée' } 1 { Tr '1 clé copiée' } default { (Tr '{0} clés copiées') -f $Count } })
+    if ($Count -and $NoPassword -ge $Count) { $said += Tr 'sans mot de passe (droits insuffisants)' }
+    elseif ($NoPassword) { $said += (Tr 'dont {0} sans mot de passe (droits insuffisants)') -f $NoPassword }
+    if ($Unread -eq 1) { $said += Tr '1 ordinateur non lu' }
+    elseif ($Unread) { $said += (Tr '{0} ordinateurs non lus') -f $Unread }
+    Set-BitLockerCopyStatus $Button $copied ($said -join ', ') -Warn:($copied -and ($NoPassword -or $Unread))
 }
 
 function Remove-BitLockerKey($State) {
@@ -352,12 +364,13 @@ function Remove-BitLockerKey($State) {
 </Border>
 "@))
     }
-    # The keys by their date and ID, their passwords hidden as in the window: Copier les clés copies them.
+    # The keys by their date and ID, their passwords hidden as in the window: Copier les clés copies them, and says in
+    # amber how many went without their password, as Supprimer de l'AD's copy does.
     $details = ($keys | ForEach-Object { "$($_.ComputerName)  $($_.DateLabel)  ID $($_.KeyId)" }) -join "`n"
     $copyRow = New-BitLockerCopyRow (Tr 'Clés supprimées (à copier avant au besoin)') -Context $keys -OnCopy {
         param($button, $keys)
         $text = @($keys | ForEach-Object { "$($_.ComputerName)  $($_.DateLabel)  ID $($_.KeyId)`n  $($_.Password)" }) -join "`n`n"
-        Copy-BitLockerKeyText $button $text @($keys).Count
+        Copy-BitLockerKeyText $button $text @($keys).Count @($keys | Where-Object { -not $_.Readable }).Count
     }
     $content = $copyRow
     if ($warning) {

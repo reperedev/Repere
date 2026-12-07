@@ -124,13 +124,20 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
     # BitLocker's keys last: a child that can't be deleted then leaves them where they are.
     $children = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop |
         Sort-Object { @($_.ObjectClass)[-1] -eq 'msFVE-RecoveryInformation' })
+    $gone = 0
     foreach ($child in $children) {
         try {
             Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Confirm:$false -ErrorAction Stop
         }
         catch {
-            throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}") -f $child.Name, $_.Exception.Message)
+            # The objects removed before it stay removed (BitLocker's keys among them): said, or the report would read
+            # as if nothing changed.
+            $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé (1 objet enfant déjà supprimé) : {1}" }
+                    elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé ({2} objets enfants déjà supprimés) : {1}" }
+                    else { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}" }
+            throw ($text -f $child.Name, $_.Exception.Message, $gone)
         }
+        $gone++
     }
     Remove-ADComputer -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
     $children.Count
@@ -176,13 +183,17 @@ function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$
 }
 
 function Format-BitLockerKey($Computers, [switch]$WithOthers, [switch]$WithPasswords) {
-    # The keys of each computer, as text, before anything happens to them: Text, and Keys, how many. By their date and
-    # ID, their recovery passwords not read (Get-BitLockerKey -NoPassword): Supprimer de l'AD's confirmation shows them
-    # so. -WithPasswords: each one's recovery password too, read then, for Copier les clés to copy. -WithOthers
-    # (Supprimer de l'AD): the other objects under it too, deleted with it (a Hyper-V entry, what some software keeps
-    # there), each with its kind; Others says how many there are.
+    # The keys of each computer, as text, before anything happens to them: Text, and Keys, how many; Unread, the
+    # computers whose keys couldn't be read (their line says why). By their date and ID, their recovery passwords not
+    # read (Get-BitLockerKey -NoPassword): Supprimer de l'AD's confirmation shows them so. -WithPasswords: each one's
+    # recovery password too, read then, for Copier les clés to copy; NoPassword, how many of the keys AD gave without
+    # it (this account may not read it), so that the copy says what it lacks. -WithOthers (Supprimer de l'AD): the
+    # other objects under it too, deleted with it (a Hyper-V entry, what some software keeps there), each with its
+    # kind; Others says how many there are.
     $others = 0
     $count = 0
+    $noPassword = 0
+    $unread = 0
     $sections = foreach ($computer in $Computers) {
         try {
             $keys = @(Get-BitLockerKey $computer.DistinguishedName $computer.Domain -NoPassword:(-not $WithPasswords) | Sort-Object When -Descending)
@@ -197,6 +208,7 @@ function Format-BitLockerKey($Computers, [switch]$WithOthers, [switch]$WithPassw
                 continue
             }
             if ($WithPasswords) {
+                $noPassword += @($keys | Where-Object { -not $_.RecoveryPassword }).Count
                 $lines = foreach ($key in $keys) {
                     $password = if ($key.RecoveryPassword) { $key.RecoveryPassword } else { Tr 'non lisible (droits insuffisants)' }
                     "  {0}  ID {1}`n  {2}`n    {3}" -f $key.DateLabel, $key.KeyId, (Tr 'Mot de passe de récupération :'), $password
@@ -209,10 +221,11 @@ function Format-BitLockerKey($Computers, [switch]$WithOthers, [switch]$WithPassw
             "$title`n$($lines -join "`n")$also"
         }
         catch {
+            $unread++
             (Tr '{0} : clés BitLocker non lues ({1})') -f $computer.ComputerName, $_.Exception.Message
         }
     }
-    @{ Text = $sections -join "`n`n"; Others = $others; Keys = $count }
+    @{ Text = $sections -join "`n`n"; Others = $others; Keys = $count; NoPassword = $noPassword; Unread = $unread }
 }
 
 function Read-ComputerContent($Computers) {
@@ -229,11 +242,11 @@ function Read-ComputerKeyCopy($Computers) {
 function Start-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Computers) {
     # Copier les clés, in Supprimer de l'AD's confirmation: the keys read again with their passwords, in the background,
     # the confirmation's pointer saying so. Meanwhile Supprimer and Copier les clés wait, so the keys are read before
-    # they're deleted, and asked once. Then Complete-ComputerKeyCopy.
+    # they're deleted, and asked once: Supprimer marked as waiting (Update-DialogOk -Busy), so that the number typed
+    # meanwhile (-TypeToConfirm) doesn't enable it. Then Complete-ComputerKeyCopy.
     $dialog = [System.Windows.Window]::GetWindow($Button)
-    $ok = [System.Windows.LogicalTreeHelper]::FindLogicalNode($dialog, 'dialog_ok')
     $Button.IsEnabled = $false
-    if ($ok) { $ok.IsEnabled = $false }
+    Update-DialogOk $Button -Busy $true
     Enter-BusyWindow $dialog
     try {
         Start-BackgroundRead -Command 'Read-ComputerKeyCopy' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Format-BitLockerKey', 'Get-BitLockerKey' `
@@ -246,18 +259,20 @@ function Start-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Compute
 }
 
 function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dialog, $Read, [string]$Problem) {
-    # The keys read for Copier les clés: copied as a secret, or why not, said by the button and under it; Supprimer
-    # usable again. Nothing is copied once the confirmation has closed (Annuler, Échap): no one asked any more.
+    # The keys read for Copier les clés (or not: failed, or out of time): copied as a secret, or why not, said by the
+    # button and under it, with what the copy lacks; Supprimer no longer waits (Update-DialogOk -Busy $false), usable
+    # again once the number is typed when it's asked for. Nothing is copied once the confirmation has closed (Annuler,
+    # Échap): no one asked any more.
     Exit-BusyWindow $Dialog
     if (-not $Dialog.IsVisible) { return }
     $Button.IsEnabled = $true
-    Update-DialogOk $Button
+    Update-DialogOk $Button -Busy $false
     if ($Problem -or -not $Read) {
         $reason = if ($Problem) { ConvertTo-FrenchError $Problem } else { Tr 'AD n''a rien renvoyé' }
         Set-BitLockerCopyStatus $Button $false ((Tr 'Clés non lues : {0}') -f $reason)
         return
     }
-    Copy-BitLockerKeyText $Button $Read.Text $Read.Keys
+    Copy-BitLockerKeyText $Button $Read.Text $Read.Keys $Read.NoPassword $Read.Unread
 }
 # Supprimer de l'AD for more computers than this asks for their number to be typed: one OK can't delete a whole search.
 # $env:REPERE_TYPE_TO_CONFIRM_ABOVE, for the UI tests, sets another (the sample data is small), with the fake AD only
@@ -824,8 +839,9 @@ function Start-PolicyUpdate($Computer) {
 # computer puts WinRM back on its own (Until), and the title its report has (Title). Once the last one is done, Repère
 # puts it back.
 $script:WinRMLeases = @{}
-# The computers where Repère is putting WinRM back, each with the computer whose terminal was asked for meanwhile
-# ($null when none was): it opens once WinRM is back as it was, rather than on a WinRM about to go.
+# The computers where Repère is putting WinRM back, each with what was asked for there meanwhile: the computer whose
+# terminal (Terminal) or whose Caractéristiques (Specs) was asked for, $null when none was. Each is asked again once
+# WinRM is back as it was, rather than opened on a WinRM about to go.
 $script:WinRMRestoring = @{}
 $winrmTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $winrmTimer.Interval = [timespan]::FromSeconds(2)
@@ -877,7 +893,7 @@ function Start-RemotePowerShell($Computer) {
     # WinRM being put back there (its last terminal just closed): asked again once that's done (Update-WinRMLease),
     # when it may be turned on again, rather than opened on a WinRM about to go.
     if ($script:WinRMRestoring.ContainsKey($Computer.HostName)) {
-        $script:WinRMRestoring[$Computer.HostName] = $Computer
+        $script:WinRMRestoring[$Computer.HostName].Terminal = $Computer
         Show-ActionNotice (Tr 'PowerShell à distance') ((Tr '{0} : WinRM est en train d''être remis comme avant. PowerShell à distance reprend ensuite.') -f $Computer.ComputerName)
         return
     }
@@ -1059,12 +1075,27 @@ function Start-SpecsCheck($Computer) {
     # once. With a site in Paramètres › SCCM: off, not in the DNS or too slow, SCCM's inventory instead, by itself
     # (Start-SpecsSccmFallback); reached but unreadable, or without WinRM, Lire depuis SCCM.
     if (Show-OpenSpecsWindow $Computer) { return }
+    # WinRM being put back there (the window that used it just closed): checked again once that's done
+    # (Update-WinRMLease), as PowerShell à distance is, rather than read over a WinRM about to go.
+    if ($script:WinRMRestoring.ContainsKey($Computer.HostName)) {
+        $script:WinRMRestoring[$Computer.HostName].Specs = $Computer
+        Show-ActionNotice (Tr 'Caractéristiques') ((Tr '{0} : WinRM est en train d''être remis comme avant. Caractéristiques reprend ensuite.') -f $Computer.ComputerName)
+        return
+    }
     if (-not $script:SpecsChecks.Add($Computer.HostName)) { return }
     Enter-BusyWindow $script:win
     Show-SpecsCheckNotice $Computer.HostName ((Tr 'Connexion à {0}…') -f $Computer.ComputerName)
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
         Exit-SpecsCheck $computer.HostName
+        # WinRM began being put back there while the check ran (its window, which held it, closed just before): what
+        # the check found may be gone already, and a window opened now would hold no lease. Checked again once that's
+        # done, as above.
+        if ($script:WinRMRestoring.ContainsKey($computer.HostName)) {
+            $script:WinRMRestoring[$computer.HostName].Specs = $computer
+            Show-ActionNotice (Tr 'Caractéristiques') ((Tr '{0} : WinRM est en train d''être remis comme avant. Caractéristiques reprend ensuite.') -f $computer.ComputerName)
+            return
+        }
         $title = Tr 'Caractéristiques'
         $answer = if (-not $failure) { @($output)[-1] }
         $name = $computer.ComputerName
@@ -1325,7 +1356,7 @@ function Update-WinRMLease {
         foreach ($holder in @($lease.Holders)) { if (Test-WinRMHolderDone $holder) { $null = $lease.Holders.Remove($holder) } }
         if ($lease.Holders.Count) { continue }
         $script:WinRMLeases.Remove($hostName)
-        $script:WinRMRestoring[$hostName] = $null
+        $script:WinRMRestoring[$hostName] = @{ Terminal = $null; Specs = $null }
         $parameters = @{ HostName = $hostName; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
         Start-BackgroundAction $script:winrmRestoreScript $parameters 90 {
             param($output, $failure, $lease)
@@ -1336,8 +1367,9 @@ function Update-WinRMLease {
                     elseif ($lease.Until) { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera vers {2}, ou à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure), $lease.Until.ToString('HH:mm') }
                     else { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera de lui-même, au plus tard à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure) }
             Show-ActionReport @($line) -Title $lease.Title
-            # A terminal asked for meanwhile: asked again, now that WinRM is as it was.
-            if ($waiting) { Start-RemotePowerShell $waiting }
+            # A terminal or Caractéristiques asked for meanwhile: asked again, now that WinRM is as it was.
+            if ($waiting -and $waiting.Terminal) { Start-RemotePowerShell $waiting.Terminal }
+            if ($waiting -and $waiting.Specs) { Start-SpecsCheck $waiting.Specs }
         } $lease
     }
     if ($script:WinRMLeases.Count) { $script:winrmTimer.Start() } else { $script:winrmTimer.Stop() }

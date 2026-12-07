@@ -98,6 +98,21 @@ Describe 'Invoke-ComputerWrite: the change, one computer at a time' {
         @(Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-09'") | Should -HaveCount 0
     }
 
+    It 'Says how many of the objects it held were removed before one that couldn''t be: they stay removed (<Said>)' -ForEach @(
+        @{ FailAt = 1; Said = 'ordinateur non supprimé : Access is denied' }
+        @{ FailAt = 2; Said = 'ordinateur non supprimé (1 objet enfant déjà supprimé) : Access is denied' }
+        @{ FailAt = 3; Said = 'ordinateur non supprimé (2 objets enfants déjà supprimés) : Access is denied' }
+    ) {
+        # ORD-09 holds three BitLocker keys; AD refuses to delete the one at $FailAt.
+        $script:FailAt = $FailAt
+        $script:Tried = 0
+        Mock Remove-ADObject { if (++$script:Tried -eq $script:FailAt) { throw [System.Exception]::new('Access is denied') } }
+        $computer = Get-TestComputer 'ORD-09'
+        { Remove-ComputerFromAD $computer.DistinguishedName 'demo.local' } | Should -Throw "impossible de supprimer l'objet * qu'il contient, $Said"
+        Should -Invoke Remove-ADObject -Times $FailAt -Exactly
+        @(Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-09'") | Should -HaveCount 1
+    }
+
     It "Doesn't delete without knowing which computer is its own" {
         $script:Self = $null
         $write = Invoke-ComputerWrite 'Remove' @(Get-TestComputer 'ORD-02')

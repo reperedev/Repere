@@ -66,7 +66,7 @@ Describe 'Remove-BitLockerKey: the warning about a disk''s newest key' {
     # attribute, and the confirmation can't be built.
     It 'Asks to confirm the deletion of a key of a computer named PC{{icon:key}}' {
         $script:Dialog = $null
-        $row = [pscustomobject]@{ Selected = $true; Latest = $true; ComputerName = 'PC{{icon:key}}'; DateLabel = '2026-11-01'; KeyId = 'ABCD1234'; Password = '111111-222222' }
+        $row = [pscustomobject]@{ Selected = $true; Latest = $true; ComputerName = 'PC{{icon:key}}'; DateLabel = '2026-11-01'; KeyId = 'ABCD1234'; Password = '111111-222222'; Readable = $true }
         $state = @{ Rows = [System.Collections.Generic.List[object]]@($row); Window = $null; Removing = $false }
         { Remove-BitLockerKey $state } | Should -Not -Throw
         # The warning first, then the keys' label with Copier les clés.
@@ -75,7 +75,7 @@ Describe 'Remove-BitLockerKey: the warning about a disk''s newest key' {
 
     It 'Shows the keys by their date and ID, never their recovery password, which Copier les clés copies' {
         $script:Dialog = $null
-        $row = [pscustomobject]@{ Selected = $true; Latest = $false; ComputerName = 'ORD-09'; DateLabel = '2024-03-02'; KeyId = 'A2E47C19-5D3B'; Password = '207152-660011' }
+        $row = [pscustomobject]@{ Selected = $true; Latest = $false; ComputerName = 'ORD-09'; DateLabel = '2024-03-02'; KeyId = 'A2E47C19-5D3B'; Password = '207152-660011'; Readable = $true }
         $state = @{ Rows = [System.Collections.Generic.List[object]]@($row); Window = $null; Removing = $false }
         Remove-BitLockerKey $state
         $script:Dialog.Details | Should -BeExactly 'ORD-09  2024-03-02  ID A2E47C19-5D3B'

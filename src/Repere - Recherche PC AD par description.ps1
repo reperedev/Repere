@@ -1383,8 +1383,9 @@ function Show-Dialog {
         $okButton.IsDefault = -not $cancelFirst
         $okButton.SetResourceReference([System.Windows.FrameworkElement]::StyleProperty, $(if ($cancelFirst) { 'Btn.Danger' } else { 'Btn.Primary' }))
         $okButton.Add_Click({ param($button) [System.Windows.Window]::GetWindow($button).DialogResult = $true })
-        # What OK waits for (Update-DialogOk): both keys always there, strict mode refusing one that isn't.
-        $okButton.CommandParameter = @{ Expected = $TypeToConfirm; Pick = $PickFrom }
+        # What OK waits for (Update-DialogOk): its keys always there, strict mode refusing one that isn't. Busy: something
+        # the dialog runs (Copier les clés reading the keys), until it ends.
+        $okButton.CommandParameter = @{ Expected = $TypeToConfirm; Pick = $PickFrom; Busy = $false }
         $null = $buttons.Children.Add($okButton)
         if ($PickFrom) {
             $PickFrom.Add_SelectionChanged({ param($list) Update-DialogOk $list })
@@ -1464,17 +1465,21 @@ function Show-Dialog {
     elseif ($OnOther -and $State['ChoseOther']) { & $OnOther $State }
 }
 
-function Update-DialogOk([System.Windows.DependencyObject]$Part) {
+function Update-DialogOk([System.Windows.DependencyObject]$Part, [Nullable[bool]]$Busy) {
     # Show-Dialog's OK, once a part of the dialog ($Part) changes: enabled when the number is typed (-TypeToConfirm)
     # and something is ticked (-PickFrom), as asked. A list emptied by a new search unticks what it had: OK follows.
+    # -Busy $true, then $false: something the dialog runs starts, then ends (Copier les clés reading the keys before
+    # Supprimer deletes them). OK waits for it meanwhile, whatever is typed or ticked: noted in its state, which the
+    # box's and the list's changes read too.
     $dialog = [System.Windows.Window]::GetWindow($Part)
     if (-not $dialog) { return }
     $ok = [System.Windows.LogicalTreeHelper]::FindLogicalNode($dialog, 'dialog_ok')
     if (-not $ok) { return }
+    if ($null -ne $Busy) { $ok.CommandParameter['Busy'] = $Busy }
     $confirm = [System.Windows.LogicalTreeHelper]::FindLogicalNode($dialog, 'dialog_confirm')
     $typed = -not $confirm -or "$($confirm.Text)".Trim() -eq $ok.CommandParameter['Expected']
     $pick = $ok.CommandParameter['Pick']
-    $ok.IsEnabled = $typed -and (-not $pick -or $pick.SelectedItems.Count -gt 0)
+    $ok.IsEnabled = -not $ok.CommandParameter['Busy'] -and $typed -and (-not $pick -or $pick.SelectedItems.Count -gt 0)
 }
 
 function Update-DialogButtonWidth([System.Windows.Window]$Dialog) {

@@ -250,27 +250,50 @@ Describe 'Start-ComputerGuard: the guard read in the background, the window usab
         $contents.Text | Should -Not -BeLike '*Mot de passe*'
     }
 
-    It 'Copier les clés reads the passwords then, in the background, Supprimer waiting meanwhile' {
-        function Update-DialogOk { }
+    It 'Copier les clés reads the passwords then, in the background, Supprimer waiting meanwhile, even with the number typed' {
+        # The main script's Update-DialogOk, which loads only with the window: from its source.
+        $definition = $main.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Update-DialogOk' }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
         $script:Copy = $null
-        Mock Complete-ComputerKeyCopy { $script:Copy = @{ Read = $Read; Problem = $Problem; Ok = $Dialog.Content.Children[1].IsEnabled } }
+        Mock Complete-ComputerKeyCopy {
+            $ok = $Dialog.Content.Children[1]
+            $script:Copy = @{ Read = $Read; Problem = $Problem; Ok = $ok.IsEnabled; Busy = $ok.CommandParameter['Busy'] }
+        }
         $dialog = [System.Windows.Window]::new()
         $panel = [System.Windows.Controls.StackPanel]::new()
         $button = [System.Windows.Controls.Button]::new()
+        # Supprimer as Show-Dialog makes it with -TypeToConfirm, and the box the number is typed in.
         $ok = [System.Windows.Controls.Button]::new()
         $ok.Name = 'dialog_ok'
+        $ok.CommandParameter = @{ Expected = '1'; Pick = $null; Busy = $false }
+        $ok.IsEnabled = $false
+        $confirm = [System.Windows.Controls.TextBox]::new()
+        $confirm.Name = 'dialog_confirm'
         $null = $panel.Children.Add($button)
         $null = $panel.Children.Add($ok)
+        $null = $panel.Children.Add($confirm)
         $dialog.Content = $panel
         Start-ComputerKeyCopy $button @(New-GuardRow 'ORD-09')
         $button.IsEnabled | Should -BeFalse
         $ok.IsEnabled | Should -BeFalse
+        # The number typed while the keys are read (the box's change, as Show-Dialog wires it): Supprimer still waits.
+        $confirm.Text = '1'
+        Update-DialogOk $confirm
+        $ok.IsEnabled | Should -BeFalse
         Wait-Guard
         $script:Copy.Problem | Should -BeNullOrEmpty
         $script:Copy.Read.Keys | Should -Be 3
+        $script:Copy.Read.NoPassword | Should -Be 0
+        $script:Copy.Read.Unread | Should -Be 0
         $script:Copy.Read.Text | Should -BeLike '*6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61*418649-302104-655721-128930-583011-472560-090288-361757*'
-        # Still waiting when the read ended: Complete-ComputerKeyCopy gives Supprimer back.
+        # Still waiting when the read ended: Complete-ComputerKeyCopy gives Supprimer back, the number being typed.
         $script:Copy.Ok | Should -BeFalse
+        $script:Copy.Busy | Should -BeTrue
+        Update-DialogOk $button -Busy $false
+        $ok.IsEnabled | Should -BeTrue
+        $confirm.Text = '2'
+        Update-DialogOk $confirm
+        $ok.IsEnabled | Should -BeFalse
     }
 }
 
@@ -279,13 +302,13 @@ Describe 'Complete-ComputerKeyCopy: what Copier les clés does with the keys rea
         $actions = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
         $definition = $actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Complete-ComputerKeyCopy' }, $true)
         . ([scriptblock]::Create($definition.Extent.Text))
-        # The main script's, which loads only with the window.
-        function Update-DialogOk { $script:OkUpdated = $true }
+        # The main script's, which loads only with the window: what it was told of the read.
+        function Update-DialogOk($Part, $Busy) { $script:OkUpdated = "Busy $Busy" }
     }
 
     BeforeEach {
         $script:Copied = $null
-        $script:OkUpdated = $false
+        $script:OkUpdated = $null
         Mock Set-SecretClipboard { $script:Copied = $Text; $true }
         Mock Show-CopyFeedback { }
         $script:Status = [System.Windows.Controls.TextBlock]::new()
@@ -296,24 +319,31 @@ Describe 'Complete-ComputerKeyCopy: what Copier les clés does with the keys rea
 
     It 'Copies them as a secret, says how many, and gives Supprimer back' {
         $dialog = [pscustomobject]@{ IsVisible = $true; Cursor = $null }
-        Complete-ComputerKeyCopy $script:Button $dialog @{ Text = 'ORD-09 …'; Keys = 3 } $null
+        Complete-ComputerKeyCopy $script:Button $dialog @{ Text = 'ORD-09 …'; Keys = 3; NoPassword = 0; Unread = 0 } $null
         $script:Copied | Should -BeExactly 'ORD-09 …'
         $script:Status.Text | Should -BeExactly '3 clés copiées'
         $script:Button.IsEnabled | Should -BeTrue
-        $script:OkUpdated | Should -BeTrue
+        $script:OkUpdated | Should -BeExactly 'Busy False'
     }
 
-    It 'Says why the keys were not read, and copies nothing' {
+    It 'Says which keys came without their password, and which computers were not read' {
+        $dialog = [pscustomobject]@{ IsVisible = $true; Cursor = $null }
+        Complete-ComputerKeyCopy $script:Button $dialog @{ Text = 'ORD-09 …'; Keys = 2; NoPassword = 1; Unread = 1 } $null
+        $script:Status.Text | Should -BeExactly '2 clés copiées, dont 1 sans mot de passe (droits insuffisants), 1 ordinateur non lu'
+        $script:OkUpdated | Should -BeExactly 'Busy False'
+    }
+
+    It 'Says why the keys were not read, copies nothing, and gives Supprimer back' {
         $dialog = [pscustomobject]@{ IsVisible = $true; Cursor = $null }
         Complete-ComputerKeyCopy $script:Button $dialog $null 'Access is denied'
         $script:Copied | Should -BeNullOrEmpty
         $script:Status.Text | Should -BeLike 'Clés non lues : *'
-        $script:OkUpdated | Should -BeTrue
+        $script:OkUpdated | Should -BeExactly 'Busy False'
     }
 
     It 'Copies nothing once the confirmation has closed' {
         $dialog = [pscustomobject]@{ IsVisible = $false; Cursor = $null }
-        Complete-ComputerKeyCopy $script:Button $dialog @{ Text = 'ORD-09 …'; Keys = 3 } $null
+        Complete-ComputerKeyCopy $script:Button $dialog @{ Text = 'ORD-09 …'; Keys = 3; NoPassword = 0; Unread = 0 } $null
         $script:Copied | Should -BeNullOrEmpty
         $script:Status.Text | Should -BeNullOrEmpty
     }

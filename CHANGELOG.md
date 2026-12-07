@@ -1,6 +1,6 @@
 ﻿# Journal des versions
 
-## 0.16.1 — à venir
+## 0.16.1 — 2026-12-07
 
 ### Utilisateurs
 - **Les utilisateurs peuvent être supprimés de l'AD** : **Supprimer de l'AD…**, au clic droit, dans la barre d'actions, avec Suppr ou dans **Propriétés**, pour un ou plusieurs comptes. La confirmation dit si la forêt peut rendre un compte supprimé (corbeille AD), et ce que chacun emporte ou laisse derrière lui : encore actif, groupes protégés, boîte aux lettres, Entra ID, subordonnés, dossier de base. **Annuler** est le bouton par défaut.
@@ -28,11 +28,11 @@
 - **Un double-clic sur un ordinateur ouvre ses Propriétés** : comme Alt+Entrée, et comme pour un utilisateur ou un groupe. **Caractéristiques…** est dans leur carte **Système**, et ouvre celles de cet ordinateur même si un autre est sélectionné dans la grille.
 - **Les valeurs en orange disent pourquoi dans leur infobulle**, dans la grille comme dans **Propriétés** :
   - **Système** : la date de fin de support de cette version ou de cette édition de Windows ;
-  - **Dernière connexion** : « probablement inutilisé » après 90 jours sans connexion, ou pour un ordinateur jamais connecté ;
+  - **Dernière connexion** : « probablement inutilisé » après 90 jours sans connexion, ou « jamais connecté » ;
   - **Mot de passe du compte**, dans **Propriétés** : inchangé depuis 60 jours, l'ordinateur n'a sans doute pas contacté le domaine depuis.
 - **Windows 11 26H2 et 26H1 sont reconnus** : la colonne **Système**, **Propriétés** et Caractéristiques les nomment et disent quand leur support se termine, au lieu de leur seul build.
 - **Caractéristiques s'ouvre plus vite** : Repère ne fait plus de ping avant chaque lecture (seulement pour expliquer un échec), passe directement par la connexion retenue à la vérification (WinRM, DCOM, ou **Lire par DCOM**), et ne lit plus deux fois l'ordinateur et son système.
-- **Caractéristiques met à part les cartes réseau virtuelles** : les adresses des cartes virtuelles (Hyper-V vEthernet, VPN, WSL, VirtualBox ou VMware en réseau privé hôte, bouclage) sont sous « Cartes virtuelles », en grisé, après celle de la carte physique, qui est celle du résumé de la section.
+- **Caractéristiques met à part les cartes réseau virtuelles** : les adresses des cartes virtuelles (Hyper-V vEthernet, VPN, WSL, VirtualBox ou VMware en réseau privé hôte, bouclage) sont sous « Cartes virtuelles », en grisé. L'adresse principale, en tête, est celle de la carte qui a la passerelle par défaut.
 - **Chaque alerte de Caractéristiques mène à sa section** : « Aller à … » (clic, ou Tab puis Entrée) déplie la section si besoin et l'affiche.
 - **Repère signale un enregistrement DNS périmé** : quand un autre ordinateur répond au nom (erreur Kerberos 0x80090322), Caractéristiques et les actions à distance le disent, au lieu d'un ordinateur éteint ou d'un pare-feu.
 
@@ -68,7 +68,7 @@
 - **Caractéristiques s'arrête quand la connexion à l'ordinateur est perdue en cours de lecture** : les sections restantes n'attendent plus chacune leur délai, et la fenêtre le dit.
 - **WinRM est remis comme avant quand son activation ne répond pas à temps** : il pouvait rester activé jusqu'à 4 heures alors que Repère disait le contraire. Le rapport dit qu'il a peut-être été activé, et qu'il a été remis comme avant ou quand l'ordinateur le fera.
 - **Fermer Repère remet WinRM comme avant** là où seules ses fenêtres l'utilisaient (Caractéristiques), en quelques secondes au plus. Un terminal encore ouvert le garde ; l'ordinateur le remet de lui-même après 4 heures ou à son démarrage.
-- **Un terminal rouvert pendant que WinRM est remis comme avant attend la fin** au lieu d'être coupé : PowerShell à distance reprend ensuite et propose de réactiver WinRM.
+- **Un terminal ou Caractéristiques rouvert pendant que WinRM est remis comme avant attend la fin** au lieu d'être coupé : PowerShell à distance reprend ensuite et propose de réactiver WinRM.
 - **Une description modifiée avant un déplacement n'est plus perdue** par la recherche en cours.
 - **Liste de noms garde entière une adresse IP collée**, au lieu d'en faire « 10 ».
 - **Recherche avancée relit les OU à chaque recherche** : une OU créée ou renommée est trouvée par **Nom commence par** sans redémarrer Repère.
@@ -108,7 +108,7 @@
 - **Les variables d'environnement des tests de l'interface ne comptent qu'avec l'AD fictif** : sur un vrai domaine, elles ne changent ni le dossier d'export, ni les limites, ni les délais, ni la réponse de la mise à jour.
 - **Les actions, l'image et les versions de PowerShell, PSScriptAnalyzer et Pester de la CI sont figées.**
 - **`tools\New-RepereRelease.ps1` refuse une release** dont le commit n'est pas celui de master et du tag, ou que la CI n'a pas passée ; les notes donnent le commit et le SHA-256 du zip.
-- **La vérification sur un vrai domaine (`tests\Test-RepereAD.ps1`) envoie ce qu'envoie Repère**, avec son propre code, et cherche une description contenant * et \.
+- **La vérification sur un vrai domaine (`tests\Test-RepereAD.ps1`) envoie ce qu'envoie Repère**, avec son propre code, et cherche une description contenant `*` et `\`.
 
 ## 0.16.0 — 2026-12-01
 

@@ -315,23 +315,39 @@ $script:ShutdownTimer.Add_Tick({ Update-ShutdownJob })
 
 function Read-RestartGuard($Computers) {
     # On a search runspace (Start-WindowRead): what Get-ComputerGuard says of the computer (Skipped: « name (why) » for a
-    # domain controller, or the computer Repère runs on), and its operating system, to tell a server.
+    # domain controller, or the computer Repère runs on), and its operating system, to tell a server: '' when AD doesn't
+    # know it, and SystemProblem says why when it couldn't be read.
     $computer = @($Computers)[0]
     $guard = Get-ComputerGuard @($computer)
-    $system = try { "$((Get-ADComputer -Server $computer.Domain -Identity $computer.DistinguishedName -Properties OperatingSystem -ErrorAction Stop).OperatingSystem)" } catch { '' }
-    @{ Skipped = @($guard.Skipped); System = $system }
+    $system = ''
+    $systemProblem = ''
+    try { $system = "$((Get-ADComputer -Server $computer.Domain -Identity $computer.DistinguishedName -Properties OperatingSystem -ErrorAction Stop).OperatingSystem)" }
+    catch { $systemProblem = ConvertTo-FrenchError $_.Exception.Message }
+    @{ Skipped = @($guard.Skipped); System = $system; SystemProblem = $systemProblem }
 }
 
-function Get-RestartWarning([string]$Name, $Guard, [string]$Problem) {
+function Get-RestartWarning([string]$Name, $Guard, [string]$Problem, [string]$Listed) {
     # What Redémarrer… warns of, a line each, from what Read-RestartGuard read ($Guard) or why it couldn't ($Problem): a
     # domain controller, the computer Repère runs on, a server. None for a workstation. They inform; the restart stays allowed.
+    # $Listed: the system the grid's row has, read with the search, for when AD couldn't be asked it again.
+    # One « couldn't check » line at most: the broader one when neither the controllers nor the system could be read.
     $lines = [System.Collections.Generic.List[string]]::new()
     $isController = $false
+    $system = ''
     if ($Problem -or -not $Guard) {
         $why = if ($Problem) { $Problem } else { Tr 'AD n''a rien renvoyé' }
         $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $why))
+        # The row's system still tells a server.
+        $system = $Listed
     }
     else {
+        $system = "$($Guard.System)"
+        # By its key: strict mode refuses a missing one read as a property.
+        $systemProblem = $Guard['SystemProblem']
+        $unchecked = $systemProblem -and -not $Listed
+        $controllersUnknown = $false
+        # « contrôleur de domaine ou non, AD ne le dit pas : {0} »: what comes before its reason.
+        $unknownStart = ((Tr 'contrôleur de domaine ou non, AD ne le dit pas : {0}') -split '\{0\}')[0]
         foreach ($skipped in @($Guard.Skipped)) {
             # « ORD-01 (contrôleur de domaine) »: the reason, as Get-ComputerGuard says it.
             $why = if ("$skipped" -match '^\S+ \((?<why>.*)\)$') { $Matches.why } else { "$skipped" }
@@ -342,11 +358,20 @@ function Get-RestartWarning([string]$Name, $Guard, [string]$Problem) {
             elseif ($why -eq (Tr "l'ordinateur où Repère est ouvert")) {
                 $lines.Add(((Tr '⚠ {0} est l''ordinateur où Repère est ouvert : Repère se fermera avec lui.') -f $Name))
             }
+            # Its system unread too: the line below says both.
+            elseif ($unchecked -and $why.StartsWith($unknownStart, [System.StringComparison]::Ordinal)) { $controllersUnknown = $true }
             else { $lines.Add(((Tr '⚠ {0} : {1}') -f $Name, $why)) }
         }
-        if (-not $isController -and "$($Guard.System)" -match 'Server') {
-            $lines.Add(((Tr '⚠ {0} est un serveur ({1}) : son redémarrage coupe les services qu''il rend.') -f $Name, $Guard.System))
+        # The system, when AD couldn't be asked it: the row's ($Listed); without one, a line says so rather than nothing.
+        # Get-ComputerGuard did check the controllers, unless it said it couldn't.
+        if ($systemProblem -and -not $isController) {
+            if ($Listed) { $system = $Listed }
+            elseif ($controllersUnknown) { $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $systemProblem)) }
+            else { $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un serveur ({1})') -f $Name, $systemProblem)) }
         }
+    }
+    if (-not $isController -and $system -match 'Server') {
+        $lines.Add(((Tr '⚠ {0} est un serveur ({1}) : son redémarrage coupe les services qu''il rend.') -f $Name, $system))
     }
     @($lines)
 }
@@ -358,7 +383,9 @@ function Invoke-ComputerRestart($Computer, $Owner, $Icon) {
         -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText' `
         -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout 1) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon } -OnDone {
         param($context, $guard, $problem)
-        Confirm-ComputerRestart $context.Computer $context.Owner $context.Icon (Get-RestartWarning $context.Computer.ComputerName $guard $problem)
+        # The system the grid's row has (its OSFull, the version left out), for when AD can't be asked it again.
+        $listed = if ($context.Computer.PSObject.Properties['OSFull']) { "$($context.Computer.OSFull)" -replace '\s+\d+(\.\d+)+(\s+\(\d+\))?$' }
+        Confirm-ComputerRestart $context.Computer $context.Owner $context.Icon (Get-RestartWarning $context.Computer.ComputerName $guard $problem $listed)
     }
 }
 

@@ -181,4 +181,89 @@ Describe 'Get-BitLockerKey' {
         $keys.Text | Should -BeLike "ORD-50`n*ID AAAAAAAA-0000-0000-0000-000000000001*Mot de passe de récupération :*111111-222222-333333-444444-555555-666666-777777-888888"
         Should -Invoke Get-ADObject -Times 1 -Exactly -ParameterFilter { $Properties -contains 'msFVE-RecoveryPassword' }
     }
+
+    It 'Counts the keys AD gave without their recovery password, and the computers whose keys it did not give (Copier les clés)' {
+        # This account may delete computers without reading msFVE-RecoveryPassword: AD gives the key, its password empty.
+        $unreadable = New-TestKey '2026-03-04T10:15:50-05:00' 'BBBBBBBB-0000-0000-0000-000000000002' $script:VolumeC
+        $unreadable.'msFVE-RecoveryPassword' = $null
+        $script:TestKeys = @((New-TestKey '2026-03-04T10:15:05-05:00' 'AAAAAAAA-0000-0000-0000-000000000001' $script:VolumeC), $unreadable)
+        Mock Get-ADObject { $script:TestKeys }
+        Mock Get-ADObject -ParameterFilter { $SearchBase -like 'CN=ORD-51,*' } -MockWith { throw 'Access is denied' }
+        $computers = @(
+            [pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' }
+            [pscustomobject]@{ ComputerName = 'ORD-51'; DistinguishedName = 'CN=ORD-51,OU=Postes,DC=demo,DC=local'; Domain = 'demo.local' }
+        )
+        $keys = Format-BitLockerKey $computers -WithPasswords
+        $keys.Keys | Should -Be 2
+        $keys.NoPassword | Should -Be 1
+        $keys.Unread | Should -Be 1
+        $keys.Text | Should -BeLike '*ID BBBBBBBB-*non lisible (droits insuffisants)*ORD-51 : clés BitLocker non lues (Access is denied)'
+        # Without -WithPasswords, none is asked for: none is missing.
+        (Format-BitLockerKey $computers).NoPassword | Should -Be 0
+    }
+}
+
+Describe 'Copier les clés: what the copy says it holds (Copy-BitLockerKeyText)' {
+    BeforeAll {
+        function Test-Amber {
+            # The line under the label in amber (R.WarnText) rather than its style's muted color.
+            $script:Status.ReadLocalValue([System.Windows.Controls.TextBlock]::ForegroundProperty) -ne [System.Windows.DependencyProperty]::UnsetValue
+        }
+    }
+
+    BeforeEach {
+        $script:Clipboard = $null
+        Mock Set-SecretClipboard { $script:Clipboard = $Text; $true }
+        Mock Show-CopyFeedback { }
+        $script:Status = [System.Windows.Controls.TextBlock]::new()
+        $script:Button = [System.Windows.Controls.Button]::new()
+        $script:Button.CommandParameter = @{ Status = $script:Status }
+    }
+
+    It 'Says « <Said> » for <Keys> keys, <NoPassword> without their password, <Unread> computers not read' -ForEach @(
+        @{ Keys = 3; NoPassword = 0; Unread = 0; Said = '3 clés copiées'; Amber = $false }
+        @{ Keys = 1; NoPassword = 0; Unread = 0; Said = '1 clé copiée'; Amber = $false }
+        @{ Keys = 3; NoPassword = 1; Unread = 0; Said = '3 clés copiées, dont 1 sans mot de passe (droits insuffisants)'; Amber = $true }
+        @{ Keys = 2; NoPassword = 2; Unread = 0; Said = '2 clés copiées, sans mot de passe (droits insuffisants)'; Amber = $true }
+        @{ Keys = 2; NoPassword = 0; Unread = 1; Said = '2 clés copiées, 1 ordinateur non lu'; Amber = $true }
+        @{ Keys = 1; NoPassword = 1; Unread = 2; Said = '1 clé copiée, sans mot de passe (droits insuffisants), 2 ordinateurs non lus'; Amber = $true }
+    ) {
+        Copy-BitLockerKeyText $script:Button 'ORD-09 …' $Keys $NoPassword $Unread
+        $script:Clipboard | Should -BeExactly 'ORD-09 …'
+        $script:Status.Text | Should -BeExactly $Said
+        Test-Amber | Should -Be $Amber
+        Should -Invoke Show-CopyFeedback -Times 1 -Exactly -ParameterFilter { $Copied }
+    }
+
+    It 'Copies nothing when no key was read, and says which computers were not' {
+        Copy-BitLockerKeyText $script:Button 'ORD-09 : clés BitLocker non lues (Access is denied)' 0 0 1
+        $script:Clipboard | Should -BeNullOrEmpty
+        $script:Status.Text | Should -BeExactly 'Aucune clé copiée, 1 ordinateur non lu'
+        Should -Invoke Show-CopyFeedback -Times 1 -Exactly -ParameterFilter { -not $Copied }
+    }
+
+    It 'Leaves amber once a later copy lacks nothing' {
+        Copy-BitLockerKeyText $script:Button 'ORD-09 …' 2 1 0
+        Test-Amber | Should -BeTrue
+        Copy-BitLockerKeyText $script:Button 'ORD-09 …' 2 0 0
+        Test-Amber | Should -BeFalse
+        $script:Status.Text | Should -BeExactly '2 clés copiées'
+    }
+
+    It 'Says in Supprimer des clés BitLocker which ticked keys were copied without their password (Remove-BitLockerKey)' {
+        # The main script's Show-Dialog, which loads only with the window: what it was given.
+        function Show-Dialog { param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $OkText, [switch]$CancelIsDefault, $Owner, $State, $OnOk) $script:Content = $Content }
+        # This account may read one key's recovery password, not the other's.
+        $unreadable = New-TestKey '2024-03-02T11:05:00-05:00' 'A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54' $script:VolumeC
+        $unreadable.'msFVE-RecoveryPassword' = $null
+        $rows = Get-TestRow @((New-TestKey '2026-01-15T09:30:00-05:00' '6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61' $script:VolumeC), $unreadable)
+        foreach ($row in $rows) { $row.Selected = $true }
+        Remove-BitLockerKey @{ Rows = $rows; Window = $null }
+        $copy = [System.Windows.LogicalTreeHelper]::FindLogicalNode($script:Content, 'dialog_keys_copy')
+        $copy.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+        $script:Clipboard | Should -BeLike '*ID A2E47C19-*non lisible (droits insuffisants)'
+        $script:Status = $copy.CommandParameter.Status
+        $script:Status.Text | Should -BeExactly '2 clés copiées, dont 1 sans mot de passe (droits insuffisants)'
+        Test-Amber | Should -BeTrue
+    }
 }

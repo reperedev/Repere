@@ -2,7 +2,7 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.16.1 — coming soon
+## 0.16.1 — 2026-12-07
 
 ### Users
 - **Users can be deleted from AD**: **Delete from AD…**, from the right-click menu, the action bar, Del or **Properties**, for one or more accounts. The confirmation says whether the forest can give a deleted account back (AD Recycle Bin), and what each one takes with it or leaves behind: still enabled, protected groups, mailbox, Entra ID, direct reports, home folder. **Cancel** is the default button.
@@ -27,20 +27,20 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - To pin or unpin an action, right-click it, in its submenu or in Quick access (or Shift+F10, or the Menu key): the menu stays open.
   - To change its place, drag it, or use Alt+↑ and Alt+↓.
   - Each user has their own list, kept in `accesrapide.json`.
-- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in their **OS** card, and opens that computer's, even if another one is selected in the grid.
+- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in its **OS** card, and opens that computer's, even if another one is selected in the grid.
 - **Values in orange say why in their tooltip**, in the grid as in **Properties**:
   - **OS**: the end of support date for this version or this edition of Windows;
-  - **Last logon**: "probably unused" after 90 days without a logon, or for a computer that never logged on;
+  - **Last logon**: "probably unused" after 90 days without a logon, or "never logged on";
   - **Account password**, in **Properties**: unchanged for 60 days, the computer probably hasn't contacted the domain since.
 - **Windows 11 26H2 and 26H1 are recognized**: the **OS** column, **Properties** and Specifications name them and say when their support ends, instead of only their build.
-- **Specifications opens faster**: Repère no longer pings before each read (only to explain a failure), goes straight through the connection the check settled on (WinRM, DCOM, or **Read over DCOM**), and no longer reads the computer and its system twice.
-- **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted, after the physical adapter's, which is the one in the section's summary.
+- **Specifications now opens faster**: Repère no longer pings before each read (only to explain a failure), goes straight through the connection the check settled on (WinRM, DCOM, or **Read over DCOM**), and no longer reads the computer and its system twice.
+- **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted. The main address, on top, is that of the adapter with the default gateway.
 - **Each alert in Specifications leads to its section**: "Go to …" (click, or Tab then Enter) opens the section if it's collapsed and brings it into view.
 - **Repère points out a stale DNS record**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
 
 ### Computers, Users and Groups
 - **In Windows high contrast, Repère uses Windows' colors**, whatever the theme chosen, and follows a change of contrast while Repère is open.
-- **Screen readers announce the search and filter boxes by their hint** (e.g. "Description (ex. accueil)"), instead of as an unnamed box.
+- **Screen readers announce the search and filter boxes by their hint** (e.g. "Description (e.g. reception)"), instead of as an unnamed box.
 
 ### Settings
 - **A button restarts Repère after a language change**: **Restart Repère**, under the language, closes Repère (settings saved, WinRM put back) and starts it again in the language chosen, with the same launch options.
@@ -70,7 +70,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Specifications stops when the connection to the computer is lost during the read**: the remaining sections no longer each wait out their timeout, and the window says so.
 - **WinRM is put back when turning it on doesn't answer in time**: it could stay on for up to 4 hours while Repère said it wasn't. The report says it may have been turned on, and that it was put back, or when the computer will do it.
 - **Closing Repère puts WinRM back** where only its windows used it (Specifications), within a few seconds at most. A terminal still open keeps it; the computer puts it back on its own after 4 hours or when it starts.
-- **A terminal reopened while WinRM is being put back waits for it to finish** instead of being cut: Remote PowerShell then carries on and offers to turn WinRM on again.
+- **A terminal or Specifications reopened while WinRM is being put back waits for it to finish** instead of being cut: Remote PowerShell then carries on and offers to turn WinRM on again.
 - **A description edited before a move is no longer lost** by the search under way.
 - **List of names keeps a pasted IP address whole**, instead of turning it into "10".
 - **Advanced search reads the OUs again at each search**: a new or renamed OU is found by **Name starts with** without restarting Repère.
@@ -85,7 +85,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Esc or a new search during a change no longer brings back the rows from before it**: a disabled computer no longer shows as enabled, nor an unlocked account as still locked.
 - **When the filters hide every row, the grid says so**, instead of "No … found" (Users, Groups).
 - **The filter on Properties lists only searches the name and detail**: "dc", "name" or the domain name kept every row (a user's or computer's **Groups**, a group's **Member of**).
-- **Remove from a group… says why** when the groups can't be read.
+- **Remove from a group… says why when the groups can't be read**.
 - **When a background read's result can't be shown, a notification says so**, instead of nothing.
 - **The busy pointer no longer goes away** when one task ends while another is still running.
 - **Searches, reads and changes no longer wait on each other** in a single-domain forest.
@@ -107,10 +107,10 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Quality
 - **The interface tests run in strict mode on GitHub**, in four parts side by side: a pull request runs only the sessions its changes touch, master runs them all.
-- **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
+- **The interface tests' environment variables only count with the sample AD**: on a real domain, they don't change the export folder, the limits, the timeouts or the update answer.
 - **CI's actions, runner image and PowerShell, PSScriptAnalyzer and Pester versions are pinned.**
 - **`tools\New-RepereRelease.ps1` refuses a release** whose commit isn't master's and the tag's, or that CI hasn't passed; the notes give the commit and the zip's SHA-256.
-- **The real-domain check (`tests\Test-RepereAD.ps1`) sends what Repère sends**, from its own code, and searches a description holding * and \.
+- **The real-domain check (`tests\Test-RepereAD.ps1`) sends what Repère sends**, from its own code, and searches a description holding `*` and `\`.
 
 ## 0.16.0 — 2026-12-01
 

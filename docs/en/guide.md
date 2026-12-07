@@ -50,9 +50,9 @@ A search that finds nothing says where it searched and suggests what to do next,
 
 The **Online** column says whether the computer answers, with its IP address: a search that finds a single computer checks it on its own, and **Check online** does it for the selection. The **Account** column says whether the account is enabled in AD.
 
-In orange: a Windows whose support has ended, and a computer with no logon for 90 days or more, or that never logged on. The tooltip says why: the end of support date for this version or this edition, or "probably unused".
+In orange: a Windows whose support has ended, and a computer with no logon for 90 days or more, or that never logged on. The tooltip says why: the end of support date for this version or this edition, "probably unused" or "never logged on".
 
-Double-click a computer (or press Alt+Enter) to open its **Properties**: what AD knows about it, even when it's off. **Specifications…**, in their **OS** card, reads the computer itself.
+Double-click a computer (or press Alt+Enter) to open its **Properties**: what AD knows about it, even when it's off. **Specifications…**, in its **OS** card, reads the computer itself.
 
 ### Acting on results
 
@@ -173,7 +173,7 @@ With several accounts, it counts what to check ("To check: 2 still enabled, 1 wi
 
 **Cancel** is the default button. Past 25 accounts, you type their number to confirm, as for computers.
 
-Just before deleting each account, Repère saves its record as JSON in `%APPDATA%\Repere\Suppressions`, one file per account (`2026-12-02_143005_srey_demo.local.json`): its DN, objectGUID, SID, logon name and UPN, display name, first and last name, email, title, department, company, office, description, employee ID, manager and direct reports, groups (`memberOf`) and primary group, home folder and drive, profile path, logon script, whether it was enabled, when it was created and when it expires; and when, by whom and on which domain controller it was deleted. Nothing secret. It isn't an audit log: it's what you need to recreate the account, or to put back what a restore without the AD Recycle Bin loses. If the record can't be saved, the account isn't deleted; if AD refuses the deletion, the record is removed.
+Just before deleting each account, Repère saves its record as JSON in `%APPDATA%\Repere\Suppressions`, one file per account (`2026-12-02_143005_srey_demo.local.json`): its DN, objectGUID, SID, logon name and UPN, display name, first and last name, email, title, department, company, office, description, employee ID, office and mobile phones, email addresses (`proxyAddresses`), manager and direct reports, groups (`memberOf`) and primary group, home folder and drive, profile path, logon script, whether it was enabled, when it was created and when it expires; and when, by whom and on which domain controller it was deleted. Nothing secret. It isn't an audit log: it's what you need to recreate the account, or to put back what a restore without the AD Recycle Bin loses. If the record can't be saved, the account isn't deleted; if AD refuses the deletion, the record is removed.
 
 To delete, Repère reads the account again on that domain controller, and refuses it again if it's one it leaves out. If AD refuses the deletion because the account holds objects (ActiveSync devices…), Repère deletes those objects, with everything under them, then the account. It then looks for it on that domain controller: a row only leaves the grid once the account can't be found there; if the domain controller can't confirm it, the report says so (⚠) and the row stays. The report gives ✔, ✖ or ⚠ for each account, and the open **Properties** of deleted accounts close.
 
