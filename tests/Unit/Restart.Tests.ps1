@@ -199,7 +199,7 @@ Describe 'Get-RestartWarning: what Redémarrer… warns of (S6)' {
     }
 
     It 'Says the read failed, and still lets the restart go' {
-        Get-RestartWarning 'ORD-05' $null 'pas de réponse' | Should -Be '⚠ ORD-05 : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur (pas de réponse)'
+        Get-RestartWarning 'ORD-05' $null 'pas de réponse' | Should -Be '⚠ ORD-05 : on ne sait pas si c''est un contrôleur de domaine ou un serveur (pas de réponse)'
     }
 }
 
@@ -230,7 +230,7 @@ Describe 'Invoke-ComputerRestart: what the computer is is read before the dialog
         $script:Guard = $null
         $script:Problem = 'pas de réponse'
         Invoke-ComputerRestart $script:Computer $null $null
-        $script:Confirmed | Should -BeLike '⚠ DC-01 : Repère n''a pas pu vérifier*(pas de réponse)'
+        $script:Confirmed | Should -BeLike '⚠ DC-01 : on ne sait pas*(pas de réponse)'
     }
 }
 

@@ -138,7 +138,7 @@ function Format-UserRemovalFact($Fact) {
     if ($Fact.Expired) { $lines.Add('  · ' + ((Tr 'Expiré depuis le {0}') -f (& $date ([datetime]$Fact.Expired).AddDays(-1)))) }
     if (@($Fact.Privileged).Count) { $lines.Add('  ⚠ ' + ((Tr 'Membre de {0}') -f (@($Fact.Privileged) -join ', '))) }
     elseif ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
-    elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'Appartenance aux groupes protégés non vérifiée (lecture de tokenGroups refusée)')) }
+    elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé)')) }
     if ($Fact.Mailbox -eq 'Exchange') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres Exchange : la suppression la déconnecte')) }
     elseif ($Fact.Mailbox -eq 'Online') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres dans Exchange Online')) }
     if ($Fact.Synced) { $lines.Add('  ⚠ ' + (Tr 'Synchronisé avec Entra ID : le compte cloud sera supprimé à la prochaine synchronisation')) }
@@ -148,9 +148,9 @@ function Format-UserRemovalFact($Fact) {
         $text = if ($reports.Count -eq 1) { (Tr '1 subordonné perd son responsable : {0}') -f $names } else { (Tr '{0} subordonnés perdent leur responsable : {1}') -f $reports.Count, $names }
         $lines.Add("  ⚠ $text")
     }
-    if (@($Fact.Children).Count) { $lines.Add('  · ' + ((Tr 'Objets qu''il contient, supprimés avec lui : {0}') -f (@($Fact.Children) -join ', '))) }
+    if (@($Fact.Children).Count) { $lines.Add('  · ' + ((Tr 'Supprimés avec lui : {0}') -f (@($Fact.Children) -join ', '))) }
     $left = @(if ($Fact.Home) { (Tr 'dossier de base {0}') -f $Fact.Home }; if ($Fact.Profile) { (Tr 'profil itinérant {0}') -f $Fact.Profile })
-    if ($left.Count) { $lines.Add('  · ' + ((Tr 'Restent après la suppression : {0}') -f ($left -join ' ; '))) }
+    if ($left.Count) { $lines.Add('  · ' + ((Tr 'Restent en place : {0}') -f ($left -join ' ; '))) }
     if ($Fact.Groups -eq 1) { $lines.Add('  · ' + (Tr 'Membre de 1 groupe')) }
     elseif ($Fact.Groups -gt 1) { $lines.Add('  · ' + ((Tr 'Membre de {0} groupes') -f $Fact.Groups)) }
     $lines -join "`n"

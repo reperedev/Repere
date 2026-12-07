@@ -580,7 +580,7 @@ $windowXaml = @'
         <Button x:Name="act_ping" Margin="8,0,0,0" ToolTip="Dans la colonne En ligne, avec l'adresse IP (Ctrl+A pour tous les ordinateurs)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:activity}}<TextBlock x:Name="act_ping_label" Text="Vérifier en ligne" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="act_specs" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur sélectionné (un seul à la fois)" ToolTipService.ShowOnDisabled="True">
+        <Button x:Name="act_specs" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur (un à la fois)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:cpu}}<TextBlock x:Name="act_specs_label" Text="Caractéristiques" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <!-- Désactiver… or Activer, as the selected computers are (Update-MenuItem). -->

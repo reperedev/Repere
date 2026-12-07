@@ -121,7 +121,7 @@ Describe 'Get-UserRemovalFact and Format-UserRemovalFact: what the confirmation 
     It 'Doesn''t guess when tokenGroups couldn''t be read' {
         $fact = Get-UserRemovalFact (New-TestUser) $null @() $script:Now
         $fact.Privileged | Should -BeNullOrEmpty
-        Format-UserRemovalFact $fact | Should -Match 'groupes protégés non vérifiée'
+        Format-UserRemovalFact $fact | Should -Match 'Groupes protégés non vérifiés'
     }
 
     It 'Tells an Exchange mailbox (<Type>) from one in Exchange Online, and a mail user from neither' -TestCases @(
@@ -142,8 +142,8 @@ Describe 'Get-UserRemovalFact and Format-UserRemovalFact: what the confirmation 
         $children = @([pscustomobject]@{ Name = 'ExchangeActiveSyncDevices'; ObjectClass = 'msExchActiveSyncDevices' })
         $user = New-TestUser -More @{ HomeDirectory = '\\fichiers\home$\test'; ProfilePath = '\\fichiers\profils$\test'; MemberOf = @('CN=GG-VPN,OU=Groupes,DC=demo,DC=local'); AccountExpirationDate = [datetime]'2026-11-01' }
         $text = Format-UserRemovalFact (Get-UserRemovalFact $user @() $children $script:Now)
-        $text | Should -Match 'Objets qu''il contient, supprimés avec lui : ExchangeActiveSyncDevices \(msExchActiveSyncDevices\)'
-        $text | Should -Match 'Restent après la suppression : dossier de base \\\\fichiers\\home\$\\test ; profil itinérant \\\\fichiers\\profils\$\\test'
+        $text | Should -Match 'Supprimés avec lui : ExchangeActiveSyncDevices \(msExchActiveSyncDevices\)'
+        $text | Should -Match 'Restent en place : dossier de base \\\\fichiers\\home\$\\test ; profil itinérant \\\\fichiers\\profils\$\\test'
         $text | Should -Match 'Membre de 1 groupe'
         # By its last day, as Propriétés says it: the day before AccountExpirationDate.
         $text | Should -Match 'Expiré depuis le 2026-10-31'

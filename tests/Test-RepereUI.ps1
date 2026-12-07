@@ -5668,7 +5668,7 @@ function Test-UserRemoval {
         $text = Get-DialogText $dialog
         foreach ($expected in "Supprimer Julie Bertrand de l'AD ?*", '*Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant 180 jours*',
                               '*Julie Bertrand (jbertrand) · demo.local · Utilisateurs*', '*⚠ Encore actif, dernière connexion le*',
-                              '*⚠ Boîte aux lettres Exchange*', '*⚠ Synchronisé avec Entra ID*', '*Objets qu''il contient, supprimés avec lui : ExchangeActiveSyncDevices*',
+                              '*⚠ Boîte aux lettres Exchange*', '*⚠ Synchronisé avec Entra ID*', '*Supprimés avec lui : ExchangeActiveSyncDevices*',
                               '*Repere\Suppressions*') {
             if ($text -notlike $expected) { $problems.Add("the confirmation doesn't say '$expected': '$text'") }
         }
