@@ -5122,23 +5122,16 @@ function Test-UserPage {
         $mail.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Milliseconds 300
         Close-Menu
-        # Courriel makes the columns wider than the grid. On GitHub's runner (PowerShell 7.6, .NET 10), the row then had
-        # only its fixed-width columns' cells and Courriel's (« Actif | jbertrand@demo.local | hier | … »), still after
-        # 6 s; here (7.7, .NET 11) it has them all. Said with the headers, the horizontal scroll and a screenshot.
+        # Where Courriel shows, the headers say; that its cells are filled, Julie's row. Not the row's other cells: on
+        # .NET 10 (PowerShell 7.6, GitHub's runner), UI Automation leaves the text columns' cells shown before out of the
+        # row once a column is shown (« Actif | jbertrand@demo.local | hier | … »), though they're drawn, as a screenshot
+        # showed; .NET 11 lists them.
+        $isHeader = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::HeaderItem)
+        $headersShown = { @((Find-Control 'user_grid').FindAll($Descendants, $isHeader) | ForEach-Object { $_.Current.Name }) -join ', ' }
         $julieRow = { @(Get-DialogRow (Find-Control 'user_grid'))[1] }
-        $withMail = Wait-Until { $shownRow = & $julieRow; if ($shownRow -like 'Actif | Julie Bertrand | jbertrand | jbertrand@demo.local | *') { $shownRow } } 3
-        if (-not $withMail) {
-            $grid = Find-Control 'user_grid'
-            $isHeader = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::HeaderItem)
-            $headers = @($grid.FindAll($Descendants, $isHeader) | ForEach-Object { "$($_.Current.Name) ($([int]$_.Current.BoundingRectangle.Width) px)" }) -join ', '
-            $scroll = try { $grid.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).Current } catch { $null }
-            $scrolled = if ($scroll) { '{0:0}% across, {1:0}% of the width in view' -f $scroll.HorizontalScrollPercent, $scroll.HorizontalViewSize } else { 'no scroll pattern' }
-            # Every text of the row, whatever its AutomationId: are the missing cells gone, or only named otherwise?
-            $isRow = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
-            $isText = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
-            $rowElement = @($grid.FindAll($Descendants, $isRow) | Sort-Object { $_.Current.BoundingRectangle.Top })[1]
-            $texts = @($rowElement.FindAll($Descendants, $isText) | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" }) -join ', '
-            $problems.Add("with Courriel, the row says '$(& $julieRow)'; its texts: $texts; headers: $headers; $scrolled; grid $([int]$grid.Current.BoundingRectangle.Width) px wide")
+        $withMail = 'État, Nom, Identifiant, Courriel, Poste, Service, Dernière connexion, Mot de passe, Domaine, Emplacement'
+        if (-not (Wait-Until { (& $headersShown) -eq $withMail -and (& $julieRow) -like 'Actif | *jbertrand@demo.local | *' } 3)) {
+            $problems.Add("with Courriel, the headers say '$(& $headersShown)' and the row '$(& $julieRow)'")
         }
         if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-colonnes-courriel' }
         Invoke-Element (Find-Control 'user_columns')
@@ -5146,8 +5139,10 @@ function Test-UserPage {
         @(Get-OpenMenuItem | Where-Object { $_.Current.AutomationId -eq 'user_column_reset' })[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Milliseconds 300
         Close-Menu
-        $withoutMail = Wait-Until { $shownRow = & $julieRow; if ($shownRow -like 'Actif | Julie Bertrand | jbertrand | *' -and $shownRow -notlike '*@demo.local*') { $shownRow } } 3
-        if (-not $withoutMail) { $problems.Add("after Réinitialiser, the row says '$(& $julieRow)'") }
+        $reset = 'État, Nom, Identifiant, Poste, Service, Dernière connexion, Mot de passe, Domaine, Emplacement'
+        if (-not (Wait-Until { (& $headersShown) -eq $reset -and (& $julieRow) -like 'Actif | *' -and (& $julieRow) -notlike '*@demo.local*' } 3)) {
+            $problems.Add("after Réinitialiser, the headers say '$(& $headersShown)' and the row '$(& $julieRow)'")
+        }
     }
 
     Invoke-Check "Utilisateurs: Copier le courriel copies the selected users' emails, one per line, and waits for a user who has one" {
