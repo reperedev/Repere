@@ -124,6 +124,15 @@ Describe 'Get-UserRemovalFact and Format-UserRemovalFact: what the confirmation 
         Format-UserRemovalFact $fact | Should -Match 'Groupes protégés non vérifiés'
     }
 
+    It 'Says adminCount = 1 as it is when tokenGroups couldn''t be read: in a protected group or once in one, never the past' {
+        $fact = Get-UserRemovalFact (New-TestUser -More @{ adminCount = 1 }) $null @() $script:Now
+        $fact.WasPrivileged | Should -BeFalse
+        $fact.Flags | Should -Contain 'Privileged'
+        $text = Format-UserRemovalFact $fact
+        $text | Should -Match '⚠ Groupes protégés non vérifiés \(tokenGroups refusé\), adminCount = 1'
+        $text | Should -Not -Match 'A été dans un groupe protégé'
+    }
+
     It 'Tells an Exchange mailbox (<Type>) from one in Exchange Online, and a mail user from neither' -TestCases @(
         @{ Type = 1; Mailbox = 'Exchange' }, @{ Type = 4; Mailbox = 'Exchange' }, @{ Type = 2147483648; Mailbox = 'Online' },
         @{ Type = 34359738368; Mailbox = 'Online' }, @{ Type = 128; Mailbox = $null }) {
@@ -172,6 +181,51 @@ Describe 'Get-UserRemovalSummary: the counts above a confirmation of several acc
 
     It 'Says nothing when there''s nothing to check' {
         Get-UserRemovalSummary @(@{ Flags = @() }, @{ Flags = @() }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-UserRemovalSkipText: a long list of those left out keeps the dialog on screen' {
+    BeforeAll {
+        function Show-Dialog {
+            param([string]$Title, [string]$Heading, [string[]]$Names, [string]$Message, [string]$Icon, [string]$Tone, [string]$Details, [string]$DetailsLabel,
+                  [string]$OkText, [switch]$CancelIsDefault, [string]$TypeToConfirm, $Owner, [hashtable]$State, [scriptblock]$OnOk)
+            $script:Dialog = @{ Heading = $Heading; Message = $Message; Details = $Details }
+        }
+        $script:Skips = @(1..40 | ForEach-Object { 'compte{0:00} (votre compte)' -f $_ })
+        $script:SkipRows = @(0..40 | ForEach-Object { [pscustomobject]@{ Login = "compte$_"; Name = "Compte $_"; Domain = 'demo.local' } })
+        function Get-SkipRead([int]$Allowed) {
+            # Read-UserRemoval's answer: the 40 left out, then $Allowed accounts it would delete.
+            $users = @(for ($i = 0; $i -lt 40; $i++) { @{ Index = $i; Skip = $script:Skips[$i]; Fact = $null } })
+            $users += @(for ($i = 40; $i -lt 40 + $Allowed; $i++) { @{ Index = $i; Skip = $null; Fact = Get-UserRemovalFact (New-TestUser "ok$i") @() @() $script:Now } })
+            @{ Users = $users; Recoveries = @(@{ Forest = 'a'; RecycleBin = $true; Days = 180; Domains = @('demo.local'); Problem = $null }) }
+        }
+    }
+
+    It 'Names the first 15 and counts the others, all of them a line each for the details' {
+        $skip = Get-UserRemovalSkipText $script:Skips
+        $skip.Shown | Should -Be ((@($script:Skips[0..14]) -join ', ') + ' et 25 autres')
+        @($skip.Details -split "`n") | Should -Be $script:Skips
+    }
+
+    It 'Names all of 16 rather than « et 1 autres », with no details' {
+        $skip = Get-UserRemovalSkipText @($script:Skips[0..15])
+        $skip.Shown | Should -Be (@($script:Skips[0..15]) -join ', ')
+        $skip.Details | Should -BeNullOrEmpty
+    }
+
+    It 'Cuts the list in the confirmation, and gives all of them after the accounts'' facts' {
+        Show-UserRemovalConfirmation @{ Rows = $script:SkipRows; Owner = $null; Detail = $null } (Get-SkipRead 1) $null
+        $script:Dialog.Message | Should -Match ([regex]::Escape('Laissés de côté : compte01 (votre compte), ') + '.*' + [regex]::Escape('compte15 (votre compte) et 25 autres.'))
+        $script:Dialog.Message | Should -Not -Match 'compte16'
+        $script:Dialog.Details | Should -Match ("`nLaissés de côté \(40\) :`n" + [regex]::Escape($script:Skips -join "`n") + '$')
+    }
+
+    It 'Cuts it too when every account is left out, all of them in the details' {
+        Show-UserRemovalConfirmation @{ Rows = $script:SkipRows; Owner = $null; Detail = $null } (Get-SkipRead 0) $null
+        $script:Dialog.Heading | Should -Be "Supprimer de l'AD : rien à faire"
+        $script:Dialog.Message | Should -BeLike 'Repère ne supprime pas ces comptes : compte01 (votre compte), *, compte15 (votre compte) et 25 autres.'
+        $script:Dialog.Message | Should -Not -Match 'compte16'
+        $script:Dialog.Details | Should -Be ($script:Skips -join "`n")
     }
 }
 
@@ -279,6 +333,7 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
 
     It 'Deletes a leaf account, its record saved first, and checks the DC no longer finds it' {
         $dn = 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local'
+        Set-ADUser -Server dc1.demo.local -Identity $dn -Replace @{ mobile = '555 555-0199' }
         $result = Remove-UserFromAD $dn 'dc1.demo.local' $script:Folder
         $result.Children | Should -Be 0
         $result.Unconfirmed | Should -BeNullOrEmpty
@@ -288,6 +343,9 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
         $record.SID | Should -Be 'S-1-5-21-1111-2222-3333-1310'
         $record.MemberOf | Should -Be @('CN=GG-Accueil,OU=Groupes,DC=demo,DC=local')
         $record.Manager | Should -Be 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local'
+        # What Propriétés edits, its phone numbers included.
+        $record.OfficePhone | Should -Be '555 555-0176'
+        $record.MobilePhone | Should -Be '555 555-0199'
         $record.Server | Should -Be 'dc1.demo.local'
         $record.DeletedBy | Should -Not -BeNullOrEmpty
         Split-Path $result.Record -Leaf | Should -Match '^\d{4}-\d{2}-\d{2}_\d{6}_lperrin_demo\.local\.json$'
@@ -319,6 +377,18 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
         Should -Invoke Remove-ADUser -Times 2 -Exactly
     }
 
+    It 'Says how many of the objects it holds were removed before one that couldn''t be: they stay removed' {
+        Mock Get-ADObject {
+            'A', 'B', 'C' | ForEach-Object { [pscustomobject]@{ Name = $_; DistinguishedName = "CN=$_,CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local" } }
+        } -ParameterFilter { $SearchBase }
+        Mock Remove-ADObject { if ($Identity -like 'CN=C,*') { throw [System.Exception]::new('Access is denied') } }
+        { Remove-UserFromAD 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } |
+            Should -Throw "impossible de supprimer l'objet C qu'il contient, non supprimé (2 objets enfants déjà supprimés) : Access is denied"
+        Should -Invoke Remove-ADObject -Times 3 -Exactly
+        # The account isn't deleted: no record of it.
+        @(Get-ChildItem -LiteralPath $script:Folder -ErrorAction Ignore) | Should -BeNullOrEmpty
+    }
+
     It 'Refuses again, on that DC, what Read-UserRemoval would have skipped, and removes nothing: <Login>' -TestCases @(
         @{ Login = 'jebertrand'; Name = 'Jean Bertrand'; Why = 'votre compte, non supprimé' },
         @{ Login = 'llefebvre'; Name = 'Luc Lefebvre'; Why = 'protégé contre la suppression accidentelle, non supprimé' }) {
@@ -342,14 +412,24 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
         @(Read-FakeADLog | Where-Object Command -like 'Remove-*') | Should -BeNullOrEmpty
     }
 
+    It 'Keeps the account''s addresses (proxyAddresses) in its record, each as text' {
+        $user = New-TestUser 'adresses' -More @{ proxyAddresses = @('SMTP:adresses@demo.local', 'smtp:a@demo.local') }
+        $record = Get-Content -LiteralPath (Save-UserRemovalRecord $user 'dc1.demo.local' $script:Folder) -Raw | ConvertFrom-Json
+        $record.ProxyAddresses | Should -Be @('SMTP:adresses@demo.local', 'smtp:a@demo.local')
+    }
+
     It 'Takes back the record of an account AD refused to delete (no right: Nathalie Lévy)' {
         { Remove-UserFromAD 'CN=Nathalie Lévy,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } | Should -Throw '*Insufficient access rights*'
         @(Get-ChildItem -LiteralPath $script:Folder -ErrorAction Ignore) | Should -BeNullOrEmpty
     }
 
-    It 'Says so when the DC still finds the account after deleting it' {
+    It 'Says the delete is unconfirmed, not failed, when the account is still found after a delete that returned without error' {
+        # As when the server is only the domain's name, and the lookup reaches a DC the delete hasn't replicated to yet.
         Mock Remove-ADUser { }
-        { Remove-UserFromAD 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } | Should -Throw 'toujours trouvé sur dc1.demo.local après sa suppression'
+        $result = Remove-UserFromAD 'CN=Léa Perrin,OU=Utilisateurs,DC=demo,DC=local' 'demo.local' $script:Folder
+        $result.Unconfirmed | Should -Be 'supprimé, mais demo.local ne le confirme pas : toujours trouvé'
+        # Kept, as for any delete that may have been made.
+        $result.Record | Should -Exist
     }
 
     It 'Says the delete is unconfirmed, not failed, when the DC stops answering after it' {
