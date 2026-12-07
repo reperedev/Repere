@@ -6,16 +6,25 @@
 #
 # Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
 
-function Read-UserGroupList($Row) {
-    # The groups of one user (Get-ObjectGroup), read in its domain, as its Propriétés reads them.
-    $user = Get-ADUser -Server $Row.Domain -Identity $Row.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop
-    $inherited = Read-TokenGroup { Get-ADUser -Server $Row.Domain -Identity $Row.DistinguishedName -Properties tokenGroups -ErrorAction Stop }
+function Read-UserGroupList($Row, [string]$Server) {
+    # The groups of one user (Get-ObjectGroup), as its Propriétés reads them: on $Server, the DC its changes go to
+    # (Get-UserServer: the PDC), so a group just added shows; any DC of its domain without. One that doesn't answer:
+    # another DC that does (Get-DomainFallback).
+    if (-not $Server) { $Server = $Row.Domain }
+    $user = try { Get-ADUser -Server $Server -Identity $Row.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop }
+            catch {
+                if ($Server -eq $Row.Domain -or -not (Test-ServerDown $_)) { throw }
+                $Server = Get-DomainFallback $Row.Domain $Server
+                Get-ADUser -Server $Server -Identity $Row.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop
+            }
+    $inherited = Read-TokenGroup { Get-ADUser -Server $Server -Identity $Row.DistinguishedName -Properties tokenGroups -ErrorAction Stop }
     @(Get-ObjectGroup $user $Row.Domain $inherited)
 }
 
 function Read-UserGroupCompare($RowA, $RowB) {
-    # Both users' groups, on a search runspace (Show-UserGroupCompare).
-    @{ A = @(Read-UserGroupList $RowA); B = @(Read-UserGroupList $RowB) }
+    # Both users' groups, on a search runspace (Show-UserGroupCompare), each on its domain's DC as Get-UserServer gives
+    # it, from the window's copy of $DomainCache; Cache: what it looked up, for the window's (Merge-DomainCache).
+    @{ A = @(Read-UserGroupList $RowA (Get-UserServer $RowA.Domain)); B = @(Read-UserGroupList $RowB (Get-UserServer $RowB.Domain)); Cache = $script:DomainCache }
 }
 
 function Compare-UserGroup($GroupsA, $GroupsB) {
@@ -175,15 +184,18 @@ function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
         return
     }
     $script:GroupCompareWindows[$key] = $true
-    $Owner.Cursor = [System.Windows.Input.Cursors]::AppStarting
+    Enter-BusyWindow $Owner
     try {
+        $sent = $script:DomainCache.Clone()
         Start-BackgroundRead -Command 'Read-UserGroupCompare' -Arguments @($RowA, $RowB) `
-            -Functions 'Read-UserGroupList', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText' `
-            -Variables (Get-DetailReadVariable) -Context @{ A = $RowA; B = $RowB; Owner = $Owner; Key = $key } -OnDone {
+            -Functions 'Read-UserGroupList', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown',
+                'Get-UserServer', 'Get-PdcFallback', 'Get-DomainFallback' `
+            -Variables ((Get-DetailReadVariable) + @{ DomainCache = $sent.Clone() }) -Context @{ A = $RowA; B = $RowB; Owner = $Owner; Key = $key; Sent = $sent } -OnDone {
             param($context, $result, $problem)
             $owner = $context.Owner
-            $owner.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+            Exit-BusyWindow $owner
             $null = $script:GroupCompareWindows.Remove($context.Key)
+            if ($result) { Merge-DomainCache $context.Sent $result.Cache }
             # Closed meanwhile (a Propriétés): over the main window.
             if (-not $owner.IsVisible) { $owner = $script:win }
             if ($problem -or -not $result) {
@@ -195,7 +207,7 @@ function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
         }
     }
     catch {
-        $Owner.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+        Exit-BusyWindow $Owner
         $null = $script:GroupCompareWindows.Remove($key)
         Show-Dialog -Title (Tr 'Comparer les groupes') -Message ((Tr '✖ Groupes de {0} et de {1} non lus ({2})') -f $RowA.Name, $RowB.Name, $_.Exception.Message) -Owner $Owner
     }
@@ -322,12 +334,12 @@ function Open-GroupCompareItem($List) {
 function Export-GroupCompare([System.Windows.Window]$Window) {
     # Exporter: the groups shown as CSV, as the pages export (UTF-8 with a BOM, the culture's list separator): the group,
     # its domain, then how each user belongs to it (empty when not). $env:REPERE_EXPORT_PATH, for the UI tests, saves
-    # there without asking.
+    # there without asking (with the fake AD only: Get-TestHook).
     $state = $Window.Tag
     $shown = @(Get-GroupCompareShown $state)
     if (-not $shown.Count) { return }
     $title = Tr 'Exporter la comparaison'
-    $path = $env:REPERE_EXPORT_PATH
+    $path = Get-TestHook EXPORT_PATH
     if (-not $path) {
         $dialog = [Microsoft.Win32.SaveFileDialog]::new()
         $dialog.Title = $title

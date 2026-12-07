@@ -36,6 +36,22 @@ BeforeAll {
         for ($i = 0; $i -lt 200 -and @($script:BackgroundReadList | Where-Object { -not $_.Clock.Started }).Count; $i++) { Start-Sleep -Milliseconds 20 }
     }
 
+    function Wait-ReadTimedOut($Read, [scriptblock]$Until = { $true }) {
+        # Until $Read is past its time limit, as Complete-BackgroundRead judges it (Test-ReadTimedOut), and $Until holds
+        # (a step done first): 15 s at most. Rather than a sleep a little longer than the limit, which a slow runner can
+        # outlast before the step it waits for is done.
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not ((Test-ReadTimedOut $Read) -and (& $Until))) {
+            if ($watch.Elapsed.TotalSeconds -ge 15) { throw "The read wasn't past its limit of $($Read.Timeout) s, or what it waits for wasn't done, after 15 s." }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+
+    function Get-LastRead {
+        # The read started last.
+        $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
+    }
+
     function Clear-Stopped {
         # The reads stopped at their limit, waited for and disposed of.
         foreach ($read in @($script:BackgroundStopping)) { $null = $read.Handle.AsyncWaitHandle.WaitOne(10000) }
@@ -47,7 +63,7 @@ BeforeAll {
         $user = Get-ADUser -Server $Domain -LDAPFilter $Filter | Select-Object -First 1
         [pscustomobject]@{
             Login = [string]$user.SamAccountName; Name = [string]$user.Name; Domain = $Domain; DistinguishedName = [string]$user.DistinguishedName
-            IsLocked = $true; IsEnabled = $true; State = 'Verrouillé'; PasswordNeverExpires = $false
+            IsLocked = $true; IsEnabled = $true; IsExpired = $false; State = 'Verrouillé'; PasswordNeverExpires = $false
             Password = ''; PasswordTone = ''; PasswordTip = ''; PasswordSort = [int64]0; PasswordState = ''
         }
     }
@@ -78,10 +94,10 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         Wait-ReadStarted
         Complete-BackgroundRead
         $done.Count | Should -Be 0
-        Start-Sleep -Milliseconds 1100
+        Wait-ReadTimedOut $read
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Complete-BackgroundRead
-        $watch.ElapsedMilliseconds | Should -BeLessThan 1000
+        $watch.ElapsedMilliseconds | Should -BeLessThan 10000 -Because 'the read sleeps 30 s: it is stopped, not waited for'
         $done.Count | Should -Be 1
         $done.TimedOut | Should -BeTrue
         $done.Read | Should -BeNullOrEmpty
@@ -101,6 +117,59 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         Wait-Read
         $done.Read | Should -BeExactly 'lu'
         $done.TimedOut | Should -BeFalse
+    }
+
+    It 'Says an OnDone that fails in the toast, not only in the hidden console, and still runs the next' {
+        $script:Shown.Clear()
+        $done = @{}
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { throw 'Owner est une fenêtre fermée' }
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { param($context, $read) $done.Read = $read }.GetNewClosure()
+        Wait-Read
+        $done.Read | Should -BeExactly 'lu'
+        $script:Shown | Should -HaveCount 1
+        $script:Shown[0] | Should -BeExactly "Notice: Erreur ✖ Le résultat n'a pas pu être affiché : Owner est une fenêtre fermée Owner est une fenêtre fermée"
+    }
+
+    It 'Never throws from what says an OnDone failed, even without the toast' {
+        function Show-ActionNotice { throw 'pas de fenêtre' }
+        { Show-BackgroundError ([System.Management.Automation.ErrorRecord]::new([exception]::new('raté'), 'Test', 'NotSpecified', $null)) } | Should -Not -Throw
+    }
+
+    It "Reads another computer's LAPS while one reads, not the same one twice, the pointer on the window that asked" {
+        # PC-A's slow read doesn't make Mot de passe LAPS… do nothing in PC-B's Propriétés.
+        $first = [pscustomobject]@{ Cursor = $null }
+        $second = [pscustomobject]@{ Cursor = $null }
+        $done = [System.Collections.Generic.List[string]]::new()
+        $pcA = @{ DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $pcB = @{ DistinguishedName = 'CN=ORD-02,OU=Postes,DC=demo,DC=local' }
+        $reads = $script:BackgroundReadList.Count
+        foreach ($ask in @(@{ Computer = $pcA; Owner = $first; Name = 'A' }, @{ Computer = $pcA; Owner = $first; Name = 'A again' }, @{ Computer = $pcB; Owner = $second; Name = 'B' })) {
+            Start-WindowRead -Kind 'Laps' -Target (Get-WindowReadTarget @($ask.Computer)) -Owner $ask.Owner -Command 'Get-QuickRead' -Context $ask.Name -OnDone {
+                param($context) $done.Add($context)
+            }.GetNewClosure()
+        }
+        $script:BackgroundReadList.Count - $reads | Should -Be 2
+        $first.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        $second.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        $script:win.Cursor | Should -BeNullOrEmpty
+        Wait-Read
+        @($done | Sort-Object) | Should -Be @('A', 'B')
+        $first.Cursor | Should -BeNullOrEmpty
+        $second.Cursor | Should -BeNullOrEmpty
+        $script:WindowReadList.Count | Should -Be 0
+    }
+
+    It 'Knows a read of the same computers whatever their order, and the main window without an owner' {
+        $pcA = @{ DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $pcB = @{ DistinguishedName = 'cn=ORD-02,OU=Postes,DC=demo,DC=local' }
+        Get-WindowReadTarget @($pcB, $pcA) | Should -BeExactly (Get-WindowReadTarget @($pcA, $pcB))
+        $reads = $script:BackgroundReadList.Count
+        Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget @($pcA, $pcB)) -Command 'Get-QuickRead' -OnDone {}
+        Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget @($pcB, $pcA)) -Command 'Get-QuickRead' -OnDone {}
+        $script:BackgroundReadList.Count - $reads | Should -Be 1
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        Wait-Read
+        $script:win.Cursor | Should -BeNullOrEmpty
     }
 
     It 'Never starts a read waiting for the runspaces that an OnDone stopped earlier in the same tick' {
@@ -213,6 +282,33 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         Test-ReadTimedOut @{ Timeout = 120; Handle = $null; Clock = @{ Started = $now.AddHours(-1) } } $now | Should -BeFalse
         Test-ReadTimedOut @{ Timeout = 0; Handle = $handle; Clock = @{ Started = $now.AddHours(-1) } } $now | Should -BeFalse
         Test-ReadTimedOut @{ Timeout = 120; Handle = [pscustomobject]@{ IsCompleted = $true }; Clock = @{ Started = $now.AddHours(-1) } } $now | Should -BeFalse
+    }
+}
+
+Describe 'The search runspaces: enough for searches, reads and changes, whatever the number of domains (P1)' {
+    BeforeAll {
+        # The main script's sizing, from its source: it runs only with the window.
+        $ast = Get-RepereScriptAst $script:RepereMainScript
+        $script:PoolCount = $ast.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'searchThreadCount'
+        }, $true)
+        $script:PoolCall = $ast.Find({
+            param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'CreateRunspacePool'
+        }, $true)
+    }
+
+    It 'Opens <Opened> and allows up to <Most> for <Domains> domain(s)' -ForEach @(
+        # A forest of one domain no longer runs a search, a Propriétés read and a change one after the other.
+        @{ Domains = 1; Opened = 2; Most = 8 }
+        @{ Domains = 3; Opened = 3; Most = 8 }
+        @{ Domains = 6; Opened = 4; Most = 8 }
+    ) {
+        $domainList = @(1..$Domains | ForEach-Object { "d$_.local" })
+        $searchThreadCount = & ([scriptblock]::Create($script:PoolCount.Right.Extent.Text))
+        $searchThreadCount | Should -Be $Opened
+        $script:PoolCall.Arguments[0].Extent.Text | Should -BeExactly '$searchThreadCount'
+        & ([scriptblock]::Create($script:PoolCall.Arguments[1].Extent.Text)) | Should -Be $Most
     }
 }
 
@@ -342,10 +438,11 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
     }
 
     It 'Returns at once while a slow DC answers, ignores the same click meanwhile, then updates the row and reports' {
-        $env:REPERE_FAKEAD_SLOW = 'demo.local=1000'
+        # The DC takes 3 s: a call that waited for it would take as long; 2 s leaves a slow runner room for the rest.
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=3000'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Start-UserAccountWrite 'Unlock' @($script:Marc)
-        $watch.ElapsedMilliseconds | Should -BeLessThan 800
+        $watch.ElapsedMilliseconds | Should -BeLessThan 2000
         $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
         $script:Shown | Should -HaveCount 1
         $script:Shown[0] | Should -BeLike 'Notice: Déverrouiller mdurand : en cours…*'
@@ -382,7 +479,9 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
         $env:REPERE_FAKEAD_SLOW = 'demo.local=20000'
         Start-UserAccountWrite 'Unlock' @($script:Nadia, $script:Marc)
         Wait-ReadStarted
-        Start-Sleep -Milliseconds 2400
+        # Past the limit, Nadia's unlock done (step 0).
+        $read = Get-LastRead
+        Wait-ReadTimedOut $read { $read.Context.Progress.ContainsKey(0) }.GetNewClosure()
         Complete-BackgroundRead
         $report = $script:Shown[-1]
         $report | Should -BeLike 'Report: Déverrouiller | ✔ nmoreau | ⚠ mdurand : pas de réponse du contrôleur de domaine après 2 secondes*'
@@ -411,7 +510,7 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
         $script:Marc.Password = 'Expire dans 40 jours'
         Set-UserPassword $script:Marc 'Tigre-Bleu-42' $true $false $null $null
         Wait-ReadStarted
-        Start-Sleep -Milliseconds 1300
+        Wait-ReadTimedOut (Get-LastRead)
         Complete-BackgroundRead
         $script:Shown[-1] | Should -BeExactly 'Password: Tigre-Bleu-42 | Unsure=True | '
         $script:Marc.Password | Should -BeExactly 'Expire dans 40 jours'
@@ -420,12 +519,13 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
     It "Looks the PDC up on a read's runspace the first time, keeps it, and gives the read its own result" {
         function Get-TestServer([string]$Server) { "lu sur $Server" }
         $done = @{}
+        # The DC takes 3 s: a call that waited for it would take as long; 2 s leaves a slow runner room for the rest.
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=3000'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $env:REPERE_FAKEAD_SLOW = 'demo.local=800'
         Start-UserServerRead -Command 'Get-TestServer' -Arguments @($null) -Domain 'demo.local' -At 0 -Context @{ State = 'fenêtre' } -OnDone {
             param($context, $read) $done.Read = $read; $done.Context = $context
         }.GetNewClosure()
-        $watch.ElapsedMilliseconds | Should -BeLessThan 600
+        $watch.ElapsedMilliseconds | Should -BeLessThan 2000
         # Found by its State, as Stop-BackgroundRead looks for it.
         $script:BackgroundReadList[$script:BackgroundReadList.Count - 1].Context.State | Should -BeExactly 'fenêtre'
         Wait-Read
@@ -462,7 +562,7 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
             param($context, $result) $done.Context = $context; $done.Result = $result
         }.GetNewClosure()
         Wait-ReadStarted
-        Start-Sleep -Milliseconds 1300
+        Wait-ReadTimedOut (Get-LastRead)
         Complete-BackgroundRead
         $done.Context | Should -BeExactly 'page'
         @($done.Result.Added).Count | Should -Be 0

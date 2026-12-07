@@ -6,8 +6,8 @@
 # PowerShell à distance turns WinRM on for the technician's session only: the service, its HTTP listener, and a firewall
 # rule that lets only this computer's addresses in. Before changing anything, it registers on the computer a task that
 # puts back what it changed (Repere-WinRM-<user>, as the rule): Repère runs it when its last terminal to that computer
-# closes, and the task runs on its own after a few hours or when the computer starts, should Repère not be there to
-# (closed, crashed, network lost). It deletes the technician's rule, and puts the service and its listener back only
+# closes, or as Repère closes when only its own windows used it, and the task runs on its own after a few hours or when
+# the computer starts, should Repère not be there to (a terminal left open, crashed, network lost). It deletes the technician's rule, and puts the service and its listener back only
 # once no other Repère rule is left (another technician's session), then deletes itself.
 #
 # With the fake AD, its module replaces the CIM, scheduled task and port commands used here.
@@ -69,6 +69,7 @@ $script:RemoteAccessScript = {
         $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
         $action = New-ScheduledTaskAction -Execute $Execute -Argument $Argument
         $null = Register-ScheduledTask @task -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $Description -Force -ErrorAction Stop
+        $ended = $false
         try {
             Start-ScheduledTask @task -ErrorAction Stop
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -76,11 +77,17 @@ $script:RemoteAccessScript = {
                 Start-Sleep -Milliseconds 500
                 $info = Get-ScheduledTaskInfo @task -ErrorAction Stop
                 # 0x41301: still running; 0x41303: not started yet.
-                if ($info.LastTaskResult -notin 0x41301, 0x41303 -and (Get-ScheduledTask @task -ErrorAction Stop).State -ne 'Running') { return [long]$info.LastTaskResult }
+                if ($info.LastTaskResult -notin 0x41301, 0x41303 -and (Get-ScheduledTask @task -ErrorAction Stop).State -ne 'Running') {
+                    $ended = $true
+                    return [long]$info.LastTaskResult
+                }
                 if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw (Tr "la tâche planifiée n'a pas fini après {0} secondes") -f $TimeoutSeconds }
             }
         }
         finally {
+            # One that hasn't ended (no answer in time, or the connection lost meanwhile) is stopped first: deleting it
+            # may leave it running, and the caller may then put back what it does (Enable-TemporaryWinRM).
+            if (-not $ended) { try { Stop-ScheduledTask @task -ErrorAction Ignore } catch { $null } }
             # Deleted as Unregister-ScheduledTask does it (cim:DeleteInstance), without its confirmation: it asks (there's
             # no one to answer here) unless given -Confirm:$false, which a DCOM session refuses (« does not support the
             # -Confirm switch »). PowerShell 7.6 and later report that as « The CancellationTokenSource has been
@@ -176,16 +183,22 @@ $script:RemoteAccessScript = {
         [bool]@(Get-CimInstance -CimSession $CimSession -Namespace 'root\StandardCimv2' -ClassName MSFT_NetFirewallRule -Filter "DisplayName = '$Name'" -ErrorAction Stop).Count
     }
 
+    function Test-WinRMRestoreTask($Task) {
+        # Whether a task that puts WinRM back is Repère's: in the root folder, run as a service account (SYSTEM, which
+        # only an administrator can register), with cmd.exe and the restore of the rule by its own name. Anyone may
+        # create a task by such a name in the root folder: one of a standard user's, run as themselves, would put
+        # nothing back, and what it says WinRM was before isn't to be believed.
+        $action = @($Task.Actions)[0]
+        $Task.TaskPath -eq '\' -and $Task.Principal -and "$($Task.Principal.LogonType)" -in 'ServiceAccount', '5' -and $action -and
+            "$($action.Execute)" -eq 'cmd.exe' -and "$($action.Arguments)".StartsWith("/c netsh.exe advfirewall firewall delete rule name=$($Task.TaskName) ")
+    }
+
     function Get-WinRMRestoreTask($CimSession, [string]$Name) {
-        # The task by this technician's name that puts WinRM back, when it's Repère's: run as a service account (SYSTEM,
-        # which only an administrator can register) with cmd.exe and this rule's restore. Anyone may create a task by that
-        # name in the root folder: one of a standard user's, run as themselves, would put nothing back, so it's left
-        # out, and Repère registers its own over it. Get-ScheduledTask's name is a pattern (WQL's LIKE): that very name.
-        Get-ScheduledTask -CimSession $CimSession -TaskName $Name -TaskPath '\' -ErrorAction Ignore | Where-Object {
-            $action = @($_.Actions)[0]
-            $_.TaskName -eq $Name -and $_.TaskPath -eq '\' -and "$($_.Principal.LogonType)" -in 'ServiceAccount', '5' -and
-                "$($action.Execute)" -eq 'cmd.exe' -and "$($action.Arguments)".StartsWith("/c netsh.exe advfirewall firewall delete rule name=$Name ")
-        } | Select-Object -First 1
+        # The task by this technician's name that puts WinRM back, when it's Repère's (Test-WinRMRestoreTask): one of a
+        # standard user's is left out, and Repère registers its own over it. Get-ScheduledTask's name is a pattern
+        # (WQL's LIKE): that very name.
+        Get-ScheduledTask -CimSession $CimSession -TaskName $Name -TaskPath '\' -ErrorAction Ignore |
+            Where-Object { $_.TaskName -eq $Name -and (Test-WinRMRestoreTask $_) } | Select-Object -First 1
     }
 
     function Enable-TemporaryWinRM([string]$HostName, [string[]]$Addresses, [int]$Hours = 4) {
@@ -193,6 +206,9 @@ $script:RemoteAccessScript = {
         # answer. Returns when the computer puts it back on its own (local time).
         $session = New-RemoteCimSession $HostName -DcomOnly
         $name = Get-WinRMRuleName
+        # Turning it on that gave no exit code: its task didn't end in time, or the connection was lost while it ran, or
+        # a step after it failed (#316). What it changed isn't known.
+        $unknown = $null
         try {
             $restore = @{ CimSession = $session; TaskName = $name; TaskPath = '\' }
             $existing = Get-WinRMRestoreTask $session $name
@@ -205,9 +221,10 @@ $script:RemoteAccessScript = {
             else {
                 # Turned on by other technicians (or an older Repère, whose task is plain Repere-WinRM): what WinRM is now
                 # is their doing, and what to put back once the last of them is done is what their tasks found. Repère
-                # only turns things on, so whatever one of them found off was off.
+                # only turns things on, so whatever one of them found off was off. Only Repère's own tasks are read
+                # (Test-WinRMRestoreTask): one planted under such a name would have this SYSTEM task turn WinRM off.
                 $found = @($state) + @(Get-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM*' -TaskPath '\' -ErrorAction Ignore |
-                    Where-Object { "$(@($_.Actions)[0].Arguments)" -like '*firewall delete rule*' } | ForEach-Object { Get-WinRMRestoreState @($_.Actions)[0].Arguments })
+                    Where-Object { Test-WinRMRestoreTask $_ } | ForEach-Object { Get-WinRMRestoreState @($_.Actions)[0].Arguments })
                 $before = [pscustomobject]@{
                     StartMode = if ($found.StartMode -contains 'Disabled') { 'Disabled' } else { $state.StartMode }
                     Running   = $found.Running -notcontains $false
@@ -225,9 +242,12 @@ $script:RemoteAccessScript = {
                 $null = Register-ScheduledTask @restore -Action $action -Trigger $later, $boot -Settings $settings -Principal $principal `
                     -Description (Get-RemoteTaskDescription (Tr 'remet WinRM comme avant PowerShell à distance')) -Force -ErrorAction Stop
             }
-            $code = Invoke-RemoteTask -CimSession $session -Name "Repere-WinRM-on-$([guid]::NewGuid().ToString('N').Substring(0, 8))" -Execute 'cmd.exe' `
-                -Argument (Get-WinRMEnableArgument $state $Addresses $name) -Description (Get-RemoteTaskDescription (Tr 'active WinRM pour PowerShell à distance')) -TimeoutSeconds 60
-            if ($code -ne 0) {
+            try {
+                $code = Invoke-RemoteTask -CimSession $session -Name "Repere-WinRM-on-$([guid]::NewGuid().ToString('N').Substring(0, 8))" -Execute 'cmd.exe' `
+                    -Argument (Get-WinRMEnableArgument $state $Addresses $name) -Description (Get-RemoteTaskDescription (Tr 'active WinRM pour PowerShell à distance')) -TimeoutSeconds 60
+            }
+            catch { $unknown = $_ }
+            if (-not $unknown -and $code -ne 0) {
                 if (-not $existing) { Start-ScheduledTask @restore -ErrorAction Ignore }
                 throw (Tr "WinRM n'a pas pu être activé (code {0})") -f $code
             }
@@ -238,6 +258,22 @@ $script:RemoteAccessScript = {
         for ($i = 0; $i -lt 15 -and -not $open; $i++) {
             $open = Test-RemotePort $HostName 5985 1000
             if (-not $open) { Start-Sleep -Milliseconds 500 }
+        }
+        if (-not $open -and $unknown) {
+            # Without an exit code, WinRM's port says whether it was turned on: open, it was, and Repère goes on as below.
+            # Closed, what it may have changed is put back now, as for a failure; not when its task was there before
+            # (what turned WinRM on then may still use it): that task does it at its time.
+            $why = $unknown.Exception.Message.Trim().TrimEnd('.')
+            $restored = $false
+            if (-not $existing) {
+                try { Restore-TemporaryWinRM $HostName; $restored = $true }
+                catch { $restored = $false }
+            }
+            $message = if ($restored) { (Tr '{0}. WinRM a peut-être été activé en partie : il a été remis comme avant.') -f $why }
+                       elseif ($until) { (Tr "{0}. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers {1}, ou à son prochain démarrage.") -f $why, $until.ToString('HH:mm') }
+                       else { (Tr "{0}. WinRM a peut-être été activé : l'ordinateur le remettra comme avant de lui-même, au plus tard à son prochain démarrage.") -f $why }
+            # The cause kept with it, for its codes (Get-ErrorKind).
+            throw [System.Exception]::new($message, $unknown.Exception)
         }
         if (-not $open) {
             if ($existing) { throw (Tr 'WinRM a été activé mais ne répond pas : un autre pare-feu bloque sans doute le port 5985.') }
@@ -260,15 +296,20 @@ $script:RemoteAccessScript = {
         catch { $false }
     }
 
-    function Restore-TemporaryWinRM([string]$HostName) {
+    function Restore-TemporaryWinRM([string]$HostName, [switch]$NoWait) {
         # Runs the technician's task on the computer now, and waits for it to end. Nothing to do when it's gone already
         # (it ran on its own). The task's exit code says nothing (its steps run whatever the others do), so its rule is
         # checked after: when it's still there, the task stayed, and the computer tries again at its time or next start.
+        # -NoWait (Repère closing): started, and left to end on its own.
         $session = New-RemoteCimSession $HostName -DcomOnly
         try {
             $name = Get-WinRMRuleName
             $restore = @{ CimSession = $session; TaskName = $name; TaskPath = '\' }
             if (-not (Get-WinRMRestoreTask $session $name)) { return }
+            if ($NoWait) {
+                Start-ScheduledTask @restore -ErrorAction Stop
+                return
+            }
             # A task that keeps its rule doesn't delete itself: it ended once it no longer runs and has run since.
             $lastRun = (Get-ScheduledTaskInfo @restore -ErrorAction Stop).LastRunTime
             Start-ScheduledTask @restore -ErrorAction Stop

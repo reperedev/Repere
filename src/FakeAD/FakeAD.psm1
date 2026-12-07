@@ -78,6 +78,31 @@ $script:DomainSids = @{ 'demo.local' = 'S-1-5-21-1111-2222-3333'; 'nord.demo.loc
 # The forest's configuration partition, where its Recycle Bin and its objects' lifetimes are kept.
 $script:ConfigurationDN = 'CN=Configuration,DC=demo,DC=local'
 
+# What each Get-AD… cmdlet returns of an object without -Properties: its default property set, as the module's
+# documentation lists it (learn.microsoft.com, archive/technet-wiki 12037, 12056 and 12079, "Active Directory: Get-ADUser
+# (Get-ADComputer, Get-ADGroup) Default and Extended Properties"). Any other property comes only when -Properties names
+# it, or with * (Select-FakeADProperty): code that reads one it didn't ask for gets $null here, as on a real domain.
+$script:DefaultProperties = @{
+    User               = 'DistinguishedName', 'Enabled', 'GivenName', 'Name', 'ObjectClass', 'ObjectGUID', 'SamAccountName', 'SID', 'Surname', 'UserPrincipalName'
+    Computer           = 'DistinguishedName', 'DNSHostName', 'Enabled', 'Name', 'ObjectClass', 'ObjectGUID', 'SamAccountName', 'SID', 'UserPrincipalName'
+    Group              = 'DistinguishedName', 'GroupCategory', 'GroupScope', 'Name', 'ObjectClass', 'ObjectGUID', 'SamAccountName', 'SID'
+    Object             = 'DistinguishedName', 'Name', 'ObjectClass', 'ObjectGUID'
+    OrganizationalUnit = 'City', 'Country', 'DistinguishedName', 'LinkedGroupPolicyObjects', 'ManagedBy', 'Name', 'ObjectClass', 'ObjectGUID', 'PostalCode', 'State', 'StreetAddress'
+}
+# Constructed attributes: a DC computes them when one is asked for by name, never for * (which means all user attributes,
+# RFC 4511 4.5.1.8; a constructed one isn't stored).
+$script:ConstructedProperties = 'tokenGroups', 'msDS-UserPasswordExpiryTimeComputed', 'msDS-ReplAttributeMetaData', 'msDS-ResultantPSO'
+# The fake's own bookkeeping (who may change what, a group's member list as it keeps it, the address its DNS gives…):
+# no cmdlet returns them, with * either. But Members, which Get-ADGroup gives (the module's own name for member).
+$script:FakeOnlyProperties = 'DenyWrite', 'DenyAttributes', 'DenyTokenGroups', 'DenyDelete', 'UacChanged', 'FakeLapsDecrypted', 'FakeSaved', 'IPAddress', 'Members'
+# The properties the fake keeps under another name than the one they may be asked for by: the LDAP name of one it keeps
+# under the module's name (sn, Surname), or the module's name of one it keeps under the LDAP name (EmailAddress, mail).
+# Asked for by either, it comes under the name asked, as from the real module.
+$script:FakeADAliases = @{
+    sn = 'Surname'; objectSid = 'SID'; physicalDeliveryOfficeName = 'Office'; telephoneNumber = 'OfficePhone'; mobile = 'MobilePhone'
+    EmailAddress = 'mail'; Members = 'member'; Created = 'whenCreated'; Modified = 'whenChanged'
+}
+
 function New-FakeADGuid([string]$Seed) {
     # An objectGUID that's the same at each start, from what names the object.
     [guid]::new([System.Security.Cryptography.MD5]::HashData([System.Text.Encoding]::UTF8.GetBytes($Seed)))
@@ -99,10 +124,13 @@ $script:OrganizationalUnits = @(
     'OU=Postes,DC=nord,DC=demo,DC=local'
     'OU=Communs,OU=Postes,DC=nord,DC=demo,DC=local'
     'OU=Domain Controllers,DC=nord,DC=demo,DC=local'
-) | ForEach-Object { [pscustomobject]@{ Name = ($_ -split ',')[0] -replace '^OU=', ''; DistinguishedName = $_ } }
+) | ForEach-Object { [pscustomobject]@{ Name = ($_ -split ',')[0] -replace '^OU=', ''; DistinguishedName = $_; ObjectClass = 'organizationalUnit'; ObjectGUID = New-FakeADGuid "ou|$_" } }
 $extraOuCount = 0
 if ([int]::TryParse("$env:REPERE_FAKEAD_EXTRA_OUS", [ref]$extraOuCount) -and $extraOuCount -gt 0) {
-    $script:OrganizationalUnits += 1..$extraOuCount | ForEach-Object { $name = 'Site_{0:00}' -f $_; [pscustomobject]@{ Name = $name; DistinguishedName = "OU=$name,OU=Postes,DC=demo,DC=local" } }
+    $script:OrganizationalUnits += 1..$extraOuCount | ForEach-Object {
+        $name = 'Site_{0:00}' -f $_
+        [pscustomobject]@{ Name = $name; DistinguishedName = "OU=$name,OU=Postes,DC=demo,DC=local"; ObjectClass = 'organizationalUnit'; ObjectGUID = New-FakeADGuid "ou|$name" }
+    }
 }
 
 # The fake computers that are on the network, for the online check: ord-01 answers ping, ord-04 blocks it but has
@@ -208,11 +236,17 @@ function New-FakeADStore {
     # demo.local, 10.0.2.x in nord. ORD-03 never logged on, so it has neither: the remote actions then use its name,
     # which the DNS doesn't know. The extra computers (PC-001…) are in 10.1.x.x, each its own: they don't take the
     # sample computers' addresses, which the IP search's checks look for.
+    # Each computer's identity too, as Get-ADComputer returns it by default: its class, objectGUID and SID (its domain's,
+    # RIDs from 2001), and no UPN, as a computer has none unless someone sets one.
     $number = 0
     $extra = 0
     foreach ($computer in $computers) {
         $number++
         $domainName = ($computer.DistinguishedName -split ',' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) }) -join '.'
+        $computer | Add-Member ObjectClass 'computer'
+        $computer | Add-Member ObjectGUID (New-FakeADGuid "computer|$($computer.Name)|$domainName")
+        $computer | Add-Member SID "$($script:DomainSids[$domainName])-$(2000 + $number)"
+        $computer | Add-Member UserPrincipalName $null
         $hasDns = $computer.Name -ne 'ORD-03'
         $computer | Add-Member DNSHostName $(if ($hasDns) { "$($computer.Name).$domainName".ToLowerInvariant() })
         $subnet = if ($domainName -eq 'nord.demo.local') { 2 } else { 1 }
@@ -327,6 +361,7 @@ function New-FakeADStore {
             DistinguishedName        = 'CN=ExchangeActiveSyncDevices,CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local'
         }
     )
+    foreach ($child in $childObjects) { $child | Add-Member ObjectGUID (New-FakeADGuid "child|$($child.DistinguishedName)") }
     # Groups, for Groupes…: each domain's Ordinateurs du domaine (the primary group of every computer but DC1 and
     # ORD-08, RID 515), software and GPO filtering groups, Labo-Principal (ORD-08's primary group, so it lists no member
     # and isn't empty), a domain local group that holds a global one (so ORD-01 belongs to it through that one), a
@@ -354,6 +389,7 @@ function New-FakeADStore {
     ) | ForEach-Object {
         [pscustomobject]@{
             Name = $_.Name; DistinguishedName = "CN=$($_.Name),$($_.Base)"; SID = "$($sid[$_.Domain])-$($_.Rid)"; SamAccountName = $_.Name
+            ObjectClass = 'group'; ObjectGUID = New-FakeADGuid "group|$($_.Name)|$($_.Domain)"
             mail = $_.Mail; ManagedBy = $_.ManagedBy; whenCreated = $today.AddYears(-3) + [timespan]'09:00'; whenChanged = $today.AddDays(-12) + [timespan]'14:00'
             GroupCategory = $_.Category; GroupScope = $_.Scope; Description = $_.Description; Members = @($_.Members); isCriticalSystemObject = $_.Rid -lt 1000
             adminCount = $_.AdminCount
@@ -379,6 +415,13 @@ function New-FakeADStore {
         @{ Given = 'Paul'; Surname = 'Bertrand'; Login = 'pbertrand'; Title = 'Magasinier'; Department = 'Entrepôt'; Logon = -6; PasswordSet = -40; Domain = $nord }
         @{ Given = 'Léa'; Surname = 'Perrin'; Login = 'lperrin'; Title = 'Stagiaire'; Department = 'Accueil'; Logon = -3; PasswordSet = -12; Domain = $demo; Expires = 20 }
         @{ Given = 'Hugo'; Surname = 'Tremblay'; Login = 'htremblay'; Title = "Chef d'atelier"; Department = 'Atelier'; Logon = -1; PasswordSet = -25; Domain = $demo; AdminCount = 1 }
+        # Each domain's built-in accounts, as the domain made them (CN=Users, no first or last name, mail or UPN): the
+        # Administrateur (RID 500), in Admins du domaine, and krbtgt (RID 502), the key distribution center's account,
+        # disabled for good and never signed in with. AD protects both (adminCount 1).
+        @{ Name = 'Administrateur'; Login = 'Administrateur'; Rid = 500; Description = "Compte d'utilisateur d'administration"; Logon = -4; PasswordSet = -60; Domain = $demo; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true }
+        @{ Name = 'krbtgt'; Login = 'krbtgt'; Rid = 502; Description = 'Compte de service du centre de distribution de clés'; Logon = $null; PasswordSet = -730; Domain = $demo; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true; Disabled = $true }
+        @{ Name = 'Administrateur'; Login = 'Administrateur'; Rid = 500; Description = "Compte d'utilisateur d'administration"; Logon = -9; PasswordSet = -75; Domain = $nord; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true }
+        @{ Name = 'krbtgt'; Login = 'krbtgt'; Rid = 502; Description = 'Compte de service du centre de distribution de clés'; Logon = $null; PasswordSet = -700; Domain = $nord; Base = 'CN=Users'; AdminCount = 1; BuiltIn = $true; Disabled = $true }
     )
     if ($env:REPERE_FAKEAD_HOSTILE_USER) {
         $people += @{ Name = 'Compte piege'; Display = '<Bold>Pirate</Bold> {Binding Login} {0} &amp; "x"'; Login = 'piege'; Logon = -30; PasswordSet = -40; Domain = $demo; Disabled = $true }
@@ -388,18 +431,19 @@ function New-FakeADStore {
         $name = if ($person.Name) { $person.Name } else { "$($person.Given) $($person.Surname)" }
         $dns = (($person.Domain -replace 'DC=', '') -split ',') -join '.'
         $passwordSet = $today.AddDays($person.PasswordSet) + [timespan]'09:00'
-        $rid++
+        # A built-in account's RID is its own; the others' follow from 1301, whatever comes between them.
+        if ($person.Rid) { $userRid = $person.Rid } else { $rid++; $userRid = $rid }
         [pscustomobject]@{
-            ObjectClass = 'user'; ObjectGUID = New-FakeADGuid "user|$($person.Login)|$dns"; SID = "$($script:DomainSids[$dns])-$rid"
+            ObjectClass = 'user'; ObjectGUID = New-FakeADGuid "user|$($person.Login)|$dns"; SID = "$($script:DomainSids[$dns])-$userRid"
             adminCount = $person.AdminCount; ProtectedFromAccidentalDeletion = [bool]$person.Protected
             msExchRecipientTypeDetails = $person.Mailbox; 'mS-DS-ConsistencyGuid' = if ($person.Synced) { (New-FakeADGuid "anchor|$($person.Login)").ToByteArray() }
             # When userAccountControl last changed (Enabled, here): msDS-ReplAttributeMetaData's date for it.
             UacChanged = if ($person.UacChanged) { $today.AddDays($person.UacChanged) + [timespan]'16:45' } else { $today.AddYears(-2) + [timespan]'10:00' }
             Name = $name; DisplayName = if ($person.Display) { $person.Display } else { $name }; GivenName = $person.Given; Surname = $person.Surname; SamAccountName = $person.Login
-            UserPrincipalName = "$($person.Login)@$dns"; mail = if ($person.Given) { "$($person.Login)@$dns" }
+            UserPrincipalName = if (-not $person.BuiltIn) { "$($person.Login)@$dns" }; mail = if ($person.Given) { "$($person.Login)@$dns" }
             Title = $person.Title; Department = $person.Department; Description = $person.Description
             Enabled = -not $person.Disabled; LockedOut = [bool]$person.Locked; lockoutTime = if ($person.Locked) { $today.AddHours(-1).ToFileTime() } else { 0 }
-            LastLogonDate = $today.AddDays($person.Logon) + [timespan]'08:30'; PasswordLastSet = $passwordSet; PasswordNeverExpires = [bool]$person.NeverExpires
+            LastLogonDate = if ($null -ne $person.Logon) { $today.AddDays($person.Logon) + [timespan]'08:30' }; PasswordLastSet = $passwordSet; PasswordNeverExpires = [bool]$person.NeverExpires
             'msDS-UserPasswordExpiryTimeComputed' = if ($person.NeverExpires) { [int64]::MaxValue } else { $passwordSet.AddDays(90).ToFileTime() }
             PasswordExpired = -not $person.NeverExpires -and $passwordSet.AddDays(90) -lt (Get-Date)
             DistinguishedName = "CN=$name,$(if ($person.Base) { $person.Base } else { 'OU=Utilisateurs' }),$($person.Domain)"
@@ -424,7 +468,7 @@ function New-FakeADStore {
         }
     }
     # Groups of users: each domain's Utilisateurs du domaine (every user's primary group, RID 513), Admins du domaine
-    # (which the current user can't change), and groups for the accueil (managed by Nathalie Lévy), the VPN and the care
+    # (its Administrateur in it; which the current user can't change), and groups for the accueil (managed by Nathalie Lévy), the VPN and the care
     # staff; DL-Partage-Accueil holds GG-Accueil, so its members belong to it through that one, and Nadia Moreau, of
     # nord.demo.local. GG-Projet-2019 is empty. For Ajouter à un groupe from another domain: nord.demo.local's
     # Personnel-Nord (global: refuses an account of another domain), DL-Imprimantes-Nord (domain local: takes one), and
@@ -443,7 +487,10 @@ function New-FakeADStore {
     ) | ForEach-Object { @{ Name = $_[0]; Base = "OU=Groupes,$demo"; Domain = 'demo.local'; Rid = $_[1]; Category = 'Security'; Scope = $_[2]; Description = $_[3]; Members = @($user.htremblay) } }
     $groups += @(
         @{ Name = 'Utilisateurs du domaine'; Base = "CN=Users,$demo"; Domain = 'demo.local'; Rid = 513; Category = 'Security'; Scope = 'Global'; Description = 'Tous les utilisateurs du domaine'; Members = @() }
-        @{ Name = 'Admins du domaine'; Base = "CN=Users,$demo"; Domain = 'demo.local'; Rid = 512; Category = 'Security'; Scope = 'Global'; Description = 'Administrateurs désignés du domaine'; Members = @(); DenyWrite = $true; AdminCount = 1 }
+        @{ Name = 'Admins du domaine'; Base = "CN=Users,$demo"; Domain = 'demo.local'; Rid = 512; Category = 'Security'; Scope = 'Global'; Description = 'Administrateurs désignés du domaine'
+           Members = @("CN=Administrateur,CN=Users,$demo"); DenyWrite = $true; AdminCount = 1 }
+        @{ Name = 'Admins du domaine'; Base = "CN=Users,$nord"; Domain = 'nord.demo.local'; Rid = 512; Category = 'Security'; Scope = 'Global'; Description = 'Administrateurs désignés du domaine'
+           Members = @("CN=Administrateur,CN=Users,$nord"); DenyWrite = $true; AdminCount = 1 }
         @{ Name = 'GG-Accueil'; Base = "OU=Groupes,$demo"; Domain = 'demo.local'; Rid = 1110; Category = 'Security'; Scope = 'Global'; Description = "Personnel de l'accueil"; ManagedBy = "CN=Nathalie Lévy,OU=Utilisateurs,$demo"
            Members = $user.jbertrand, $user.lperrin }
         @{ Name = 'GG-VPN'; Base = "OU=Groupes,$demo"; Domain = 'demo.local'; Rid = 1111; Category = 'Security'; Scope = 'Global'; Description = 'Accès au VPN'
@@ -463,6 +510,7 @@ function New-FakeADStore {
     ) | ForEach-Object {
         [pscustomobject]@{
             Name = $_.Name; DistinguishedName = "CN=$($_.Name),$($_.Base)"; SID = "$($sid[$_.Domain])-$($_.Rid)"; SamAccountName = $_.Name
+            ObjectClass = 'group'; ObjectGUID = New-FakeADGuid "group|$($_.Name)|$($_.Domain)"
             mail = $_.Mail; ManagedBy = $_.ManagedBy; whenCreated = $today.AddYears(-3) + [timespan]'09:00'; whenChanged = $today.AddDays(-12) + [timespan]'14:00'
             GroupCategory = $_.Category; GroupScope = $_.Scope; Description = $_.Description; Members = @($_.Members); DenyWrite = [bool]$_.DenyWrite
             isCriticalSystemObject = $_.Rid -lt 1000; adminCount = $_.AdminCount
@@ -567,12 +615,13 @@ function Read-FakeADUnary($State) {
 }
 
 function Test-FakeADLike {
-    # AD's -like only knows the * wildcard (a literal * is \2a and a backslash \5c), and never matches an attribute that
-    # isn't set.
+    # AD's -like only knows the * wildcard (a literal * is \2a, a parenthesis \28 or \29, and a backslash \5c), and never
+    # matches an attribute that isn't set. An LDAP filter's value comes here as it was sent, still escaped: unescaped
+    # before, its \2a would be a wildcard.
     param($Value, [string]$Pattern)
 
     if ($null -eq $Value) { return $false }
-    $parts = foreach ($part in $Pattern -split '\*') { [regex]::Escape(($part -replace '\\2a', '*' -replace '\\5c', '\')) }
+    $parts = foreach ($part in $Pattern -split '\*') { [regex]::Escape(($part -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\')) }
     $regex = '^' + ($parts -join '.*') + '$'
     return [regex]::IsMatch($Value, $regex, 'IgnoreCase')
 }
@@ -685,6 +734,60 @@ function Add-FakeADMembership($Copy, [string]$DomainDN, [int]$PrimaryRid) {
     $Copy
 }
 
+function Test-FakeADAsked([string[]]$Properties, [string[]]$Names) {
+    # Whether -Properties asks for one of these: by name, or with *. What's costly to work out (a search's memberships)
+    # is only for those that ask.
+    [bool]@($Properties | Where-Object { $_ -eq '*' -or $Names -contains $_ }).Count
+}
+
+function Select-FakeADProperty {
+    # An object as a Get-AD… cmdlet returns it, at the end, from a copy with everything the fake knows of it: the cmdlet's
+    # default properties ($DefaultProperties[$Kind]), $null for one it hasn't, then those -Properties names, each under
+    # the name asked when the fake keeps it under another ($FakeADAliases), $null for one it hasn't. * adds every
+    # property it has but the constructed ones, which come only by name. Never the fake's own ($FakeOnlyProperties).
+    param(
+        [Parameter(ValueFromPipeline)]$InputObject,
+        [Parameter(Mandatory, Position = 0)][string]$Kind,
+        [Parameter(Position = 1)][string[]]$Properties
+    )
+
+    begin {
+        $all = $Properties -contains '*'
+        $named = @($Properties | Where-Object { $_ -and $_ -ne '*' })
+        $defaults = $script:DefaultProperties[$Kind]
+        $fakeOnly = if ($Kind -eq 'Group') { @($script:FakeOnlyProperties | Where-Object { $_ -ne 'Members' }) } else { $script:FakeOnlyProperties }
+    }
+    process {
+        if ($null -eq $InputObject) { return }
+        $stored = $InputObject.PSObject.Properties
+        # [ordered]: case-insensitive, as property names are.
+        $out = [ordered]@{}
+        # The values as they are: assigned, not output (an if's output would unroll an array of one, MemberOf's).
+        foreach ($name in $defaults) {
+            $property = $stored[$name]
+            if ($property) { $out[$name] = $property.Value } else { $out[$name] = $null }
+        }
+        if ($all) {
+            foreach ($property in $stored) {
+                if ($fakeOnly -notcontains $property.Name -and $script:ConstructedProperties -notcontains $property.Name -and -not $out.Contains($property.Name)) {
+                    $out[$property.Name] = $property.Value
+                }
+            }
+        }
+        foreach ($name in $named) {
+            $property = $stored[$name]
+            if ($property -and $fakeOnly -notcontains $property.Name) {
+                if (-not $out.Contains($property.Name)) { $out[$property.Name] = $property.Value }
+                continue
+            }
+            $alias = $script:FakeADAliases[$name]
+            $property = if ($alias) { $stored[$alias] }
+            if ($property) { $out[$name] = $property.Value } else { $out[$name] = $null }
+        }
+        [pscustomobject]$out
+    }
+}
+
 function Assert-FakeADBaseSearch([string[]]$Properties) {
     # tokenGroups asked for in a search (a filter) rather than of one object by its DN: AD computes it only for one
     # object, and refuses the search, as it did on a real domain.
@@ -766,17 +869,23 @@ function Test-FakeLdapUser($User, [string]$Filter) {
     # The LDAP filters the Utilisateurs page builds: (&(objectCategory=person)(objectClass=user)…) with (anr=…),
     # (lockoutTime>=1), (userAccountControl:1.2.840.113556.1.4.803:=2) for disabled accounts, (description=*…*), and
     # (distinguishedName=…) for one user opened from a group's members, and an OR of logins, UPNs, emails and names
-    # (Liste d'identifiants).
+    # (Liste d'identifiants), and (!(memberOf=<group DN>)) for the accounts not in a group (Ajouter des membres…).
     # anr matches the start of the first name, last name, display name or login, or of « first last »: not the email,
     # which a real DC's default ANR attributes leave out (mail and userPrincipalName are searched for themselves).
-    # An OR inside the AND: whether one of its clauses matches, then taken out of it.
+    # An OR inside the AND: whether one of its clauses matches, then taken out of it; a NOT: whether it doesn't.
     foreach ($inner in [regex]::Matches($Filter, '\(\|(?:\([^()]+\))+\)')) {
         if (-not @([regex]::Matches($inner.Value, '\([^()|]+\)') | Where-Object { Test-FakeLdapUser $User $_.Value }).Count) { return $false }
         $Filter = $Filter.Replace($inner.Value, '')
     }
+    foreach ($inner in [regex]::Matches($Filter, '\(!(\([^()]+\))\)')) {
+        if (Test-FakeLdapUser $User $inner.Groups[1].Value) { return $false }
+        $Filter = $Filter.Replace($inner.Value, '')
+    }
     foreach ($clause in [regex]::Matches($Filter, '\(([^()&|!]+)\)')) {
         $text = $clause.Groups[1].Value
-        $value = if ($text -match '^[^=<>]+[<>]?=(.*)$') { $Matches[1] -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' } else { '' }
+        # As sent ($raw) for the -like clauses, which unescape it themselves (Test-FakeADLike); unescaped for the others.
+        $raw = if ($text -match '^[^=<>]+[<>]?=(.*)$') { $Matches[1] } else { '' }
+        $value = $raw -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\'
         $matched = switch -Regex ($text) {
             '^objectCategory=person$' { $true }
             '^objectClass=user$' { $true }
@@ -786,13 +895,14 @@ function Test-FakeLdapUser($User, [string]$Filter) {
             }
             '^lockoutTime>=1$' { [int64]$User.lockoutTime -ge 1 }
             '^userAccountControl:1\.2\.840\.113556\.1\.4\.803:=2$' { -not $User.Enabled }
-            '^description=' { Test-FakeADLike $User.Description $value }
+            '^description=' { Test-FakeADLike $User.Description $raw }
             '^distinguishedName=' { $User.DistinguishedName -eq $value }
             '^sAMAccountName=' { $User.SamAccountName -eq $value }
-            '^userPrincipalName=' { Test-FakeADLike $User.UserPrincipalName $value }
-            '^mail=' { Test-FakeADLike $User.mail $value }
+            '^userPrincipalName=' { Test-FakeADLike $User.UserPrincipalName $raw }
+            '^mail=' { Test-FakeADLike $User.mail $raw }
             '^displayName=' { $User.DisplayName -and $User.DisplayName -eq $value }
             '^name=' { $User.Name -eq $value }
+            '^memberOf=' { [bool]@($script:Store.Groups | Where-Object { $_.DistinguishedName -eq $value -and $_.Members -contains $User.DistinguishedName }).Count }
             default { throw "Error parsing query: '$Filter'" }
         }
         if (-not $matched) { return $false }
@@ -809,11 +919,14 @@ function Find-FakeADUser([string]$Identity, [string]$DomainDN) {
 
 function Add-FakeADUserComputed($Copy, [string[]]$Properties) {
     # What AD computes or links for a user, added to its copy: userAccountControl (from Enabled and whether the
-    # password expires), directReports (the users whose manager it is, a back link: with -Properties * or by name), and
-    # msDS-ReplAttributeMetaData when asked for (constructed: only by name), with when userAccountControl last changed.
-    # A real DC sends each metadata value as XML ending with a NUL character, which readers strip.
+    # password expires), directReports (the users whose manager it is, a back link: with -Properties * or by name),
+    # msDS-ReplAttributeMetaData when asked for (constructed: only by name), with when userAccountControl last changed,
+    # and msDS-ResultantPSO when asked for (constructed too): the fine-grained password policy that applies to it, if any
+    # ($FakeResultantPso). A real DC sends each metadata value as XML ending with a NUL character, which readers strip.
     $uac = 0x200 -bor $(if (-not $Copy.Enabled) { 0x2 } else { 0 }) -bor $(if ($Copy.PasswordNeverExpires) { 0x10000 } else { 0 })
     $Copy | Add-Member userAccountControl $uac -Force
+    # Its primary group: Utilisateurs du domaine (513) for every user here, as -Properties * shows it on a real DC.
+    if (-not $Copy.PSObject.Properties['PrimaryGroupID']) { $Copy | Add-Member PrimaryGroupID 513 }
     if ($Properties -contains '*' -or $Properties -contains 'directReports') {
         $dn = $Copy.DistinguishedName
         $Copy | Add-Member directReports @($script:Store.Users | Where-Object { $_.Manager -eq $dn } | ForEach-Object DistinguishedName) -Force
@@ -825,6 +938,7 @@ function Add-FakeADUserComputed($Copy, [string[]]$Properties) {
             "<DS_REPL_ATTR_META_DATA>`n`t<pszAttributeName>description</pszAttributeName>`n`t<dwVersion>1</dwVersion>`n`t<ftimeLastOriginatingChange>2024-01-10T15:00:00Z</ftimeLastOriginatingChange>`n</DS_REPL_ATTR_META_DATA>`n`0"
         ) -Force
     }
+    if ($Properties -contains 'msDS-ResultantPSO') { $Copy | Add-Member 'msDS-ResultantPSO' $script:FakeResultantPso[[string]$Copy.SamAccountName] -Force }
     $Copy
 }
 
@@ -849,17 +963,22 @@ function Get-ADUser {
     Write-FakeADLog @{ Command = 'Get-ADUser'; LDAPFilter = $LDAPFilter; Identity = $Identity; Server = $Server
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }) }
     $domainDN = Resolve-FakeADDomain $Server
+    # Its default properties and those asked for (Select-FakeADProperty): tokenGroups and the other constructed ones only
+    # by name, as the real cmdlet's.
     if ($Identity) {
         $user = Find-FakeADUser $Identity $domainDN
         if ($Properties -contains 'tokenGroups' -and $user.DenyTokenGroups) { throw [ADException]::new('Insufficient access rights to perform the operation', 8344) }
         $copy = Add-FakeADMembership ($user | Select-Object *) $domainDN 513
-        # tokenGroups only when asked for, like the real cmdlet's constructed attributes.
-        if ($Properties -notcontains 'tokenGroups') { $copy.PSObject.Properties.Remove('tokenGroups') }
-        return Add-FakeADUserComputed $copy $Properties
+        return Add-FakeADUserComputed $copy $Properties | Select-FakeADProperty User $Properties
     }
     Assert-FakeADBaseSearch $Properties
+    $membership = Test-FakeADAsked $Properties 'MemberOf', 'PrimaryGroup'
     $script:Store.Users | Where-Object { (Test-FakeADInDomain $_.DistinguishedName $domainDN) -and (Test-FakeLdapUser $_ $LDAPFilter) } |
-        Select-Object -First $ResultSetSize | Select-Object *
+        Select-Object -First $ResultSetSize | ForEach-Object {
+            $copy = $_ | Select-Object *
+            if ($membership) { $copy = Add-FakeADMembership $copy $domainDN 513 }
+            Add-FakeADUserComputed $copy $Properties
+        } | Select-FakeADProperty User $Properties
 }
 
 function Unlock-ADAccount {
@@ -981,8 +1100,8 @@ function Get-ADDomain {
 }
 
 function Get-ADComputer {
-    # A search with -Filter, one with -LDAPFilter (the computers a selection names by DN: Test-FakeLdapMember), or one
-    # computer by its DN (-Identity).
+    # A search with -Filter, one with -LDAPFilter (the computers a selection names by DN, or Ajouter des membres…'s,
+    # by the start of their name and not in the group: Test-FakeLdapMember), or one computer by its DN (-Identity).
     [CmdletBinding(DefaultParameterSetName = 'Filter')]
     param(
         [Parameter(Mandatory, ParameterSetName = 'Filter')]
@@ -1000,9 +1119,10 @@ function Get-ADComputer {
 
         # A search's results at most (logged, for the tests that check a search is bounded).
         [Parameter(ParameterSetName = 'Filter')]
+        [Parameter(ParameterSetName = 'LDAPFilter')]
         [int]$ResultSetSize = [int]::MaxValue,
 
-        # Accepted for compatibility: the fake computers already have every property.
+        # Its default properties and these (Select-FakeADProperty).
         [string[]]$Properties,
 
         [string]$Server
@@ -1011,20 +1131,21 @@ function Get-ADComputer {
     Write-FakeADLog @{ Command = 'Get-ADComputer'; Filter = $Filter; LDAPFilter = $LDAPFilter; Identity = $Identity; SearchBase = $SearchBase; Server = $Server
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }) }
     $domainDN = Resolve-FakeADDomain $Server
+    if ($Identity) {
+        # A copy, with what Groupes… reads: its direct groups (MemberOf), its primary group, and the SIDs of every
+        # security group it belongs to, nested ones included (tokenGroups, by name only).
+        $computer = Find-FakeADComputer $Identity $domainDN
+        return Add-FakeADMembership ($computer | Select-Object *) $domainDN $computer.PrimaryGroupID | Select-FakeADProperty Computer $Properties
+    }
+    Assert-FakeADBaseSearch $Properties
+    # A search's: its memberships only for -Properties MemberOf, PrimaryGroup or *.
+    $membership = Test-FakeADAsked $Properties 'MemberOf', 'PrimaryGroup'
+    $copy = { process { if ($membership) { Add-FakeADMembership ($_ | Select-Object *) $domainDN $_.PrimaryGroupID } else { $_ } } }
     if ($LDAPFilter) {
         return $script:Store.Computers | Where-Object {
             (Test-FakeADInDomain $_.DistinguishedName $domainDN) -and (Test-FakeLdapMember ([pscustomobject]@{ DistinguishedName = $_.DistinguishedName; ObjectClass = 'computer'; Name = $_.Name; sAMAccountName = $_.SamAccountName; PrimaryGroupID = $_.PrimaryGroupID }) $LDAPFilter $domainDN)
-        } | Select-Object *
+        } | Select-Object -First $ResultSetSize | & $copy | Select-FakeADProperty Computer $Properties
     }
-    if ($Identity) {
-        # A copy, with what Groupes… reads: its direct groups (MemberOf), its primary group, and the SIDs of every
-        # security group it belongs to, nested ones included (tokenGroups).
-        $computer = Find-FakeADComputer $Identity $domainDN
-        $copy = Add-FakeADMembership ($computer | Select-Object *) $domainDN $computer.PrimaryGroupID
-        if ($Properties -notcontains 'tokenGroups') { $copy.PSObject.Properties.Remove('tokenGroups') }
-        return $copy
-    }
-    Assert-FakeADBaseSearch $Properties
     $computers = $script:Store.Computers | Where-Object { Test-FakeADInDomain $_.DistinguishedName $domainDN }
     if ($SearchBase) {
         $ouDNs = @(Get-FakeADOrganizationalUnitList | Where-Object { Test-FakeADInDomain $_.DistinguishedName $domainDN }).DistinguishedName
@@ -1033,7 +1154,7 @@ function Get-ADComputer {
         }
         $computers = $computers | Where-Object { $_.DistinguishedName.EndsWith(",$SearchBase", [System.StringComparison]::OrdinalIgnoreCase) }
     }
-    Select-FakeADObject $computers $Filter $PSCmdlet.SessionState | Select-Object -First $ResultSetSize
+    Select-FakeADObject $computers $Filter $PSCmdlet.SessionState | Select-Object -First $ResultSetSize | & $copy | Select-FakeADProperty Computer $Properties
 }
 
 function Get-ADOrganizationalUnit {
@@ -1042,12 +1163,16 @@ function Get-ADOrganizationalUnit {
         [Parameter(Mandatory)]
         [string]$Filter,
 
+        # Its default properties and these (Select-FakeADProperty).
+        [string[]]$Properties,
+
         [string]$Server
     )
 
     Write-FakeADLog @{ Command = 'Get-ADOrganizationalUnit'; Filter = $Filter; Server = $Server }
     $domainDN = Resolve-FakeADDomain $Server
-    Select-FakeADObject @(Get-FakeADOrganizationalUnitList | Where-Object { Test-FakeADInDomain $_.DistinguishedName $domainDN }) $Filter
+    Select-FakeADObject @(Get-FakeADOrganizationalUnitList | Where-Object { Test-FakeADInDomain $_.DistinguishedName $domainDN }) $Filter |
+        Select-FakeADProperty OrganizationalUnit $Properties
 }
 
 function Test-FakeLdapMember($Object, [string]$Filter, [string]$DomainDN, [switch]$GlobalCatalog) {
@@ -1128,14 +1253,31 @@ function Get-ADObject {
     Write-FakeADLog @{ Command = 'Get-ADObject'; Identity = $Identity; Filter = $Filter; LDAPFilter = $LDAPFilter; SearchBase = $SearchBase; SearchScope = $SearchScope
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }); IncludeDeletedObjects = [bool]$IncludeDeletedObjects; Server = $Server }
     $domainDN = Resolve-FakeADDomain $Server
+    # Every object found is returned with the cmdlet's default properties and those asked for (Select-FakeADProperty).
+    # A user, computer or group, from a copy with what -Properties may ask of it besides what the fake keeps: a user's
+    # primaryGroupID (always 513 here), and its direct groups (MemberOf, as the domain asked knows them) when asked for.
+    $memberOf = Test-FakeADAsked $Properties 'MemberOf'
+    $complete = {
+        process {
+            $copy = $_ | Select-Object *
+            if ($copy.ObjectClass -eq 'user') { $copy | Add-Member PrimaryGroupID 513 -Force }
+            if ($copy.ObjectClass -eq 'group') { $copy | Add-Member member @($copy.Members) -Force }
+            if ($memberOf) {
+                $dn = $copy.DistinguishedName
+                $copy | Add-Member MemberOf @($script:Store.Groups | Where-Object { $_.Members -contains $dn -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) } | ForEach-Object DistinguishedName) -Force
+            }
+            $copy
+        }
+    }
     # The forest's lifetimes: tombstoneLifetime set, as in a forest created since Windows Server 2003 SP1, and
     # msDS-deletedObjectLifetime not, which then is the tombstone's ([MS-ADTS] 3.1.1.1.5.1).
     if ($Identity -eq "CN=Directory Service,CN=Windows NT,CN=Services,$script:ConfigurationDN") {
-        return [pscustomobject]@{ Name = 'Directory Service'; DistinguishedName = $Identity; ObjectClass = 'nTDSService'; tombstoneLifetime = 180; 'msDS-deletedObjectLifetime' = $null }
+        return [pscustomobject]@{ Name = 'Directory Service'; DistinguishedName = $Identity; ObjectClass = 'nTDSService'; tombstoneLifetime = 180; 'msDS-deletedObjectLifetime' = $null } |
+            Select-FakeADProperty Object $Properties
     }
     if ($Identity -and $IncludeDeletedObjects) {
         $deleted = Find-FakeADDeleted $Identity $domainDN
-        if ($deleted) { return $deleted | Select-Object * -ExcludeProperty FakeSaved }
+        if ($deleted) { return $deleted | Select-FakeADProperty Object $Properties }
     }
     $globalCatalog = $Server -match ':3268$'
     if (-not $Identity) { Assert-FakeADBaseSearch $Properties }
@@ -1144,45 +1286,25 @@ function Get-ADObject {
         $id = $Matches[1]
         return $script:Store.ChildObjects | Where-Object {
             $_.ObjectClass -eq 'msFVE-RecoveryInformation' -and $_.Name -like "*{$id*" -and (Test-FakeADInDomain $_.DistinguishedName $domainDN)
-        } | Select-Object -First $ResultSetSize | Select-Object Name, DistinguishedName, ObjectClass
+        } | Select-Object -First $ResultSetSize | Select-FakeADProperty Object $Properties
     }
     if ($LDAPFilter) {
-        $objects = @(
-            foreach ($user in $script:Store.Users) { [pscustomobject]@{ Name = $user.Name; DistinguishedName = $user.DistinguishedName; ObjectClass = 'user'; sAMAccountName = $user.SamAccountName; DisplayName = $user.DisplayName; GivenName = $user.GivenName; Surname = $user.Surname; PrimaryGroupID = 513 } }
-            foreach ($computer in $script:Store.Computers) { [pscustomobject]@{ Name = $computer.Name; DistinguishedName = $computer.DistinguishedName; ObjectClass = 'computer'; sAMAccountName = $computer.SamAccountName; PrimaryGroupID = $computer.PrimaryGroupID } }
-            foreach ($group in $script:Store.Groups) { [pscustomobject]@{ Name = $group.Name; DistinguishedName = $group.DistinguishedName; ObjectClass = 'group'; sAMAccountName = $group.SamAccountName; PrimaryGroupID = $null } }
-        )
-        # -Properties primaryGroupID: only when asked for, as the real cmdlet's.
-        $read = @('Name', 'DistinguishedName', 'ObjectClass', 'sAMAccountName') + @(if ($Properties -contains 'primaryGroupID') { 'PrimaryGroupID' })
-        $matched = $objects | Where-Object { ($globalCatalog -or (Test-FakeADInDomain $_.DistinguishedName $domainDN)) -and (Test-FakeLdapMember $_ $LDAPFilter $domainDN -GlobalCatalog:$globalCatalog) } |
-            Select-Object -First $ResultSetSize | Select-Object $read
-        # -Properties MemberOf: each one's direct groups, as the domain asked knows them (Add-FakeADMembership).
-        if ($Properties -notcontains 'MemberOf') { return $matched }
-        return $matched | ForEach-Object {
-            $dn = $_.DistinguishedName
-            $_ | Add-Member -NotePropertyName MemberOf -NotePropertyValue @($script:Store.Groups | Where-Object { $_.Members -contains $dn -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) } | ForEach-Object DistinguishedName) -PassThru
-        }
+        # The users, computers and groups, as Test-FakeLdapMember reads them (a user's primary group is 513 there too).
+        $objects = @($script:Store.Users) + @($script:Store.Computers) + @($script:Store.Groups)
+        return $objects | Where-Object { ($globalCatalog -or (Test-FakeADInDomain $_.DistinguishedName $domainDN)) -and (Test-FakeLdapMember $_ $LDAPFilter $domainDN -GlobalCatalog:$globalCatalog) } |
+            Select-Object -First $ResultSetSize | & $complete | Select-FakeADProperty Object $Properties
     }
     if ($Identity) {
         $user = $script:Store.Users | Where-Object { ($_.DistinguishedName -eq $Identity -or "$($_.ObjectGUID)" -eq $Identity) -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) }
         $group = $script:Store.Groups | Where-Object { $_.DistinguishedName -eq $Identity -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) }
-        if ($user) { return [pscustomobject]@{ Name = $user.Name; DistinguishedName = $user.DistinguishedName; ObjectClass = 'user'; ObjectGUID = $user.ObjectGUID; sAMAccountName = $user.SamAccountName } }
-        if ($group) { return [pscustomobject]@{ Name = $group.Name; DistinguishedName = $group.DistinguishedName; ObjectClass = 'group'; sAMAccountName = $group.SamAccountName } }
-        $computer = Find-FakeADComputer $Identity $domainDN
-        return [pscustomobject]@{
-            Name                            = $computer.Name
-            DistinguishedName               = $computer.DistinguishedName
-            ObjectClass                     = 'computer'
-            sAMAccountName                  = $computer.SamAccountName
-            ProtectedFromAccidentalDeletion = $computer.ProtectedFromAccidentalDeletion
-            PrimaryGroupID                  = $computer.PrimaryGroupID
-        }
+        $found = if ($user) { $user } elseif ($group) { $group } else { Find-FakeADComputer $Identity $domainDN }
+        return $found | & $complete | Select-FakeADProperty Object $Properties
     }
     if ($SearchScope -ne 'OneLevel') { throw 'The fake AD only lists the objects directly under a computer or a user (-SearchScope OneLevel).' }
     if (-not ($script:Store.Users | Where-Object { $_.DistinguishedName -eq $SearchBase -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) })) {
         $null = Find-FakeADComputer $SearchBase $domainDN
     }
-    Select-FakeADObject @(Get-FakeADChildObject $SearchBase) $Filter
+    Select-FakeADObject @(Get-FakeADChildObject $SearchBase) $Filter | Select-FakeADProperty Object $Properties
 }
 
 function Get-ADRootDSE {
@@ -1288,7 +1410,8 @@ function New-ADUser {
     $user.ProtectedFromAccidentalDeletion = $false; $user.DenyWrite = $false; $user.DenyAttributes = @(); $user.DenyTokenGroups = $false
     $user.badPwdCount = 0; $user.whenCreated = Get-Date; $user.whenChanged = Get-Date; $user.UacChanged = Get-Date
     $script:Store.Users = @($script:Store.Users) + $user
-    if ($PassThru) { $user | Select-Object * }
+    # -PassThru: the account with Get-ADUser's default properties, as the real cmdlet returns it.
+    if ($PassThru) { $user | Select-FakeADProperty User }
 }
 
 function Set-ADComputer {
@@ -2075,6 +2198,15 @@ function Start-ScheduledTask {
     if ($command -match 'schtasks\.exe /Delete' -and -not ($command -match 'show rule name=(\S+) >nul \|\|' -and $rules -contains $Matches[1])) { $script:Store.Tasks.Remove($key) }
 }
 
+function Stop-ScheduledTask {
+    # Nothing to stop: a fake task does all it does as it starts. Noted, so the tests see a task that didn't end stopped.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Same parameters as the real one.')]
+    [CmdletBinding()]
+    param($CimSession, [string]$TaskName, [string]$TaskPath = '\')
+    $null = Get-FakeTaskKey $CimSession $TaskPath $TaskName
+    Write-FakeADLog @{ Command = 'Stop-ScheduledTask'; Server = $CimSession.FakeHost; TaskName = $TaskName }
+}
+
 function Unregister-ScheduledTask {
     # As the real one: it asks first (ConfirmImpact High), and a DCOM session refuses -Confirm, which PowerShell 7.6 and
     # later report as a disposed CancellationTokenSource, whatever -ErrorAction says (#316).
@@ -2131,14 +2263,18 @@ function Test-FakeLdapGroup($Group, [string]$Filter) {
     }
     foreach ($clause in [regex]::Matches($Filter, '\(([^()&|!]+)\)')) {
         $text = $clause.Groups[1].Value
-        $value = if ($text -match '^[^=<>]+=(.*)$') { $Matches[1] -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\' } else { '' }
+        # As sent ($raw) for the -like clauses, which unescape it themselves (Test-FakeADLike); unescaped for the others.
+        $raw = if ($text -match '^[^=<>]+=(.*)$') { $Matches[1] } else { '' }
+        $value = $raw -replace '\\2a', '*' -replace '\\28', '(' -replace '\\29', ')' -replace '\\5c', '\'
         $matched = switch -Regex ($text) {
             '^objectCategory=group$' { $true }
-            '^name=' { Test-FakeADLike $Group.Name $value }
+            '^name=' { Test-FakeADLike $Group.Name $raw }
             '^sAMAccountName=' { $Group.SamAccountName -eq $value }
-            '^description=' { Test-FakeADLike $Group.Description $value }
+            '^description=' { Test-FakeADLike $Group.Description $raw }
             '^anr=' { [bool]@($Group.Name, $Group.SamAccountName | Where-Object { $_ -and $_.StartsWith($value, [System.StringComparison]::OrdinalIgnoreCase) }).Count }
             '^member=' { $Group.Members -contains $value }
+            # The groups in a group (Ajouter des membres… leaves its members out: (!(memberOf=<DN>))).
+            '^memberOf=' { [bool]@($script:Store.Groups | Where-Object { $_.DistinguishedName -eq $value -and $_.Members -contains $Group.DistinguishedName }).Count }
             # groupType's bits: 4 domain local, 8 universal (tests\Test-RepereAD.ps1 picks one of each).
             '^groupType:1\.2\.840\.113556\.1\.4\.803:=4$' { $Group.GroupScope -eq 'DomainLocal' }
             '^groupType:1\.2\.840\.113556\.1\.4\.803:=8$' { $Group.GroupScope -eq 'Universal' }
@@ -2201,18 +2337,16 @@ function Get-ADGroup {
     Write-FakeADLog @{ Command = 'Get-ADGroup'; Identity = $Identity; Filter = $Filter; LDAPFilter = $LDAPFilter; Properties = $Properties -join ','; Server = $Server
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }) }
     $domainDN = Resolve-FakeADDomain $Server
-    $read = 'Name', 'DistinguishedName', 'SID', 'GroupCategory', 'GroupScope', 'Description', 'SamAccountName', 'mail', 'ManagedBy', 'whenCreated', 'whenChanged',
-            @{ Name = 'member'; Expression = { @($_.Members) } }
-    # Not among the cmdlet's default properties: only when asked for, as the real cmdlet returns them.
-    $read += @('isCriticalSystemObject', 'adminCount' | Where-Object { $Properties -contains $_ })
+    # Each group from a copy with its member list as AD has it (member), then its default properties and those asked for
+    # (Select-FakeADProperty): member, Description and the others only when asked for, tokenGroups only by name.
+    $copy = { process { $_ | Select-Object *, @{ Name = 'member'; Expression = { @($_.Members) } } } }
     $inDomain = @($script:Store.Groups | Where-Object { Test-FakeADInDomain $_.DistinguishedName $domainDN })
     if ($Filter -or $LDAPFilter) { Assert-FakeADBaseSearch $Properties }
-    if ($Filter) { return Select-FakeADObject $inDomain $Filter | Select-Object -First $ResultSetSize | Select-Object $read }
-    if ($LDAPFilter) { return $inDomain | Where-Object { Test-FakeLdapGroup $_ $LDAPFilter } | Select-Object -First $ResultSetSize | Select-Object $read }
-    $copy = Add-FakeADMembership (Find-FakeADGroup $Identity $domainDN | Select-Object $read) $domainDN 0
-    # tokenGroups only when asked for, like the real cmdlet's constructed attributes.
-    if ($Properties -notcontains 'tokenGroups') { $copy.PSObject.Properties.Remove('tokenGroups') }
-    $copy
+    # A search's: its own groups (MemberOf) only for -Properties MemberOf or *.
+    $membership = { process { if (Test-FakeADAsked $Properties 'MemberOf') { Add-FakeADMembership $_ $domainDN 0 } else { $_ } } }
+    if ($Filter) { return Select-FakeADObject $inDomain $Filter | Select-Object -First $ResultSetSize | & $copy | & $membership | Select-FakeADProperty Group $Properties }
+    if ($LDAPFilter) { return $inDomain | Where-Object { Test-FakeLdapGroup $_ $LDAPFilter } | Select-Object -First $ResultSetSize | & $copy | & $membership | Select-FakeADProperty Group $Properties }
+    Add-FakeADMembership (Find-FakeADGroup $Identity $domainDN | & $copy) $domainDN 0 | Select-FakeADProperty Group $Properties
 }
 
 function Get-FakeADMemberDN($Member, [string]$DomainDN) {
@@ -2275,6 +2409,32 @@ function Get-ADDefaultDomainPasswordPolicy {
     [pscustomobject]@{ LockoutThreshold = 5; LockoutDuration = [timespan]'00:30:00'; LockoutObservationWindow = [timespan]'00:30:00'; MinPasswordLength = 10 }
 }
 
+# demo.local's fine-grained password policy (a PSO, by its DN), stricter than the domain's: 3 bad passwords within 30
+# minutes lock the account for 60 minutes. It applies to Hugo Tremblay (by login: his msDS-ResultantPSO), once an admin.
+$script:FakePsos = @{
+    'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local' = [pscustomobject]@{
+        Name = 'PSO-Admins'; DistinguishedName = 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local'; Precedence = 10
+        LockoutThreshold = 3; LockoutDuration = [timespan]'01:00:00'; LockoutObservationWindow = [timespan]'00:30:00'; MinPasswordLength = 15
+    }
+}
+$script:FakeResultantPso = @{ htremblay = 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local' }
+
+function Get-ADFineGrainedPasswordPolicy {
+    # A fine-grained password policy by its DN ($FakePsos), in the domain -Server names.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Identity,
+        [string]$Server
+    )
+
+    Write-FakeADLog @{ Command = 'Get-ADFineGrainedPasswordPolicy'; Identity = $Identity; Server = $Server }
+    $domainDN = Resolve-FakeADDomain $Server
+    $pso = $script:FakePsos[$Identity]
+    if (-not $pso -or -not (Test-FakeADInDomain $Identity $domainDN)) { throw "Cannot find an object with identity: '$Identity' under: '$domainDN'." }
+    $pso
+}
+
 function Set-ADAccountExpiration {
     [CmdletBinding()]
     param(
@@ -2305,4 +2465,4 @@ function Clear-ADAccountExpiration {
     $user.AccountExpirationDate = $null
 }
 
-Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
+Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Stop-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance

@@ -136,15 +136,18 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
     $children.Count
 }
 
-function Get-BitLockerKey([string]$DistinguishedName, [string]$Server) {
+function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$NoPassword) {
     # The BitLocker recovery information stored under a computer. Each object is named "<date>{<key ID>}", and says
     # which volume it's for (msFVE-VolumeGuid, 16 bytes). Reading the recovery password needs extra AD rights; without
     # them it's empty. When sorts: the moment in UTC, seconds kept, as two keys of a disk can be saved in the same minute
     # (a key renewed right after the installation) or an hour apart that the local time shows the other way round (the
     # autumn's change of time). A name that isn't a date has none (MinValue): it sorts last, and Update-BitLockerStatus
     # makes its key a disk of its own rather than an old one. Date is the local time as text, for a spreadsheet
-    # (yyyy-MM-dd HH:mm, or the name's text when it isn't a date); DateLabel is shown.
-    $keys = Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $DistinguishedName -SearchScope OneLevel -Properties 'msFVE-RecoveryPassword', 'msFVE-VolumeGuid' -ErrorAction Stop
+    # (yyyy-MM-dd HH:mm, or the name's text when it isn't a date); DateLabel is shown. -NoPassword: the recovery
+    # password isn't asked for (RecoveryPassword $null), so reading the keys isn't a read of their passwords, which AD
+    # may audit.
+    $properties = @(if (-not $NoPassword) { 'msFVE-RecoveryPassword' }) + 'msFVE-VolumeGuid'
+    $keys = Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $DistinguishedName -SearchScope OneLevel -Properties $properties -ErrorAction Stop
     foreach ($key in $keys) {
         $date, $keyId = $key.Name, ''
         $label = $date
@@ -165,51 +168,101 @@ function Get-BitLockerKey([string]$DistinguishedName, [string]$Server) {
             Date              = $date
             DateLabel         = $label
             KeyId             = $keyId
-            RecoveryPassword  = $key.'msFVE-RecoveryPassword'
+            RecoveryPassword  = if ($NoPassword) { $null } else { $key.'msFVE-RecoveryPassword' }
             VolumeId          = if ($volume -is [byte[]] -and $volume.Length -eq 16) { [guid]::new($volume).ToString() } else { '' }
             DistinguishedName = $key.DistinguishedName
         }
     }
 }
 
-function Format-BitLockerKey($Computers, [switch]$WithOthers) {
-    # The keys of each computer, as text to show (and copy) before anything happens to them. -WithOthers (Supprimer de
-    # l'AD): the other objects under it too, deleted with it (a Hyper-V entry, what some software keeps there), each
-    # with its kind; Others then says how many there are.
+function Format-BitLockerKey($Computers, [switch]$WithOthers, [switch]$WithPasswords) {
+    # The keys of each computer, as text, before anything happens to them: Text, and Keys, how many. By their date and
+    # ID, their recovery passwords not read (Get-BitLockerKey -NoPassword): Supprimer de l'AD's confirmation shows them
+    # so. -WithPasswords: each one's recovery password too, read then, for Copier les clés to copy. -WithOthers
+    # (Supprimer de l'AD): the other objects under it too, deleted with it (a Hyper-V entry, what some software keeps
+    # there), each with its kind; Others says how many there are.
     $others = 0
+    $count = 0
     $sections = foreach ($computer in $Computers) {
         try {
-            $keys = @(Get-BitLockerKey $computer.DistinguishedName $computer.Domain | Sort-Object When -Descending)
+            $keys = @(Get-BitLockerKey $computer.DistinguishedName $computer.Domain -NoPassword:(-not $WithPasswords) | Sort-Object When -Descending)
             $more = @(if ($WithOthers) {
                 Get-ADObject -Server $computer.Domain -Filter "-not (objectClass -eq 'msFVE-RecoveryInformation')" -SearchBase $computer.DistinguishedName -SearchScope OneLevel -ErrorAction Stop
             })
             $others += $more.Count
+            $count += $keys.Count
             $also = if ($more.Count) { "`n  " + ((Tr 'Aussi supprimé : {0}') -f (@($more | ForEach-Object { "$($_.Name) ($(@($_.ObjectClass)[-1]))" }) -join ', ')) }
             if (-not $keys.Count) {
                 ((Tr '{0} : aucune clé BitLocker') -f $computer.ComputerName) + $also
                 continue
             }
-            $lines = foreach ($key in $keys) {
-                $password = if ($key.RecoveryPassword) { $key.RecoveryPassword } else { Tr 'non lisible (droits insuffisants)' }
-                "  {0}  ID {1}`n  {2}`n    {3}" -f $key.DateLabel, $key.KeyId, (Tr 'Mot de passe de récupération :'), $password
+            if ($WithPasswords) {
+                $lines = foreach ($key in $keys) {
+                    $password = if ($key.RecoveryPassword) { $key.RecoveryPassword } else { Tr 'non lisible (droits insuffisants)' }
+                    "  {0}  ID {1}`n  {2}`n    {3}" -f $key.DateLabel, $key.KeyId, (Tr 'Mot de passe de récupération :'), $password
+                }
+                "$($computer.ComputerName)`n$($lines -join "`n`n")$also"
+                continue
             }
-            "$($computer.ComputerName)`n$($lines -join "`n`n")$also"
+            $title = if ($keys.Count -eq 1) { (Tr '{0} : 1 clé BitLocker') -f $computer.ComputerName } else { (Tr '{0} : {1} clés BitLocker') -f $computer.ComputerName, $keys.Count }
+            $lines = foreach ($key in $keys) { "  {0}  ID {1}" -f $key.DateLabel, $key.KeyId }
+            "$title`n$($lines -join "`n")$also"
         }
         catch {
             (Tr '{0} : clés BitLocker non lues ({1})') -f $computer.ComputerName, $_.Exception.Message
         }
     }
-    if ($WithOthers) { @{ Text = $sections -join "`n`n"; Others = $others } } else { $sections -join "`n`n" }
+    @{ Text = $sections -join "`n`n"; Others = $others; Keys = $count }
 }
 
 function Read-ComputerContent($Computers) {
-    # On a search runspace: what Supprimer de l'AD says goes with the computers.
+    # On a search runspace: what Supprimer de l'AD says goes with the computers, the keys without their passwords.
     Format-BitLockerKey $Computers -WithOthers
 }
 
+function Read-ComputerKeyCopy($Computers) {
+    # On a search runspace: the keys Copier les clés copies, from Supprimer de l'AD's confirmation, their recovery
+    # passwords read only now.
+    Format-BitLockerKey $Computers -WithPasswords
+}
+
+function Start-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Computers) {
+    # Copier les clés, in Supprimer de l'AD's confirmation: the keys read again with their passwords, in the background,
+    # the confirmation's pointer saying so. Meanwhile Supprimer and Copier les clés wait, so the keys are read before
+    # they're deleted, and asked once. Then Complete-ComputerKeyCopy.
+    $dialog = [System.Windows.Window]::GetWindow($Button)
+    $ok = [System.Windows.LogicalTreeHelper]::FindLogicalNode($dialog, 'dialog_ok')
+    $Button.IsEnabled = $false
+    if ($ok) { $ok.IsEnabled = $false }
+    Enter-BusyWindow $dialog
+    try {
+        Start-BackgroundRead -Command 'Read-ComputerKeyCopy' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Format-BitLockerKey', 'Get-BitLockerKey' `
+            -Timeout (Get-ReadTimeout @($Computers).Count) -Context @{ Button = $Button; Dialog = $dialog } -OnDone {
+            param($context, $read, $problem)
+            Complete-ComputerKeyCopy $context.Button $context.Dialog $read $problem
+        }
+    }
+    catch { Complete-ComputerKeyCopy $Button $dialog $null $_.Exception.Message }
+}
+
+function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dialog, $Read, [string]$Problem) {
+    # The keys read for Copier les clés: copied as a secret, or why not, said by the button and under it; Supprimer
+    # usable again. Nothing is copied once the confirmation has closed (Annuler, Échap): no one asked any more.
+    Exit-BusyWindow $Dialog
+    if (-not $Dialog.IsVisible) { return }
+    $Button.IsEnabled = $true
+    Update-DialogOk $Button
+    if ($Problem -or -not $Read) {
+        $reason = if ($Problem) { ConvertTo-FrenchError $Problem } else { Tr 'AD n''a rien renvoyé' }
+        Set-BitLockerCopyStatus $Button $false ((Tr 'Clés non lues : {0}') -f $reason)
+        return
+    }
+    Copy-BitLockerKeyText $Button $Read.Text $Read.Keys
+}
 # Supprimer de l'AD for more computers than this asks for their number to be typed: one OK can't delete a whole search.
-# $env:REPERE_TYPE_TO_CONFIRM_ABOVE, for the UI tests, sets another (the sample data is small).
-$script:TypeToConfirmAbove = if ($env:REPERE_TYPE_TO_CONFIRM_ABOVE) { [int]$env:REPERE_TYPE_TO_CONFIRM_ABOVE } else { 25 }
+# $env:REPERE_TYPE_TO_CONFIRM_ABOVE, for the UI tests, sets another (the sample data is small), with the fake AD only
+# (Get-TestHook): this file loads once the main script knows whether it is in use.
+$script:TypeToConfirmAbove = [int]((Get-TestHook TYPE_TO_CONFIRM_ABOVE) ?? 25)
 
 function Get-DomainControllerDN([string]$Domain) {
     # The DNs of a domain's controllers: its computers whose primary group is Domain Controllers (516), or Read-only
@@ -275,7 +328,8 @@ function Read-ComputerGuard($Computers, [bool]$WithContents) {
     # On a search runspace: Get-ComputerGuard, whose queries would otherwise hold the window for a slow or unreachable
     # DC's timeout. The computers are copies (ConvertTo-ReadComputer), so those allowed come back by their place in the
     # selection (Allowed), for the window's thread to take its own rows. With $WithContents (Supprimer de l'AD), what
-    # goes with those allowed too (Read-ComputerContent): one read before its confirmation, not two.
+    # goes with those allowed too (Read-ComputerContent, the keys without their passwords): one read before its
+    # confirmation, not two.
     for ($i = 0; $i -lt $Computers.Count; $i++) { $Computers[$i].Index = $i }
     $guard = Get-ComputerGuard $Computers
     $contents = if ($WithContents -and $guard.Allowed.Count) { Read-ComputerContent $guard.Allowed }
@@ -285,13 +339,13 @@ function Read-ComputerGuard($Computers, [bool]$WithContents) {
 function Start-ComputerGuard([string]$Title, [string]$Icon, $Computers, [scriptblock]$OnAllowed, [switch]$WithContents, [System.Windows.Window]$Owner, $Context) {
     # Désactiver, Supprimer de l'AD and Déplacer vers: their guard read in the background (Read-ComputerGuard), the
     # window usable meanwhile, then on the window's thread & $OnAllowed $allowed $skipped $contents $Context, or
-    # Show-ComputerGuard when every computer is left alone. One at a time: another click on any of the three while it
-    # reads is ignored (Start-WindowRead), so a double click asks once. A read that fails allows nothing: each computer
-    # is said not done, as a domain AD can't say the controllers of is refused. $Owner: the window what it says opens
-    # over (a computer's Propriétés), the main one without.
+    # Show-ComputerGuard when every computer is left alone. One at a time for the same computers: another click on any
+    # of the three while it reads them is ignored (Start-WindowRead), so a double click asks once. A read that fails
+    # allows nothing: each computer is said not done, as a domain AD can't say the controllers of is refused. $Owner:
+    # the window what it says opens over (a computer's Propriétés), and whose pointer says it reads; the main one without.
     $Computers = @($Computers)
     if (-not $Computers.Count) { return }
-    Start-WindowRead -Kind 'ComputerGuard' -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
+    Start-WindowRead -Kind 'ComputerGuard' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
         -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey' `
         -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout $Computers.Count) -Context @{ Computers = $Computers; Title = $Title; Icon = $Icon; OnAllowed = $OnAllowed; Owner = $Owner; Context = $Context } -OnDone {
         param($context, $guard, $problem)
@@ -692,6 +746,9 @@ function Get-RemoteFailureReason($Failure) {
     # English, only for a failure that came as a text alone.
     $kinds = @(Get-ErrorKind $Failure)
     if ($kinds -contains 'AccessDenied') { return Tr "accès refusé (il faut être administrateur de l'ordinateur)" }
+    # A computer that answered, but not the one the name stands for (a stale DNS record): not « injoignable », and no
+    # firewall to look at.
+    if ($kinds -contains 'WrongPrincipal') { return (Tr 'un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée ({0})') -f $Failure }
     if ($kinds -contains 'RpcUnavailable' -or $kinds -contains 'WinRMUnreachable') { return (Tr 'ordinateur injoignable ({0})') -f $Failure }
     if ($kinds.Count) { return "$Failure" }
     switch -Regex ($Failure) {
@@ -708,7 +765,9 @@ function Test-RemoteUnreachable($Failure) {
     # Get-RemoteFailureReason; then by the text: Repère's own « pas de réponse », and Windows' message for a failure
     # that came as a text alone.
     $kinds = @(Get-ErrorKind $Failure)
-    if ($kinds.Count) { return $kinds -notcontains 'AccessDenied' -and $kinds -contains 'RpcUnavailable' }
+    # Not when WinRM reached another computer than the name stands for (WrongPrincipal): DCOM failing beside it doesn't make
+    # that a computer that's off or behind a firewall.
+    if ($kinds.Count) { return $kinds -notcontains 'AccessDenied' -and $kinds -notcontains 'WrongPrincipal' -and $kinds -contains 'RpcUnavailable' }
     $timedOut = [regex]::Escape((Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)')).Replace('\{0}', '\d+')
     $Failure -notmatch 'Accès refusé|Access is denied|0x80070005' -and
         $Failure -match "serveur RPC n.est pas disponible|RPC server is unavailable|0x800706BA|^$timedOut$"
@@ -765,6 +824,9 @@ function Start-PolicyUpdate($Computer) {
 # computer puts WinRM back on its own (Until), and the title its report has (Title). Once the last one is done, Repère
 # puts it back.
 $script:WinRMLeases = @{}
+# The computers where Repère is putting WinRM back, each with the computer whose terminal was asked for meanwhile
+# ($null when none was): it opens once WinRM is back as it was, rather than on a WinRM about to go.
+$script:WinRMRestoring = @{}
 $winrmTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $winrmTimer.Interval = [timespan]::FromSeconds(2)
 
@@ -812,6 +874,13 @@ function Start-RemotePowerShell($Computer) {
         Show-ActionReport @((Tr '✖ {0} : {1}') -f $Computer.ComputerName, ((Tr "nom d'ordinateur invalide : '{0}'") -f $Computer.HostName)) -Title (Tr 'PowerShell à distance')
         return
     }
+    # WinRM being put back there (its last terminal just closed): asked again once that's done (Update-WinRMLease),
+    # when it may be turned on again, rather than opened on a WinRM about to go.
+    if ($script:WinRMRestoring.ContainsKey($Computer.HostName)) {
+        $script:WinRMRestoring[$Computer.HostName] = $Computer
+        Show-ActionNotice (Tr 'PowerShell à distance') ((Tr '{0} : WinRM est en train d''être remis comme avant. PowerShell à distance reprend ensuite.') -f $Computer.ComputerName)
+        return
+    }
     if ($script:WinRMLeases.ContainsKey($Computer.HostName)) {
         Open-RemoteTerminal $Computer
         return
@@ -853,13 +922,12 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
         $sccm = @{ OtherText = Tr 'Lire depuis SCCM'; OnOther = { param($state) Open-SpecsWindow $state.Computer -FromSccm -Why $state.SccmWhy -Failure $state.SccmFailure } }
     }
     Show-Dialog -Title $Title -Heading $Heading -Message $Message -Icon $Icon -Tone 'warn' @sccm `
-        -OkText (Tr 'Activer WinRM') -AltText $AltText -State $state -OnAlt { param($state) Open-WinRMClient $state.Computer $state.OpenWith } -OnOk {
+        -OkText (Tr 'Activer WinRM') -AltText $AltText -State $state -OnAlt { param($state) Open-WinRMClient $state.Computer $state.OpenWith -Dcom } -OnOk {
         param($state)
         # Turning it on takes up to a minute: « ORD-05 : activation de WinRM… » stays in the bar at the bottom, and the
         # pointer says something runs, until the terminal or the window opens, or the failure is said.
         Show-ActionNotice $state.Title ((Tr '{0} : activation de WinRM…') -f $state.Computer.ComputerName) (Tr "Repère active WinRM, puis attend qu'il réponde : jusqu'à une minute.") -Persist -Owner 'WinRM'
-        $null = $script:WinRMEnabling.Add($state.Computer.HostName)
-        $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
+        if ($script:WinRMEnabling.Add($state.Computer.HostName)) { Enter-BusyWindow $script:win }
         $parameters = @{ HostName = $state.Computer.HostName; Hours = $state.Hours; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
         Start-BackgroundAction $script:winrmEnableScript $parameters 150 {
             param($output, $failure, $state)
@@ -892,15 +960,15 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
     }
 }
 
-# The computers where WinRM is being turned on, for the pointer: it says something runs until the last one is done.
+# The computers where WinRM is being turned on, each one more thing the main window's pointer waits on
+# (Enter-BusyWindow), and its notice until the last one is done.
 $script:WinRMEnabling = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 function Complete-WinRMEnable($Computer) {
-    # Turning WinRM on is over there: its notice goes, and the pointer once no other computer is left.
-    $null = $script:WinRMEnabling.Remove($Computer.HostName)
+    # Turning WinRM on is over there: one thing less for the pointer, and its notice goes once no other computer is left.
+    if ($script:WinRMEnabling.Remove($Computer.HostName)) { Exit-BusyWindow $script:win }
     if ($script:WinRMEnabling.Count) { return }
     Hide-ActionNotice -Owner 'WinRM'
-    if (-not $script:SpecsChecks.Count) { $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty) }
 }
 
 function Add-WinRMLease($Computer, $Until, [string]$Title) {
@@ -910,9 +978,9 @@ function Add-WinRMLease($Computer, $Until, [string]$Title) {
     $script:WinRMLeases[$Computer.HostName] = @{ Computer = $Computer; Holders = [System.Collections.Generic.List[object]]::new(); Until = $Until; Title = $Title }
 }
 
-function Open-WinRMClient($Computer, [string]$OpenWith) {
-    # What Request-TemporaryWinRM asked WinRM for, now that it's on (or without it, over DCOM).
-    if ($OpenWith -eq 'Specs') { Open-SpecsWindow $Computer }
+function Open-WinRMClient($Computer, [string]$OpenWith, [switch]$Dcom) {
+    # What Request-TemporaryWinRM asked WinRM for, now that it's on (or without it, over DCOM: -Dcom, Lire par DCOM).
+    if ($OpenWith -eq 'Specs') { Open-SpecsWindow $Computer -Protocol $(if ($Dcom) { 'DCOM' } else { '' }) }
     else { Open-RemoteTerminal $Computer }
 }
 
@@ -992,8 +1060,8 @@ function Start-SpecsCheck($Computer) {
     # (Start-SpecsSccmFallback); reached but unreadable, or without WinRM, Lire depuis SCCM.
     if (Show-OpenSpecsWindow $Computer) { return }
     if (-not $script:SpecsChecks.Add($Computer.HostName)) { return }
+    Enter-BusyWindow $script:win
     Show-SpecsCheckNotice $Computer.HostName ((Tr 'Connexion à {0}…') -f $Computer.ComputerName)
-    $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
         Exit-SpecsCheck $computer.HostName
@@ -1028,7 +1096,8 @@ function Start-SpecsCheck($Computer) {
             return
         }
         if ($answer.State -eq 'Ready') {
-            Open-SpecsWindow $computer
+            # Over the protocol the check read it with: WinRM that refused isn't tried again first.
+            Open-SpecsWindow $computer -Protocol $answer.Protocol
             return
         }
         $hours = 4
@@ -1059,16 +1128,15 @@ function Show-SpecsCheckNotice([string]$HostName, [string]$Text, [switch]$Quiet)
 }
 
 function Exit-SpecsCheck([string]$HostName) {
-    # A check of Caractéristiques, or its read of SCCM, that ended: the computer can be clicked again, and once none
-    # runs, the pointer goes. The toast goes only while it still says a check's: another's shown since (enabling WinRM)
-    # stays; once none runs, the kept toast a check replaced comes back (Hide-ActionNotice). While another check runs, a
-    # toast still saying this one's gives way to the other's.
-    $null = $script:SpecsChecks.Remove($HostName)
+    # A check of Caractéristiques, or its read of SCCM, that ended: the computer can be clicked again, and the pointer
+    # waits on one thing less (Exit-BusyWindow). The toast goes only while it still says a check's: another's shown
+    # since (enabling WinRM) stays; once none runs, the kept toast a check replaced comes back (Hide-ActionNotice).
+    # While another check runs, a toast still saying this one's gives way to the other's.
+    if ($script:SpecsChecks.Remove($HostName)) { Exit-BusyWindow $script:win }
     $script:SpecsCheckNotices.Remove($HostName)
     $shown = $script:SpecsCheckNoticeShown
     $checkShown = $script:noticePersists -and $shown.Text -and $script:toastText.Text -ceq $shown.Text
     if (-not $script:SpecsChecks.Count) {
-        $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
         if ($checkShown) { Hide-ActionNotice -Check }
         return
     }
@@ -1103,9 +1171,8 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
     # then says so too, after $Short when it has one (« hors ligne », without the details). The toast says the inventory is being read, and the pointer that something runs, until then;
     # a second click meanwhile doesn't read it again. No SID: the results don't read it, and Select-SccmDevice does
     # without.
-    $null = $script:SpecsChecks.Add($Computer.HostName)
+    if ($script:SpecsChecks.Add($Computer.HostName)) { Enter-BusyWindow $script:win }
     Show-SpecsCheckNotice $Computer.HostName ((Tr '{0} : lecture de son inventaire SCCM…') -f $Computer.ComputerName)
-    $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
     $lead = if ($Short) { $Short } else { $Notice }
     $context = @{ Computer = $Computer; Notice = $Notice; Lead = $lead; Why = $Why; Watch = [System.Diagnostics.Stopwatch]::StartNew() }
     try {
@@ -1168,6 +1235,7 @@ function Get-SpecsCheckWhy($Answer, [string]$Failure) {
             $kinds = @(if ($causes) { Get-ErrorKind $causes.Value })
             $text = @('WinRMError', 'DcomError' | ForEach-Object { $property = $Answer.PSObject.Properties[$_]; if ($property) { "$($property.Value)" } }) -join ' '
             if ($kinds -contains 'AccessDenied' -or (-not $kinds.Count -and $text -match $denied)) { return Tr 'ne peut pas être lu : accès refusé' }
+            if ($kinds -contains 'WrongPrincipal') { return Tr 'ne peut pas être lu : son adresse dans le DNS est sans doute périmée' }
         }
     }
     Tr 'ne peut pas être lu'
@@ -1204,6 +1272,10 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
             if ($denied) {
                 return @{ Heading = $cannotRead; Message = Tr "Accès refusé : il faut être administrateur de l'ordinateur."; Icon = 'lock'; Details = $details }
             }
+            # Another computer answered to the name (WrongPrincipal): a stale DNS record, not a firewall or the rights.
+            if ($kinds -contains 'WrongPrincipal') {
+                return @{ Heading = $cannotRead; Message = Tr 'Un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée.'; Icon = 'info'; Details = $details }
+            }
             $message = if ($Answer.WinRMError) { Tr 'La connexion a échoué, par WinRM comme par DCOM.' } else { Tr 'WinRM est fermé, et la connexion par DCOM a échoué.' }
             return @{ Heading = $cannotRead; Message = $message; Icon = 'info'; Details = $details }
         }
@@ -1211,10 +1283,10 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
     $null
 }
 
-function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm) {
+function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol) {
     # The window, once the computer answered, or on SCCM's inventory (Show-SpecsWindow's -SccmRead and -FromSccm); it
-    # keeps WinRM on while it's open when Repère turned it on there.
-    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm
+    # keeps WinRM on while it's open when Repère turned it on there. $Protocol: how the check reached it (WinRM, DCOM).
+    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm -Protocol $Protocol
     $lease = $script:WinRMLeases[$Computer.HostName]
     $window = $script:SpecsWindows["$($Computer.Domain)|$($Computer.DistinguishedName)"]
     if (-not $lease -or -not $window) { return }
@@ -1253,19 +1325,61 @@ function Update-WinRMLease {
         foreach ($holder in @($lease.Holders)) { if (Test-WinRMHolderDone $holder) { $null = $lease.Holders.Remove($holder) } }
         if ($lease.Holders.Count) { continue }
         $script:WinRMLeases.Remove($hostName)
+        $script:WinRMRestoring[$hostName] = $null
         $parameters = @{ HostName = $hostName; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
         Start-BackgroundAction $script:winrmRestoreScript $parameters 90 {
             param($output, $failure, $lease)
             $name = $lease.Computer.ComputerName
+            $waiting = $script:WinRMRestoring[$lease.Computer.HostName]
+            $script:WinRMRestoring.Remove($lease.Computer.HostName)
             $line = if (-not $failure) { (Tr '✔ {0} : WinRM remis comme avant') -f $name }
                     elseif ($lease.Until) { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera vers {2}, ou à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure), $lease.Until.ToString('HH:mm') }
                     else { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera de lui-même, au plus tard à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure) }
             Show-ActionReport @($line) -Title $lease.Title
+            # A terminal asked for meanwhile: asked again, now that WinRM is as it was.
+            if ($waiting) { Start-RemotePowerShell $waiting }
         } $lease
     }
     if ($script:WinRMLeases.Count) { $script:winrmTimer.Start() } else { $script:winrmTimer.Stop() }
 }
 $winrmTimer.Add_Tick({ Update-WinRMLease })
+
+# Repère closing: the task that puts WinRM back, started on the computer and left to end there.
+$winrmExitScript = {
+    param([string]$HostName, [string]$FakeModule, [string]$RemoteAccessScript)
+    $ErrorActionPreference = 'Stop'
+    if ($FakeModule) { Import-Module $FakeModule }
+    . ([scriptblock]::Create($RemoteAccessScript))
+    Restore-TemporaryWinRM $HostName -NoWait
+}.ToString()
+
+function Get-WinRMExitHost {
+    # As Repère closes, the computers where it puts WinRM back: those where nothing but its own windows uses it (they
+    # close with it), and those where putting it back was under way. Not where a terminal is still open: it goes on
+    # after Repère, and the computer puts WinRM back on its own at its time, or when it starts.
+    $hosts = foreach ($hostName in @($script:WinRMLeases.Keys)) {
+        $terminals = @($script:WinRMLeases[$hostName].Holders | Where-Object { $_ -is [System.Diagnostics.Process] -and -not $_.HasExited })
+        if (-not $terminals.Count) { $hostName }
+    }
+    @(@($hosts) + @($script:WinRMRestoring.Keys) | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Exit-WinRMLease([int]$Seconds = 5) {
+    # Repère closing (the main script's Closing): the task that puts WinRM back is started on each of those computers
+    # (Get-WinRMExitHost), all at once, and isn't waited for. Repère waits at most $Seconds in all for them to have
+    # started it, so that closing doesn't hang on a computer that no longer answers: the one not reached by then puts
+    # WinRM back on its own, at its time or when it starts.
+    $script:winrmTimer.Stop()
+    $hosts = @(Get-WinRMExitHost)
+    if (-not $hosts.Count) { return }
+    $started = foreach ($hostName in $hosts) {
+        $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+        $null = $shell.AddScript($script:winrmExitScript).AddParameters(@{ HostName = $hostName; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript })
+        $shell.BeginInvoke()
+    }
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    foreach ($handle in @($started)) { $null = $handle.AsyncWaitHandle.WaitOne([int][Math]::Max(0, $Seconds * 1000 - $watch.ElapsedMilliseconds)) }
+}
 
 function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Server) {
     # On a search runspace: the change, one computer at a time, each in its domain. Results, in their order: each one's
@@ -1441,26 +1555,7 @@ function Show-ComputerDescriptionDialog($Computers, [hashtable]$Detail) {
     }
 }
 
-# Déplacer vers…: the OUs of each domain, looked up in the background the first time they're needed and kept for the
-# session, by domain: DomainDN, Computers (the default computers container), OUs (Name, DistinguishedName).
-$ouCache = @{}
-
-# Looks up a domain's OUs and its default computers container, in a background runspace. Returns them, or Error.
-$ouLoadScript = {
-    param([string]$Domain)
-    try {
-        $domainInfo = Get-ADDomain -Server $Domain -ErrorAction Stop
-        [pscustomobject]@{
-            DomainDN  = [string]$domainInfo.DistinguishedName
-            Computers = [string]$domainInfo.ComputersContainer
-            OUs       = @(Get-ADOrganizationalUnit -Server $Domain -Filter * -ErrorAction Stop | Select-Object Name, DistinguishedName)
-            Error     = $null
-        }
-    }
-    catch {
-        [pscustomobject]@{ Error = $_.Exception.Message }
-    }
-}.ToString()
+# Déplacer vers…: each domain's OUs are read and kept by OuTree.ps1 (Start-OuLoad, $ouCache).
 
 # The move dialog's window. Names double as UI Automation ids.
 $moveDialogXaml = @'
@@ -1526,7 +1621,8 @@ $moveDialogXaml = @'
 '@
 
 # The move dialog while it's open: its window and tree, the computers, their domain, their OU when they share one
-# (CurrentDN), the destination chosen (Target), the tree's items by DN, and the lookup of the domain's OUs (Job).
+# (CurrentDN), the destination chosen (Target), the tree's items by DN, the read of the domain's OUs under way (OuLoad)
+# and the Key of those the tree shows (OuKey, Start-OuLoad).
 # Pick: the same dialog as Chercher dans une OU (Show-OuPicker), for the Recherche avancée: no computers, every OU
 # offered, and the OU searched now as CurrentDN.
 $move = @{ Current = $null }
@@ -1578,9 +1674,13 @@ function Get-MoveTarget([string]$Domain, [switch]$All) {
 }
 
 function Update-OuTree {
-    # Fills the tree once the domain's OUs are known: each OU under its parent (at the top when its parent isn't
-    # offered), sorted by name, opened down to the computers' current OU, which is marked « (actuel) ».
+    # Fills the tree with the domain's OUs as last read: each OU under its parent (at the top when its parent isn't
+    # offered), sorted by name, opened down to the computers' current OU, which is marked « (actuel) ». Built again with
+    # OUs read since, it keeps the OUs opened and the one chosen, when they're still there, and the filter.
     $state = $script:move.Current
+    $shown = [bool]$state.OuKey
+    $opened = @(Get-OuOpened $state.Items)
+    $chosen = $state.Target
     $targets = @(Get-MoveTarget $state.Domain -All:$state.Pick)
     $items = @{}
     foreach ($target in $targets) {
@@ -1599,89 +1699,35 @@ function Update-OuTree {
         if ($parent) { $parent.Items.Add($items[$target.DN]) | Out-Null } else { $state.Tree.Items.Add($items[$target.DN]) | Out-Null }
     }
     $state.Items = $items
+    $state.OuKey = $script:ouCache[$state.Domain].Key
+    foreach ($dn in $opened) { if ($items[$dn]) { $items[$dn].IsExpanded = $true } }
     # No current OU (computers from several OUs): nothing to show (a $null key fails, strict mode or not).
     $current = if ($state.CurrentDN) { $items[$state.CurrentDN] }
     if ($current) {
         for ($parent = $current.Parent; $parent -is [System.Windows.Controls.TreeViewItem]; $parent = $parent.Parent) { $parent.IsExpanded = $true }
-        $null = $state.Dialog.Dispatcher.BeginInvoke([Action]{ $script:move.Current.Items[$script:move.Current.CurrentDN].BringIntoView() }, [System.Windows.Threading.DispatcherPriority]::Loaded)
+        # Scrolled to once: a tree built again stays where the user scrolled it.
+        if (-not $shown) { $null = $state.Dialog.Dispatcher.BeginInvoke([Action]{ $script:move.Current.Items[$script:move.Current.CurrentDN].BringIntoView() }, [System.Windows.Threading.DispatcherPriority]::Loaded) }
     }
+    if ($chosen -and $items[$chosen]) { $items[$chosen].IsSelected = $true }
+    $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim()
     $state.Status.Visibility = if ($targets.Count) { 'Collapsed' } else { 'Visible' }
     if (-not $targets.Count) { $state.Status.Text = Tr 'Aucune OU à proposer dans ce domaine.' }
 }
 
-# Whether each OU was open before a filter opened or closed it. Weak: a tree built again leaves nothing behind.
-$script:ouOpenBeforeFilter = [System.Runtime.CompilerServices.ConditionalWeakTable[object, object]]::new()
-
-function Test-OuSelectedWithin($Item) {
-    foreach ($child in $Item.Items) { if ($child.IsSelected -or (Test-OuSelectedWithin $child)) { return $true } }
-    $false
-}
-
-function Set-OuFilter($Items, [string]$Text) {
-    # Shows the OUs whose name contains the text, and their parents, opened. Returns whether any of them matched. By the
-    # name each item reads as: the header of Paramètres' tree is a check box. Each item remembers whether it was open, for
-    # when the text is erased. The OU selected is the destination, and closing a branch around it selects the branch: an
-    # OU the filter hides is unselected first (children before parents), and erasing the text leaves its parents open.
-    $any = $false
-    foreach ($item in $Items) {
-        $childMatch = Set-OuFilter $item.Items $Text
-        $match = -not $Text -or ([System.Windows.Automation.AutomationProperties]::GetName($item)).IndexOf($Text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
-        $item.Visibility = if ($match -or $childMatch) { 'Visible' } else { 'Collapsed' }
-        if ($item.IsSelected -and -not ($match -or $childMatch)) { $item.IsSelected = $false }
-        $open = $null
-        $remembered = $script:ouOpenBeforeFilter.TryGetValue($item, [ref]$open)
-        if ($Text) {
-            if (-not $remembered) { $script:ouOpenBeforeFilter.Add($item, $item.IsExpanded) }
-            $item.IsExpanded = $childMatch
+function Start-MoveOuLoad($State) {
+    # The domain's OUs read for the dialog (Start-OuLoad): read again when the tree already shows them from the last read,
+    # so that an OU made since appears, and one deleted goes. Until a read comes, the tree says why it's empty: still
+    # reading, or why the OUs couldn't be read, a DC that doesn't answer included.
+    Start-OuLoad $State $State.Domain {
+        param($state, $domain, $problem, $changed)
+        if (-not [object]::ReferenceEquals($script:move.Current, $state)) { return }
+        if ($problem) {
+            # The OUs of the last read stay: a move to one deleted since is refused by AD, which the move says.
+            if (-not $state.OuKey) { $state.Status.Text = (Tr 'OU non lues : {0}') -f $problem }
+            return
         }
-        elseif ($remembered) {
-            $item.IsExpanded = $open -or (Test-OuSelectedWithin $item)
-            $null = $script:ouOpenBeforeFilter.Remove($item)
-        }
-        if ($match -or $childMatch) { $any = $true }
+        if ($changed) { Update-OuTree }
     }
-    $any
-}
-
-function Update-OuLoad {
-    # On each tick of the dialog's timer: starts the lookup of the domain's OUs once the runspaces are ready, then fills
-    # the tree, or shows the error.
-    $state = $script:move.Current
-    if (-not $state) { return }
-    if (-not $state.Job) {
-        if ($script:searchPool.RunspacePoolStateInfo.State -ne 'Opened') { return }
-        $shell = [powershell]::Create()
-        $shell.RunspacePool = $script:searchPool
-        $null = $shell.AddScript($script:ouLoadScript).AddParameter('Domain', $state.Domain)
-        $state.Job = @{ Shell = $shell; Handle = $shell.BeginInvoke(); Done = $false }
-        return
-    }
-    if ($state.Job.Done -or -not $state.Job.Handle.IsCompleted) { return }
-    $state.Timer.Stop()
-    try { $answer = @($state.Job.Shell.EndInvoke($state.Job.Handle))[0] }
-    catch { $answer = [pscustomobject]@{ Error = $_.Exception.Message } }
-    finally {
-        $state.Job.Shell.Dispose()
-        $state.Job.Done = $true
-    }
-    if ($answer.Error) {
-        $state.Status.Text = (Tr 'OU non lues : {0}') -f $answer.Error
-        return
-    }
-    $script:ouCache[$state.Domain] = $answer
-    Update-OuTree
-}
-
-function Stop-OuLoad($State) {
-    # A lookup of OUs no longer wanted (another domain chosen, or the dialog closed before they came): disposed when
-    # it's over, or stopped and left with the cancelled searches, which the next search disposes once they've ended
-    # (Remove-StoppedJob: one stuck on a DC may only end on its own).
-    $job = $State.Job
-    $State.Job = $null
-    if (-not $job -or $job['Done']) { return }
-    if ($job.Handle.IsCompleted) { $job.Shell.Dispose(); return }
-    $null = $job.Shell.BeginStop($null, $null)
-    $script:search.Stopping.Add($job)
 }
 
 function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
@@ -1694,7 +1740,7 @@ function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
     $currentOUs = @($Computers | ForEach-Object { Get-ParentDN $_.DistinguishedName } | Select-Object -Unique)
     $state = @{
         Dialog = $dialog; Tree = $dialog.FindName('move_tree'); Status = $dialog.FindName('move_status')
-        Computers = $Computers; Domain = $Computers[0].Domain; Items = @{}; Target = $null; Job = $null; Pick = $false
+        Computers = $Computers; Domain = $Computers[0].Domain; Items = @{}; Target = $null; OuLoad = $null; OuKey = $null; Pick = $false
         CurrentDN = if ($currentOUs.Count -eq 1) { $currentOUs[0] } else { $null }
     }
     $script:move.Current = $state
@@ -1732,7 +1778,6 @@ function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
     try { $confirmed = $dialog.ShowDialog() }
     finally {
         $script:search.Dialogs--
-        $state.Timer.Stop()
         Stop-OuLoad $state
         $script:move.Current = $null
     }
@@ -1749,7 +1794,7 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
     Set-WindowChrome $dialog
     $state = @{
         Dialog = $dialog; Tree = $dialog.FindName('move_tree'); Status = $dialog.FindName('move_status')
-        Computers = @(); Domain = $Domain; Items = @{}; Target = $null; Job = $null; Pick = $true; CurrentDN = $CurrentDN
+        Computers = @(); Domain = $Domain; Items = @{}; Target = $null; OuLoad = $null; OuKey = $null; Pick = $true; CurrentDN = $CurrentDN
     }
     $script:move.Current = $state
     $heading = $dialog.FindName('move_message')
@@ -1761,7 +1806,7 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
     $choose = Tr "Choisissez l'OU où chercher."
     Set-MoveTarget $dialog $choose $choose $false
     if ($script:showDomains) {
-        # Another domain: its OUs, from the cache or looked up, and nothing chosen.
+        # Another domain: its OUs, from the last read and read again, or read the first time, and nothing chosen.
         $domains = $dialog.FindName('move_domain')
         foreach ($name in $script:domainList) { $null = $domains.Items.Add($name) }
         $domains.SelectedItem = $Domain
@@ -1772,16 +1817,17 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
             $state.CurrentDN = $null
             Stop-OuLoad $state
             $state.Tree.Items.Clear()
+            $state.Items = @{}
+            $state.OuKey = $null
             $state.Status.Text = Tr 'Chargement des OU…'
             $state.Status.Visibility = 'Visible'
-            if ($script:ouCache.ContainsKey($state.Domain)) { Update-OuTree; $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim() }
-            else { $state.Timer.Start() }
+            if ($script:ouCache.ContainsKey($state.Domain)) { Update-OuTree }
+            Start-MoveOuLoad $state
         })
     }
     Initialize-OuDialog $state
     try { $confirmed = $dialog.ShowDialog() }
     finally {
-        $state.Timer.Stop()
         Stop-OuLoad $state
         $script:move.Current = $null
     }
@@ -1790,8 +1836,8 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
 
 function Initialize-OuDialog($State) {
     # The OU tree's dialog, to move computers or to choose where to search: the destination follows the OU selected,
-    # the filter box narrows the tree, and the domain's OUs come from the session's cache or are looked up in the
-    # background while it shows.
+    # the filter box narrows the tree, and the domain's OUs show at once from the last read, if any, and are read
+    # (again) in the background while it shows (Start-MoveOuLoad).
     $State.Tree.Add_SelectedItemChanged({
         $state = $script:move.Current
         $item = $state.Tree.SelectedItem
@@ -1820,16 +1866,20 @@ function Initialize-OuDialog($State) {
         Set-MoveTarget $state.Dialog (($destination -f (Get-OUPath "CN=x,$($state.Target)")) + $note) (($destination -f (Get-ShortPath "CN=x,$($state.Target)")) + $note) $true
         $ok.IsEnabled = $already -lt $state.Computers.Count
     })
-    $State.Dialog.FindName('move_filter').Add_TextChanged({
+    Register-OuFilter $State.Dialog.FindName('move_filter') {
+        # Its pause may come once the dialog has closed.
         $state = $script:move.Current
-        $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim()
+        if ($state) { $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim() }
+    }
+    $State.Dialog.FindName('move_ok').Add_Click({
+        # Text typed just before (Entrée included) may hide the OU chosen: applied first, the OU is then no longer chosen.
+        $state = $script:move.Current
+        Sync-OuFilter $state.Dialog.FindName('move_filter')
+        if ($state.Target) { $state.Dialog.DialogResult = $true }
     })
-    $State.Dialog.FindName('move_ok').Add_Click({ $script:move.Current.Dialog.DialogResult = $true })
 
-    $State.Timer = [System.Windows.Threading.DispatcherTimer]::new()
-    $State.Timer.Interval = [timespan]::FromMilliseconds(30)
-    $State.Timer.Add_Tick({ Update-OuLoad })
-    if ($script:ouCache.ContainsKey($State.Domain)) { Update-OuTree } else { $State.Timer.Start() }
+    if ($script:ouCache.ContainsKey($State.Domain)) { Update-OuTree }
+    Start-MoveOuLoad $State
 }
 
 function Set-RowLocation($Row, [string]$DistinguishedName) {
@@ -1986,8 +2036,10 @@ $actions.Properties = {
 }
 
 $actions.Remove = {
-    # What goes with them, read with the guard before asking, in the background (two queries per computer): the keys,
-    # and any other object (the label says there's more).
+    # What goes with them, read with the guard before asking, in the background (two queries per computer): the keys by
+    # their date and ID, and any other object (the label says there's more). Their recovery passwords aren't read
+    # unless Copier les clés is clicked (Start-ComputerKeyCopy): the keys can be copied before they're deleted, and a
+    # confirmation cancelled has read none.
     Start-ComputerGuard (Tr "Supprimer de l'AD") 'trash' (Get-SelectedComputer) -WithContents {
         param($selected, $skipped, $contents)
         if (-not $contents) {
@@ -1999,8 +2051,12 @@ $actions.Remove = {
         $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur. Cette action est définitive.") + (Get-ComputerGuardNote $skipped)
         $label = if ($contents.Others) { Tr 'Supprimé avec eux : clés BitLocker (à copier avant au besoin) et autres objets' } else { Tr 'Clés BitLocker supprimées avec lui (à copier avant au besoin)' }
         $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
+        # With keys, the label has Copier les clés by it; without, the details' own label.
+        $copyRow = if ($contents.Keys) {
+            New-BitLockerCopyRow $label -Context $selected -OnCopy { param($button, $computers) Start-ComputerKeyCopy $button $computers }
+        }
         Show-Dialog -Title (Tr "Supprimer de l'AD") -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'trash' -Tone 'danger' `
-            -Details $contents.Text -DetailsLabel $label -SecretDetails -OkText (Tr 'Supprimer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
+            -Content $copyRow -Details $contents.Text -DetailsLabel $(if (-not $copyRow) { $label }) -OkText (Tr 'Supprimer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
             param($state)
             Start-ComputerWrite 'Remove' $state.Selected $null (Tr "Supprimer de l'AD") {
                 param($computer, $result)
@@ -2155,8 +2211,8 @@ $dataGrid.Add_PreviewKeyDown({
         $e.Handled = $true
     }
 })
-# A double-click on a row opens its Caractéristiques, as one on a user or a group opens its Propriétés (one on a header
-# has no row behind it).
+# A double-click on a row opens its Propriétés, as Alt+Entrée does, and as one on a user or a group opens theirs (one on
+# a header has no row behind it). Caractéristiques… is in the window, as in the menu.
 $dataGrid.Add_MouseDoubleClick({
     param($grid, $e)
     $element = $e.OriginalSource
@@ -2164,7 +2220,7 @@ $dataGrid.Add_MouseDoubleClick({
         $element = if ($element -is [System.Windows.Media.Visual]) { [System.Windows.Media.VisualTreeHelper]::GetParent($element) }
                    else { [System.Windows.LogicalTreeHelper]::GetParent($element) }
     }
-    if ($element) { & $script:actions.Specs }
+    if ($element) { & $script:actions.Properties }
 })
 $actRemove.Add_Click($actions.Remove)
 
@@ -2274,3 +2330,7 @@ $dataGrid.Add_PreviewMouseRightButtonDown({
 Update-MenuItem
 $dataGrid.Add_SelectionChanged({ Update-MenuItem })
 Initialize-GridText $dataGrid
+
+# Accès rapide at the top of the right-click menu (QuickAccess.ps1): until the user changes it, four actions often used,
+# so that someone who never pins one still sees what it is.
+$null = Initialize-QuickAccess $dataGrid.ContextMenu 'Computers' @('menu_properties', 'menu_specs', 'menu_rdp', 'menu_copy')

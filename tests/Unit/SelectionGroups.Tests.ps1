@@ -164,6 +164,34 @@ Describe 'Read-SelectionDirectGroup and Remove-SelectionGroupMember, with the fa
     }
 }
 
+Describe 'Show-SelectionGroupRemove, when the groups can''t be read' {
+    BeforeAll {
+        # The main script's, not loaded here.
+        function Show-ActionReport([string[]]$Lines, [string]$Title) {}
+    }
+
+    It 'Says why, for each member, under strict mode too' {
+        Set-StrictMode -Version Latest
+        $script:win = [System.Windows.Window]::new()
+        $script:SelectionGroupReading = $false
+        Mock Get-GroupServerMap { throw 'Le serveur est indisponible' }
+        $script:Reported = $null
+        Mock Show-ActionReport { $script:Reported = @($Lines) }
+        $members = @(
+            [pscustomobject]@{ Label = 'Jean Bertrand'; Domain = 'demo.local' }
+            [pscustomobject]@{ Label = 'Julie Bertrand'; Domain = 'demo.local' }
+        )
+        # Something else the window waits on meanwhile keeps its pointer (Enter-BusyWindow).
+        Enter-BusyWindow $script:win
+        Show-SelectionGroupRemove $members
+        $script:Reported | Should -Be @('✖ Jean Bertrand : groupes non lus (Le serveur est indisponible)', '✖ Julie Bertrand : groupes non lus (Le serveur est indisponible)')
+        $script:SelectionGroupReading | Should -BeFalse
+        $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
+        Exit-BusyWindow $script:win
+        $script:win.Cursor | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Get-SelectionGroupSummary and Get-SelectionGroupHeading' {
     BeforeAll {
         $script:One = @(@{ Label = 'jbertrand'; Name = 'Julie Bertrand'; Kind = 'User' })

@@ -20,9 +20,12 @@
         'src/Language.en.psd1'                             = @{ Unit = 'Language'; UI = @() }
 
         # Ordinateurs: the page, its search, its actions and their windows.
-        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain' }
+        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters', 'PCSpecs', 'ComputerDetails'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain', 'ComputerDetail' }
         'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers', 'SecurityFilters'; UI = 'Advanced', 'Search' }
-        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity', 'Notices'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay', 'Specs', 'SpecsSccm' }
+        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity', 'Notices'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay', 'Specs', 'SpecsSccm', 'ComputerDetail' }
+        # Accès rapide, at the top of the right-click menu: Actions tests it with the rest of the menu.
+        'src/QuickAccess.ps1'                              = @{ Unit = 'QuickAccess'; UI = 'Actions' }
+        'src/OuTree.ps1'                                   = @{ Unit = 'OuTree', 'MoveTarget'; UI = 'Actions', 'Settings', 'MoveRootsLong', 'SpecsDelay', 'Advanced', 'Unreachable' }
         'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
         'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
         'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
@@ -61,11 +64,15 @@
         # Outside src.
         'Repère.cmd'                                       = @{ Unit = 'Launcher', 'SecurityLauncher'; UI = @() }
         'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
+        'CHANGELOG.en.md'                                  = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'tools/Test-SccmInventory.ps1'                     = @{ Unit = 'SccmProbe'; UI = @() }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }
         'tests/Unit/StaticAnalysis.ps1'                    = @{ Unit = 'StaticChecks', 'Language'; UI = @() }
-        'tests/Test-RepereUI.ps1'                          = @{ Unit = @(); UI = '*' }
+        'tests/Test-RepereUI.ps1'                          = @{ Unit = 'TestMap'; UI = '*' }
+        # Which sessions run, where CI runs them.
+        'tests/UISessions.psd1'                            = @{ Unit = 'TestMap'; UI = '*' }
+        '.github/workflows/lint.yml'                       = @{ Unit = 'TestMap'; UI = '*' }
         'tests/TestMap.psd1'                               = @{ Unit = 'TestMap'; UI = @() }
         'tests/Test-Changed.ps1'                           = @{ Unit = 'TestMap'; UI = @() }
         'PSScriptAnalyzerSettings.psd1'                    = @{ Unit = 'StaticChecks'; UI = @() }

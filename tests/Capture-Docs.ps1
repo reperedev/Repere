@@ -26,7 +26,7 @@ if (-not $OutDir) { $OutDir = Join-Path $repo "docs\$Language\images" }
 # the helpers' own names translated as they're loaded. Case and accents count, as in Repère.
 $script:English = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
 if ($Language -eq 'en') {
-    foreach ($pair in (Import-PowerShellDataFile (Join-Path $repo 'src\Language.en.psd1')).Text) { $script:English[$pair[0]] = $pair[1] }
+    foreach ($pair in (Import-PowerShellDataFile (Join-Path $repo 'src\Language.en.psd1') -SkipLimitCheck).Text) { $script:English[$pair[0]] = $pair[1] }
 }
 function T([string]$Text) {
     if ($Language -ne 'en') { return $Text }
@@ -72,7 +72,7 @@ function Get-HelperText([System.Management.Automation.Language.Ast]$Node) {
     # What a helper doesn't build as Tr does: the language Repère starts in, and the end of a reading, by pattern.
     $patterns = [ordered]@{
         '-Language fr'                     = '-Language en'
-        "'^(Lu en|Échec|Lecture annulée)'" = "'^(Read in|Reading failed|Failed|Reading canceled)'"
+        "'^(Lu en|Échec|Lecture annulée|Inventaire SCCM)'" = "'^(Read in|Reading failed|Failed|Reading canceled|SCCM inventory|Undated SCCM inventory)'"
     }
     foreach ($french in $patterns.Keys) { $text = $text.Replace($french, $patterns[$french]) }
     $text
@@ -84,7 +84,7 @@ $functions = $ast.FindAll({ param($node) $node -is [System.Management.Automation
 $helpers = ($functions | ForEach-Object { Get-HelperText $_ }) -join "`n`n"
 # Each name these helpers build or match by pattern must still be there, or the English screenshots would wait in vain.
 if ($Language -eq 'en') {
-    foreach ($french in '-Language fr', "'^(Lu en|Échec|Lecture annulée)'") {
+    foreach ($french in '-Language fr', "'^(Lu en|Échec|Lecture annulée|Inventaire SCCM)'") {
         if (-not ($functions.Extent.Text -match [regex]::Escape($french))) { throw "Test-RepereUI.ps1 no longer has $($french): update Get-HelperText." }
     }
 }

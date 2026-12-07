@@ -24,7 +24,7 @@ function Read-SavedLanguage([ref]$Unreadable) {
 }
 
 function Save-LanguageChoice([string]$Choice) {
-    # $Choice in parametres.json, the rest of the file as it is (SettingsWindow.ps1's Save-SettingFile writes the same).
+    # $Choice in parametres.json, the rest of the file as it is (Paramètres › Apparence saves it so, Theme.ps1).
     Save-JsonSetting $script:LanguageSettingPath @{ Language = $Choice } -Merge
 }
 
@@ -36,8 +36,9 @@ function Resolve-Language([string]$Choice) {
 
 function Read-TextTable([string]$Path) {
     # Language.en.psd1 as a table, French -> English, case and accents counting. Refuses an entry that isn't
-    # @('français', 'English'), or a French text there twice.
-    $data = Import-PowerShellDataFile -LiteralPath $Path -ErrorAction Stop
+    # @('français', 'English'), or a French text there twice. -SkipLimitCheck: past some 1 650 entries the file is
+    # bigger than Import-PowerShellDataFile reads by default, and Repère would stay in French.
+    $data = Import-PowerShellDataFile -LiteralPath $Path -SkipLimitCheck -ErrorAction Stop
     $table = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
     foreach ($pair in @($data.Text)) {
         if ($pair -isnot [array] -or $pair.Count -ne 2 -or $pair[0] -isnot [string] -or $pair[1] -isnot [string] -or -not $pair[1]) {

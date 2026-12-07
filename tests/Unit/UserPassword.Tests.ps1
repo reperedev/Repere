@@ -22,7 +22,7 @@ BeforeAll {
         $user = Get-ADUser -Server $Domain -LDAPFilter "(sAMAccountName=$Login)" -Properties LockedOut, PasswordNeverExpires | Select-Object -First 1
         [pscustomobject]@{
             Login = $Login; Name = [string]$user.Name; Domain = $Domain; DistinguishedName = [string]$user.DistinguishedName
-            IsLocked = [bool]$user.LockedOut; IsEnabled = $true; State = $(if ($user.LockedOut) { 'Verrouillé' } else { 'Actif' })
+            IsLocked = [bool]$user.LockedOut; IsEnabled = $true; IsExpired = $false; State = $(if ($user.LockedOut) { 'Verrouillé' } else { 'Actif' })
             PasswordNeverExpires = [bool]$user.PasswordNeverExpires
             Password = 'Expire dans 40 jours'; PasswordTone = ''; PasswordTip = ''; PasswordSort = [int64]40; PasswordState = 'Expire dans plus de 14 jours'
         }
@@ -169,6 +169,15 @@ Describe 'Complete-UserPassword: what it shows, and the row' {
         $row.PasswordTone | Should -BeExactly 'warn'
         $row.IsLocked | Should -BeFalse
         $row.State | Should -BeExactly 'Actif'
+    }
+
+    It 'Leaves an expired account « Expiré » once unlocked' {
+        $row = New-UserRow 'mdurand'
+        $row.IsExpired = $true
+        $row.State = 'Expiré'
+        Complete-UserPassword (New-Write $row $true $true) (New-Outcome @{ Password = @{ Problem = $null }; MustChange = @{ Problem = $null }; Unlock = @{ Problem = $null } })
+        $row.IsLocked | Should -BeFalse
+        $row.State | Should -BeExactly 'Expiré'
     }
 
     It 'Says « Réinitialisé » without « must change it », and when it expires next' -TestCases @(

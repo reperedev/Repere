@@ -11,6 +11,9 @@ BeforeAll {
         $definition = $actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
         . ([scriptblock]::Create($definition.Extent.Text))
     }
+    # The eye's ConvertTo-Visibility is the main script's (loaded only with the window): from its source.
+    $definition = (Get-RepereScriptAst $script:RepereMainScript).Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'ConvertTo-Visibility' }, $true)
+    . ([scriptblock]::Create($definition.Extent.Text))
     # AD's command, for the tests to mock: neither the fake AD nor the real one is loaded here.
     function Get-ADObject { param([string]$Server, [string]$Filter, [string]$SearchBase, [string]$SearchScope, [string[]]$Properties) }
 
@@ -69,6 +72,35 @@ Describe 'Clés BitLocker: the newest key of each disk' {
         @($state.Rows | Where-Object Latest).Count | Should -Be 2
     }
 
+    It "Leaves the recovery password out of each key's box name and out of the XAML: the eye shows it" {
+        $state = @{
+            Rows   = Get-TestRow @(New-TestKey '2026-01-15T09:30:00-05:00' '6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61' $script:VolumeC)
+            Notes  = @()
+            Sought = $null
+        }
+        $state.Rows[0].Summary | Should -BeLike 'ORD-50 | * | La plus récente | 6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61'
+        $state.Rows[0].Summary | Should -Not -BeLike '*111111*'
+        $xaml = Get-BitLockerBodyXaml $state
+        $xaml | Should -Not -BeLike '*111111*'
+        $xaml | Should -BeLike '*x:Name="bitlocker_password_0"*x:Name="bitlocker_show_0"*x:Name="bitlocker_hide_0"*x:Name="bitlocker_copy_0"*'
+    }
+
+    It 'Hides a recovery password as dots of its shape, read as hidden, until its eye shows it' {
+        $body = [System.Windows.Markup.XamlReader]::Parse('<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">' +
+            '<TextBlock x:Name="bitlocker_password_0"/><Button x:Name="bitlocker_show_0"/><Button x:Name="bitlocker_hide_0"/></StackPanel>')
+        $state = @{ Body = @{ Content = $body }; Rows = @([pscustomobject]@{ Password = '111111-222222' }) }
+        $block = $body.FindName('bitlocker_password_0')
+        Set-BitLockerPasswordShown $state 0 $false
+        $block.Text | Should -BeExactly ('{0}-{0}' -f [string]::new([char]0x2022, 6))
+        [System.Windows.Automation.AutomationProperties]::GetName($block) | Should -BeExactly 'Mot de passe de récupération masqué'
+        $body.FindName('bitlocker_hide_0').Visibility | Should -Be 'Collapsed'
+        Set-BitLockerPasswordShown $state 0 $true
+        $block.Text | Should -BeExactly '111111-222222'
+        [System.Windows.Automation.AutomationProperties]::GetName($block) | Should -BeNullOrEmpty
+        $body.FindName('bitlocker_show_0').Visibility | Should -Be 'Collapsed'
+        $body.FindName('bitlocker_hide_0').Visibility | Should -Be 'Visible'
+    }
+
     It "Counts a key whose name isn't a date as a disk of its own, shown last and never an old key" {
         $rows = Get-TestRow @(
             New-TestKey 'pas une date' 'CCCCCCCC-0000-0000-0000-000000000003' $script:VolumeC
@@ -124,7 +156,29 @@ Describe 'Get-BitLockerKey' {
             New-TestKey '2026-03-04T10:15:50-05:00' 'BBBBBBBB-0000-0000-0000-000000000002' $script:VolumeC
         )
         Mock Get-ADObject { $script:TestKeys }
-        $text = Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' })
+        $text = (Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' })).Text
         $text.IndexOf('BBBBBBBB') | Should -BeLessThan $text.IndexOf('AAAAAAAA')
+    }
+
+    It "Lists Supprimer de l'AD's keys by their date and ID, how many, without asking AD for their recovery passwords" {
+        $script:TestKeys = @(
+            New-TestKey '2026-03-04T10:15:05-05:00' 'AAAAAAAA-0000-0000-0000-000000000001' $script:VolumeC
+            New-TestKey '2026-03-04T10:15:50-05:00' 'BBBBBBBB-0000-0000-0000-000000000002' $script:VolumeC
+        )
+        Mock Get-ADObject { $script:TestKeys }
+        $keys = Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' })
+        $keys.Keys | Should -Be 2
+        $keys.Text | Should -BeLike 'ORD-50 : 2 clés BitLocker*ID BBBBBBBB-0000-0000-0000-000000000002*ID AAAAAAAA-0000-0000-0000-000000000001'
+        $keys.Text | Should -Not -BeLike '*111111*'
+        Should -Invoke Get-ADObject -Times 1 -Exactly -ParameterFilter { $Properties -notcontains 'msFVE-RecoveryPassword' }
+    }
+
+    It 'Reads and lists the recovery passwords only with -WithPasswords (Copier les clés)' {
+        $script:TestKeys = @(New-TestKey '2026-03-04T10:15:05-05:00' 'AAAAAAAA-0000-0000-0000-000000000001' $script:VolumeC)
+        Mock Get-ADObject { $script:TestKeys }
+        $keys = Format-BitLockerKey @([pscustomobject]@{ ComputerName = 'ORD-50'; DistinguishedName = $script:Computer; Domain = 'demo.local' }) -WithPasswords
+        $keys.Keys | Should -Be 1
+        $keys.Text | Should -BeLike "ORD-50`n*ID AAAAAAAA-0000-0000-0000-000000000001*Mot de passe de récupération :*111111-222222-333333-444444-555555-666666-777777-888888"
+        Should -Invoke Get-ADObject -Times 1 -Exactly -ParameterFilter { $Properties -contains 'msFVE-RecoveryPassword' }
     }
 }

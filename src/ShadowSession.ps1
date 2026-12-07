@@ -42,10 +42,13 @@ $script:SessionQueryScript = {
 
 function ConvertFrom-QuserOutput([string[]]$Lines) {
     # quser's lines, as sessions: UserName, SessionName (console, rdp-tcp#3, or empty for a disconnected one), Id,
-    # Active, State (as quser says it, in Windows' language: Active, Actif, Disc, Déco), Idle and LogonTime. The header
-    # and the error lines don't match: their third column isn't a number.
+    # Active, State (as quser says it, in Windows' language: Active, Actif, Aktiv, Disc, Déco), Idle and LogonTime. The
+    # header and the error lines don't match: their third column isn't a number. A logon name can hold single spaces
+    # (« Jean Dupont »): the columns are at least two spaces apart, so the name is read up to the first gap of two. A
+    # name that fills its column (20 characters) leaves one space only: it is then taken as one word.
+    $columns = '(?:(?<session>\S+)\s+)?(?<id>\d+)\s+(?<state>\S+)\s+(?<idle>\S+)\s+(?<logon>\S.*?)\s*$'
     foreach ($line in $Lines) {
-        if ($line -notmatch '^\s?>?(?<user>\S+)\s+(?:(?<session>\S+)\s+)?(?<id>\d+)\s+(?<state>\S+)\s+(?<idle>\S+)\s+(?<logon>\S.*?)\s*$') { continue }
+        if ($line -notmatch "^\s?>?(?<user>\S+(?: \S+)*)\s{2,}$columns" -and $line -notmatch "^\s?>?(?<user>\S+)\s+$columns") { continue }
         # Kept apart: the next -match replaces $Matches.
         $parts = $Matches.Clone()
         [pscustomobject]@{
@@ -53,7 +56,9 @@ function ConvertFrom-QuserOutput([string[]]$Lines) {
             # By key: a disconnected session has no name, nor its group in $Matches.
             SessionName = "$($parts['session'])"
             Id          = [int]$parts.id
-            Active      = $parts.state -match '^Acti[fv]'
+            # Active is what has a screen to join: a session with a name. quser's state is translated (Active, Actif,
+            # Aktiv, Attivo, Actief…), a disconnected session has no name in any language.
+            Active      = [bool]"$($parts['session'])"
             State       = $parts.state
             Idle        = if ($parts.idle -in 'none', 'aucun', '.') { '' } else { $parts.idle }
             LogonTime   = $parts.logon
@@ -170,13 +175,13 @@ function Start-ShadowSession($Computer, [string]$FakeModule) {
     # Lists the sessions in the background (an unreachable computer takes a while to fail), then the dialog, then
     # mstsc /shadow. The window stays usable meanwhile.
     # quser is stopped at its time; the whole is given a little more, to hear it.
-    $parameters = @{ HostName = $Computer.HostName; FakeModule = $FakeModule; TimeoutSeconds = $script:SessionQueryTimeout }
-    Start-BackgroundAction $script:SessionQueryScript $parameters ($script:SessionQueryTimeout + 5) {
+    $parameters = @{ HostName = $Computer.HostName; FakeModule = $FakeModule; TimeoutSeconds = (Get-SessionQueryTimeout) }
+    Start-BackgroundAction $script:SessionQueryScript $parameters ((Get-SessionQueryTimeout) + 5) {
         param($output, $failure, $computer)
         $name = $computer.ComputerName
         $title = Tr 'Prendre la main'
         $answer = @($output)[-1]
-        if (-not $failure -and $answer -and $answer.TimedOut) { $failure = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f $script:SessionQueryTimeout }
+        if (-not $failure -and $answer -and $answer.TimedOut) { $failure = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f (Get-SessionQueryTimeout) }
         # No answer in time: a toast, as Vérifier en ligne says it. An RPC error stays a dialog below: the computer may
         # be on and only refuse to list its sessions (AllowRemoteRPC), which is worth reading.
         if ($failure -and (Test-RemoteUnreachable $failure)) {
@@ -226,8 +231,10 @@ $script:ConnectedUserScript = {
     }
 }.ToString()
 # How long each computer has to answer Utilisateurs connectés…. $env:REPERE_SESSION_TIMEOUT, for the UI tests, sets
-# another.
-$script:SessionQueryTimeout = if ($env:REPERE_SESSION_TIMEOUT) { [int]$env:REPERE_SESSION_TIMEOUT } else { 25 }
+# another, with the fake AD only (Get-TestHook).
+function Get-SessionQueryTimeout {
+    [int]((Get-TestHook SESSION_TIMEOUT) ?? 25)
+}
 
 function Format-SessionIdle([string]$Idle) {
     # quser's idle time, readable: 12 (minutes), 1:05 (hours and minutes), 2+03:10 (days). Otherwise as quser says it.
@@ -241,7 +248,7 @@ function Format-SessionIdle([string]$Idle) {
 
 function Format-SessionAbout($Session) {
     # What the report says of a session, after its user: « active, console, inactive depuis 12 min, ouverte le … ».
-    $state = if ($Session.Active) { Tr 'active' } elseif ($Session.State -match '^(Disc|Déco)') { Tr 'déconnectée' } else { $Session.State }
+    $state = if ($Session.Active) { Tr 'active' } elseif (-not $Session.SessionName) { Tr 'déconnectée' } else { $Session.State }
     @(
         $state
         if ($Session.SessionName) { $Session.SessionName }
@@ -366,8 +373,8 @@ function Show-ConnectedUser($Computers, [string]$FakeModule) {
     # one dialog: the computers with sessions first, then those nobody is logged on, then those that couldn't be read.
     $inputs = for ($i = 0; $i -lt $Computers.Count; $i++) { [pscustomobject]@{ Id = $i; HostName = $Computers[$i].HostName } }
     # Each computer has its own time: the whole lasts at most that, per 16, and a little more.
-    $timeout = ($script:SessionQueryTimeout + 10) * [math]::Ceiling($Computers.Count / 16)
-    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = $script:SessionQueryTimeout }
+    $timeout = ((Get-SessionQueryTimeout) + 10) * [math]::Ceiling($Computers.Count / 16)
+    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout) }
     Start-BackgroundAction $script:ConnectedUserScript $parameters $timeout {
         param($output, $failure, $computers)
         $title = Tr 'Utilisateurs connectés'
@@ -380,7 +387,7 @@ function Show-ConnectedUser($Computers, [string]$FakeModule) {
         $entries = @(for ($i = 0; $i -lt $computers.Count; $i++) {
             $answer = $answers[$i]
             $text = if ($answer) { [string]$answer.Text } else { '' }
-            $timedOut = if ($answer -and $answer.TimedOut) { $script:SessionQueryTimeout } else { 0 }
+            $timedOut = if ($answer -and $answer.TimedOut) { (Get-SessionQueryTimeout) } else { 0 }
             @{
                 Computer = $computers[$i]
                 Line     = Format-ConnectedUser $computers[$i].ComputerName $text $timedOut

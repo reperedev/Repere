@@ -136,7 +136,7 @@ Describe 'In English: CHANGELOG.en.md' {
         $english = @(Read-ChangelogEntry $script:ChangelogEnglishPath)
         $french = @(Read-ChangelogEntry $script:ChangelogPath | Where-Object Version -GE ([version]'0.15.1'))
         "$($english.Version)" | Should -BeExactly "$($french.Version)"
-        $areas = [ordered]@{ 'Ordinateurs' = 'Computers'; 'Utilisateurs' = 'Users'; 'Groupes' = 'Groups'; 'Paramètres' = 'Settings'; 'Sécurité' = 'Security'; 'Corrections' = 'Fixes'; ' et ' = ' and ' }
+        $areas = [ordered]@{ 'Ordinateurs' = 'Computers'; 'Utilisateurs' = 'Users'; 'Groupes' = 'Groups'; 'Paramètres' = 'Settings'; 'Sécurité' = 'Security'; 'Corrections' = 'Fixes'; 'Qualité' = 'Quality'; ' et ' = ' and ' }
         for ($i = 0; $i -lt $french.Count; $i++) {
             ($english[$i].Heading -replace 'coming soon', 'à venir') | Should -BeExactly $french[$i].Heading
             $shape = { param($Entry) @(Get-ChangelogSummary $Entry | ForEach-Object {

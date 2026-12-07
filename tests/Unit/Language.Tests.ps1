@@ -63,6 +63,8 @@ BeforeAll {
         'Errors.ps1|Délai d''attente dépassé'
         # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Chemin réseau introuvable'
+        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
+        "Errors.ps1|Le nom du principal cible est incorrect : l'ordinateur joint n'est pas celui que ce nom désigne"
         # a recent search's name prefix and an ellipsis: no words, the same in English
         'ComputerPage.ps1|$($Entry.Prefix)…'
         # A search type's id, saved in recherche.json like the others (Description contient…): shown through its Tr text.

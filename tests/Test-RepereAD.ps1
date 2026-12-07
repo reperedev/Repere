@@ -1,10 +1,14 @@
 ﻿# Runs, against a real domain, the Active Directory commands Repère's Utilisateurs and Groupes use, and a computer's
 # groups, LAPS and BitLocker reads, with the same parameters, and says for each whether it works and how long it took:
 # what the UI tests can't check, as they run on the fake AD. Read only, unless -Write is given with a test account and
-# a test group (unlock, disable and enable, expiration, membership, and with -ResetPassword a new password). With
-# -TestOU too, Supprimer de l'AD end to end: a throwaway account created in that OU and put in the test group, deleted
-# by Repère's own code, found among the deleted objects, and when the forest's Recycle Bin is on, restored and checked,
-# then deleted again.
+# a test group (unlock, disable and enable, expiration, membership, a description with * and \ found by the search, and
+# with -ResetPassword a new password). With -TestOU too, Supprimer de l'AD end to end: a throwaway account created in
+# that OU and put in the test group, deleted by Repère's own code, found among the deleted objects, and when the
+# forest's Recycle Bin is on, restored and checked, then deleted again.
+#
+# What's sent is what Repère sends, from its own code in src (Import-RepereCode, Get-RepereList), never a copy: its
+# pages' filters (Get-PageFilter and their search types), the properties each read asks for, and the functions that read
+# a user's or a computer's groups, a group's members, and the pickers' choices.
 #
 # Nothing secret is shown or saved: no password (the one -ResetPassword sets is random and never printed), no LAPS
 # password, no BitLocker key: only whether one exists and can be read. Names and paths of AD objects are shown: remove what you don't want to share before
@@ -30,6 +34,9 @@ param(
     [string]$TestGroup,
     # With -Write: also resets the test account's password (random, never shown; to be changed at the next logon).
     [switch]$ResetPassword,
+    # A description searched for as typed, on Utilisateurs and Ordinateurs: its * and \ are characters, not a wildcard
+    # or an escape, so AD must take the filter and find only descriptions that hold them.
+    [string]$Description = '*\',
     # With -Write: an OU (its DN, in the domain searched) where a throwaway account may be created, disabled and named
     # repere-test-<random>, to delete it as Repère does; it's removed at the end, whatever happens. Without it, that
     # check is skipped.
@@ -69,27 +76,29 @@ function Invoke-Step([string]$Name, [scriptblock]$Step) {
     }
 }
 
-function Get-LdapText([string]$Text) {
-    # As UserPage.ps1 escapes a value in an LDAP filter.
-    $Text.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29').Replace([string][char]0, '\00')
-}
-
-function Get-DomainOfDN([string]$DistinguishedName) {
-    (@($DistinguishedName -split '(?<!\\),' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) })) -join '.'
+function Get-RepereStatement {
+    # The statements of Repère's files in src, parsed once, not run.
+    if (-not $script:RepereStatements) {
+        $script:RepereStatements = @(foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\src') -Filter *.ps1) {
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { throw "$($file.Name) ne se lit pas : $($errors[0].Message)" }
+            $ast.EndBlock.Statements
+        })
+    }
+    $script:RepereStatements
 }
 
 function Import-RepereCode([string[]]$FunctionName, [string[]]$VariableName) {
     # Repère's own functions and script variables, taken from its files in src without running them (the main script
     # would open its window, the others need what it loads before them), and defined in this script's scope: the
-    # variables in the order given. Get-DomainOfDN replaces this script's copy above, the same. One not found is an error.
-    $statements = foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\src') -Filter *.ps1) {
-        $errors = $null
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
-        if ($errors) { throw "$($file.Name) ne se lit pas : $($errors[0].Message)" }
-        $ast.EndBlock.Statements
-    }
+    # variables in the order given. A function is looked for among each file's own first, then inside its script blocks
+    # (the row builder's Format-Age and Get-OUPath, in ComputerPage.ps1). One not found is an error.
+    $statements = Get-RepereStatement
     foreach ($name in $FunctionName) {
-        $definition = $statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq $name } | Select-Object -First 1
+        $named = { param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure()
+        $definition = $statements | Where-Object { & $named $_ } | Select-Object -First 1
+        if (-not $definition) { $definition = $statements | ForEach-Object { $_.Find($named, $true) } | Where-Object { $_ } | Select-Object -First 1 }
         if (-not $definition) { throw "fonction $name introuvable dans src" }
         & ([scriptblock]::Create(($definition.Extent.Text -replace '^function\s+', 'function script:')))
     }
@@ -103,21 +112,56 @@ function Import-RepereCode([string[]]$FunctionName, [string[]]$VariableName) {
     }
 }
 
-# What Repère reads, as in UserPage.ps1 (the search) and UserDetails.ps1 (Propriétés).
-$searchProperties = 'DisplayName', 'GivenName', 'Surname', 'mail', 'Title', 'Department', 'Description', 'Enabled', 'LockedOut', 'LastLogonDate',
-                    'PasswordExpired', 'PasswordNeverExpires', 'PasswordLastSet', 'msDS-UserPasswordExpiryTimeComputed', 'UserPrincipalName'
-$detailProperties = 'DisplayName', 'GivenName', 'Surname', 'UserPrincipalName', 'mail', 'EmployeeID', 'Title', 'Department', 'Company', 'Office', 'Manager',
-                    'OfficePhone', 'MobilePhone', 'Description', 'Enabled', 'LockedOut', 'AccountLockoutTime', 'badPwdCount', 'LastBadPasswordAttempt',
-                    'LastLogonDate', 'PasswordLastSet', 'PasswordExpired', 'PasswordNeverExpires', 'msDS-UserPasswordExpiryTimeComputed',
-                    'AccountExpirationDate', 'whenCreated', 'whenChanged', 'HomeDirectory', 'HomeDrive', 'ProfilePath', 'ScriptPath', 'MemberOf',
-                    'PrimaryGroup', 'tokenGroups'
+function Get-RepereList([string]$Inside, [string]$Name) {
+    # The constant list Repère assigns to $Name in its function or variable $Inside (a file's own, $script: or not: the
+    # properties a read asks AD for), read from src: what Repère asks for, not a copy. One not found, or not constant, is
+    # an error.
+    $owner = Get-RepereStatement | Where-Object {
+        ($_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq $Inside) -or
+        ($_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+         $_.Left.VariablePath.UserPath -in "script:$Inside", $Inside)
+    } | Select-Object -First 1
+    if (-not $owner) { throw "$Inside introuvable dans src" }
+    $assignment = $owner.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+        $node.Left.VariablePath.UserPath -eq $Name
+    }.GetNewClosure(), $true)
+    if (-not $assignment) { throw "`$$Name introuvable dans $Inside" }
+    @($assignment.Right.Expression.SafeGetValue())
+}
+
+function Get-SearchType($Types, [string]$Id) {
+    # A page's search type by its Id (Name, Locked, List…): its key is its name in this run's language.
+    @($Types.Values | Where-Object { $_.Id -eq $Id })[0]
+}
+
+function Get-GroupProblem($Groups) {
+    # The rows Get-ObjectGroup gives for what it couldn't read (a group, another domain's, the inherited ones): their
+    # description says why. Each « name : why ».
+    @($Groups | Where-Object { "$($_.Description)" -match '^(non lu|non lus|groupes de ce domaine non lus) : ' } | ForEach-Object { "$($_.Name) : $($_.Description)" })
+}
+
+# Repère's code for what it sends AD (above): the pages' filters and search types, the reads' properties, and what reads
+# groups, members and the pickers' choices, with what they call.
+Import-RepereCode -FunctionName 'Tr', 'Get-TextCulture', 'Format-TextDate', 'ConvertTo-FrenchError', 'Get-LdapText', 'Get-ADFilterText', 'Get-DomainOfDN',
+        'Get-DnName', 'Get-PageFilter', 'Add-ListEntry', 'ConvertTo-UserEntryList', 'ConvertTo-GroupEntryList', 'Format-Age', 'Get-OUPath', 'Test-ServerDown',
+        'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown', 'Get-DomainOfSid', 'Read-TokenGroup', 'Get-ObjectGroup', 'Get-ComputerGroup', 'Test-AdminGroupSid',
+        'Test-PrivilegedGroup', 'Get-UserGroupChoice', 'Get-GroupMemberChoice', 'Get-GlobalCatalog', 'Read-GroupMember', 'Read-GroupDetail', 'Get-BitLockerKey' `
+    -VariableName 'FrenchErrorList', 'FrenchErrors', 'UserNameMatch', 'UserSearchTypes', 'UserPage', 'GroupSearchTypes', 'GroupSearchScript', 'GroupPage',
+        'GroupTypes', 'GroupScopes', 'DomainSidMap', 'DomainDown', 'MemberKinds', 'MemberListMax', 'MemberForeignMax', 'GlobalCatalog'
+# What Repère reads: a user found (UserPage.ps1's search), a user's Propriétés (UserDetails.ps1), a computer found
+# (ComputerPage.ps1's search).
+$searchProperties = Get-RepereList 'UserSearchScript' 'properties'
+$detailProperties = Get-RepereList 'Read-UserDetail' 'properties'
+$computerProperties = Get-RepereList 'domainSearchScript' 'properties'
 
 Write-Line "Vérification de Repère sur l'AD — $(Get-Date -Format 'yyyy-MM-dd HH:mm'), PowerShell $($PSVersionTable.PSVersion)$(if ($FakeAD) { ', AD fictif' })" 'Cyan'
 Write-Line "Lecture seule : $(-not $Write)" 'Cyan'
 Write-Line ''
 
 # The forest, the domain and its PDC.
-$state = @{ Domains = @(); Pdc = $null; User = $null; Group = $null; Catalog = $null; Computer = $null; PrimaryRids = @() }
+$state = @{ Domains = @(); Pdc = $null; User = $null; Group = $null; Computer = $null }
 Invoke-Step 'Get-ADForest : les domaines de la forêt' {
     $forest = Get-ADForest
     $state.Domains = @($forest.Domains | ForEach-Object { [string]$_ })
@@ -125,11 +169,15 @@ Invoke-Step 'Get-ADForest : les domaines de la forêt' {
     "$($state.Domains.Count) domaine(s) : $($state.Domains -join ', ')"
 }
 if (-not $Domain) { $Domain = 'demo.local' }
+# The forest's domains, as the main script keeps them: where Repère's reads look for another domain's groups and members.
+$script:domainList = @($state.Domains)
 $others = @($state.Domains | Where-Object { $_ -ne $Domain })
 Invoke-Step "Get-ADDomain -Server $Domain : le PDC (Verrouillage y est lu)" {
     $state.Pdc = [string](Get-ADDomain -Server $Domain).PDCEmulator
     $state.Pdc
 }
+# Where Repère reads an object's Propriétés and sends its changes (Get-UserServer): the PDC.
+$pdc = if ($state.Pdc) { $state.Pdc } else { $Domain }
 Invoke-Step 'Get-ADDefaultDomainPasswordPolicy : la stratégie de verrouillage' {
     $policy = Get-ADDefaultDomainPasswordPolicy -Server $Domain
     "seuil $($policy.LockoutThreshold), durée $($policy.LockoutDuration), fenêtre $($policy.LockoutObservationWindow)"
@@ -137,99 +185,113 @@ Invoke-Step 'Get-ADDefaultDomainPasswordPolicy : la stratégie de verrouillage' 
 
 Write-Line ''
 Write-Line 'Utilisateurs' 'Cyan'
-Invoke-Step "Recherche (anr=$User), avec les propriétés de la grille" {
-    $found = @(Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(anr=$(Get-LdapText $User)))" -Properties $searchProperties)
+# A search of the page, as it sends it: its type's filter (Get-PageFilter), asking for what its rows read.
+$userSearch = {
+    param([string]$Id, [string]$Text, [string[]]$Entries)
+    @(Get-ADUser -Server $Domain -LDAPFilter (Get-PageFilter $script:UserPage (Get-SearchType $script:UserSearchTypes $Id) $Text $Entries) -Properties $searchProperties)
+}
+Invoke-Step "Recherche « Nom, identifiant ou courriel » : $User, avec les propriétés de la grille" {
+    $found = & $userSearch 'Name' $User
     $state.User = $found | Where-Object SamAccountName -eq $User | Select-Object -First 1
     if (-not $state.User) { $state.User = $found | Select-Object -First 1 }
     $missing = @($searchProperties | Where-Object { $state.User -and -not $state.User.PSObject.Properties[$_] })
     "$($found.Count) trouvé(s)$(if ($missing) { " ; propriétés absentes : $($missing -join ', ')" })"
 }
-Invoke-Step "Recherche par identifiant (sAMAccountName=$User), comme Utilisateurs connectés…" {
-    $found = @(Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(sAMAccountName=$(Get-LdapText $User)))" -Properties $searchProperties)
-    "$($found.Count) trouvé(s)"
+Invoke-Step "Recherche « Liste d'identifiants » : $User (comme Utilisateurs connectés…)" {
+    "$((& $userSearch 'List' '' @(ConvertTo-UserEntryList $User)).Count) trouvé(s)"
 }
-Invoke-Step 'Recherche Verrouillés (lockoutTime>=1)' { "$(@(Get-ADUser -Server $Domain -LDAPFilter '(&(objectCategory=person)(objectClass=user)(lockoutTime>=1))' -Properties LockedOut | Where-Object LockedOut).Count) compte(s) verrouillé(s)" }
-Invoke-Step 'Recherche Désactivés (userAccountControl, bit 2)' { "$(@(Get-ADUser -Server $Domain -LDAPFilter '(&(objectCategory=person)(objectClass=user)(userAccountControl:1.2.840.113556.1.4.803:=2))').Count) compte(s)" }
+Invoke-Step 'Recherche Verrouillés' { "$(@(& $userSearch 'Locked' '' | Where-Object LockedOut).Count) compte(s) verrouillé(s)" }
+Invoke-Step 'Recherche Désactivés' { "$((& $userSearch 'Disabled' '').Count) compte(s)" }
+# A description typed with * and \: characters to find, not a wildcard or an escape. A * taken for a wildcard would find
+# every account with a description; AD refuses a \ sent as it is.
+$described = {
+    param($Found, [string]$Login)
+    # (Nothing found comes as $null, which isn't an account.)
+    $Found = @($Found | Where-Object { $null -ne $_ })
+    $wrong = @($Found | Where-Object { "$($_.Description)".IndexOf($Description, [System.StringComparison]::OrdinalIgnoreCase) -lt 0 })
+    if ($wrong) { throw "$($wrong.Count) trouvé(s) sans « $Description » dans leur description : $(@($wrong | Select-Object -First 3 | ForEach-Object $Login) -join ', ')" }
+    "$($Found.Count) trouvé(s)$(if ($Found.Count) { ", chacun avec « $Description » dans sa description" })"
+}
+Invoke-Step "Recherche « Description contient » : « $Description »" { & $described @(& $userSearch 'Description' $Description) 'SamAccountName' }
 if ($state.User) {
     $userDn = [string]$state.User.DistinguishedName
-    Invoke-Step "Propriétés de $($state.User.SamAccountName), lues sur le PDC (tokenGroups compris)" {
-        $detail = Get-ADUser -Server $(if ($state.Pdc) { $state.Pdc } else { $Domain }) -Identity $userDn -Properties $detailProperties
+    Invoke-Step "Propriétés de $($state.User.SamAccountName), lues sur le PDC (celles de Read-UserDetail)" {
+        $detail = Get-ADUser -Server $pdc -Identity $userDn -Properties $detailProperties
         $state.UserDetail = $detail
-        "MemberOf : $(@($detail.MemberOf).Count), tokenGroups : $(@($detail.tokenGroups).Count), mauvais mots de passe : $($detail.badPwdCount), expiration du mot de passe : $(if ($detail.'msDS-UserPasswordExpiryTimeComputed') { 'lue' } else { 'absente' })"
+        "MemberOf : $(@($detail.MemberOf).Count), mauvais mots de passe : $($detail.badPwdCount), expiration du mot de passe : $(if ($detail.'msDS-UserPasswordExpiryTimeComputed') { 'lue' } else { 'absente' })"
     }
-    Invoke-Step 'Ses groupes directs, lus un par un (Get-ADGroup -Identity)' {
-        $read = foreach ($dn in @($state.UserDetail.MemberOf)) { $null = Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties Description; 1 }
-        "$(@($read).Count) groupe(s)"
+    Invoke-Step 'Sa stratégie affinée (msDS-ResultantPSO, Get-ADFineGrainedPasswordPolicy), pour Verrouillage' {
+        $psoDn = if ($state.UserDetail -and $state.UserDetail.PSObject.Properties['msDS-ResultantPSO']) { [string]$state.UserDetail.'msDS-ResultantPSO' }
+        if (-not $psoDn) { return 'aucune, ou msDS-ResultantPSO non lisible avec ce compte : la stratégie du domaine est montrée' }
+        $pso = Get-ADFineGrainedPasswordPolicy -Server $pdc -Identity $psoDn
+        "$($pso.Name) : seuil $($pso.LockoutThreshold), durée $($pso.LockoutDuration), fenêtre $($pso.LockoutObservationWindow)"
     }
-    Invoke-Step 'Ses groupes hérités (tokenGroups), résolus dans son domaine' {
-        $unresolved = 0
-        foreach ($sid in @($state.UserDetail.tokenGroups)) { try { $null = Get-ADGroup -Server $Domain -Identity ([string]$sid) } catch { $unresolved++ } }
-        "$(@($state.UserDetail.tokenGroups).Count) SID, $unresolved non résolu(s) dans $Domain"
-    }
-    foreach ($other in $others) {
-        Invoke-Step "Groupes de $other qui le listent (member=…)" { "$(@(Get-ADGroup -Server $other -LDAPFilter "(member=$(Get-LdapText $userDn))" -Properties Description).Count) groupe(s)" }
+    if ($state.UserDetail) {
+        # As its Propriétés reads them (Read-UserDetail): tokenGroups on its own, then Get-ObjectGroup, which reads each
+        # group in its domain, and asks the other domains for those that list the user.
+        Invoke-Step 'Ses groupes : directs, principal, hérités (tokenGroups), ceux des autres domaines (Get-ObjectGroup)' {
+            $inherited = Read-TokenGroup { Get-ADUser -Server $pdc -Identity $userDn -Properties tokenGroups -ErrorAction Stop }
+            $groups = @(Get-ObjectGroup $state.UserDetail $Domain $inherited)
+            $problems = Get-GroupProblem $groups
+            if ($problems) { throw ($problems -join ' ; ') }
+            "$($groups.Count) groupe(s) ($(@($groups | Group-Object Membership | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', ')), tokenGroups : $(@($inherited.Sids).Count) SID"
+        }
     }
 }
 
 Write-Line ''
 Write-Line 'Groupes' 'Cyan'
-Invoke-Step "Recherche (name=*$Group*), avec les propriétés de la grille" {
-    $found = @(Get-ADGroup -Server $Domain -LDAPFilter "(&(objectCategory=group)(name=*$(Get-LdapText $Group)*))" -Properties Description, mail, ManagedBy)
+# A search of the page, run by its own search script (GroupPage.ps1) on the filter it sends, with its parameters.
+$groupSearch = {
+    param([string]$Id, [string]$Text, [string[]]$Entries)
+    $type = Get-SearchType $script:GroupSearchTypes $Id
+    $parameters = $script:GroupPage.Parameters
+    $extra = & $parameters $type
+    $answer = & ([scriptblock]::Create($script:GroupSearchScript)) -Domain $Domain -LdapFilter (Get-PageFilter $script:GroupPage $type $Text $Entries) -RowBuilder '' -Limit 0 -Entries $Entries @extra
+    if ($answer.Error) { throw $answer.Error }
+    @($answer.Rows)
+}
+Invoke-Step "Recherche « Nom contient » : $Group, avec les propriétés de la grille" {
+    $found = & $groupSearch 'Name' $Group
     $state.Group = $found | Where-Object Name -eq $Group | Select-Object -First 1
     if (-not $state.Group) { $state.Group = $found | Select-Object -First 1 }
     "$($found.Count) trouvé(s)"
 }
-# Sans membres: the primary groups in use are read first (the accounts whose primary group is unusual: every account is
-# read on the DC; then one account at most for each usual one), and the groups that are one of them aren't shown. An
-# account sent without primaryGroupID is one whose primary group can't be read: Repère then fails the search.
-Invoke-Step 'Sans membres : comptes dont le groupe principal est inhabituel (le DC lit tous les comptes)' {
-    $accounts = @(Get-ADObject -Server $Domain -LDAPFilter '(&(objectClass=user)(!(primaryGroupID=513))(!(primaryGroupID=515))(!(primaryGroupID=516))(!(primaryGroupID=521)))' -Properties primaryGroupID)
-    $unreadable = @($accounts | Where-Object { "$($_.primaryGroupID)" -eq '' })
-    $state.PrimaryRids = @($accounts | Where-Object { "$($_.primaryGroupID)" -ne '' } | ForEach-Object { "$($_.primaryGroupID)" } | Sort-Object -Unique)
-    "$($accounts.Count) compte(s), groupes principaux : $(if ($state.PrimaryRids) { $state.PrimaryRids -join ', ' } else { 'aucun' }), illisibles : $($unreadable.Count)"
-}
-Invoke-Step 'Sans membres : un compte au plus par groupe principal habituel (513, 515, 516, 521)' {
-    $used = @(foreach ($rid in '513', '515', '516', '521') { if (@(Get-ADObject -Server $Domain -LDAPFilter "(&(objectClass=user)(primaryGroupID=$rid))" -ResultSetSize 1).Count) { $rid } })
-    $state.PrimaryRids = @($state.PrimaryRids) + $used
-    "utilisés : $($used -join ', ')"
-}
-Invoke-Step 'Recherche Sans membres (!(member=*)), sans les groupes principaux' {
-    $found = @(Get-ADGroup -Server $Domain -LDAPFilter '(&(objectCategory=group)(!(member=*)))')
-    $primary = @($found | Where-Object { "$($_.SID)" -match '^S-1-5-21-.+-(\d+)$' -and @($state.PrimaryRids) -contains $Matches[1] })
-    "$($found.Count - $primary.Count) groupe(s), sans $($primary.Count) groupe(s) principal(aux) : $(($primary | ForEach-Object Name) -join ', ')"
-}
+# Sans membres: the page's script reads the primary groups in use first (every account whose primary group is unusual,
+# then one account at most for each usual one), and leaves those groups out. An account it can't read the primary
+# group of fails the search.
+Invoke-Step 'Recherche Sans membres, sans les groupes principaux en usage' { "$((& $groupSearch 'Empty' '').Count) groupe(s)" }
 if ($state.Group) {
-    $groupDn = [string]$state.Group.DistinguishedName
-    Invoke-Step "Propriétés de $($state.Group.Name) (sans tokenGroups ni la liste des membres)" {
-        $state.GroupDetail = Get-ADGroup -Server $Domain -Identity $groupDn -Properties Description, mail, ManagedBy, whenCreated, whenChanged, MemberOf
-        "$($state.GroupDetail.GroupScope), $($state.GroupDetail.GroupCategory), MemberOf : $(@($state.GroupDetail.MemberOf).Count)"
+    $groupRow = @{ Domain = $Domain; DistinguishedName = [string]$state.Group.DistinguishedName }
+    Invoke-Step "Propriétés de $($state.Group.Name) (Read-GroupDetail : le groupe, ses membres, ses groupes)" {
+        $detail = Read-GroupDetail $groupRow '' $pdc
+        $state.GroupDetail = $detail
+        $problems = @(Get-GroupProblem $detail.Parents) + @($detail.Members.Problem | Where-Object { $_ })
+        if ($problems) { throw ($problems -join ' ; ') }
+        $members = @($detail.Members.List)
+        "$($detail.Group.GroupScope), $($detail.Group.GroupCategory) ; membres : $($members.Count)$(if ($detail.Members.Truncated) { ' (plus de 200 : la liste dit de chercher)' })$(if ($members) { " ($(@($members | Group-Object Kind | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '))" }) ; membre de : $(@($detail.Parents).Count)"
     }
-    Invoke-Step 'Ses membres : (memberOf=…), 201 au plus' {
-        $members = @(Get-ADObject -Server $Domain -LDAPFilter "(&(memberOf=$(Get-LdapText $groupDn)))" -Properties sAMAccountName -ResultSetSize 201)
-        "$($members.Count)$(if ($members.Count -gt 200) { ' (plus de 200 : la liste dit de chercher)' }) ; types : $((@($members | Group-Object ObjectClass | ForEach-Object { "$($_.Name) $($_.Count)" })) -join ', ')"
-    }
-    Invoke-Step 'Ses membres dont le nom commence par « a » (anr), 201 au plus' {
-        "$(@(Get-ADObject -Server $Domain -LDAPFilter "(&(memberOf=$(Get-LdapText $groupDn))(anr=a))" -Properties sAMAccountName -ResultSetSize 201).Count)"
-    }
-    Invoke-Step 'Ceux dont c''est le groupe principal (primaryGroupID), 201 au plus' {
-        $rid = ([string]$state.Group.SID -split '-')[-1]
-        "RID $rid : $(@(Get-ADObject -Server $Domain -LDAPFilter "(&(primaryGroupID=$rid))" -Properties sAMAccountName -ResultSetSize 201).Count)"
+    if ($state.GroupDetail) {
+        Invoke-Step 'Ses membres dont le nom commence par « a » (Read-GroupMember)' {
+            $members = Read-GroupMember $groupRow $state.GroupDetail.Group 'a' $pdc
+            if ($members.Problem) { throw $members.Problem }
+            "$(@($members.List).Count)$(if ($members.Truncated) { ' (plus de 200)' })"
+        }
     }
     Invoke-Step 'tokenGroups sur un groupe (Repère ne le lit plus pour un groupe : pour information)' {
-        "$(@((Get-ADGroup -Server $Domain -Identity $groupDn -Properties tokenGroups).tokenGroups).Count) SID"
-    }
-    foreach ($other in $others) {
-        Invoke-Step "Groupes de $other qui listent ce groupe (member=…)" { "$(@(Get-ADGroup -Server $other -LDAPFilter "(member=$(Get-LdapText $groupDn))").Count) groupe(s)" }
+        "$(@((Get-ADGroup -Server $Domain -Identity $groupRow.DistinguishedName -Properties tokenGroups).tokenGroups).Count) SID"
     }
 }
 
-# Across domains: a global catalog, a universal group's members through it, a domain local group's member list.
+# Across domains: a global catalog, a universal group's members through it, a domain local group's members of other
+# domains, each read in its own.
 if ($others.Count) {
     Write-Line ''
     Write-Line 'Plusieurs domaines' 'Cyan'
-    Invoke-Step 'Get-ADDomainController -Discover -Service GlobalCatalog' {
-        $state.Catalog = "$(@((Get-ADDomainController -Discover -Service GlobalCatalog).HostName)[0]):3268"
-        $state.Catalog
+    Invoke-Step 'Le catalogue global (Get-GlobalCatalog)' {
+        $catalog = Get-GlobalCatalog
+        if (-not $catalog) { throw 'aucun trouvé' }
+        $catalog
     }
     # One group of each scope, from whichever domain has one.
     $pick = {
@@ -238,40 +300,45 @@ if ($others.Count) {
             try { Get-ADGroup -Server $searched -LDAPFilter "(&(objectCategory=group)(groupType:1.2.840.113556.1.4.803:=$Bit))" -ResultSetSize 1 } catch { Write-Verbose "$searched : $_" }
         }) | Select-Object -First 1
     }
+    $members = {
+        param($Group)
+        $row = @{ Domain = Get-DomainOfDN $Group.DistinguishedName; DistinguishedName = [string]$Group.DistinguishedName }
+        $read = Read-GroupMember $row $Group '' ''
+        if ($read.Problem) { throw $read.Problem }
+        $list = @($read.List)
+        "$($list.Count) membre(s)$(if ($read.Truncated) { ' (plus de 200)' }) ; domaines : $(@($list | ForEach-Object Domain | Sort-Object -Unique) -join ', ')"
+    }
     $universal = & $pick 8
-    if (-not $universal) { Write-Line "INFO              aucun groupe universel : la recherche sur le catalogue global n'est pas essayée" 'Yellow' }
-    if ($state.Catalog -and $universal) {
-        Invoke-Step "Membres de $($universal.Name) (universel) sur le catalogue global, toute la forêt (-SearchBase '')" {
-            $members = @(Get-ADObject -Server $state.Catalog -SearchBase '' -LDAPFilter "(&(memberOf=$(Get-LdapText $universal.DistinguishedName)))" -Properties sAMAccountName -ResultSetSize 201)
-            "$($members.Count) ; domaines : $((@($members | ForEach-Object { Get-DomainOfDN $_.DistinguishedName } | Sort-Object -Unique)) -join ', ')"
-        }
-    }
+    if ($universal) { Invoke-Step "Membres de $($universal.Name) (universel), sur le catalogue global : toute la forêt (Read-GroupMember)" { & $members $universal } }
+    else { Write-Line "INFO              aucun groupe universel : la recherche sur le catalogue global n'est pas essayée" 'Yellow' }
     $local = & $pick 4
-    if ($local) {
-        Invoke-Step "Liste de membres de $($local.Name) (domaine local), ceux d'autres domaines lus dans le leur" {
-            $localDomain = Get-DomainOfDN $local.DistinguishedName
-            $foreign = @((Get-ADGroup -Server $localDomain -Identity $local.DistinguishedName -Properties member).member | Where-Object { (Get-DomainOfDN $_) -ne $localDomain })
-            foreach ($dn in @($foreign | Select-Object -First 5)) { $null = Get-ADObject -Server (Get-DomainOfDN $dn) -Identity $dn -Properties sAMAccountName }
-            "$($foreign.Count) membre(s) d'autres domaines"
-        }
-    }
+    if ($local) { Invoke-Step "Membres de $($local.Name) (domaine local), ceux d'autres domaines lus dans le leur (Read-GroupMember)" { & $members $local } }
 }
 
 Write-Line ''
-Write-Line 'Ajouter des membres, Ajouter à un groupe, Groupes d''un ordinateur' 'Cyan'
-Invoke-Step 'Utilisateurs (anr), ordinateurs (Name -like), groupes (anr) qui commencent par « a »' {
-    $users = @(Get-ADUser -Server $Domain -LDAPFilter '(&(objectCategory=person)(objectClass=user)(anr=a))').Count
-    $computers = @(Get-ADComputer -Server $Domain -Filter "Name -like 'a*'").Count
-    $groups = @(Get-ADGroup -Server $Domain -LDAPFilter '(&(objectCategory=group)(anr=a))').Count
-    "$users utilisateur(s), $computers ordinateur(s), $groups groupe(s)"
+Write-Line 'Ajouter des membres, Ajouter à un groupe, Ordinateurs' 'Cyan'
+Invoke-Step "Ajouter des membres… : les comptes qui commencent par « a »$(if ($state.Group) { ", hors membres de $($state.Group.Name)" }) (Get-GroupMemberChoice)" {
+    $items = @((Get-GroupMemberChoice $Domain 'a' @() $(if ($state.Group) { [string]$state.Group.DistinguishedName })).Items)
+    "$($items.Count) proposé(s)$(if ($items) { " ($(@($items | Group-Object { ($_.Details -split ' · ')[0] } | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '))" })"
 }
-Invoke-Step 'Groupes dont le nom contient « a » (Get-ADGroup -Filter, Ajouter à un groupe)' { "$(@(Get-ADGroup -Server $Domain -Filter "Name -like '*a*'" -Properties Description).Count)" }
-Invoke-Step "Groupes de l'ordinateur $Computer (MemberOf, PrimaryGroup, tokenGroups)" {
-    $found = Get-ADComputer -Server $Domain -Filter "Name -eq '$($Computer -replace "'", "''")'" | Select-Object -First 1
+Invoke-Step 'Ajouter à un groupe… : les groupes dont le nom contient « a », ceux des autres domaines compris (Get-UserGroupChoice)' {
+    $found = Get-UserGroupChoice $Domain 'a' @() $true
+    if ($found.Unsearched) { throw (@($found.Unsearched | ForEach-Object { "$($_.Domain) : $($_.Problem)" }) -join ' ; ') }
+    "$(@($found.Items).Count) proposé(s), dont $(@($found.Items | Where-Object Privileged).Count) marqué(s) comme privilégié(s)"
+}
+Invoke-Step "Ordinateurs « Description contient » : « $Description » (Get-ADFilterText)" {
+    # The clause the page adds to its name's for that type (ComputerPage.ps1), the text escaped by Get-ADFilterText.
+    & $described @(Get-ADComputer -Server $Domain -Filter "Name -like '*' -and Description -like '*$(Get-ADFilterText $Description)*'" -Properties $computerProperties) 'Name'
+}
+Invoke-Step "Groupes de l'ordinateur $Computer (Get-ComputerGroup : MemberOf, PrimaryGroup, tokenGroups)" {
+    # Found by its whole name, as Ordinateurs › Liste de noms finds it.
+    $found = Get-ADComputer -Server $Domain -Filter "Name -eq '$($Computer -replace "'", "''")'" -Properties $computerProperties | Select-Object -First 1
     if (-not $found) { throw "$Computer introuvable dans $Domain" }
     $state.Computer = $found
-    $detail = Get-ADComputer -Server $Domain -Identity $found.DistinguishedName -Properties MemberOf, PrimaryGroup, tokenGroups
-    "MemberOf : $(@($detail.MemberOf).Count), tokenGroups : $(@($detail.tokenGroups).Count)"
+    $groups = @(Get-ComputerGroup @{ Domain = $Domain; DistinguishedName = [string]$found.DistinguishedName })
+    $problems = Get-GroupProblem $groups
+    if ($problems) { throw ($problems -join ' ; ') }
+    "$($groups.Count) groupe(s) ($(@($groups | Group-Object Membership | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '))"
 }
 
 # LAPS and BitLocker, as ComputerActions.ps1 reads them: what exists and whether it can be read, never the value.
@@ -294,24 +361,24 @@ if ($state.Computer) {
         }
         $said -join ', '
     }
-    Invoke-Step "Clés BitLocker sous l'ordinateur (msFVE-RecoveryInformation, un niveau)" {
-        $keys = @(Get-ADObject -Server $Domain -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $computerDn -SearchScope OneLevel -Properties 'msFVE-RecoveryPassword', 'msFVE-VolumeGuid')
-        "$($keys.Count) clé(s), $(@($keys | Where-Object { $_.'msFVE-RecoveryPassword' }).Count) mot(s) de passe de récupération lisible(s)"
+    Invoke-Step "Clés BitLocker sous l'ordinateur (Get-BitLockerKey)" {
+        $keys = @(Get-BitLockerKey $computerDn $Domain)
+        "$($keys.Count) clé(s), $(@($keys | Where-Object RecoveryPassword).Count) mot(s) de passe de récupération lisible(s)"
     }
 }
 
 if ($Write) {
     Write-Line ''
     Write-Line "Changements, sur $TestUser et $TestGroup seulement" 'Yellow'
-    Invoke-Step "Le compte de test et le groupe de test, dans $Domain" {
-        $state.Test = Get-ADUser -Server $Domain -LDAPFilter "(&(objectCategory=person)(objectClass=user)(sAMAccountName=$(Get-LdapText $TestUser)))" -Properties AccountExpirationDate
-        $state.TestGroup = Get-ADGroup -Server $Domain -LDAPFilter "(&(objectCategory=group)(name=$(Get-LdapText $TestGroup)))"
+    Invoke-Step "Le compte de test et le groupe de test, dans $Domain (Liste d'identifiants, Liste de noms)" {
+        $userFilter = Get-PageFilter $script:UserPage (Get-SearchType $script:UserSearchTypes 'List') '' @($TestUser)
+        $state.Test = @(Get-ADUser -Server $pdc -LDAPFilter $userFilter -Properties AccountExpirationDate, Description) | Select-Object -First 1
+        $state.TestGroup = @(Get-ADGroup -Server $pdc -LDAPFilter (Get-PageFilter $script:GroupPage (Get-SearchType $script:GroupSearchTypes 'List') '' @($TestGroup))) | Select-Object -First 1
         if (-not $state.Test -or -not $state.TestGroup) { throw "$TestUser ou $TestGroup introuvable" }
         "$($state.Test.DistinguishedName) ; $($state.TestGroup.DistinguishedName)"
     }
     $testAccount = $state.Test
     $testList = $state.TestGroup
-    $pdc = if ($state.Pdc) { $state.Pdc } else { $Domain }
 }
 if ($Write -and $testAccount -and $testList) {
     Invoke-Step 'Unlock-ADAccount (sans effet s''il n''est pas verrouillé)' { Unlock-ADAccount -Server $Domain -Identity $testAccount.DistinguishedName; 'fait' }
@@ -337,11 +404,35 @@ if ($Write -and $testAccount -and $testList) {
         if ($between -eq $enabled) { throw "l'état lu sur le PDC n'a pas changé ($between)" }
         "$(if ($enabled) { 'désactivé, puis réactivé' } else { 'activé, puis désactivé de nouveau' })"
     }
-    Invoke-Step "Add-ADGroupMember, puis Remove-ADGroupMember ($TestUser dans $TestGroup)" {
-        Add-ADGroupMember -Server $Domain -Identity $testList.DistinguishedName -Members $testAccount.DistinguishedName
-        $listed = @(Get-ADObject -Server $Domain -LDAPFilter "(&(memberOf=$(Get-LdapText $testList.DistinguishedName))(sAMAccountName=$(Get-LdapText $TestUser)))").Count
-        Remove-ADGroupMember -Server $Domain -Identity $testList.DistinguishedName -Members $testAccount.DistinguishedName -Confirm:$false
-        "ajouté ($listed trouvé par memberOf), puis retiré"
+    Invoke-Step "Add-ADGroupMember, puis Remove-ADGroupMember ($TestUser dans $TestGroup, sur le PDC)" {
+        Add-ADGroupMember -Server $pdc -Identity $testList.DistinguishedName -Members $testAccount.DistinguishedName
+        try {
+            # Found among its members as the group's Propriétés finds them, by the start of its login.
+            $read = Read-GroupMember @{ Domain = $Domain; DistinguishedName = [string]$testList.DistinguishedName } $testList $TestUser $pdc
+            $listed = @($read.List | Where-Object DistinguishedName -eq $testAccount.DistinguishedName).Count
+        }
+        finally { Remove-ADGroupMember -Server $pdc -Identity $testList.DistinguishedName -Members $testAccount.DistinguishedName -Confirm:$false }
+        if ($read.Problem) { throw "ajouté puis retiré, ses membres non lus : $($read.Problem)" }
+        if (-not $listed) { throw 'ajouté puis retiré, sans être trouvé parmi ses membres (Read-GroupMember)' }
+        'ajouté, trouvé parmi ses membres (Read-GroupMember), puis retiré'
+    }
+    Invoke-Step "Une description avec « $Description » : posée sur $TestUser, trouvée par « Description contient », puis remise" {
+        $before = [string]$testAccount.Description
+        $typed = "$Description test"
+        Set-ADUser -Server $pdc -Identity $testAccount.DistinguishedName -Replace @{ description = "Repère $typed $([guid]::NewGuid().ToString('N').Substring(0, 6))" }
+        try {
+            $find = { param([string]$Text) @(Get-ADUser -Server $pdc -LDAPFilter (Get-PageFilter $script:UserPage (Get-SearchType $script:UserSearchTypes 'Description') $Text) | Where-Object DistinguishedName -eq $testAccount.DistinguishedName).Count }
+            $found = & $find $typed
+            # Rep*re: a * taken for a wildcard would find « Repère ».
+            $wild = & $find 'Rep*re'
+        }
+        finally {
+            if ($before) { Set-ADUser -Server $pdc -Identity $testAccount.DistinguishedName -Replace @{ description = $before } }
+            else { Set-ADUser -Server $pdc -Identity $testAccount.DistinguishedName -Clear description }
+        }
+        if (-not $found) { throw "« $typed » ne le trouve pas" }
+        if ($wild) { throw '« Rep*re » le trouve : le * a été pris pour n''importe quel texte' }
+        "trouvé par « $typed », pas par « Rep*re », puis $(if ($before) { 'remise' } else { 'effacée' })"
     }
     if ($ResetPassword) {
         Invoke-Step 'Set-ADAccountPassword -Reset (aléatoire, non affiché), puis Set-ADUser -ChangePasswordAtLogon' {

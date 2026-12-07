@@ -31,6 +31,12 @@ Describe 'Get-WindowPlacement' {
         Get-Placed ([pscustomobject]@{ Width = 600; Height = 5000 }) | Should -BeExactly '2330 0 1100 1032 False'
     }
 
+    It 'Is at most the work area even when its minimum is larger (a large text on a small screen)' {
+        # The minimum at 200 %: 2200 × 1040.
+        $placement = Get-WindowPlacement ([pscustomobject]@{ Width = 1300; Height = 800 }) $Area 1180 760 2200 1040
+        "$($placement.Left) $($placement.Top) $($placement.Width) $($placement.Height)" | Should -BeExactly '1920 0 1920 1032'
+    }
+
     It 'Reads the numbers as JSON writes them, whatever the culture' {
         Get-Placed ('{"Width":1300.5,"Height":800}' | ConvertFrom-Json) | Should -BeExactly '2229.75 116 1300.5 800 False'
     }
@@ -65,6 +71,70 @@ Describe 'Get-RectInArea: a window kept above the taskbar' {
     It 'Keeps to a second screen, left of the main one or above it' {
         $fit = Get-RectInArea ([System.Windows.Rect]::new(-1000, -500, 880, 800)) ([System.Windows.Rect]::new(-1280, -1024, 1280, 984))
         "$($fit.Left) $($fit.Top)" | Should -BeExactly '-1000 -840'
+    }
+}
+
+Describe 'Set-WindowMinSize: a larger text widens a window, within its screen' {
+    BeforeAll {
+        $script:Main = [System.Windows.SystemParameters]::WorkArea
+        $script:SavedScale = $script:Appearance.TextScale
+    }
+    AfterAll { $script:Appearance.TextScale = $script:SavedScale }
+    BeforeEach {
+        # A window near the main screen's right edge, its minimum 800 × 500 at 100 %.
+        $script:Window = [System.Windows.Window]::new()
+        $Window.Width = 900
+        $Window.Height = 600
+        $Window.Left = $Main.Right - 1000
+        $Window.Top = $Main.Top + 20
+        $script:BaseMinSize[$Window] = @{ Width = 800; Height = 500 }
+    }
+    AfterEach { $script:BaseMinSize.Remove($Window) }
+
+    It 'Moves it left as its minimum grows past the right edge of its screen' {
+        $script:Appearance.TextScale = 1.5
+        Set-WindowMinSize $Window
+        $Window.MinWidth | Should -Be ([Math]::Min(1200, $Main.Width))
+        $Window.Left + $Window.MinWidth | Should -BeLessOrEqual $Main.Right
+        $Window.Left | Should -BeGreaterOrEqual $Main.Left
+    }
+
+    It 'Leaves it where it is when it doesn''t grow, even past the edge' {
+        $script:Appearance.TextScale = 1.0
+        $Window.Left = $Main.Right - 300
+        Set-WindowMinSize $Window
+        $Window.Left | Should -Be ($Main.Right - 300)
+        $Window.MinWidth | Should -Be 800
+    }
+}
+
+Describe 'Set-OwnerFocus: the window it was opened from takes the keyboard back' {
+    BeforeAll {
+        function New-FakeWindow([bool]$Active = $false, [bool]$Visible = $true, [string]$State = 'Normal', $Owner = $null, $Tag = $null) {
+            # What Set-OwnerFocus reads of a window, and how many times it was activated.
+            $window = [pscustomobject]@{ IsActive = $Active; IsVisible = $Visible; WindowState = $State; Owner = $Owner; Tag = $Tag; Activated = 0 }
+            $window | Add-Member ScriptMethod Activate { $this.Activated++; $true }
+            $window
+        }
+    }
+    BeforeEach { $script:Settings.Exiting = $false }
+    AfterAll { $script:Settings.Exiting = $false }
+
+    It 'Activates the owner of the active window' {
+        $owner = New-FakeWindow
+        Set-OwnerFocus (New-FakeWindow -Active $true -Owner $owner)
+        $owner.Activated | Should -Be 1
+    }
+
+    It 'Leaves the owner alone when <Case>' -ForEach @(
+        @{ Case = 'the window isn''t the active one'; Active = $false; State = 'Normal'; Exiting = $false }
+        @{ Case = 'the owner is minimized'; Active = $true; State = 'Minimized'; Exiting = $false }
+        @{ Case = 'Repère is closing'; Active = $true; State = 'Normal'; Exiting = $true }
+    ) {
+        $owner = New-FakeWindow -State $State
+        $script:Settings.Exiting = $Exiting
+        Set-OwnerFocus (New-FakeWindow -Active $Active -Owner $owner)
+        $owner.Activated | Should -Be 0
     }
 }
 
@@ -160,6 +230,8 @@ Describe 'ConvertTo-ComputerNameList' {
         @{ Text = 'ORD-01 ord-01 ORD-01'; Expected = 'ORD-01' }
         # A domain or the account's $ left out.
         @{ Text = 'DEMO\ORD-01 ord-04.demo.local ORD-07$'; Expected = 'ORD-01|ord-04|ORD-07' }
+        # An IP address stays whole: not found, it's said as it was given, not as « 10 ».
+        @{ Text = 'ORD-01, 10.0.1.14, 10.0.1.15'; Expected = 'ORD-01|10.0.1.14|10.0.1.15' }
     ) {
         (ConvertTo-ComputerNameList $Text) -join '|' | Should -BeExactly $Expected
     }
@@ -283,7 +355,7 @@ Describe 'A page''s search as recherche.json keeps it' {
         @{ Entry = @{ Domain = '*'; Type = 'Disabled'; Text = 'bert' }; Expected = 'Désactivés · Nom « bert »  —  Tous les domaines' }
         @{ Entry = @{ Domain = 'demo.local'; Type = 'Description'; Text = 'sauvegarde' }; Expected = 'Description contient « sauvegarde »  —  demo.local' }
         # A list: its first entries, then how many more.
-        @{ Entry = @{ Domain = '*'; Type = 'List'; Text = 'jbertrand, lperrin, mdurand, srey, nlevy' }; Expected = 'liste : jbertrand, lperrin, mdurand (+2)  —  Tous les domaines' }
+        @{ Entry = @{ Domain = '*'; Type = 'List'; Text = 'jbertrand, lperrin, mdurand, srey, nlevy' }; Expected = 'Liste : jbertrand, lperrin, mdurand (+2)  —  Tous les domaines' }
     ) {
         Format-PageRecent $Page $Entry | Should -BeExactly $Expected
     }
@@ -412,6 +484,16 @@ Describe 'Read-JsonSetting and Save-JsonSetting: every settings file read and wr
         "$($saved.Language) $(@($saved.MoveRoots) -join ',')" | Should -BeExactly 'fr OU=Postes,DC=demo,DC=local'
     }
 
+    It 'Writes through a temporary file of its own, so another Repère''s left beside it doesn''t stop it, and leaves none' {
+        # Two Repère open at once used the same <name>.tmp: here one the other holds (a folder, which can't be written).
+        $null = New-Item -ItemType Directory -Force -Path "$File.tmp"
+        Mock Write-Host { }
+        Save-JsonSetting $File ([ordered]@{ A = 1 })
+        (Read-JsonSetting $File A).A | Should -Be 1
+        Should -Invoke Write-Host -Times 0
+        @(Get-ChildItem -LiteralPath (Split-Path $File) -Filter '*.tmp' -File).Count | Should -Be 0
+    }
+
     It 'Says so, without stopping, when the file can''t be written' {
         # The folder's place is a file: no folder can be made there.
         $null = New-Item -ItemType Directory -Force -Path $Folder
@@ -419,10 +501,158 @@ Describe 'Read-JsonSetting and Save-JsonSetting: every settings file read and wr
         Mock Write-Host { }
         { Save-JsonSetting $File @{ A = 1 } } | Should -Not -Throw
         Should -Invoke Write-Host -Times 1 -ParameterFilter { "$Object" -like 'essai.json non enregistré : *' }
+        Save-JsonSetting $File @{ A = 1 } -PassThru | Should -BeFalse
+    }
+
+    It '-PassThru says it was saved' {
+        Save-JsonSetting $File @{ A = 1 } -PassThru | Should -BeTrue
+        Save-JsonSetting $File @{ A = 1 } | Should -BeNullOrEmpty
+    }
+
+    It 'A file another program keeps open is neither unreadable nor empty: its defaults meanwhile, and -Merge saves nothing over it' {
+        # A backup, an antivirus or a sync holding it: tried again a few times (Read-SettingText), then left as it is.
+        $script:UnreadableSettings.Remove('essai.json')
+        Save-JsonSetting $File ([ordered]@{ MoveRoots = @('OU=Postes,DC=demo,DC=local'); Language = 'en' })
+        Mock Write-Host { }
+        $held = [System.IO.File]::Open($File, 'Open', 'Read', 'None')
+        try {
+            $unreadable = $true
+            $busy = $false
+            Read-JsonSetting $File -Unreadable ([ref]$unreadable) -Busy ([ref]$busy) | Should -BeNullOrEmpty
+            "$unreadable $busy" | Should -BeExactly 'False True'
+            $script:UnreadableSettings.Contains('essai.json') | Should -BeFalse
+            Save-JsonSetting $File @{ Language = 'fr' } -Merge -PassThru | Should -BeFalse
+        }
+        finally { $held.Dispose() }
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like 'essai.json occupé par un autre programme, valeurs par défaut : *' }
+        Should -Invoke Write-Host -Times 1 -ParameterFilter { "$Object" -eq 'essai.json non enregistré : occupé par un autre programme' }
+        $saved = Read-JsonSetting $File
+        "$($saved.Language) $(@($saved.MoveRoots) -join ',')" | Should -BeExactly 'en OU=Postes,DC=demo,DC=local'
+        Test-Path -LiteralPath "$File.illisible" | Should -BeFalse
+        @(Get-ChildItem -LiteralPath (Split-Path $File) -Filter '*.tmp' -File).Count | Should -Be 0
+    }
+
+    It 'Replaces the file in one step: read meanwhile, it is never missing nor empty' {
+        # Move-Item -Force deleted it, then renamed the new one: read between the two, parametres.json was missing, and
+        # a -Merge then wrote only its own setting.
+        Save-JsonSetting $File ([ordered]@{ N = 0 })
+        Mock Write-Host { }
+        $watch = [hashtable]::Synchronized(@{ Stop = $false; Missing = 0; Reads = 0 })
+        $reader = [powershell]::Create().AddScript({
+            param($Path, $Watch)
+            while (-not $Watch.Stop) {
+                try {
+                    if (-not [System.IO.File]::Exists($Path) -or -not [System.IO.File]::ReadAllText($Path).Trim()) { $Watch.Missing++ }
+                    $Watch.Reads++
+                }
+                catch [System.IO.FileNotFoundException] { $Watch.Missing++ }
+                catch [System.IO.IOException], [System.UnauthorizedAccessException] { }
+                [System.Threading.Thread]::Sleep(1)
+            }
+        }).AddArgument($File).AddArgument($watch)
+        $running = $reader.BeginInvoke()
+        try { foreach ($n in 1..200) { Save-JsonSetting $File ([ordered]@{ N = $n }) } }
+        finally {
+            $watch.Stop = $true
+            $null = $reader.EndInvoke($running)
+            $reader.Dispose()
+        }
+        $watch.Reads | Should -BeGreaterThan 0
+        $watch.Missing | Should -Be 0
+    }
+
+    It 'Clears the temporary files a save stopped halfway left, once an hour old: not another one''s under way' {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $File)
+        (New-Item -ItemType File -Path "$File.0123.tmp").LastWriteTime = (Get-Date).AddHours(-2)
+        $null = New-Item -ItemType File -Path "$File.4567.tmp"
+        Save-JsonSetting $File ([ordered]@{ A = 1 })
+        @(Get-ChildItem -LiteralPath (Split-Path $File) -Filter '*.tmp' -File).Name | Should -Be @('essai.json.4567.tmp')
     }
 
     It 'Every settings file is in the same folder' {
         @($AppearancePath, $PasswordSettingPath, $RestartSettingsPath, $SettingsPath, $LanguageSettingPath) | ForEach-Object { Split-Path $_ } |
             Select-Object -Unique | Should -BeExactly $SettingsFolder
     }
+}
+
+Describe 'Get-SettingsWindowXaml: the titles put into Paramètres'' XAML' {
+    BeforeAll {
+        $script:SavedSections = $script:SettingsSections
+        $script:SavedShortcuts = $script:SettingsShortcuts
+        if (-not (Get-Variable RepereVersion -Scope Script -ErrorAction Ignore)) { $script:RepereVersion = '0.0.0' }
+    }
+    AfterAll {
+        $script:SettingsSections = $script:SavedSections
+        $script:SettingsShortcuts = $script:SavedShortcuts
+    }
+
+    It 'Escapes a section''s or a group''s title that holds what XAML reads otherwise: <Title>' -ForEach @(
+        @{ Title = 'Raccourcis & touches' }
+        @{ Title = 'Les "touches" <clavier>' }
+        @{ Title = '{Temporaire}' }
+    ) {
+        $script:SettingsSections = [ordered]@{ shortcuts = @{ Title = $Title; Icon = 'keyboard' } }
+        $script:SettingsShortcuts = @(, @($Title, 'F5', 'Lire de nouveau'))
+        $xaml = [xml](Get-SettingsWindowXaml).Replace('{{APPEARANCE}}', '')
+        $names = [System.Xml.XmlNamespaceManager]::new($xaml.NameTable)
+        $names.AddNamespace('w', 'http://schemas.microsoft.com/winfx/2006/xaml/presentation')
+        $xaml.SelectSingleNode('//w:ListBoxItem', $names).GetAttribute('AutomationProperties.Name') | Should -BeExactly $(if ($Title.StartsWith('{')) { "{}$Title" } else { $Title })
+        @($xaml.SelectNodes('//w:TextBlock', $names) | ForEach-Object { $_.GetAttribute('Text') }) | Should -Contain $(if ($Title.StartsWith('{')) { "{}$Title" } else { $Title })
+    }
+}
+
+Describe 'Get-TestHook: the UI tests'' environment variables count with the fake AD only' {
+    BeforeAll {
+        $script:SavedUseFakeAD = Get-Variable -Name useFakeAD -Scope Script -ValueOnly -ErrorAction Ignore
+        $script:SavedHook = $env:REPERE_EXPORT_PATH
+    }
+    AfterAll {
+        $script:useFakeAD = $script:SavedUseFakeAD
+        $env:REPERE_EXPORT_PATH = $script:SavedHook
+    }
+
+    It 'Gives the variable''s value with the fake AD' {
+        $script:useFakeAD = $true
+        $env:REPERE_EXPORT_PATH = 'C:\temp\export.csv'
+        Get-TestHook EXPORT_PATH | Should -BeExactly 'C:\temp\export.csv'
+    }
+
+    It 'Gives nothing on a real domain, whatever the variable holds' {
+        $script:useFakeAD = $false
+        $env:REPERE_EXPORT_PATH = 'C:\temp\export.csv'
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+    }
+
+    It 'Gives nothing before the main script has said whether the fake AD is used' {
+        Remove-Variable -Name useFakeAD -Scope Script -ErrorAction Ignore
+        $env:REPERE_EXPORT_PATH = 'C:\temp\export.csv'
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+    }
+
+    It 'Gives nothing for a variable that is not set or is empty, with the fake AD' {
+        $script:useFakeAD = $true
+        $env:REPERE_EXPORT_PATH = $null
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+        $env:REPERE_EXPORT_PATH = ''
+        Get-TestHook EXPORT_PATH | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps the defaults of the limits and timeouts on a real domain' {
+        $script:useFakeAD = $false
+        $saved = @{ SEARCH_LIMIT = $env:REPERE_SEARCH_LIMIT; SESSION_TIMEOUT = $env:REPERE_SESSION_TIMEOUT }
+        try {
+            $env:REPERE_SEARCH_LIMIT = '1'
+            $env:REPERE_SESSION_TIMEOUT = '1'
+            Get-SearchLimit | Should -Be 2000
+            Get-SessionQueryTimeout | Should -Be 25
+            $script:useFakeAD = $true
+            Get-SearchLimit | Should -Be 1
+            Get-SessionQueryTimeout | Should -Be 1
+        }
+        finally {
+            $env:REPERE_SEARCH_LIMIT = $saved.SEARCH_LIMIT
+            $env:REPERE_SESSION_TIMEOUT = $saved.SESSION_TIMEOUT
+        }
+    }
+
 }

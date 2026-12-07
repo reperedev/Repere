@@ -143,3 +143,40 @@ Describe 'Read-Appearance: the themes of one''s own' {
         $c['R.Chrome'] | Should -BeExactly '#FFF8C0'
     }
 }
+
+Describe 'Get-HighContrastBrush: Windows'' own colors in high contrast' {
+    BeforeAll {
+        $script:system = @{ Window = '#000000'; WindowText = '#FFFFFF'; GrayText = '#3FF23F'; Highlight = '#1AEBFF'; HighlightText = '#000000'; HotTrack = '#FFFF00' }
+        $script:theme = @{ Id = 'c1'; Name = 'Test'; Accent = '#0B7A68'; Tint = 'Neutre' }
+        $script:brushes = Get-ThemeBrush 'Light' $script:theme
+        $script:contrast = Get-HighContrastBrush $script:brushes $script:system
+    }
+
+    It 'Has every color of the theme, so no resource is left in the theme''s own' {
+        @($script:contrast.Keys) | Should -Be @($script:brushes.Keys)
+    }
+
+    It 'Uses only Windows'' colors, whatever the theme' {
+        foreach ($key in $script:contrast.Keys) { $script:system.Values | Should -Contain $script:contrast[$key] }
+    }
+
+    It 'Draws surfaces in the window color and text and edges in its text color' {
+        $script:contrast['R.Surface'] | Should -BeExactly '#000000'
+        $script:contrast['R.Bg'] | Should -BeExactly '#000000'
+        $script:contrast['R.Text'] | Should -BeExactly '#FFFFFF'
+        $script:contrast['R.Border'] | Should -BeExactly '#FFFFFF'
+        $script:contrast['R.DangerText'] | Should -BeExactly '#FFFFFF'
+    }
+
+    It 'Draws the accent in the highlight color, with the highlight text on it' {
+        $script:contrast['R.Accent'] | Should -BeExactly '#1AEBFF'
+        $script:contrast['R.OnAccent'] | Should -BeExactly '#000000'
+        $script:contrast['R.AccentText'] | Should -BeExactly '#FFFF00'
+    }
+
+    It 'Keeps every text readable on the surfaces it is drawn on' {
+        Get-Contrast $script:contrast['R.Text'] $script:contrast['R.Surface'] | Should -BeGreaterOrEqual 7
+        Get-Contrast $script:contrast['R.OnAccent'] $script:contrast['R.Accent'] | Should -BeGreaterOrEqual 7
+        Get-Contrast $script:contrast['R.AccentText'] $script:contrast['R.Surface'] | Should -BeGreaterOrEqual 7
+    }
+}

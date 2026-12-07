@@ -251,6 +251,12 @@ function Read-SelectionDirectGroup($Members) {
             $groups[$dn].Members.Add($member)
         }
     }
+    # Which of them are privileged (Test-PrivilegedGroup), for the dialog's note when the technician's own account is
+    # among the members: each read in its domain; one that can't be read isn't marked.
+    foreach ($group in $groups.Values) {
+        $privileged = try { Get-ADGroup -Server $group.Domain -Identity $group.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
+        $group.Privileged = [bool]($privileged -and (Test-PrivilegedGroup $privileged))
+    }
     @{ Groups = @($groups.Values | Sort-Object { $_.Name }); Unread = $read.Unread; Down = $script:GroupServersDown }
 }
 
@@ -387,15 +393,15 @@ function Show-SelectionGroupRemove($Members) {
     $Members = @($Members)
     if (-not $Members.Count -or $script:SelectionGroupReading) { return }
     $script:SelectionGroupReading = $true
-    $script:win.Cursor = [System.Windows.Input.Cursors]::AppStarting
+    Enter-BusyWindow $script:win
     try {
         # Read where the changes go (Get-GroupServerMap), so a group just left isn't offered again.
         $servers = @{ GroupServers = Get-GroupServerMap @($Members | ForEach-Object { $_.Domain }); GroupServersDown = @{} }
-        Start-BackgroundRead -Command 'Read-SelectionDirectGroup' -Arguments @(, $Members) -Functions 'Read-SelectionMemberOf', 'Get-SelectionDnFilter', 'Get-DnName', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Test-ServerDown', 'Get-DomainFallback' `
+        Start-BackgroundRead -Command 'Read-SelectionDirectGroup' -Arguments @(, $Members) -Functions 'Read-SelectionMemberOf', 'Get-SelectionDnFilter', 'Get-DnName', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Test-ServerDown', 'Get-DomainFallback', 'Test-PrivilegedGroup', 'Test-AdminGroupSid' `
             -Variables ((Get-DetailReadVariable) + $servers) -Context @{ Members = $Members } -OnDone {
             param($context, $read, $problem)
             $script:SelectionGroupReading = $false
-            $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+            Exit-BusyWindow $script:win
             if ($problem -or -not $read) {
                 $why = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
                 Show-ActionReport @($context.Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $why }) (Tr "Retirer d'un groupe")
@@ -407,9 +413,11 @@ function Show-SelectionGroupRemove($Members) {
         }
     }
     catch {
+        # The error kept before the pipeline: there, $_ is the member.
+        $why = $_.Exception.Message
         $script:SelectionGroupReading = $false
-        $script:win.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
-        Show-ActionReport @($Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $_.Exception.Message }) (Tr "Retirer d'un groupe")
+        Exit-BusyWindow $script:win
+        Show-ActionReport @($Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $why }) (Tr "Retirer d'un groupe")
     }
 }
 
@@ -453,8 +461,9 @@ function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
     $list = $content.FindName('group_remove_results')
     foreach ($group in $Groups) {
         $count = if ($Members.Count -gt 1) { (Tr 'membre direct : {0} sur {1}') -f $group.Members.Count, $Members.Count }
+        $mark = if ($group.Privileged) { Tr 'groupe privilégié' }
         $null = $list.Items.Add([pscustomobject]@{ Name = $group.Name; DistinguishedName = $group.DistinguishedName; Members = @($group.Members)
-                                                   Details = (@($group.Domain, $count) | Where-Object { $_ }) -join ' · ' })
+                                                   Details = (@($group.Domain, $count, $mark) | Where-Object { $_ }) -join ' · ' })
     }
     $one = $Members.Count -eq 1
     $message = switch ("$($Members[0].Kind)$one") {
@@ -463,6 +472,9 @@ function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
         'UserTrue' { Tr "Cochez les groupes d'où le retirer : il perd ce qu'ils donnent (accès, logiciels, stratégies) à sa prochaine ouverture de session." }
         default { Tr "Cochez les groupes d'où les retirer : ils perdent ce qu'ils donnent (accès, logiciels, stratégies) à leur prochaine ouverture de session." }
     }
+    # The technician's own account among them: said, with the privileged groups listed (Get-GroupRemovalNote).
+    $own = @($Members | Where-Object { $_.Kind -eq 'User' -and (Test-OwnAccount $_.Row) })
+    if ($own.Count) { $message += "`n`n" + (Get-GroupRemovalNote $own[0].Label @($Groups | Where-Object { $_.Privileged } | ForEach-Object { $_.Name })) }
     if ($Unread.Count) { $message += "`n`n" + ($Unread -join "`n") }
     $typed = if ($Members.Count -gt $script:TypeToConfirmAbove) { [string]$Members.Count }
     Show-Dialog -Title $title -Heading (Get-SelectionGroupHeading $Members -Remove) -Names $(if (-not $one) { @($Members | ForEach-Object { $_.Label }) }) `

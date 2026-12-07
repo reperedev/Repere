@@ -29,6 +29,15 @@ if ($MyInvocation.InvocationName -ne '.' -and (Test-Path -LiteralPath (Join-Path
     Initialize-Language '' -ReadOnly
 }
 if (-not (Get-Command Tr -CommandType Function -ErrorAction Ignore)) { $null = New-Item -Path function:Tr -Value { param([string]$Text) $Text } }
+# Get-ErrorKind (Errors.ps1) tells what an error is by its codes. The main script has it; a reading's own runspace, or this
+# file run on its own, takes it from its folder. Without it, no error is known by its codes (Get-PCErrorKind).
+if (-not (Get-Command Get-ErrorKind -CommandType Function -ErrorAction Ignore) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Errors.ps1'))) {
+    . (Join-Path $PSScriptRoot 'Errors.ps1')
+}
+
+function Get-PCErrorKind($Failure) {
+    @(if (Get-Command Get-ErrorKind -CommandType Function -ErrorAction Ignore) { Get-ErrorKind $Failure })
+}
 
 function Test-PCNameValid([string]$Name) {
     # A host name or an IPv4 address: rejects anything that could be abused in a query.
@@ -164,17 +173,42 @@ function Test-PCSpecsPort([string]$Target, [int]$Port, [int]$TimeoutMilliseconds
     finally { $client.Dispose() }
 }
 
-function New-PCSpecsCimSession([string]$Target, [int]$Timeout) {
+function Test-PCConnectionLost($Failure, [string]$Protocol, [string]$Target, [int]$ElapsedMilliseconds, [int]$TimeoutSeconds) {
+    # Whether a section's failure shows the computer has stopped answering, so that the sections still to read would each
+    # wait out their time limit for nothing. By the error's codes first (RPC unavailable, WinRM can't connect: the
+    # computer is gone); a section that waited its whole time limit and failed is checked by asking the port the
+    # connection uses, which a computer that went off no longer answers. Never for this computer, nor for a refusal.
+    if ($Protocol -notin 'WinRM', 'DCOM') { return $false }
+    $kinds = @(Get-PCErrorKind $Failure)
+    if ($kinds -contains 'AccessDenied') { return $false }
+    if ($kinds -contains 'RpcUnavailable' -or $kinds -contains 'WinRMUnreachable') { return $true }
+    if ($ElapsedMilliseconds -lt $TimeoutSeconds * 1000) { return $false }
+    -not (Test-PCSpecsPort $Target $(if ($Protocol -eq 'WinRM') { 5985 } else { 135 }))
+}
+
+function New-PCSpecsCimSession([string]$Target, [int]$Timeout, [string]$Protocol) {
     # The session (Session) and how it connects (Protocol): WinRM when its port answers, otherwise DCOM at once. A
-    # firewall that drops WinRM's port would make WinRM wait for its time limit before DCOM was tried.
+    # firewall that drops WinRM's port would make WinRM wait for its time limit before DCOM was tried. $Protocol: what
+    # Caractéristiques' check found ($specsCheckScript, ComputerActions.ps1), or Lire par DCOM. DCOM: WinRM isn't
+    # tried, its port not even asked (it refused, or its port is closed). WinRM: its port isn't asked again, and DCOM
+    # still follows a failure.
     $common = @{ ComputerName = $Target; OperationTimeoutSec = $Timeout; ErrorAction = 'Stop' }
+    $dcom = { New-CimSession @common -SessionOption (New-CimSessionOption -Protocol Dcom) }
+    if ($Protocol -eq 'DCOM') {
+        try { return @{ Session = & $dcom; Protocol = 'DCOM' } }
+        catch {
+            $failure = [System.Exception]::new(((Tr 'DCOM : {0}') -f $_.Exception.Message.Trim()), $_.Exception)
+            $failure.Data['Repere.Causes'] = @($_)
+            throw $failure
+        }
+    }
     $wsmanError = Tr 'le port 5985 ne répond pas'
     $wsmanCause = $null
-    if (Test-PCSpecsPort $Target 5985) {
+    if ($Protocol -eq 'WinRM' -or (Test-PCSpecsPort $Target 5985)) {
         try { return @{ Session = New-CimSession @common; Protocol = 'WinRM' } }
         catch { $wsmanError = $_.Exception.Message.Trim(); $wsmanCause = $_ }
     }
-    try { @{ Session = New-CimSession @common -SessionOption (New-CimSessionOption -Protocol Dcom); Protocol = 'DCOM' } }
+    try { @{ Session = & $dcom; Protocol = 'DCOM' } }
     catch {
         # The WinRM error is usually the more meaningful one. Both errors kept with the message, for their codes
         # (Get-ErrorKind, Errors.ps1).
@@ -299,6 +333,25 @@ function ConvertTo-PCBatteryHealth($Full, $Static, $Portable) {
     [pscustomobject]@{ Text = (Tr '{0:N0} % ({1:N0} / {2:N0} mWh)') -f $percent, $fullTotal, $designTotal; Percent = $percent }
 }
 
+function Test-PCVirtualAdapter([string]$Name, [string]$Description, [bool]$Flag) {
+    # Whether a network adapter is a virtual one (Hyper-V's vEthernet, a VPN or a virtual switch, WSL, a host-only
+    # VirtualBox or VMware network, a loopback) rather than the one the computer is on the network by. By what the
+    # reading already has: the name and description, and the flag Windows sets (MSFT_NetAdapter.Virtual), which a
+    # virtual machine's own network card (Hyper-V Network Adapter, VMXNET, VirtIO) also has: that one is its real one.
+    $text = "$Name $Description"
+    if ($text -match 'vEthernet|Hyper-V Virtual Ethernet|Virtual(Box)? Host-Only|VMware Virtual Ethernet|VMnet\d|WSL|TAP-Windows|Wintun|WireGuard|OpenVPN|NordLynx|AnyConnect|GlobalProtect|PANGP|Fortinet|Juniper|Pulse Secure|Check Point|SonicWALL|Loopback|Npcap|Docker|Teredo|ISATAP|6to4|Wi-Fi Direct|Personal Area Network|\bVPN\b|Virtual Switch') { return $true }
+    $Flag -and $text -notmatch 'Hyper-V Network Adapter|VMXNET|VirtIO|Xen|QEMU|Parallels|VirtualBox (PCI|Network|Adapter)'
+}
+
+function Format-PCBuildText($text, $Build) {
+    # « 10.0.26200 »: the version already ends with the build, which is said once. A version without it (10.0, or
+    # one in parentheses) gets it after.
+    $text = "$text".Trim()
+    if (-not $text) { return "build $Build" }
+    if ($text -match "(^|[.\s(])$([regex]::Escape("$Build"))\)?$") { return $text }
+    "$text (build $Build)"
+}
+
 function Test-PCMobileChassis($ChassisTypes, $PCSystemType) {
     # Whether the computer is a laptop ($true), a desktop or a server ($false), or $null when Windows doesn't say. First
     # its enclosure's chassis types (SMBIOS, Win32_SystemEnclosure), which its maker sets: 8 Portable, 9 Laptop,
@@ -418,13 +471,16 @@ function Get-PCSpec {
     # were read. How long each took
     # (Timings, in ms, Connexion first), how it connected (Protocol: WinRM, DCOM or Local) and how the software was read
     # (SoftwareVia: WinRM in one call, Registry value by value, or Local). SectionQueue: each section is added to it as
-    # soon as it's read (Name, Data, Error), so a window can show them one by one; « Connexion » first.
+    # soon as it's read (Name, Data, Error), so a window can show them one by one; « Connexion » first. Protocol: how to
+    # connect when Caractéristiques' check already knows (New-PCSpecsCimSession). ConnectionErrorKind: what the
+    # connection's failure was by its codes (Get-ErrorKind: AccessDenied…), whatever the language of its message.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SectionQueue', Justification = 'Read by the $report script block.')]
     [CmdletBinding()]
     param(
         [string]$ComputerName = '.',
         [int]$TimeoutSeconds = 15,
-        [System.Collections.Concurrent.ConcurrentQueue[object]]$SectionQueue
+        [System.Collections.Concurrent.ConcurrentQueue[object]]$SectionQueue,
+        [ValidateSet('', 'WinRM', 'DCOM')] [string]$Protocol = ''
     )
     Set-StrictMode -Version Latest
 
@@ -446,6 +502,7 @@ function Get-PCSpec {
         Software  = $null
         Timings   = [ordered]@{}
         Protocol  = $null
+        ConnectionErrorKind = @()
         SoftwareVia = $null
         # Where it comes from: Live, the computer itself, or SCCM (ConvertFrom-SccmInventory).
         Source    = 'Live'
@@ -469,15 +526,18 @@ function Get-PCSpec {
                 try { $null = Resolve-DnsName -Name $ComputerName -QuickTimeout -ErrorAction Stop }
                 catch { throw (Tr "nom '{0}' introuvable dans le DNS.") -f $ComputerName }
             }
-            # Ping may be blocked while WinRM or DCOM works, so a failed ping alone isn't fatal.
-            $pingOk = Test-Connection -TargetName $ComputerName -Count 1 -TimeoutSeconds 2 -Quiet -ErrorAction SilentlyContinue
             try {
-                $connection = New-PCSpecsCimSession -Target $ComputerName -Timeout $TimeoutSeconds
+                $connection = New-PCSpecsCimSession -Target $ComputerName -Timeout $TimeoutSeconds -Protocol $Protocol
                 $session = $connection.Session
                 $result.Protocol = $connection.Protocol
             }
             catch {
-                $hint = if (-not $pingOk) { Tr "l'ordinateur semble hors ligne (pas de réponse au ping). " }
+                # A computer reached, but not the one the name stands for (Kerberos, WrongPrincipal): the DNS record is
+                # stale, so neither the firewall nor the rights are at fault. Otherwise ping says whether it's off: asked
+                # only now, as a computer that WinRM or DCOM reached needs no ping, and one whose ping is blocked would
+                # make every reading wait its 2 seconds.
+                $hint = if ((Get-PCErrorKind $_) -contains 'WrongPrincipal') { Tr "un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée. " }
+                        elseif (-not (Test-Connection -TargetName $ComputerName -Count 1 -TimeoutSeconds 2 -Quiet -ErrorAction SilentlyContinue)) { Tr "l'ordinateur semble hors ligne (pas de réponse au ping). " }
                         else { Tr "l'ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d'administrateur. " }
                 # The error kept inside, for its codes.
                 throw [System.Exception]::new("$hint$($_.Exception.Message)", $_.Exception)
@@ -489,6 +549,8 @@ function Get-PCSpec {
     }
     catch {
         $result.Errors.Connexion = (Tr 'Impossible de joindre {0} : {1}') -f $ComputerName, $_.Exception.Message.Trim()
+        # Its codes too: the message goes to the window as text, in Windows' language.
+        $result.ConnectionErrorKind = @(Get-PCErrorKind $_)
         $result.Timings.Connexion = $watch.ElapsedMilliseconds
         & $report 'Connexion' $null $result.Errors.Connexion
         return [pscustomobject]$result
@@ -500,19 +562,40 @@ function Get-PCSpec {
         Get-CimInstance @parameters
     }
 
+    # The classes more than one section reads, read once a reading: Win32_ComputerSystem (Général and Réseau) and
+    # Win32_OperatingSystem (Général and Disques). The first instance, as each section takes it. One that failed isn't
+    # kept: the next section asks again, and says its own error.
+    $readOnce = @{}
+    function Invoke-CimOnce([string]$ClassName) {
+        if (-not $readOnce.ContainsKey($ClassName)) { $readOnce[$ClassName] = Invoke-Cim $ClassName | Select-Object -First 1 }
+        $readOnce[$ClassName]
+    }
+
+    # Set once a section shows the computer has stopped answering: the sections after it are then left unread.
+    $link = @{ Lost = $false }
     function Invoke-Section([string]$Name, [scriptblock]$Script) {
-        # Reads one section; its error is kept without stopping the others.
+        # Reads one section; its error is kept without stopping the others, unless the connection is lost: the others
+        # would each wait out their time limit (and Software 2 minutes more) to say the same.
+        if ($link.Lost) {
+            $result.Errors[$Name] = Tr "la connexion à l'ordinateur a été perdue pendant la lecture."
+            $result.Timings[$Name] = 0
+            & $report $Name $null $result.Errors[$Name]
+            return
+        }
         $sectionWatch = [System.Diagnostics.Stopwatch]::StartNew()
         try { $result[$Name] = & $Script }
-        catch { $result.Errors[$Name] = $_.Exception.Message.Trim() }
+        catch {
+            $result.Errors[$Name] = $_.Exception.Message.Trim()
+            if (Test-PCConnectionLost $_ $result.Protocol $ComputerName $sectionWatch.ElapsedMilliseconds $TimeoutSeconds) { $link.Lost = $true }
+        }
         $result.Timings[$Name] = $sectionWatch.ElapsedMilliseconds
         & $report $Name $result[$Name] $result.Errors[$Name]
     }
 
     try {
         Invoke-Section General {
-            $cs = Invoke-Cim Win32_ComputerSystem | Select-Object -First 1
-            $os = Invoke-Cim Win32_OperatingSystem | Select-Object -First 1
+            $cs = Invoke-CimOnce Win32_ComputerSystem
+            $os = Invoke-CimOnce Win32_OperatingSystem
             $bios = try { Invoke-Cim Win32_BIOS | Select-Object -First 1 } catch { $null }
             $product = try { Invoke-Cim Win32_ComputerSystemProduct | Select-Object -First 1 } catch { $null }
             $serial = if ($bios) { Get-CleanValue $bios.SerialNumber } else { Tr 'N/D' }
@@ -560,7 +643,7 @@ function Get-PCSpec {
             # A release this Repère doesn't know yet: said under its build rather than as an alert, as it may well be
             # supported.
             $osName = $os.Caption -replace '^Microsoft\s+', ''
-            $buildText = "$($os.Version) (build $($os.BuildNumber))"
+            $buildText = Format-PCBuildText $os.Version $os.BuildNumber
             $release = Get-WindowsRelease ([int]$os.BuildNumber) $osName
             if ($release -and -not $release.End) { $buildText += "`n$($release.Note)" }
 
@@ -587,7 +670,7 @@ function Get-PCSpec {
             $ipv4 = '^\d{1,3}(\.\d{1,3}){3}$'
             $configs = @(Invoke-Cim Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = TRUE' |
                 Where-Object { $_.IPAddress | Where-Object { $_ -match $ipv4 -and $_ -notlike '169.254.*' } })
-            $cs = Invoke-Cim Win32_ComputerSystem | Select-Object -First 1
+            $cs = Invoke-CimOnce Win32_ComputerSystem
 
             # Each adapter's name, medium and link speed, by InterfaceIndex.
             $adapters = @{}
@@ -621,20 +704,32 @@ function Get-PCSpec {
                 if ($BitsPerSecond -ge 1e9) { '{0:0.#} Gbit/s' -f ($BitsPerSecond / 1e9) } else { '{0:N0} Mbit/s' -f ($BitsPerSecond / 1e6) }
             }
 
-            # The main adapter: the one with a default gateway, physical before virtual, then the lowest metric.
-            $ranked = @($configs | Sort-Object @{ Expression = { -not $_.DefaultIPGateway } },
-                                               @{ Expression = { $a = $adapters[[int]$_.InterfaceIndex]; [bool]($a -and $a.Virtual) } },
+            # The main adapter: a physical one before a virtual one (a VPN or a Hyper-V switch with a gateway isn't the
+            # computer's address), then the one with a default gateway, then the lowest metric.
+            $isVirtual = {
+                param($config)
+                $a = $adapters[[int]$config.InterfaceIndex]
+                Test-PCVirtualAdapter $(if ($a) { $a.Name }) $(if ($a) { $a.Description } else { $config.Description }) ([bool]($a -and $a.Virtual))
+            }
+            $ranked = @($configs | Sort-Object @{ Expression = { [bool](& $isVirtual $_) } },
+                                               @{ Expression = { -not $_.DefaultIPGateway } },
                                                @{ Expression = { [int]$_.IPConnectionMetric } })
             $primary = $ranked | Select-Object -First 1
             $primaryAdapter = if ($primary) { $adapters[[int]$primary.InterfaceIndex] } else { $null }
 
-            # The other adapters' addresses say which adapter they belong to.
-            $ipLines = foreach ($config in $ranked) {
+            # The other adapters' addresses say which adapter they belong to. The virtual ones are apart (when there's
+            # a physical one: a computer with only virtual ones, a virtual machine, has them all above).
+            $line = {
+                param($config)
                 $ips = @($config.IPAddress | Where-Object { $_ -match $ipv4 })
                 $adapter = $adapters[[int]$config.InterfaceIndex]
                 $label = if ($adapter) { $adapter.Name } else { $config.Description }
                 if ($config -eq $primary) { $ips -join ', ' } else { "$($ips -join ', ') ($label)" }
             }
+            $virtual = @($ranked | Where-Object { & $isVirtual $_ })
+            if ($virtual.Count -eq $ranked.Count) { $virtual = @() }
+            $ipLines = foreach ($config in $ranked) { if ($config -notin $virtual) { & $line $config } }
+            $virtualLines = foreach ($config in $virtual) { & $line $config }
 
             $adapterText = Tr 'N/D'
             $link = Tr 'N/D'
@@ -646,6 +741,8 @@ function Get-PCSpec {
             $fqdn = if ($cs.PartOfDomain -and $cs.DNSHostName) { "$($cs.DNSHostName).$($cs.Domain)" } else { $cs.DNSHostName }
             [pscustomobject]@{
                 IPAddress = if ($ipLines) { @($ipLines) -join "`n" } else { Tr 'N/D' }
+                # Hyper-V, VPN, WSL… adapters' addresses, shown apart and muted; empty when there are none.
+                VirtualIPAddress = if ($virtualLines) { @($virtualLines) -join "`n" } else { '' }
                 Adapter   = $adapterText
                 LinkType  = $link
                 MAC       = if ($primary -and $primary.MACAddress) { $primary.MACAddress } else { Tr 'N/D' }
@@ -704,7 +801,7 @@ function Get-PCSpec {
 
         Invoke-Section Disk {
             $storage = 'root\Microsoft\Windows\Storage'
-            $systemDrive = (Invoke-Cim Win32_OperatingSystem | Select-Object -First 1).SystemDrive
+            $systemDrive = (Invoke-CimOnce Win32_OperatingSystem).SystemDrive
 
             # Fixed volumes (C:, D:…) and how full they are.
             $volumes = @(Invoke-Cim Win32_LogicalDisk -Filter 'DriveType = 3' | Sort-Object DeviceID | ForEach-Object {
@@ -1066,7 +1163,7 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $os = & $first 'Windows'
         $osName = if ($os -and $os.Caption) { "$($os.Caption)" -replace '^Microsoft\s+', '' } else { $na }
         $build = if ($os) { [int]"$($os.BuildNumber)" } else { 0 }
-        $buildText = if ($os -and $os.BuildNumber) { "$($os.Version) (build $($os.BuildNumber))" } else { $na }
+        $buildText = if ($os -and $os.BuildNumber) { (Format-PCBuildText $os.Version $os.BuildNumber) } else { $na }
         $release = Get-WindowsRelease $build $osName
         if ($release -and -not $release.End) { $buildText += "`n$($release.Note)" }
         $biosText = $na
@@ -1099,16 +1196,24 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $enabled = { param($row) "$($row.IPEnabled)" -in '1', 'True' }
         $addresses = { param($row) @(Get-SccmSpecText $row.IPAddress | Where-Object { $_ -match $ipv4 -and $_ -notlike '169.254.*' }) }
         $configs = @(Get-SccmSpecRow $inventory 'Network' | Where-Object { (& $enabled $_) -and @(& $addresses $_).Count })
-        # The main adapter: the one with a default gateway, then the first.
-        $ranked = @($configs | Sort-Object @{ Expression = { -not @(Get-SccmSpecText $_.DefaultIPGateway).Count } }, @{ Expression = { [int]"$($_.Index)" } })
+        # The main adapter: a physical one (the description is all the inventory says), the one with a default gateway,
+        # then the first.
+        $isVirtual = { param($row) Test-PCVirtualAdapter '' "$($row.Description)" $false }
+        $ranked = @($configs | Sort-Object @{ Expression = { [bool](& $isVirtual $_) } }, @{ Expression = { -not @(Get-SccmSpecText $_.DefaultIPGateway).Count } }, @{ Expression = { [int]"$($_.Index)" } })
         $primary = $ranked | Select-Object -First 1
-        $lines = foreach ($config in $ranked) {
+        $line = {
+            param($config)
             $ips = (& $addresses $config) -join ', '
             if ($config -eq $primary) { $ips } else { "$ips ($($config.Description))" }
         }
+        $virtual = @($ranked | Where-Object { & $isVirtual $_ })
+        if ($virtual.Count -eq $ranked.Count) { $virtual = @() }
+        $lines = foreach ($config in $ranked) { if ($config -notin $virtual) { & $line $config } }
+        $virtualLines = foreach ($config in $virtual) { & $line $config }
         $domain = if ($system -and $system.Domain) { "$($system.Domain)" }
         [pscustomobject]@{
             IPAddress = if ($lines) { @($lines) -join "`n" } else { $na }
+            VirtualIPAddress = if ($virtualLines) { @($virtualLines) -join "`n" } else { '' }
             Adapter   = if ($primary -and $primary.Description) { "$($primary.Description)" } else { $na }
             LinkType  = $na
             MAC       = if ($primary -and $primary.MACAddress) { "$($primary.MACAddress)" } else { $na }
@@ -1344,7 +1449,7 @@ function Get-PCSpecAlert($Specs) {
 # keys are the ids, the same in every language).
 $script:SpecsSections = [ordered]@{
     General   = @{ Title = Tr 'Général';    Fields = [ordered]@{ ComputerName = Tr "Nom d'ordinateur"; LoggedOnUser = Tr 'Utilisateur connecté'; LastBoot = Tr 'Dernier démarrage'; Manufacturer = Tr 'Fabricant'; Model = Tr 'Modèle'; SerialNumber = Tr 'Numéro de série'; OSName = Tr "Système d'exploitation"; BuildNumber = Tr 'Numéro de build'; OSType = Tr "Type d'OS"; Bios = 'BIOS (version / date)'; SKU = Tr 'SKU système' } }
-    Network   = @{ Title = Tr 'Réseau';     Fields = [ordered]@{ IPAddress = Tr 'Adresse IP'; DNS = Tr 'Serveurs DNS'; LinkType = Tr 'Type de lien'; Adapter = Tr 'Carte réseau'; MAC = Tr 'Adresse MAC'; FQDN = 'FQDN'; Domain = Tr 'Domaine' } }
+    Network   = @{ Title = Tr 'Réseau';     Fields = [ordered]@{ IPAddress = Tr 'Adresse IP'; VirtualIPAddress = Tr 'Cartes virtuelles'; DNS = Tr 'Serveurs DNS'; LinkType = Tr 'Type de lien'; Adapter = Tr 'Carte réseau'; MAC = Tr 'Adresse MAC'; FQDN = 'FQDN'; Domain = Tr 'Domaine' } }
     Processor = @{ Title = Tr 'Processeur'; Fields = [ordered]@{ Name = Tr 'Modèle'; Vendor = Tr 'Fabricant'; Extra = Tr 'Autres infos'; Cores = Tr 'Cœurs / threads'; Architecture = 'Architecture'; BaseClock = Tr 'Vitesse de base'; L3Cache = Tr 'Cache L3' } }
     Memory    = @{ Title = Tr 'Mémoire';    Fields = [ordered]@{ Total = Tr 'Capacité totale'; Type = 'Type'; Speed = Tr 'Vitesse'; Physical = 'Modules'; Maker = Tr 'Fabricant'; Part = Tr 'Référence' } }
     Disk      = @{ Title = Tr 'Disques';    Fields = [ordered]@{ Storage = Tr 'Stockage total'; Details = Tr 'Disques' } }
@@ -1357,6 +1462,7 @@ $script:SpecsSections = [ordered]@{
 # The fields shown only when they have a value, in the window and in the report: what a computer doesn't always say
 # (the processor's maker when its model names it, the memory's maker and part number when SMBIOS has none).
 $script:SpecsOptionalFields = @{
+    Network   = 'VirtualIPAddress'
     Processor = 'Vendor', 'Extra'
     Memory    = 'Maker', 'Part'
 }

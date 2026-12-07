@@ -87,6 +87,181 @@ Describe 'Get-PCSpec' {
         $specs.Reachable | Should -BeFalse
         @($specs.Timings.Keys) | Should -Be @('Connexion')
     }
+
+    It 'Leaves the sections after a lost connection unread, and says so, instead of waiting out each one (B14)' {
+        # The computer stops answering after the connection: the first section fails as RPC does when it's gone.
+        Mock Get-CimInstance { throw [System.ComponentModel.Win32Exception]::new(1722, 'The RPC server is unavailable.') }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
+        $specs.Reachable | Should -BeTrue
+        @($specs.Errors.Keys) | Should -Be @('General', 'Network', 'Processor', 'Memory', 'Disk', 'Monitor', 'Battery', 'Dock', 'Software')
+        $specs.Errors.General | Should -BeLike '*RPC*'
+        foreach ($section in 'Network', 'Software') { $specs.Errors[$section] | Should -BeExactly 'la connexion à l''ordinateur a été perdue pendant la lecture.' }
+        $specs.Timings.Software | Should -Be 0
+        $specs.Software | Should -BeNullOrEmpty
+    }
+
+    It 'Reads every section when a section fails for another reason' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { throw [System.Exception]::new('Boom') }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -ne 'Win32_ComputerSystem' } { }
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $specs.Errors.General | Should -BeExactly 'Boom'
+        # Each section ran, whatever it made of the empty answers: none was left unread for a lost connection.
+        @($specs.Errors.Values | Where-Object { $_ -like '*perdue*' }) | Should -HaveCount 0
+        $specs.Timings.Software | Should -BeGreaterThan 0
+    }
+
+    It 'Says the DNS record is stale, not the firewall, when Kerberos reached another computer (B23)' {
+        Mock New-PCSpecsCimSession {
+            $failure = [System.Exception]::new('WinRM : An unknown security error occurred (0x80090322) | DCOM : Access is denied.')
+            $failure.Data['Repere.Causes'] = @([System.Exception]::new('WinRM cannot process the request. The following error with errorcode 0x80090322 occurred while using Kerberos authentication.'))
+            throw $failure
+        }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.Reachable | Should -BeFalse
+        $specs.Errors.Connexion | Should -BeLike '*un autre ordinateur a répondu à ce nom*DNS*'
+        $specs.Errors.Connexion | Should -Not -BeLike '*pare-feu*'
+    }
+
+    It 'Pings a computer only when it can''t connect, for the hint: never once WinRM or DCOM answered' {
+        Mock Test-Connection { $false }
+        $winrm = Get-PCSpec 'ord-01.demo.local'
+        $dcom = Get-PCSpec 'ord-04.demo.local'
+        $winrm.Reachable | Should -BeTrue
+        $dcom.Reachable | Should -BeTrue
+        Should -Invoke Test-Connection -Times 0 -Exactly
+        $off = Get-PCSpec 'ord-06.demo.local'
+        $off.Errors.Connexion | Should -BeLike "*l'ordinateur semble hors ligne (pas de réponse au ping)*"
+        Should -Invoke Test-Connection -Times 1 -Exactly
+    }
+
+    It 'Says the computer answers ping when it does, and the connection fails' {
+        Mock Test-Connection { $true }
+        (Get-PCSpec 'ord-06.demo.local').Errors.Connexion | Should -BeLike "*l'ordinateur répond au ping : vérifiez WinRM*"
+    }
+
+    It 'Reads Win32_ComputerSystem and Win32_OperatingSystem once a reading, for the sections that use them' {
+        # Counted, and still read from the fake computer: its command itself, as Pester's mock answers to its name.
+        $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
+        Mock Get-CimInstance -ParameterFilter { $ClassName -in 'Win32_ComputerSystem', 'Win32_OperatingSystem' } { & $script:FakeCim @PesterBoundParameters }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.General.Manufacturer | Should -Not -BeNullOrEmpty
+        $specs.Network.FQDN | Should -BeLike 'ord-01*'
+        @($specs.Disk.Drives | Where-Object IsSystem) | Should -Not -BeNullOrEmpty
+        Should -Invoke Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } -Times 1 -Exactly
+        Should -Invoke Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_OperatingSystem' } -Times 1 -Exactly
+    }
+
+    It 'Asks again in the next section a class whose read failed, which says its own error' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { throw [System.Exception]::new('Boom') }
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $specs.Errors.General | Should -BeExactly 'Boom'
+        $specs.Errors.Network | Should -BeExactly 'Boom'
+        Should -Invoke Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } -Times 2 -Exactly
+    }
+
+    It 'Connects over DCOM alone when the check chose it: WinRM is neither asked nor tried, the software read by the registry' {
+        Mock Test-PCSpecsPort { $true }
+        Mock New-CimSession -ParameterFilter { -not $SessionOption } { throw 'WinRM tried' }
+        $specs = Get-PCSpec 'ord-01.demo.local' -Protocol DCOM
+        $specs.Reachable | Should -BeTrue
+        $specs.Protocol | Should -BeExactly 'DCOM'
+        $specs.SoftwareVia | Should -BeExactly 'Registry'
+        Should -Invoke Test-PCSpecsPort -Times 0 -Exactly
+        Should -Invoke New-CimSession -ParameterFilter { -not $SessionOption } -Times 0 -Exactly
+    }
+
+    It 'Says DCOM''s error alone when DCOM was chosen and fails' {
+        $specs = Get-PCSpec 'ord-06.demo.local' -Protocol DCOM
+        $specs.Errors.Connexion | Should -BeLike '*DCOM : The RPC server is unavailable.'
+        $specs.Errors.Connexion | Should -Not -BeLike '*WinRM :*'
+    }
+
+    It 'Tries WinRM without asking its port again when the check read the computer over WinRM' {
+        Mock Test-PCSpecsPort { $false }
+        $specs = Get-PCSpec 'ord-01.demo.local' -Protocol WinRM
+        $specs.Protocol | Should -BeExactly 'WinRM'
+        Should -Invoke Test-PCSpecsPort -Times 0 -Exactly
+    }
+
+    It 'Falls back on DCOM when WinRM, chosen by the check, fails this time' {
+        Mock New-CimSession -ParameterFilter { -not $SessionOption } { throw 'WinRM refused' }
+        $specs = Get-PCSpec 'ord-04.demo.local' -Protocol WinRM
+        $specs.Protocol | Should -BeExactly 'DCOM'
+    }
+
+    It 'Gives the connection''s failure by its codes, access denied whatever the language of its message (B27): <Case>' -ForEach @(
+        @{ Case = 'an HRESULT 0x80070005'; Failure = { [System.Runtime.InteropServices.COMException]::new('Zugriff verweigert', [int]0x80070005) } }
+        @{ Case = 'a CimException AccessDenied'; Failure = {
+            $data = CimCmdlets\New-CimInstance -ClassName MSFT_WmiError -Namespace root/cimv2 -ClientOnly -Property @{ Message = 'Zugriff verweigert'; CIMStatusCode = [uint32]2 }
+            [Microsoft.Management.Infrastructure.CimException]::new($data)
+        } }
+    ) {
+        $script:DeniedFailure = & $Failure
+        Mock New-CimSession { throw $script:DeniedFailure }
+        $specs = Get-PCSpec 'ord-04.demo.local'
+        $specs.Reachable | Should -BeFalse
+        $specs.Errors.Connexion | Should -Not -Match 'Acc.s refus|Access is denied|0x80070005'
+        @($specs.ConnectionErrorKind) | Should -Contain 'AccessDenied'
+        (Get-SpecsReadWhy $specs.Errors.Connexion $specs.ConnectionErrorKind).Why | Should -BeExactly 'ne peut pas être lu : accès refusé'
+    }
+
+    It 'Has no error kind when it connects' {
+        @((Get-PCSpec 'ord-01.demo.local').ConnectionErrorKind) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The reading''s runspace (SpecsWindow.ps1''s $SpecsJobScript)' {
+    It 'Reads over the protocol the window was given: <Protocol>' -ForEach @(
+        @{ Protocol = 'DCOM'; Expected = 'DCOM' }
+        @{ Protocol = ''; Expected = 'WinRM' }
+    ) {
+        $culture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            $specs = & ([scriptblock]::Create($script:SpecsJobScript)) -Collector $script:SpecsCollectorPath -FakeModule '' -Target 'ord-01.demo.local' `
+                -Queue ([System.Collections.Concurrent.ConcurrentQueue[object]]::new()) -LanguageScript $script:LanguageScript -Protocol $Protocol
+        }
+        finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $culture }
+        $specs.Protocol | Should -BeExactly $Expected
+    }
+}
+
+Describe 'Test-PCConnectionLost' {
+    BeforeAll {
+        # How many ms a section took when it waited its whole time limit (15 s).
+        $script:Waited = 15000
+    }
+
+    It 'Is lost when the error says the computer is gone: <Case>' -ForEach @(
+        @{ Case = 'RPC unavailable'; Failure = { [System.ComponentModel.Win32Exception]::new(1722, 'x') } }
+        @{ Case = 'WinRM can''t connect'; Failure = { [System.Runtime.InteropServices.COMException]::new('x', 0x80338012) } }
+    ) {
+        Mock Test-PCSpecsPort { $true }
+        Test-PCConnectionLost (& $Failure) 'DCOM' 'pc' 100 15 | Should -BeTrue
+    }
+
+    It 'Is not lost for a refusal, whatever it waited' {
+        Mock Test-PCSpecsPort { $false }
+        Test-PCConnectionLost ([System.UnauthorizedAccessException]::new('x')) 'WinRM' 'pc' $script:Waited 15 | Should -BeFalse
+    }
+
+    It 'Is not lost for this computer, nor for a quick failure with no code' {
+        Mock Test-PCSpecsPort { $false }
+        Test-PCConnectionLost ([System.ComponentModel.Win32Exception]::new(1722, 'x')) 'Local' 'pc' $script:Waited 15 | Should -BeFalse
+        Test-PCConnectionLost ([System.Exception]::new('x')) 'WinRM' 'pc' 200 15 | Should -BeFalse
+        Should -Invoke Test-PCSpecsPort -Times 0 -Exactly
+    }
+
+    It 'Asks the connection''s port when a section waited its whole time limit: <Protocol> <Expected> <Answers>' -ForEach @(
+        @{ Protocol = 'WinRM'; Expected = 5985; Answers = $true; Lost = $false }
+        @{ Protocol = 'WinRM'; Expected = 5985; Answers = $false; Lost = $true }
+        @{ Protocol = 'DCOM'; Expected = 135; Answers = $false; Lost = $true }
+    ) {
+        Mock Test-PCSpecsPort { $Answers }
+        Test-PCConnectionLost ([System.Exception]::new('timed out')) $Protocol 'pc' $script:Waited 15 | Should -Be $Lost
+        Should -Invoke Test-PCSpecsPort -Times 1 -Exactly -ParameterFilter { $Port -eq $Expected }
+    }
 }
 
 Describe 'Test-PCSpecsLocal' {
@@ -449,10 +624,65 @@ Describe 'Format-PCSpecReport' {
         # Padded columns only line up in a monospace font; pasted in Teams or Outlook they don't.
         $lines = @((Format-PCSpecReport (Get-PCSpec 'ord-01.demo.local') 'Network') -split "`r?`n")
         $lines | Should -Contain '  Adresse MAC : 3C:21:9C:4E:7A:10'
-        $at = [array]::IndexOf($lines, '  Adresse IP :')
+        $at = [array]::IndexOf($lines, '  Serveurs DNS :')
         $at | Should -BeGreaterThan 0
-        $lines[($at + 1)..($at + 2)] | Should -Be @('    10.0.1.11', '    172.20.48.1 (vEthernet (Default Switch))')
+        $lines[($at + 1)..($at + 2)] | Should -Be @('    10.0.0.10', '    10.0.0.11')
+        $lines | Should -Contain '  Adresse IP : 10.0.1.11'
+        $lines | Should -Contain '  Cartes virtuelles : 172.20.48.1 (vEthernet (Default Switch))'
         @($lines | Where-Object { $_ -match '\S {2,}:' }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-PCVirtualAdapter' {
+    It 'Recognises virtual adapters by their name or description: <Description>' -ForEach @(
+        @{ Name = 'vEthernet (Default Switch)'; Description = 'Hyper-V Virtual Ethernet Adapter' }
+        @{ Name = 'vEthernet (WSL)'; Description = 'Hyper-V Virtual Ethernet Adapter #2' }
+        @{ Name = 'Ethernet 3'; Description = 'VirtualBox Host-Only Ethernet Adapter' }
+        @{ Name = 'VMware Network Adapter VMnet8'; Description = 'VMware Virtual Ethernet Adapter for VMnet8' }
+        @{ Name = 'Ethernet 2'; Description = 'TAP-Windows Adapter V9' }
+        @{ Name = 'Wi-Fi 2'; Description = 'Microsoft Wi-Fi Direct Virtual Adapter #2' }
+        @{ Name = 'Loopback'; Description = 'Microsoft KM-TEST Loopback Adapter' }
+        @{ Name = 'Contoso VPN'; Description = 'Fortinet Virtual Ethernet Adapter (NDIS 6.30)' }
+    ) {
+        Test-PCVirtualAdapter $Name $Description $false | Should -BeTrue
+    }
+
+    It 'Leaves physical adapters, and a virtual machine''s own network card: <Description>' -ForEach @(
+        @{ Name = 'Wi-Fi'; Description = 'Intel(R) Wi-Fi 6E AX211 160MHz'; Flag = $false }
+        @{ Name = 'Ethernet'; Description = 'Realtek PCIe GbE Family Controller'; Flag = $false }
+        @{ Name = 'Ethernet'; Description = 'Intel(R) Ethernet Connection (17) I219-LM'; Flag = $false }
+        @{ Name = 'Ethernet'; Description = 'Microsoft Hyper-V Network Adapter'; Flag = $true }
+        @{ Name = 'Ethernet0'; Description = 'vmxnet3 Ethernet Adapter'; Flag = $true }
+    ) {
+        Test-PCVirtualAdapter $Name $Description $Flag | Should -BeFalse
+    }
+
+    It 'Follows the flag Windows sets for an adapter it names nothing about' {
+        Test-PCVirtualAdapter 'Ethernet 9' 'Some Tunnel Adapter' $true | Should -BeTrue
+    }
+}
+
+Describe 'Format-PCBuildText' {
+    It 'Says the build once: <Version> / <Build>' -ForEach @(
+        @{ Version = '10.0.26200'; Build = 26200; Expected = '10.0.26200' }
+        @{ Version = '10.0 (17763)'; Build = 17763; Expected = '10.0 (17763)' }
+        @{ Version = '10.0'; Build = 19045; Expected = '10.0 (build 19045)' }
+        @{ Version = ''; Build = 19045; Expected = 'build 19045' }
+    ) {
+        Format-PCBuildText $Version $Build | Should -BeExactly $Expected
+    }
+}
+
+Describe 'Get-PCSpec: the virtual adapters in Réseau' {
+    It 'Puts the physical adapter first and the virtual ones apart, the summary''s IP being the physical one''s' {
+        $network = (Get-PCSpec 'ord-01.demo.local').Network
+        $network.IPAddress | Should -BeExactly '10.0.1.11'
+        $network.VirtualIPAddress | Should -BeExactly '172.20.48.1 (vEthernet (Default Switch))'
+        $network.Adapter | Should -BeLike 'Wi-Fi*'
+    }
+
+    It 'Has nothing apart for a computer with only a physical adapter' {
+        (Get-PCSpec 'ord-04.demo.local').Network.VirtualIPAddress | Should -BeNullOrEmpty
     }
 }
 
@@ -547,7 +777,7 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
         (Get-WindowsRelease 26100 'Windows 11 Entreprise').End | Should -Be ([datetime]'2027-10-12')
         $system = Get-SystemInfo 'Windows 11 Professionnel' '10.0 (26100)' ([datetime]'2026-01-01')
         $system.Short | Should -BeExactly 'Win 11 24H2'
-        $system.Tip | Should -BeExactly 'Windows 11 Professionnel 10.0 (26100)'
+        $system.Tip | Should -BeExactly "Windows 11 Professionnel 10.0 (26100)`nFin de support le 2026-10-13 pour cette édition."
         $system.Outdated | Should -BeFalse
         (Get-SystemInfo 'Windows 11 Professionnel' '10.0 (26100)' ([datetime]'2026-11-01')).Outdated | Should -BeTrue
     }
@@ -573,13 +803,13 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
     }
 
     It 'Says it under the build in Caractéristiques, for a computer whose release the table does not have' {
-        (Get-PCSpec 'ord-01.demo.local').General.BuildNumber | Should -BeExactly '10.0.26200 (build 26200)'
+        (Get-PCSpec 'ord-01.demo.local').General.BuildNumber | Should -BeExactly '10.0.26200'
         # ord-01 is on 26200: without it, the table's newest is older.
         $saved = $script:WindowsReleases[26200]
         $script:WindowsReleases.Remove(26200)
         try { $specs = Get-PCSpec 'ord-01.demo.local' }
         finally { $script:WindowsReleases[26200] = $saved }
-        $specs.General.BuildNumber | Should -BeExactly "10.0.26200 (build 26200)`n$UnknownNote"
+        $specs.General.BuildNumber | Should -BeExactly "10.0.26200`n$UnknownNote"
         @($specs.Alerts | Where-Object Field -eq 'BuildNumber') | Should -BeNullOrEmpty
     }
 
@@ -622,7 +852,7 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
         $system = Get-SystemInfo 'Windows 10 Professionnel' '10.0 (19045)' ([datetime]'2026-01-01')
         $system.Short | Should -BeExactly 'Win 10 22H2'
         $system.Outdated | Should -BeTrue
-        $system.Tip | Should -BeExactly "Windows 10 Professionnel 10.0 (19045)`n$EsuNote"
+        $system.Tip | Should -BeExactly "Windows 10 Professionnel 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$EsuNote"
     }
 }
 

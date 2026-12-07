@@ -16,7 +16,7 @@ $script:SpecsCollectorPath = "$PSScriptRoot\PCSpecs.ps1"
 # and the programs are in a grid of their own.
 $script:SpecsLayout = [ordered]@{
     General   = @(@('ComputerName', 'LoggedOnUser', 'LastBoot'), @('Manufacturer', 'Model', 'SerialNumber'), @('OSName', 'BuildNumber', 'OSType'), @('Bios', 'SKU'))
-    Network   = @(@('IPAddress', 'DNS'), @('LinkType', 'Adapter', 'MAC'), @('FQDN', 'Domain'))
+    Network   = @(@('IPAddress', 'VirtualIPAddress', 'DNS'), @('LinkType', 'Adapter', 'MAC'), @('FQDN', 'Domain'))
     Processor = @(@('Name', 'Vendor', 'Extra'), @('Cores', 'Architecture'), @('BaseClock', 'L3Cache'))
     Memory    = @(@('Total', 'Type'), @('Speed', 'Physical'), @('Maker', 'Part'))
     Disk      = @(, @(, 'Storage'))
@@ -32,15 +32,16 @@ $script:SpecsWindows = @{}
 $script:SpecsStopping = [System.Collections.Generic.List[object]]::new()
 
 # Runs in the reading's own runspace: the fake AD's module first, when it's used, so the collector reads its computers;
-# Tr and Get-TextCulture (Language.ps1), so its text is in Repère's language.
+# Tr and Get-TextCulture (Language.ps1), so its text is in Repère's language. $Protocol: how the window connects, when
+# it's known (Get-PCSpec).
 $script:SpecsJobScript = {
-    param([string]$Collector, [string]$FakeModule, [string]$Target, $Queue, [string]$LanguageScript)
+    param([string]$Collector, [string]$FakeModule, [string]$Target, $Queue, [string]$LanguageScript, [string]$Protocol)
     if ($FakeModule) { Import-Module $FakeModule }
     . ([scriptblock]::Create($LanguageScript))
     # Its numbers (-f) in the language's conventions, not Windows's: 1.60 GHz in English, 1,60 GHz in French.
     [System.Threading.Thread]::CurrentThread.CurrentCulture = Get-TextCulture
     . $Collector
-    Get-PCSpec -ComputerName $Target -SectionQueue $Queue
+    Get-PCSpec -ComputerName $Target -SectionQueue $Queue -Protocol $Protocol
 }.ToString()
 
 function ConvertTo-XamlText([string]$Text) {
@@ -206,8 +207,13 @@ function Get-SpecsWindowXaml {
       <Border x:Name="spec_alert" Visibility="Collapsed" Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,12">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBlock x:Name="spec_alert_summary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
-          <TextBox x:Name="spec_alert_text" Style="{StaticResource Spec.Banner}"/>
+          <!-- The first alert (folded) or all of them, then the buttons under it: in one column, never over each other. -->
+          <StackPanel>
+            <TextBlock x:Name="spec_alert_summary" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+            <TextBox x:Name="spec_alert_text" Style="{StaticResource Spec.Banner}"/>
+            <!-- One button per section the alerts are in, to go to it (Update-SpecsAlertBanner). -->
+            <WrapPanel x:Name="spec_alert_goto" Margin="-8,4,0,-4"/>
+          </StackPanel>
           <Button x:Name="spec_alert_toggle" Grid.Column="1" Style="{StaticResource Spec.Link}" Margin="12,-4,-8,-4" VerticalAlignment="Top" Visibility="Collapsed"/>
         </Grid>
       </Border>
@@ -384,6 +390,8 @@ function Set-SpecsSection($State, [string]$Key, $Data, $Alerts) {
             if ($field -in $script:SpecsOptionalFields[$Key]) { $box.Parent.Visibility = ConvertTo-Visibility (-not $Data -or [bool]$value) }
             $level = $Alerts | Where-Object { $_.Section -eq $Key -and $_.Field -eq $field } | ForEach-Object Level | Select-Object -First 1
             Set-SpecsLevel $box $level
+            # The virtual adapters' addresses count less than the real one's.
+            if ($field -eq 'VirtualIPAddress') { $box.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'R.Muted') }
         }
     }
     if ($Key -eq 'Disk') { Show-SpecsDisk $State $Data $Alerts }
@@ -451,6 +459,7 @@ function Show-SpecsBanner($State, [string]$Name, [string[]]$Lines) {
     $State.Controls["spec_$($Name)_text"].Text = $Lines -join "`n"
     if ($Name -eq 'alert') {
         $State.AlertLines = @($Lines)
+        if (-not $Lines) { $State.AlertSections = @() }
         Update-SpecsAlertBanner $State
     }
 }
@@ -467,6 +476,38 @@ function Update-SpecsAlertBanner($State) {
     $controls['spec_alert_text'].Visibility = ConvertTo-Visibility (-not $folded)
     $controls['spec_alert_toggle'].Visibility = ConvertTo-Visibility ($lines.Count -gt 1)
     $controls['spec_alert_toggle'].Content = if ($folded) { (Tr 'Tout voir ({0})') -f $lines.Count } else { Tr 'Replier' }
+
+    # A button per section the alerts are in (the first's alone while folded), to go to it: Tab and Entrée work, and
+    # so does a click on the folded alert. Nothing here acts on the computer: it only opens and shows the section.
+    $panel = $controls['spec_alert_goto']
+    $panel.Children.Clear()
+    $sections = @($State.AlertSections | Select-Object -Unique)
+    if ($folded) { $sections = @($sections | Select-Object -First 1) }
+    foreach ($section in $sections) {
+        $label = (Tr 'Aller à {0}') -f $script:SpecsSections[$section].Title
+        $button = [System.Windows.Controls.Button]::new()
+        $button.Name = "spec_alert_goto_$section"
+        $button.Content = $label
+        $button.Style = $panel.FindResource('Spec.Link')
+        [System.Windows.Automation.AutomationProperties]::SetName($button, $label)
+        $button.Add_Click({ param($control) # The section is in the name, the Tag being the style's corner radius.
+            Show-SpecsSectionOf (Get-SpecsState $control) $control.Name.Substring('spec_alert_goto_'.Length)
+        })
+        $null = $panel.Children.Add($button)
+    }
+    $panel.Visibility = ConvertTo-Visibility ($sections.Count -gt 0)
+    $controls['spec_alert_summary'].Cursor = if ($folded) { [System.Windows.Input.Cursors]::Hand } else { $null }
+}
+
+function Show-SpecsSectionOf($State, [string]$Key) {
+    # Opens a section when it's closed and brings it into view (once laid out, as it may have just opened), its title
+    # taking the keyboard's focus so Tab goes on from there.
+    if (-not $State.Controls.ContainsKey("card_$Key")) { return }
+    $State.Expanded[$Key] = $true
+    Update-SpecsSectionHeader $State $Key
+    $card = $State.Controls["card_$Key"]
+    $toggle = $State.Controls["toggle_$Key"]
+    $null = $card.Dispatcher.BeginInvoke([Action]{ $card.BringIntoView(); $null = $toggle.Focus() }.GetNewClosure(), [System.Windows.Threading.DispatcherPriority]::Loaded)
 }
 
 function Show-SpecsReading($State, $Specs) {
@@ -486,6 +527,7 @@ function Show-SpecsReading($State, $Specs) {
     }
     $State.Controls['label_General_LoggedOnUser'].Text = Get-PCSpecLabel 'General' 'LoggedOnUser' $sccm
     $sorted = @($alerts | Where-Object Level -eq 'crit') + @($alerts | Where-Object Level -ne 'crit')
+    $State.AlertSections = @($sorted | ForEach-Object Section)
     Show-SpecsBanner $State 'alert' @($sorted | ForEach-Object { "$(if ($_.Level -eq 'crit') { '⛔' } else { '⚠' })  $($_.Message)" })
     Show-SpecsBanner $State 'error' @($Specs.Errors.GetEnumerator() | ForEach-Object { (Tr '{0} non lu : {1}') -f $script:SpecsSections[$_.Key].Title, $_.Value })
     Show-SpecsSource $State $Specs
@@ -577,7 +619,7 @@ function Start-SpecsReading($State) {
     $shell = [powershell]::Create($sessionState)
     $null = $shell.AddScript($script:SpecsJobScript).AddParameters(@{
         Collector = $script:SpecsCollectorPath; FakeModule = $State.FakeModule; Target = $State.Computer.HostName; Queue = $queue
-        LanguageScript = $script:LanguageScript
+        LanguageScript = $script:LanguageScript; Protocol = $State.Protocol
     })
     $State.Job = @{ Shell = $shell; Handle = $shell.BeginInvoke(); Queue = $queue; Watch = [System.Diagnostics.Stopwatch]::StartNew(); Read = 0 }
     Clear-SpecsReading $State ((Tr 'Connexion à {0}…') -f $State.Computer.HostName)
@@ -719,15 +761,16 @@ function Update-SpecsReading($State) {
     Complete-SpecsReading $State
 }
 
-function Get-SpecsReadWhy([string]$Message) {
+function Get-SpecsReadWhy([string]$Message, [string[]]$Kinds) {
     # Why the window's reading didn't reach the computer ($Message: Get-PCSpec's Connexion error, in the window's
     # language), in Get-SpecsCheckWhy's words for the banner over SCCM's inventory, and whether the computer answered
-    # (Reached): not when it isn't in the DNS, or when neither ping nor CIM did. Access denied by its text, as
-    # Get-SpecsCheckWarning reads it (è and é escaped: it's no text to show): the errors themselves stay in the
-    # reading's runspace. First, as a computer whose ping is blocked can still refuse.
+    # (Reached): not when it isn't in the DNS, or when neither ping nor CIM did. Access denied by the error's codes
+    # ($Kinds: Get-PCSpec's ConnectionErrorKind, from an HRESULT 0x80070005 or a CimException's AccessDenied, whatever
+    # Windows' language), or by its text, as Get-SpecsCheckWarning reads it (è and é escaped: it's no text to show), for
+    # a code Repère doesn't know. First, as a computer whose ping is blocked can still refuse.
     $dns = @((Tr "nom '{0}' introuvable dans le DNS.") -split '\{0\}' | ForEach-Object { [regex]::Escape($_) }) -join '.*'
     if ($Message -match $dns) { return @{ Why = Tr "n'est pas dans le DNS"; Reached = $false } }
-    if ($Message -match 'Acc\xe8s refus\xe9|Access is denied|0x80070005') { return @{ Why = Tr 'ne peut pas être lu : accès refusé'; Reached = $true } }
+    if (@($Kinds) -contains 'AccessDenied' -or $Message -match 'Acc\xe8s refus\xe9|Access is denied|0x80070005') { return @{ Why = Tr 'ne peut pas être lu : accès refusé'; Reached = $true } }
     if ($Message.Contains((Tr "l'ordinateur semble hors ligne (pas de réponse au ping). ").Trim())) { return @{ Why = Tr 'ne répond pas'; Reached = $false } }
     @{ Why = Tr 'ne peut pas être lu'; Reached = $true }
 }
@@ -772,7 +815,8 @@ function Complete-SpecsReading($State) {
         # SCCM's inventory, when a site is set, as Start-SpecsCheck reads it: by itself when the computer didn't answer
         # at all; reached but unreadable, only in a window SCCM was chosen for (Lire depuis SCCM) or shows since it last
         # read the computer (SccmChosen; elsewhere, the failure says what to fix). Its failure says this one too.
-        $why = if ($specs) { Get-SpecsReadWhy $message }
+        $kinds = if ($specs -and $specs.PSObject.Properties['ConnectionErrorKind']) { @($specs.ConnectionErrorKind) }
+        $why = if ($specs) { Get-SpecsReadWhy $message $kinds }
         if ($why -and (-not $why.Reached -or $State.SccmChosen) -and (Read-SccmSetting)) {
             $State.SccmFailure = $message
             Start-SpecsSccmReading $State $why.Why
@@ -787,6 +831,8 @@ function Complete-SpecsReading($State) {
 
     $State.Last = $specs
     $State.SccmChosen = $false
+    # F5 connects as this reading did: WinRM's port isn't asked again, and over DCOM WinRM isn't tried first.
+    if ($specs.Protocol -in 'WinRM', 'DCOM') { $State.Protocol = $specs.Protocol }
     Show-SpecsReading $State $specs
     $notes = @(((Tr 'Lu en {0} s') -f $job.Watch.Elapsed.TotalSeconds.ToString('0.0', (Get-TextCulture))))
     $alertCount = @($specs.Alerts | Where-Object { $_ }).Count
@@ -871,11 +917,13 @@ function Show-OpenSpecsWindow($Computer) {
     $true
 }
 
-function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm) {
+function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol) {
     # Opens the window of a computer (a row of the results), or brings it to the front when it's already open. The
     # action checks first that the computer answers (Start-SpecsCheck, ComputerActions.ps1). When it can't be read: with
     # SCCM's answer already read ($SccmRead, Get-SccmSpec'), or -FromSccm to read it now. $Why: how the banner says
-    # why the computer wasn't read; $Failure, how the failure says it when SCCM has nothing either.
+    # why the computer wasn't read; $Failure, how the failure says it when SCCM has nothing either. $Protocol: WinRM
+    # or DCOM, as the check found the computer answers (or Lire par DCOM): the reading connects so, without asking
+    # WinRM again (Get-PCSpec).
     if (Show-OpenSpecsWindow $Computer) { return }
     $key = "$($Computer.Domain)|$($Computer.DistinguishedName)"
 
@@ -896,7 +944,7 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
 
     $controls = @{}
     $names = 'spec_title', 'spec_subtitle', 'spec_cancel', 'spec_refresh', 'spec_copy', 'spec_export', 'spec_open_folder', 'spec_status', 'spec_source', 'spec_source_text', 'label_General_LoggedOnUser',
-             'spec_toolbar', 'spec_expand_all', 'spec_collapse_all', 'spec_error', 'spec_error_text', 'spec_alert', 'spec_alert_text', 'spec_alert_summary', 'spec_alert_toggle',
+             'spec_toolbar', 'spec_expand_all', 'spec_collapse_all', 'spec_error', 'spec_error_text', 'spec_alert', 'spec_alert_text', 'spec_alert_summary', 'spec_alert_toggle', 'spec_alert_goto',
              'spec_empty', 'spec_empty_text', 'spec_sections', 'disk_panel', 'monitor_panel', 'software_filter', 'software_count', 'software_grid'
     foreach ($name in $names) { $controls[$name] = $root.FindName($name) }
     $values = [System.Collections.Generic.List[object]]::new()
@@ -916,7 +964,7 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
         # Whether it's a laptop (General's Mobile) and each section read so far, by key: Update-SpecsOptionalCard.
         Mobile = $null; Read = @{}
         # The alerts of the banner, and whether its list is open (Update-SpecsAlertBanner).
-        AlertLines = @(); AlertsOpen = $false
+        AlertLines = @(); AlertSections = @(); AlertsOpen = $false
         # Once the window closed: WinRM, when Repère turned it on for the window, can be put back (Update-WinRMLease).
         Closed = $false
         # Where the reading shown comes from (Live or SCCM), how old SCCM's is (SourceLevel: info, warn, crit), the
@@ -925,6 +973,8 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
         # since the computer was last read, so F5 goes back to it whatever keeps the computer from being read
         # (Complete-SpecsReading).
         Source = 'Live'; SourceLevel = ''; Missing = @(); SccmRead = $null; SccmWhy = ''; SccmFailure = ''; SccmChosen = $false
+        # How the reading connects (Show-SpecsWindow's $Protocol), then as the last one did: '' to find out.
+        Protocol = $(if ($Protocol -in 'WinRM', 'DCOM') { $Protocol } else { '' })
     }
     # The programs are a long list: closed at first, with their count in the summary.
     foreach ($section in $script:SpecsSections.Keys) { $state.Expanded[$section] = $section -ne 'Software' }
@@ -938,6 +988,11 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
     $controls['spec_cancel'].Add_Click({ param($control) Stop-SpecsReading (Get-SpecsState $control) })
     $controls['spec_copy'].Add_Click({ param($control) Copy-SpecsReport (Get-SpecsState $control) })
     $controls['spec_export'].Add_Click({ param($control) Export-SpecsReport (Get-SpecsState $control) })
+    $controls['spec_alert_summary'].Add_MouseLeftButtonUp({
+        param($control)
+        $state = Get-SpecsState $control
+        if ($state.AlertSections.Count) { Show-SpecsSectionOf $state "$($state.AlertSections[0])" }
+    })
     $controls['spec_alert_toggle'].Add_Click({
         param($control)
         $state = Get-SpecsState $control

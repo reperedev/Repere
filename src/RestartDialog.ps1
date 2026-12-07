@@ -95,6 +95,8 @@ $script:RestartDialogXaml = @'
     <TextBlock x:Name="restart_question" FontSize="15" FontWeight="{DynamicResource R.FontWeightStrong}" TextWrapping="Wrap"/>
     <TextBlock Style="{StaticResource Txt.Muted}" Margin="0,6,0,0" TextWrapping="Wrap"
                Text="Windows affiche le message, puis redémarre sans enregistrer le travail en cours. L'utilisateur ne peut pas l'empêcher."/>
+    <!-- What the computer is (a domain controller, a server, this computer): set by Show-RestartDialog, which warns and never refuses. -->
+    <TextBlock x:Name="restart_warning" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}" Visibility="Collapsed"/>
 
     <TextBlock Style="{StaticResource Txt.Label}" Margin="0,16,0,4" Text="Délai"/>
     <StackPanel Orientation="Horizontal">
@@ -178,9 +180,10 @@ function Update-RestartDialog($State) {
     $c.restart_ok.IsEnabled = -not $choice.Error
 }
 
-function Show-RestartDialog($Computer, $Owner, $Icon) {
+function Show-RestartDialog($Computer, $Owner, $Icon, [string[]]$Warnings = @()) {
     # Asks for the delay and the message. Returns the Seconds and the Message to send (placeholders replaced when
-    # Redémarrer is clicked), or $null for Annuler. Saves them as defaults when asked to.
+    # Redémarrer is clicked), or $null for Annuler. Saves them as defaults when asked to. $Warnings (Get-RestartWarning)
+    # are shown above the delay: they inform, Redémarrer stays allowed.
     $root = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $script:RestartDialogXaml))
     $dialog = [System.Windows.Window]::new()
     $dialog.Title = (Tr 'Redémarrer {0}') -f $Computer.ComputerName
@@ -195,7 +198,7 @@ function Show-RestartDialog($Computer, $Owner, $Icon) {
     Set-WindowChrome $dialog
 
     $controls = @{}
-    foreach ($name in 'restart_question', 'restart_amount', 'restart_unit', 'restart_when', 'restart_length', 'restart_message', 'restart_preview', 'restart_problem', 'restart_save', 'restart_ok', 'restart_cancel') {
+    foreach ($name in 'restart_question', 'restart_warning', 'restart_amount', 'restart_unit', 'restart_when', 'restart_length', 'restart_message', 'restart_preview', 'restart_problem', 'restart_save', 'restart_ok', 'restart_cancel') {
         $controls[$name] = $root.FindName($name)
     }
     $state = @{ Controls = $controls }
@@ -203,6 +206,11 @@ function Show-RestartDialog($Computer, $Owner, $Icon) {
 
     $defaults = Read-RestartSetting
     $controls.restart_question.Text = (Tr 'Redémarrer {0} ({1}) ?') -f $Computer.ComputerName, $Computer.HostName
+    if ($Warnings) {
+        # Not .Count: with no warning (a workstation), Get-RestartWarning gives nothing and $Warnings is $null.
+        $controls.restart_warning.Text = $Warnings -join "`n"
+        $controls.restart_warning.Visibility = 'Visible'
+    }
     $root.FindName('restart_hint').Text = Tr '{délai} et {heure} sont remplacés.'
     foreach ($unit in $script:RestartUnits.Keys) { $controls.restart_unit.Items.Add($script:RestartUnitTexts[$unit]) | Out-Null }
     $controls.restart_unit.SelectedItem = $script:RestartUnitTexts[$defaults.Unit]
@@ -305,10 +313,59 @@ function Update-ShutdownJob {
 }
 $script:ShutdownTimer.Add_Tick({ Update-ShutdownJob })
 
+function Read-RestartGuard($Computers) {
+    # On a search runspace (Start-WindowRead): what Get-ComputerGuard says of the computer (Skipped: « name (why) » for a
+    # domain controller, or the computer Repère runs on), and its operating system, to tell a server.
+    $computer = @($Computers)[0]
+    $guard = Get-ComputerGuard @($computer)
+    $system = try { "$((Get-ADComputer -Server $computer.Domain -Identity $computer.DistinguishedName -Properties OperatingSystem -ErrorAction Stop).OperatingSystem)" } catch { '' }
+    @{ Skipped = @($guard.Skipped); System = $system }
+}
+
+function Get-RestartWarning([string]$Name, $Guard, [string]$Problem) {
+    # What Redémarrer… warns of, a line each, from what Read-RestartGuard read ($Guard) or why it couldn't ($Problem): a
+    # domain controller, the computer Repère runs on, a server. None for a workstation. They inform; the restart stays allowed.
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $isController = $false
+    if ($Problem -or -not $Guard) {
+        $why = if ($Problem) { $Problem } else { Tr 'AD n''a rien renvoyé' }
+        $lines.Add(((Tr '⚠ {0} : on ne sait pas si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $why))
+    }
+    else {
+        foreach ($skipped in @($Guard.Skipped)) {
+            # « ORD-01 (contrôleur de domaine) »: the reason, as Get-ComputerGuard says it.
+            $why = if ("$skipped" -match '^\S+ \((?<why>.*)\)$') { $Matches.why } else { "$skipped" }
+            if ($why -eq (Tr 'contrôleur de domaine')) {
+                $isController = $true
+                $lines.Add(((Tr '⚠ {0} est un contrôleur de domaine : pendant son redémarrage, l''ouverture de session et l''annuaire peuvent manquer à ses utilisateurs.') -f $Name))
+            }
+            elseif ($why -eq (Tr "l'ordinateur où Repère est ouvert")) {
+                $lines.Add(((Tr '⚠ {0} est l''ordinateur où Repère est ouvert : Repère se fermera avec lui.') -f $Name))
+            }
+            else { $lines.Add(((Tr '⚠ {0} : {1}') -f $Name, $why)) }
+        }
+        if (-not $isController -and "$($Guard.System)" -match 'Server') {
+            $lines.Add(((Tr '⚠ {0} est un serveur ({1}) : son redémarrage coupe les services qu''il rend.') -f $Name, $Guard.System))
+        }
+    }
+    @($lines)
+}
+
 function Invoke-ComputerRestart($Computer, $Owner, $Icon) {
-    # Redémarrer…: the dialog, then shutdown /r /m \\<host> /t <seconds> /c <message>. /f closes the apps without
-    # asking (Windows adds it itself as soon as there's a delay).
-    $choice = Show-RestartDialog $Computer $Owner $Icon
+    # Redémarrer…: what the computer is is read first, in the background (the pointer says so): a domain controller, a
+    # server or the computer Repère runs on is warned of in the dialog, never refused. Then Confirm-ComputerRestart.
+    Start-WindowRead -Kind 'RestartGuard' -Target (Get-WindowReadTarget @($Computer)) -Owner $Owner -Command 'Read-RestartGuard' -Arguments @(, @(ConvertTo-ReadComputer @($Computer))) `
+        -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText' `
+        -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout 1) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon } -OnDone {
+        param($context, $guard, $problem)
+        Confirm-ComputerRestart $context.Computer $context.Owner $context.Icon (Get-RestartWarning $context.Computer.ComputerName $guard $problem)
+    }
+}
+
+function Confirm-ComputerRestart($Computer, $Owner, $Icon, [string[]]$Warnings = @()) {
+    # The dialog, then shutdown /r /m \\<host> /t <seconds> /c <message>. /f closes the apps without asking (Windows
+    # adds it itself as soon as there's a delay).
+    $choice = Show-RestartDialog $Computer $Owner $Icon $Warnings
     if (-not $choice) { return }
     $arguments = @('/r', '/f', '/m', "\\$($Computer.HostName)", '/t', [string]$choice.Seconds)
     if ($choice.Message) { $arguments += '/c', $choice.Message }

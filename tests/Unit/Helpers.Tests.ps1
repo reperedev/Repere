@@ -82,7 +82,7 @@ Describe 'New-TemporaryPassword' {
         $script:Parts = @($script:Passwords | ForEach-Object { , ($_ -split '-') })
     }
 
-    It 'Is three words and two digits, Word-Word-Word-NN' {
+    It 'Is three words and two digits by default, Word-Word-Word-NN' {
         $script:Passwords | Where-Object { $_ -cnotmatch '^[A-Z][a-z]+-[A-Z][a-z]+-[A-Z][a-z]+-\d\d$' } | Should -BeNullOrEmpty
     }
 
@@ -95,12 +95,94 @@ Describe 'New-TemporaryPassword' {
         $script:Parts | Where-Object { [int]$_[3] -lt 10 -or [int]$_[3] -gt 99 } | ForEach-Object { $_ -join '-' } | Should -BeNullOrEmpty
     }
 
+    It 'Has at least 29 bits by default: three different words of <Language>, then 90 numbers' -ForEach @(
+        @{ Language = 'French'; List = 'PasswordWords' }, @{ Language = 'English'; List = 'PasswordWordsEnglish' }
+    ) {
+        $count = (Get-Variable -Scope Script -Name $List -ValueOnly).Count
+        [Math]::Log($count * ($count - 1) * ($count - 2) * 90, 2) | Should -BeGreaterOrEqual 29
+    }
+
+    It 'Has words of <Language> written as they are typed: a capital, then 3 to 7 small letters without accents, each once' -ForEach @(
+        @{ Language = 'French'; List = 'PasswordWords' }, @{ Language = 'English'; List = 'PasswordWordsEnglish' }
+    ) {
+        $words = Get-Variable -Scope Script -Name $List -ValueOnly
+        $words | Where-Object { $_ -cnotmatch '^[A-Z][a-z]{3,7}$' } | Should -BeNullOrEmpty
+        $words | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name | Should -BeNullOrEmpty
+    }
+
+    It 'Draws its English words from their own list' {
+        $language = $script:UILanguage
+        try {
+            $script:UILanguage = 'en'
+            $english = @(1..50 | ForEach-Object { New-TemporaryPassword })
+        }
+        finally { $script:UILanguage = $language }
+        $english | Where-Object { @(($_ -split '-')[0..2] | Where-Object { $_ -notin $script:PasswordWordsEnglish }).Count } | Should -BeNullOrEmpty
+    }
+
     It 'Is long enough for the fake domain, which wants 10 characters' {
         $script:Passwords | Where-Object Length -lt 10 | Should -BeNullOrEmpty
     }
 
     It 'Varies from one password to the next' {
         @($script:Passwords | Select-Object -Unique).Count | Should -BeGreaterThan 250
+    }
+
+    It 'Has <Words> different words of <Language> when asked, then two digits' -ForEach @(
+        @{ Words = 2; Language = 'fr' }, @{ Words = 3; Language = 'fr' }, @{ Words = 6; Language = 'fr' }, @{ Words = 2; Language = 'en' }, @{ Words = 6; Language = 'en' }
+    ) {
+        $shape = '^' + ((1..$Words | ForEach-Object { '[A-Z][a-z]+' }) -join '-') + '-\d\d$'
+        $saved = $script:UILanguage
+        try {
+            $script:UILanguage = $Language
+            $list = Get-PasswordWordList
+            $passwords = @(1..100 | ForEach-Object { New-TemporaryPassword $Words })
+        }
+        finally { $script:UILanguage = $saved }
+        foreach ($password in $passwords) {
+            $password | Should -MatchExactly $shape
+            $parts = @(($password -split '-')[0..($Words - 1)])
+            @($parts | Select-Object -Unique).Count | Should -Be $Words -Because $password
+            @($parts | Where-Object { $_ -notin $list }) | Should -BeNullOrEmpty -Because $password
+        }
+    }
+
+    It 'Has 14 characters at least with two words of <Language>: two short ones are drawn again' -ForEach @(
+        @{ Language = 'fr' }, @{ Language = 'en' }
+    ) {
+        # Without it, some 3 % of French pairs and 15 % of English ones are 12 or 13 characters (Lune-Pont-47).
+        $saved = $script:UILanguage
+        try {
+            $script:UILanguage = $Language
+            $short = @(1..400 | ForEach-Object { New-TemporaryPassword 2 } | Where-Object Length -lt 14)
+        }
+        finally { $script:UILanguage = $saved }
+        $short | Should -BeNullOrEmpty
+    }
+
+    It 'Has three words for a number that is not offered: <Words>' -ForEach @(@{ Words = 0 }, @{ Words = 1 }, @{ Words = 7 }, @{ Words = 50 }) {
+        New-TemporaryPassword $Words | Should -MatchExactly '^([A-Z][a-z]+-){3}\d\d$'
+    }
+}
+
+Describe 'Get-PasswordExample: what Paramètres › Mots de passe shows' {
+    It '<Words> words in <Language>: <Expected>' -ForEach @(
+        @{ Words = 2; Language = 'fr'; Expected = 'Pomme-Nuage-47' }
+        @{ Words = 4; Language = 'fr'; Expected = 'Pomme-Nuage-Lapin-Piano-47' }
+        @{ Words = 6; Language = 'fr'; Expected = 'Pomme-Nuage-Lapin-Piano-Soleil-Jardin-47' }
+        @{ Words = 3; Language = 'en'; Expected = 'Apple-Cloud-Rabbit-47' }
+        @{ Words = 6; Language = 'en'; Expected = 'Apple-Cloud-Rabbit-Piano-Lemon-Garden-47' }
+    ) {
+        $saved = $script:UILanguage
+        try {
+            $script:UILanguage = $Language
+            Get-PasswordExample $Words | Should -BeExactly $Expected
+        }
+        finally { $script:UILanguage = $saved }
+    }
+
+    It 'Is no shorter, with two words, than the fewest characters it states' {
+        (Get-PasswordExample 2).Length | Should -BeGreaterOrEqual $script:PasswordMinLength
     }
 }
 
@@ -204,6 +286,70 @@ Describe 'Get-OUPath and Get-ShortPath' {
     ) {
         Get-OUPath $DistinguishedName | Should -BeExactly $OUPath
         Get-ShortPath $DistinguishedName | Should -BeExactly $ShortPath
+    }
+}
+
+Describe 'The Ordinateurs grid''s amber values say why in their tooltip (Get-SystemInfo, New-ResultRow)' {
+    BeforeAll {
+        $script:Today = [datetime]'2026-12-05'
+        $script:EsuNote = 'Un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.'
+
+        function New-TestRow($LastLogonDate) {
+            # A computer as Get-ADComputer returns it, its row as the search makes it.
+            $computer = [pscustomobject]@{
+                Name = 'ORD-01'; DNSHostName = 'ord-01.demo.local'; Description = $null; Enabled = $true; LastLogonDate = $LastLogonDate
+                OperatingSystem = 'Windows 11 Professionnel'; OperatingSystemVersion = '10.0 (26200)'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+            }
+            New-ResultRow $computer 'demo.local' $script:Today @('ComputerName')
+        }
+    }
+
+    It 'Système, <Case>: « <Line> »' -ForEach @(
+        # Professionnel and Entreprise end on different dates: the edition's.
+        @{ Case = 'ended for its edition'; OSName = 'Windows 11 Éducation'; Build = 22631; Outdated = $true; Line = 'Support terminé le 2026-11-10 pour cette édition.' }
+        @{ Case = 'ended for its edition, Professionnel a year before'; OSName = 'Windows 11 Professionnel'; Build = 22631; Outdated = $true; Line = 'Support terminé le 2025-11-11 pour cette édition.' }
+        @{ Case = 'still supported, its edition''s date'; OSName = 'Windows 11 Entreprise'; Build = 26100; Outdated = $false; Line = 'Fin de support le 2027-10-12 pour cette édition.' }
+        # Windows 10 22H2 ended for every edition at once: the version's.
+        @{ Case = 'ended for every edition at once'; OSName = 'Windows 10 Entreprise'; Build = 19045; Outdated = $true; Line = 'Support terminé le 2025-10-14 pour cette version.' }
+        # Older than the table: the date by which they all had ended, not one made up.
+        @{ Case = 'a build older than the table'; OSName = 'Windows 10 Professionnel'; Build = 18363; Outdated = $true; Line = 'Support terminé au plus tard le 2025-10-14 pour cette version.' }
+    ) {
+        $system = Get-SystemInfo $OSName "10.0 ($Build)" $script:Today
+        $system.Outdated | Should -Be $Outdated
+        @($system.Tip -split "`n")[0..1] | Should -Be @("$OSName 10.0 ($Build)", $Line)
+    }
+
+    It 'Système: the full value first, its support, then ESU' {
+        (Get-SystemInfo 'Windows 10 Professionnel' '10.0 (19045)' $script:Today).Tip |
+            Should -BeExactly "Windows 10 Professionnel 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$script:EsuNote"
+    }
+
+    It 'Système: no date where Repère has none, <OSName>' -ForEach @(
+        @{ OSName = 'Windows Server 2022 Standard'; Build = 20348 }
+        @{ OSName = 'Windows 10 Entreprise LTSC'; Build = 17763 }
+        # Between the table's builds: unknown, as before.
+        @{ OSName = 'Windows 11 Professionnel'; Build = 22100 }
+    ) {
+        (Get-SystemInfo $OSName "10.0 ($Build)" $script:Today).Tip | Should -BeExactly "$OSName 10.0 ($Build)"
+    }
+
+    It 'Dernière connexion: <Case>' -ForEach @(
+        @{ Case = 'seen 89 days ago, its date alone'; Days = 89; Stale = $false; Reason = $null }
+        @{ Case = 'not seen for 90 days, probably unused'; Days = 90; Stale = $true; Reason = 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.' }
+        @{ Case = 'not seen for 7 months'; Days = 210; Stale = $true; Reason = 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.' }
+    ) {
+        $date = $script:Today.AddDays(-$Days) + [timespan]'16:20'
+        $row = New-TestRow $date
+        $row.IsStale | Should -Be $Stale
+        $expected = @((Format-TextDate $date), $Reason | Where-Object { $_ }) -join "`n"
+        $row.LastLogonTip | Should -BeExactly $expected
+    }
+
+    It 'Dernière connexion: never, in amber, and says so' {
+        $row = New-TestRow $null
+        $row.IsStale | Should -BeTrue
+        $row.LastLogonAgo | Should -BeExactly 'Jamais'
+        $row.LastLogonTip | Should -BeExactly 'Jamais connecté : pas encore mis en service, ou inutilisé.'
     }
 }
 
@@ -476,7 +622,7 @@ Describe 'What a pin of the taskbar button starts (Get-RepereRelaunchCommand)' {
     It 'Starts Repère without a console, with the options it was started with, its lists as the script reads them' {
         $options = @{ Domains = @('a.local', 'b.local'); MoveRoots = @('OU=Postes,DC=x', 'OU=Kiosques,DC=x'); NoUpdateCheck = [switch]$true }
         Get-RepereRelaunchCommand 'C:\pwsh\pwsh.exe' 'C:\Repère\src\Repere.ps1' $options |
-            Should -BeExactly "`"$env:windir\System32\conhost.exe`" --headless `"C:\pwsh\pwsh.exe`" -NoProfile -File `"C:\Repère\src\Repere.ps1`" -Domains `"a.local,b.local`" -MoveRoots `"OU=Postes,DC=x;OU=Kiosques,DC=x`" -NoUpdateCheck"
+            Should -BeExactly "`"$env:windir\System32\conhost.exe`" --headless `"C:\pwsh\pwsh.exe`" -NoProfile -ExecutionPolicy Bypass -File `"C:\Repère\src\Repere.ps1`" -Domains `"a.local,b.local`" -MoveRoots `"OU=Postes,DC=x;OU=Kiosques,DC=x`" -NoUpdateCheck"
     }
 
     It 'Leaves out a switch that is off and an empty value, and a quote that would end the value' {
@@ -505,6 +651,72 @@ Describe 'What a pin of the taskbar button starts (Get-RepereRelaunchCommand)' {
     It 'Takes the script''s $PSBoundParameters as the main script passes them' {
         function Get-Bound { param([string[]]$Domains, [switch]$NoUpdateCheck) $PSBoundParameters }
         Get-RepereRelaunchCommand 'p.exe' 's.ps1' (Get-Bound -Domains 'a.local' -NoUpdateCheck) | Should -BeLike '* -Domains "a.local" -NoUpdateCheck'
+    }
+}
+
+Describe 'Redémarrer Repère starts Repère again with its options (Get-RepereRestartStart, Request-RepereRestart)' {
+    It 'Carries every option over but -Language, which would put the old language back' {
+        $options = @{ FakeAD = [switch]$true; ExtraFakeComputers = 50; Domains = @('a.local', 'b.local'); MoveRoots = @('OU=Postes,DC=x'); Language = 'fr'; NoUpdateCheck = [switch]$true }
+        $start = Get-RepereRestartStart 'C:\pwsh\pwsh.exe' 'C:\Repère\src\Repere.ps1' $options
+        $start.FilePath | Should -BeExactly "$env:windir\System32\conhost.exe"
+        $start.Arguments | Should -BeExactly '--headless "C:\pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -File "C:\Repère\src\Repere.ps1" -FakeAD -ExtraFakeComputers "50" -Domains "a.local,b.local" -MoveRoots "OU=Postes,DC=x" -NoUpdateCheck'
+    }
+
+    It 'Starts with no option when Repère was started with none' {
+        (Get-RepereRestartStart 'p.exe' 's.ps1' @{}).Arguments | Should -BeExactly '--headless "p.exe" -NoProfile -ExecutionPolicy Bypass -File "s.ps1"'
+    }
+
+    It 'Asks for the restart once the window is closed' {
+        $script:RestartRequested = $false
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:win | Add-Member ScriptMethod Close { $this.IsVisible = $false }
+        Request-RepereRestart
+        $script:RestartRequested | Should -BeTrue
+    }
+
+    It 'Asks for none when the close is cancelled or fails: a later close is only a close' {
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:win | Add-Member ScriptMethod Close { }
+        Request-RepereRestart
+        $script:RestartRequested | Should -BeFalse
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:win | Add-Member ScriptMethod Close { throw 'refused' }
+        Request-RepereRestart
+        $script:RestartRequested | Should -BeFalse
+    }
+}
+
+Describe 'Every window with a taskbar button gets Repère''s icon and ID (Set-RepereTaskbarWindow)' {
+    BeforeEach {
+        Mock Set-RepereRelaunch {}
+        $script:window = [System.Windows.Window]::new()
+    }
+    AfterEach { $script:RepereRelaunch = $null }
+
+    It 'Gives the window what the main window was given, when it has a button of its own' {
+        $script:RepereRelaunch = @{ Command = 'cmd /c repere'; IconPath = 'C:\i\compass-1.ico' }
+        $script:window.ShowInTaskbar = $true
+        Set-RepereTaskbarWindow $script:window
+        Should -Invoke Set-RepereRelaunch -Times 1 -Exactly -ParameterFilter { $Command -eq 'cmd /c repere' -and $IconPath -eq 'C:\i\compass-1.ico' }
+    }
+
+    It 'Leaves a dialog without a button alone' {
+        $script:RepereRelaunch = @{ Command = 'c'; IconPath = 'i' }
+        $script:window.ShowInTaskbar = $false
+        Set-RepereTaskbarWindow $script:window
+        Should -Invoke Set-RepereRelaunch -Times 0 -Exactly
+    }
+
+    It 'Gives nothing before the main window has its own' {
+        $script:RepereRelaunch = $null
+        Set-RepereTaskbarWindow $script:window
+        Should -Invoke Set-RepereRelaunch -Times 0 -Exactly
+    }
+
+    It 'Never raises: a window whose properties can''t be set opens all the same' {
+        Mock Set-RepereRelaunch { throw 'SHGetPropertyStoreForWindow : 0x80004005' }
+        $script:RepereRelaunch = @{ Command = 'c'; IconPath = 'i' }
+        { Set-RepereTaskbarWindow $script:window } | Should -Not -Throw
     }
 }
 

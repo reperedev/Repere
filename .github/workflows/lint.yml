@@ -5,18 +5,36 @@ on:
     branches: [master]
   pull_request:
 
+# A newer push to a pull request cancels its run under way. On master, a run is never stopped halfway (each commit
+# gets its result, which tools\New-RepereRelease.ps1 asks for), but one still waiting is replaced by the newer one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Each action is pinned to a commit, its version beside it; the runners to one image; the tools to one version. To move
+# to a newer one: gh api repos/<owner>/<action>/commits/<tag> --jq .sha, and the release's digest for PowerShell's zip.
+env:
+  PWSH_VERSION: '7.6.10'
+  PWSH_ZIP_SHA256: '7d871531806eb1646264e4bbabd9f0c30c23355591bc756bb9909448c29ae166'
+  PSSCRIPTANALYZER_VERSION: '1.25.0'
+  PESTER_VERSION: '5.7.1'
+
 jobs:
   psscriptanalyzer:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run PSScriptAnalyzer
         shell: pwsh
         run: |
-          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
-              Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer | Where-Object Version -eq $env:PSSCRIPTANALYZER_VERSION)) {
+              Install-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION -Scope CurrentUser -Force
           }
+          Import-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION
           # Parse errors and Error-severity rules fail the build; warnings are only reported.
           $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
           $results | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap
@@ -41,7 +59,7 @@ jobs:
           }
 
   unit-tests:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       # The static checks want CRLF in the files checked out, as Git for Windows writes them by default: said here
       # rather than left to the runner's settings.
@@ -49,53 +67,94 @@ jobs:
         shell: pwsh
         run: git config --global core.autocrlf true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Pester 5.7.1
+      # The same PowerShell in every run, whatever the image has: its zip, checked, first on the PATH of the steps after.
+      - name: Install PowerShell ${{ env.PWSH_VERSION }}
         shell: pwsh
-        run: Install-Module Pester -RequiredVersion 5.7.1 -Force -Scope CurrentUser -SkipPublisherCheck
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "PowerShell-$env:PWSH_VERSION-win-x64.zip"
+          Invoke-WebRequest "https://github.com/PowerShell/PowerShell/releases/download/v$env:PWSH_VERSION/PowerShell-$env:PWSH_VERSION-win-x64.zip" -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:PWSH_ZIP_SHA256) { throw "PowerShell's zip has the SHA-256 $hash, not $env:PWSH_ZIP_SHA256." }
+          $folder = Join-Path $env:RUNNER_TEMP "pwsh-$env:PWSH_VERSION"
+          Expand-Archive -LiteralPath $zip -DestinationPath $folder
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $folder
+
+      - name: Install Pester ${{ env.PESTER_VERSION }}
+        shell: pwsh
+        run: |
+          if ($PSVersionTable.PSVersion.ToString() -ne $env:PWSH_VERSION) { throw "PowerShell $($PSVersionTable.PSVersion), not $env:PWSH_VERSION." }
+          Install-Module Pester -RequiredVersion $env:PESTER_VERSION -Force -Scope CurrentUser -SkipPublisherCheck
 
       - name: Run the unit tests
         shell: pwsh
         run: |
           # The tests of tests/Unit: no window, the fake AD. -CI fails the build on a failed test.
-          Import-Module Pester -RequiredVersion 5.7.1
+          Import-Module Pester -RequiredVersion $env:PESTER_VERSION
           Invoke-Pester -Path tests/Unit -CI
 
-  ui-tests:
+  ui-shard:
     # Test-RepereUI.ps1: Repère's window, started with the fake AD, driven through UI Automation on the runner's
-    # desktop. After the unit tests, which fail much sooner for most mistakes.
+    # desktop, in strict mode (an error in one of Repère's handlers fails the run). After the unit tests, which fail
+    # much sooner for most mistakes. Its sessions are split into 4 shards run side by side, balanced by how long each
+    # takes (tests\UISessions.psd1). A pull request runs only those its changes go through (Test-Changed.ps1 against its
+    # base, every one for a file of src that TestMap.psd1 doesn't have); master runs every one.
+    name: UI tests (${{ matrix.shard }}/4)
     needs: unit-tests
-    runs-on: windows-latest
-    timeout-minutes: 60
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      # The runner is slower than a technician's computer: the waits for the window may take twice as long.
+      REPERE_UI_PATIENCE: '2'
     steps:
       - name: Keep CRLF line endings on checkout
         shell: pwsh
         run: git config --global core.autocrlf true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: a pull request is compared with its base.
+          fetch-depth: 0
 
-      # Repère wants PowerShell 7.5 or later (WPF's Fluent theme, .NET 9); the runner's may be older. Installed from
-      # Windows PowerShell, so the MSI doesn't replace files of a pwsh that's running.
-      - name: Make sure PowerShell is 7.5 or later
-        shell: powershell
+      - name: Choose this shard's sessions
+        id: sessions
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          $current = (& pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')
-          if ([version]($current -replace '-.*$') -ge [version]'7.5') { Write-Host "PowerShell $current"; exit 0 }
-          Write-Host "PowerShell $current is too old: installing the latest release."
-          $release = Invoke-RestMethod 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest' -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" }
-          $asset = $release.assets | Where-Object { $_.name -like 'PowerShell-*-win-x64.msi' } | Select-Object -First 1
-          $msi = Join-Path $env:RUNNER_TEMP $asset.name
-          Invoke-WebRequest $asset.browser_download_url -OutFile $msi -UseBasicParsing
-          $install = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
-          if ($install.ExitCode) { throw "msiexec exited with $($install.ExitCode)." }
-          Write-Host "PowerShell $(& pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')"
+          $only = @('*')
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+              $picked = & ./tests/Test-Changed.ps1 -Base "origin/$env:BASE_REF" -List
+              Write-Host "Changed: $($picked.Files -join ', ')"
+              if ($picked.Unmapped) { Write-Host "Not in tests\TestMap.psd1, so every session: $($picked.Unmapped -join ', ')" }
+              $only = @($picked.UI)
+          }
+          $sessions = if ($only.Count) { @(& ./tests/Test-RepereUI.ps1 -List -Only $only -Shard "$env:SHARD/4") } else { @() }
+          Write-Host "Sessions of shard $env:SHARD/4: $(if ($sessions.Count) { $sessions -join ', ' } else { 'none' })"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "list=$($sessions -join ',')"
+
+      - name: Install PowerShell ${{ env.PWSH_VERSION }}
+        if: steps.sessions.outputs.list != ''
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "PowerShell-$env:PWSH_VERSION-win-x64.zip"
+          Invoke-WebRequest "https://github.com/PowerShell/PowerShell/releases/download/v$env:PWSH_VERSION/PowerShell-$env:PWSH_VERSION-win-x64.zip" -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:PWSH_ZIP_SHA256) { throw "PowerShell's zip has the SHA-256 $hash, not $env:PWSH_ZIP_SHA256." }
+          $folder = Join-Path $env:RUNNER_TEMP "pwsh-$env:PWSH_VERSION"
+          Expand-Archive -LiteralPath $zip -DestinationPath $folder
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $folder
 
       # The runner's screen is 1024x768, narrower than Repère's smallest window (1122 pixels). Not fatal: some
       # images can't change it, and the run says what it had.
       - name: Make the screen larger
+        if: steps.sessions.outputs.list != ''
         shell: powershell
         continue-on-error: true
         run: |
@@ -104,16 +163,34 @@ jobs:
           Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
 
       - name: Run the UI tests
+        if: steps.sessions.outputs.list != ''
         shell: pwsh
+        env:
+          SESSIONS: ${{ steps.sessions.outputs.list }}
         run: |
+          if ($PSVersionTable.PSVersion.ToString() -ne $env:PWSH_VERSION) { throw "PowerShell $($PSVersionTable.PSVersion), not $env:PWSH_VERSION." }
           # Exit code 1: checks failed. 2: the desktop couldn't be used, the run stopped (Test-RepereUI.ps1 says where).
-          pwsh -NoProfile -File tests/Test-RepereUI.ps1 -ScreenshotDirectory "$env:RUNNER_TEMP\ui-captures"
+          & ./tests/Test-RepereUI.ps1 -Strict -Only ($env:SESSIONS -split ',') -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'ui-captures')
           exit $LASTEXITCODE
 
       - name: Keep the screenshots of a failed run
-        if: failure()
-        uses: actions/upload-artifact@v4
+        if: failure() && steps.sessions.outputs.list != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ui-captures
+          name: ui-captures-${{ matrix.shard }}
           path: ${{ runner.temp }}/ui-captures
           if-no-files-found: ignore
+
+  ui-tests:
+    # One check for branch protection, whatever the shards: passed when each shard passed (a shard without a session
+    # to run passes at once). Failed when the unit tests failed, as the shards didn't run.
+    needs: ui-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.ui-shard.result }}
+        run: |
+          echo "UI shards: $RESULT"
+          test "$RESULT" = success

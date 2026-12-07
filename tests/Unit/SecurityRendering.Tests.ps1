@@ -27,9 +27,9 @@ BeforeAll {
 
     # Show-Dialog is the main script's (loaded only with the window): what it was given.
     function Show-Dialog {
-        param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $DetailsLabel, [switch]$SecretDetails, $OkText,
+        param($Title, $Heading, $Message, $MessageName, $Icon, $Tone, $Content, $Details, $DetailsLabel, $OkText,
               [switch]$CancelIsDefault, $Owner, $State, $OnOk)
-        $script:Dialog = @{ Title = $Title; Message = $Message; Content = $Content }
+        $script:Dialog = @{ Title = $Title; Message = $Message; Content = $Content; Details = $Details }
     }
 }
 
@@ -69,7 +69,23 @@ Describe 'Remove-BitLockerKey: the warning about a disk''s newest key' {
         $row = [pscustomobject]@{ Selected = $true; Latest = $true; ComputerName = 'PC{{icon:key}}'; DateLabel = '2026-11-01'; KeyId = 'ABCD1234'; Password = '111111-222222' }
         $state = @{ Rows = [System.Collections.Generic.List[object]]@($row); Window = $null; Removing = $false }
         { Remove-BitLockerKey $state } | Should -Not -Throw
-        $script:Dialog.Content.Child.Text | Should -BeLike '*PC{{icon:key}}*'
+        # The warning first, then the keys' label with Copier les clés.
+        $script:Dialog.Content.Children[0].Child.Text | Should -BeLike '*PC{{icon:key}}*'
+    }
+
+    It 'Shows the keys by their date and ID, never their recovery password, which Copier les clés copies' {
+        $script:Dialog = $null
+        $row = [pscustomobject]@{ Selected = $true; Latest = $false; ComputerName = 'ORD-09'; DateLabel = '2024-03-02'; KeyId = 'A2E47C19-5D3B'; Password = '207152-660011' }
+        $state = @{ Rows = [System.Collections.Generic.List[object]]@($row); Window = $null; Removing = $false }
+        Remove-BitLockerKey $state
+        $script:Dialog.Details | Should -BeExactly 'ORD-09  2024-03-02  ID A2E47C19-5D3B'
+        $script:Copied = $null
+        Mock Set-SecretClipboard { $script:Copied = $Text; $true }
+        Mock Show-CopyFeedback { }
+        $button = $script:Dialog.Content.FindName('dialog_keys_copy')
+        $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+        $script:Copied | Should -BeExactly "ORD-09  2024-03-02  ID A2E47C19-5D3B`n  207152-660011"
+        $script:Dialog.Content.FindName('dialog_keys_status').Text | Should -BeExactly '1 clé copiée'
     }
 }
 
@@ -103,10 +119,12 @@ Describe 'Export-GroupCompare: a user whose login is a column''s header' {
             RowA = [pscustomobject]@{ Login = 'groupe' }; RowB = [pscustomobject]@{ Login = 'jbertrand' }; LabelA = 'groupe'; LabelB = 'jbertrand'
             Status = [pscustomobject]@{ Text = ''; ToolTip = $null }
         }
+        # REPERE_EXPORT_PATH counts with the fake AD only (Get-TestHook).
         $saved = $env:REPERE_EXPORT_PATH
         $env:REPERE_EXPORT_PATH = $path
+        $script:useFakeAD = $true
         try { Export-GroupCompare $window }
-        finally { $env:REPERE_EXPORT_PATH = $saved }
+        finally { $env:REPERE_EXPORT_PATH = $saved; $script:useFakeAD = $false }
         $(if ($script:Dialog) { $script:Dialog.Message }) | Should -BeNullOrEmpty
         Test-Path -LiteralPath $path | Should -BeTrue
     }

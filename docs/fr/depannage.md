@@ -32,7 +32,7 @@ Les animations de Windows sont désactivées (Paramètres › Accessibilité ›
 **« Aucun ordinateur trouvé »**
 Le message dit où Repère a cherché. Essayez **Chercher dans tous les domaines**, vérifiez le type de recherche (**Nom contient** ou **Description contient**), ou **Retirer les critères avancés** si **Avancée** est actif.
 
-**« Précisez la recherche, ou Tout afficher »**
+**« Précisez la recherche pour les voir tous »**
 La recherche a trouvé plus de résultats que la limite. Ajoutez des lettres, ou cliquez **Tout afficher** : la même recherche, sans limite, peut prendre un moment.
 
 **« Sans réponse de… » ou « Recherche annulée »**

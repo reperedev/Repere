@@ -206,13 +206,13 @@ function Add-RecentSearch($Entry) {
 function Get-ComputerSearchPart($Entry, [switch]$WithDomain) {
     # What a search looked for, as the recent searches and the empty grid (#193) say it: each search type in words, then
     # its text (Nom contient « ORD », Description commence par « acc »), then the Recherche avancée's criteria. A list and
-    # an address say what they are: « liste : a, b, c (+12) », « IP 10.0.1.14 ». -WithDomain: an OU chosen says its
+    # an address say what they are: « Liste : a, b, c (+12) », « IP 10.0.1.14 ». -WithDomain: an OU chosen says its
     # domain.
     $type = [string]$Entry.Type
     $parts = @(if ($Entry.Prefix) { Format-RecentPart (Tr 'Nom contient') $Entry.Prefix })
     $parts += switch ($type) {
         'Sans description' { $searchChoices[$type] }
-        'Liste de noms' { (Tr 'liste : {0}') -f (Get-ListText @(ConvertTo-ComputerNameList $Entry.Term)) }
+        'Liste de noms' { (Tr 'Liste : {0}') -f (Get-ListText @(ConvertTo-ComputerNameList $Entry.Term)) }
         'Adresse IP' { "IP $($Entry.Term)" }
         # Description contient, commence par, termine par (none when only the name was searched); ID de clé BitLocker.
         default { if ($Entry.Term) { Format-RecentPart $searchChoices[$type] $Entry.Term } }
@@ -294,10 +294,6 @@ Read-SearchSetting
 # The settings as they are when Repère closes.
 $win.Add_Closing({ Save-SearchSetting })
 
-# The OUs a name finds in each domain (Recherche avancée's OU nommées), by domain and name: looked up on the first
-# search there and kept for the session (they rarely change). A hashtable so the search can fill it in.
-$namedOUs = @{}
-
 # The rows of the last search (Rows), and the grid's view of them (View), which sorts them and applies the filter box.
 # Each row holds what the grid shows and what the actions need. Failed: every domain failed. ErrorText / ErrorDetails:
 # the domains that failed, kept so filtering doesn't hide them. Query: the filter box's text, as the view's filter reads it.
@@ -371,8 +367,8 @@ $rowBuilderScript = {
     function Get-SystemInfo([string]$OperatingSystem, [string]$Version, [datetime]$Today) {
         # The Système column: a short name (Win 11 24H2, Server 2022), the full value for the tooltip, the build to sort
         # by, and whether its support has ended (same table as the Caractéristiques alerts, PCSpecs.ps1). Tip, the
-        # tooltip: the full value, then what Repère adds about its support (a release it doesn't know yet, ESU). All
-        # empty when AD doesn't know.
+        # tooltip: the full value, when its support ended or ends (Get-WindowsSupportText: why it's in amber), then what
+        # Repère adds about it (a release it doesn't know yet, ESU). All empty when AD doesn't know.
         if (-not $OperatingSystem) { return @{ Short = $null; Full = $null; Tip = $null; Build = $null; Outdated = $false } }
         $build = if ($Version -match '\((\d+)\)') { [int]$Matches[1] } else { 0 }
         $full = "$OperatingSystem $Version".Trim()
@@ -384,9 +380,34 @@ $rowBuilderScript = {
         $short = if ($release -and $release.Name -match ' (\d{2}H\d)$') { "Win $major $($Matches[1])" }
                  elseif ($build) { "Win $major (build $build)" }
                  else { $OperatingSystem }
-        $tip = if ($release -and $release.Note) { "$full`n$($release.Note)" } else { $full }
+        $tip = @($full, (Get-WindowsSupportText $release $build $Today), $(if ($release) { $release.Note }) | Where-Object { $_ }) -join "`n"
         # A release Repère doesn't know has no End: neutral, never out of support.
         @{ Short = $short; Full = $full; Tip = $tip; Build = $build; Outdated = [bool]($release -and $release.End -and $release.End -lt $Today) }
+    }
+
+    function Get-WindowsSupportText($Release, [int]$Build, [datetime]$Today) {
+        # When a release's support ended or ends ($Release: Get-WindowsRelease's), as the Système tooltips say it: « pour
+        # cette édition » when its editions end on different dates (Famille and Professionnel before Entreprise and
+        # Éducation), « pour cette version » when they end together. A build older than those the table names (named by
+        # its build) has the date by which all of them had ended: « au plus tard ». Nothing without a date (a release
+        # Repère doesn't know yet, LTSC, a server): no date is made up.
+        if (-not $Release -or -not $Release.End) { return $null }
+        $date = Format-TextDate $Release.End -Day
+        $ended = $Release.End -lt $Today
+        if ($ended -and $Release.Name -match '\(build \d+\)$') { return (Tr 'Support terminé au plus tard le {0} pour cette version.') -f $date }
+        $byEdition = (Get-WindowsRelease $Build 'Windows').End -ne (Get-WindowsRelease $Build 'Windows Enterprise').End
+        $format = if ($ended -and $byEdition) { Tr 'Support terminé le {0} pour cette édition.' }
+                  elseif ($ended) { Tr 'Support terminé le {0} pour cette version.' }
+                  elseif ($byEdition) { Tr 'Fin de support le {0} pour cette édition.' }
+                  else { Tr 'Fin de support le {0} pour cette version.' }
+        $format -f $date
+    }
+
+    function Get-LogonStaleText($Date) {
+        # Why a last logon is in amber, as its tooltips say it (the grid's IsStale, Propriétés' Connexion): never, or not
+        # for 90 days or more.
+        if (-not $Date) { return Tr 'Jamais connecté : pas encore mis en service, ou inutilisé.' }
+        (Tr 'Aucune connexion depuis {0} jours ou plus : probablement inutilisé.') -f 90
     }
 
     function New-ResultRow($Computer, [string]$Domain, [datetime]$Today, [string[]]$TextProperties, [hashtable]$Cache = @{}) {
@@ -405,6 +426,8 @@ $rowBuilderScript = {
         if ($null -eq $shortPath) { $shortPath = $Cache[$pathKey] = Get-ShortPath $dn }
         $ouPath = $Cache["path|$pathKey"]
         if ($null -eq $ouPath) { $ouPath = $Cache["path|$pathKey"] = Get-OUPath $dn }
+        # Not seen for 3 months or more, or never: probably unused. Its tooltip says so, after the date.
+        $stale = -not $lastLogonDate -or ($Today - $lastLogonDate.Date).TotalDays -ge 90
         $row = [pscustomobject]@{
             ComputerName = [string]$Computer.Name
             Domain       = $Domain
@@ -415,10 +438,9 @@ $rowBuilderScript = {
             # Sorts in date order. Null when it never logged on: shown as « Jamais » and sorted with the oldest.
             LastLogon    = if ($lastLogonDate) { $lastLogonDate.ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
             LastLogonAgo = Format-Age $lastLogonDate $Today
-            LastLogonTip = Format-TextDate $lastLogonDate
+            LastLogonTip = if ($stale) { @((Format-TextDate $lastLogonDate), (Get-LogonStaleText $lastLogonDate) | Where-Object { $_ }) -join "`n" } else { Format-TextDate $lastLogonDate }
             # Its step, for the column's filter.
-            # Not seen for 3 months or more, or never: probably unused.
-            IsStale      = -not $lastLogonDate -or ($Today - $lastLogonDate.Date).TotalDays -ge 90
+            IsStale      = $stale
             # Null without a description: the grid shows « Aucune description » and sorts it first.
             Description  = $description
             # One value for the Compte column: null when enabled (sorted first), « Désactivé » otherwise.
@@ -656,8 +678,8 @@ function Show-SearchError([string]$Text, [string]$Details) {
 
 # Searches one domain, in a background runspace. Returns what it found, or its error, as one object. SearchBase: the
 # OU searched (with the OUs under it) instead of the whole domain. OUName: the OUs whose name starts so are searched
-# instead (with theirs); NamedOUs are those OUs when already known, otherwise $null and they're looked up (and returned
-# to be kept).
+# instead (with theirs); NamedOUs are those OUs when this search already knows them (Tout afficher), otherwise $null and
+# they're looked up (and returned, for Tout afficher).
 # Address: for « Adresse IP », the computer the DNS names for it (PTR). Without such a name, the computers the name's box
 # finds are each looked up instead, keeping those whose name gives the address: slower, so only with a prefix, and 300
 # computers at most. Without a prefix, or past 300, Need says what the name's box needs (Name, NarrowerName): the page
@@ -742,7 +764,17 @@ $domainSearchScript = {
         $find = {
             param($With)
             if ($null -ne $bases) {
-                foreach ($ou in $bases) { Get-ADComputer -Server $Domain -Filter $With -SearchBase $ou -Properties $properties @bounded -ErrorAction Stop | & $heard }
+                # Several OUs share the one bound: each is asked for what the OUs before it left, and the next ones
+                # aren't asked once it's reached. When each was asked for the whole bound, 12 OUs of 1,500 computers
+                # sent 18,000 to show 2,000.
+                $left = if ($bounded.Count) { [int]$bounded.ResultSetSize } else { -1 }
+                foreach ($ou in $bases) {
+                    if ($left -eq 0) { break }
+                    $each = if ($left -gt 0) { @{ ResultSetSize = $left } } else { @{} }
+                    $inOU = @(Get-ADComputer -Server $Domain -Filter $With -SearchBase $ou -Properties $properties @each -ErrorAction Stop | & $heard)
+                    if ($left -gt 0) { $left = [Math]::Max(0, $left - $inOU.Count) }
+                    $inOU
+                }
             }
             else { Get-ADComputer -Server $Domain -Filter $With -Properties $properties @bounded -ErrorAction Stop | & $heard }
         }
@@ -755,7 +787,7 @@ $domainSearchScript = {
             $bounded = @{ ResultSetSize = 301 }
             $computers = & $find $plainFilter
         }
-        # (Several OUs: each was asked for one more, so together they can have more again.)
+        # (Several OUs: together they found one more at most, as one OU does.)
         $truncated = -not $dnsEach -and $Limit -gt 0 -and @($computers).Count -gt $Limit
         if ($truncated) { $computers = @($computers | Select-Object -First $Limit) }
         if ($dnsEach) {
@@ -799,8 +831,36 @@ function Set-Searching([bool]$Searching) {
 }
 
 function Save-RowChange([string]$DistinguishedName, [string]$Property, $Value) {
-    # A change made to a row while a search runs: the search may have read that computer before it.
+    # A change made to a row (a change's result, its Propriétés read again): a search under way gets it, as it may have
+    # read that computer before; so do the rows shown of the same computer (Sync-ShownRow).
     if ($script:search.Current) { $script:search.Current.Changes["$DistinguishedName|$Property"] = $Value }
+    Sync-ShownRow $DistinguishedName $Property $Value
+}
+
+function Sync-ShownRow([string]$DistinguishedName, [string]$Property, $Value) {
+    # A change's result, on the rows shown of that computer, whichever search read them. Annuler (Échap) or a new search
+    # while Désactiver runs on 40 computers shows rows read before the change: other objects than those it changes, which
+    # would otherwise show them still enabled under a report saying they're disabled. Set here, not with Set-RowState and
+    # the others, which come back to this function. Description: as Set-RowDescription leaves it; Enabled: a [bool];
+    # DistinguishedName: where it was moved; Removed: deleted from AD. A plain loop: it runs once per computer changed,
+    # over every row shown.
+    $same = @(foreach ($row in $script:results.Rows) { if ($row.DistinguishedName -eq $DistinguishedName) { $row } })
+    foreach ($row in $same) {
+        switch ($Property) {
+            'Description' { $row.Description = $Value; Update-RowText $row }
+            'Enabled' {
+                $row.Disabled = if ($Value) { $null } else { Tr 'Désactivé' }
+                $row.IsOn = [bool]$Value
+            }
+            'DistinguishedName' {
+                $row.DistinguishedName = $Value
+                $row.ShortPath = Get-ShortPath $Value
+                $row.OUPath = Get-OUPath $Value
+                Update-RowText $row
+            }
+            'Removed' { $null = $script:results.Rows.Remove($row) }
+        }
+    }
 }
 
 function Invoke-Search([string]$ForUser) {
@@ -939,8 +999,11 @@ function Invoke-Search([string]$ForUser) {
     Start-ComputerSearch @{
         Filter = $filter; Domains = $searchedDomains; CreatedBefore = $criteria.CreatedBefore
         SearchBase = if ($advanced.Scope -eq 'OU') { $advanced.OU } else { '' }; OUName = if ($advanced.Scope -eq 'OUName') { $advanced.OUName } else { '' }
-        Advanced = $advanced.Clone(); Address = $address; KeyId = $keyId; HasPrefix = $hasPrefix; Prefix = $prefixText.Trim(); Limit = $script:SearchLimit
+        Advanced = $advanced.Clone(); Address = $address; KeyId = $keyId; HasPrefix = $hasPrefix; Prefix = $prefixText.Trim(); Limit = Get-SearchLimit
         Names = $names; ForUser = $ForUser; Entry = $entry
+        # OU dont le nom commence par: the OUs the name finds, by domain, looked up by this search (Complete-Search) and
+        # kept with it for Tout afficher. A new search looks them up again: one created or renamed since is found.
+        NamedOUs = @{}
         SortBy = Get-SearchSort $(if (-not ($noDescription -or $byList -or $byAddress -or $byKey) -and $hasSearchTerm) { $termText })
     }
 }
@@ -982,7 +1045,7 @@ function Show-AllResult {
 function Get-ComputerSearchControl { $textBoxPrefix, $textBoxSearchTerm, $script:searchButton }
 
 function Start-ComputerSearch($Request) {
-    # A search as asked ($Request: Filter, Domains, SearchBase, OUName, CreatedBefore, Advanced, Address, KeyId, HasPrefix, Prefix, Limit), one job
+    # A search as asked ($Request: Filter, Domains, SearchBase, OUName, NamedOUs, CreatedBefore, Advanced, Address, KeyId, HasPrefix, Prefix, Limit), one job
     # per domain; Update-Search shows the rows once all have answered. The previous rows stay until the new ones are ready.
     # The request becomes the last search only once a domain has answered (Complete-Search).
     $script:showAllButton.Visibility = 'Collapsed'
@@ -1014,7 +1077,7 @@ function Start-DomainSearch {
     $current.Jobs = @(foreach ($domain in $current.Domains) {
         $shell = [powershell]::Create()
         $shell.RunspacePool = $script:searchPool
-        $knownOUs = if ($current.OUName -and $script:namedOUs.ContainsKey("$domain|$($current.OUName)")) { , $script:namedOUs["$domain|$($current.OUName)"] } else { $null }
+        $knownOUs = if ($current.OUName -and $current.NamedOUs.ContainsKey($domain)) { , $current.NamedOUs[$domain] } else { $null }
         $clock = New-SearchClock
         $null = $shell.AddScript($script:domainSearchScript).AddParameters(@{
             Domain = $domain; Filter = $current.Filter; SearchBase = $current.SearchBase; OUName = $current.OUName; NamedOUs = $knownOUs; CreatedBefore = $current.CreatedBefore
@@ -1115,6 +1178,28 @@ function Show-SearchResult($Typed) {
     Set-ResultFocus $dataGrid (Get-ComputerSearchControl) $Typed
 }
 
+function Merge-RowChange($Changes, $Found) {
+    # The changes made from the window while a search ran (Save-RowChange: by DN and property), on the rows it read
+    # ($Found: each domain's), which may be from before them. A computer moved meanwhile is followed to each DN it had,
+    # in turn: what was changed before a move is under its DN of then, what was changed after it under the new one. One
+    # deleted is marked Removed, to be left out.
+    foreach ($domainRows in @($Found)) {
+        foreach ($row in @($domainRows)) {
+            $dn = $row.DistinguishedName
+            # Each DN once: moved back where it was, it would go round.
+            $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            while ($seen.Add($dn)) {
+                if ($Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; break }
+                if ($Changes.ContainsKey("$dn|Description")) { Set-RowDescription $row $Changes["$dn|Description"] }
+                if ($Changes.ContainsKey("$dn|Enabled")) { Set-RowState $row ([bool]$Changes["$dn|Enabled"]) }
+                if (-not $Changes.ContainsKey("$dn|DistinguishedName")) { break }
+                $dn = $Changes["$dn|DistinguishedName"]
+                Set-RowLocation $row $dn
+            }
+        }
+    }
+}
+
 function Complete-Search {
     $current = $script:search.Current
     $script:searchTimer.Stop()
@@ -1153,9 +1238,11 @@ function Complete-Search {
         if ($answer.Error) {
             Write-Host ((Tr 'Erreur de recherche AD ({0}) : {1}') -f $job.Domain, $answer.Error)
             $errors[$job.Domain] = $answer.Error
+            # An OU found before may have been renamed or deleted since: Tout afficher looks them up again.
+            if ($current.OUName) { $current.NamedOUs.Remove($job.Domain) }
             continue
         }
-        if ($current.OUName -and $null -ne $answer.NamedOUs) { $script:namedOUs["$($job.Domain)|$($current.OUName)"] = @($answer.NamedOUs) }
+        if ($current.OUName -and $null -ne $answer.NamedOUs) { $current.NamedOUs[$job.Domain] = @($answer.NamedOUs) }
         if ($answer.Truncated) { $truncated.Add($job.Domain) }
         if ($answer.PSObject.Properties['Need'] -and $answer.Need) { $needs.Add($answer.Need) }
         if ($answer.PSObject.Properties['Timing'] -and $answer.Timing) { $timings[$job.Domain] = $answer.Timing }
@@ -1163,22 +1250,7 @@ function Complete-Search {
     }
 
     # What was changed from the window during the search wins over what the search read (rarely anything).
-    if ($current.Changes.Count) {
-        foreach ($domainRows in @($found)) {
-            foreach ($row in @($domainRows)) {
-                $dn = $row.DistinguishedName
-                if ($current.Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; continue }
-                # Moved during the search: the changes made after the move are kept under its new DN.
-                if ($current.Changes.ContainsKey("$dn|DistinguishedName")) {
-                    $dn = $current.Changes["$dn|DistinguishedName"]
-                    Set-RowLocation $row $dn
-                    if ($current.Changes.ContainsKey("$dn|Removed")) { $row | Add-Member Removed $true -Force; continue }
-                }
-                if ($current.Changes.ContainsKey("$dn|Description")) { Set-RowDescription $row $current.Changes["$dn|Description"] }
-                if ($current.Changes.ContainsKey("$dn|Enabled")) { Set-RowState $row ([bool]$current.Changes["$dn|Enabled"]) }
-            }
-        }
-    }
+    if ($current.Changes.Count) { Merge-RowChange $current.Changes $found }
 
     # No domain answered: cancelled before any did (or before the runspaces were ready), so the previous results stay,
     # and with them the search Tout afficher runs again.
@@ -1494,10 +1566,10 @@ function Export-ShownRow {
     # Exporter: the rows shown (after the filter, in the grid's order) and the columns shown (Get-ComputerExportField)
     # as CSV, ready for French Excel: UTF-8 with a BOM so the accents show, and the culture's list separator (« ; » in
     # French).
-    # $env:REPERE_EXPORT_PATH, for the UI tests, saves there without asking.
+    # $env:REPERE_EXPORT_PATH, for the UI tests, saves there without asking (with the fake AD only: Get-TestHook).
     $rows = @(if ($results.View) { foreach ($row in $results.View) { $row } })
     if (-not $rows.Count) { return }
-    $path = $env:REPERE_EXPORT_PATH
+    $path = Get-TestHook EXPORT_PATH
     if (-not $path) {
         $dialog = [Microsoft.Win32.SaveFileDialog]::new()
         $dialog.Title = Tr 'Exporter les ordinateurs'

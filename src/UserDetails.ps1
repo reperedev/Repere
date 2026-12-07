@@ -71,7 +71,9 @@ $script:UserDetailXaml = @'
   <!-- No bottom bar: Échap or the title bar's × close the window. What a change did shows in a toast, bottom right. -->
   <Grid>
     <ScrollViewer x:Name="user_detail_scroll" VerticalScrollBarVisibility="Auto">
-      <ContentControl x:Name="user_detail_body" Margin="28,0,28,16" Focusable="False"/>
+      <!-- The cards stop growing at a comfortable width, centred when the window is wider: their rows are a label and a
+           value, which a maximized window would stretch into long lines with the value far from its label. -->
+      <ContentControl x:Name="user_detail_body" Margin="28,0,28,16" MaxWidth="1100" Focusable="False"/>
     </ScrollViewer>
     <Border x:Name="user_detail_toast" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,20" Padding="12,9,14,9" MaxWidth="460"
             CornerRadius="10" BorderThickness="1" Background="{DynamicResource R.Surface}" BorderBrush="{DynamicResource R.BorderStrong}" Visibility="Collapsed">
@@ -101,6 +103,7 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     # (Get-PdcFallback): the account read from one other DC (Get-DomainFallback; found again, once, when that one
     # doesn't answer either), and PdcProblem says why, for the lockout card; any other error on the PDC fails the read.
     # Server: where it was read, the DC the changes go to meanwhile (Get-UserServer, once Update-UserDetail keeps it).
+    # Pso: the fine-grained password policy that applies to the user, if any (the domain's Policy is $DomainCache's).
     $domain = $Row.Domain
     $fallback = Get-PdcFallback $Known
     $pdc = if ($Known -and $Known.Pdc) { $Known.Pdc }
@@ -109,7 +112,7 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
                   'OfficePhone', 'MobilePhone', 'Description', 'Enabled', 'LockedOut', 'AccountLockoutTime', 'badPwdCount', 'LastBadPasswordAttempt',
                   'LastLogonDate', 'PasswordLastSet', 'PasswordExpired', 'PasswordNeverExpires', 'msDS-UserPasswordExpiryTimeComputed',
                   'AccountExpirationDate', 'whenCreated', 'whenChanged', 'HomeDirectory', 'HomeDrive', 'ProfilePath', 'ScriptPath', 'MemberOf',
-                  'PrimaryGroup'
+                  'PrimaryGroup', 'msDS-ResultantPSO', 'adminCount'
     $user, $pdcProblem, $pdcDown = $null, $null, $null
     if ($fallback) { $server, $pdcProblem, $pdcDown = $fallback, $Known.PdcProblem, $Known.PdcDown }
     elseif ($pdc) {
@@ -137,12 +140,34 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     $inherited = Read-TokenGroup { Get-ADUser -Server $server -Identity $Row.DistinguishedName -Properties tokenGroups -ErrorAction Stop }
     # A PDC found by Get-UserServer comes without the policy.
     $policy = if ($Known -and $Known.Policy) { $Known.Policy } else { try { Get-ADDefaultDomainPasswordPolicy -Server $domain -ErrorAction Stop } catch { $null } }
+    # A fine-grained password policy (PSO) that applies to the user, or to one of its groups, takes the domain's place
+    # for the lockout: msDS-ResultantPSO, empty when none does, or when the reader may not see it. Read where the
+    # account was. By default only Domain Admins read a PSO: then Pso has its DN and why, not its settings (Policy).
+    $pso = $null
+    $psoDn = if ($user.PSObject.Properties['msDS-ResultantPSO']) { [string]$user.'msDS-ResultantPSO' }
+    if ($psoDn) {
+        $pso = @{ Dn = $psoDn; Policy = $null; Problem = $null }
+        try {
+            $found = Get-ADFineGrainedPasswordPolicy -Server $server -Identity $psoDn -ErrorAction Stop
+            # Found, its settings hidden: not read.
+            if ($null -ne $found.LockoutThreshold) { $pso.Policy = $found }
+        }
+        catch { $pso.Problem = $_.Exception.Message }
+    }
     # By Membership, an id (Get-ObjectGroup): shown translated.
     $order = @{ Directe = 0; Principale = 1; 'Héritée' = 2 }
     @{
-        Row = $Row; User = $user; Pdc = $pdc; Server = $server; PdcProblem = $pdcProblem; PdcDown = $pdcDown; Started = $Started; Policy = $policy
+        Row = $Row; User = $user; Pdc = $pdc; Server = $server; PdcProblem = $pdcProblem; PdcDown = $pdcDown; Started = $Started; Policy = $policy; Pso = $pso
         Groups = @(Get-ObjectGroup $user $domain $inherited | Sort-Object { $order[$_.Membership] }, Name)
     }
+}
+
+function Get-UserManagerTarget([string]$DistinguishedName) {
+    # What Open-DetailTarget opens for a user's Responsable: the manager's name, DN and domain (the DNS name its DC=
+    # parts make), as a user. $null without a DN, or one that isn't an object's: the name stays plain text.
+    if ($DistinguishedName -notmatch '^[^=]+=.+?,(?<dc>DC=.+)$') { return $null }
+    $domain = (($Matches.dc -split '(?<!\\),') | ForEach-Object { $_ -replace '^DC=' }) -join '.'
+    [pscustomobject]@{ Name = (Get-DnName $DistinguishedName); DistinguishedName = $DistinguishedName; Domain = $domain; Kind = 'Utilisateur' }
 }
 
 function Get-UserDetailSection($Detail) {
@@ -167,17 +192,27 @@ function Get-UserDetailSection($Detail) {
     $lockout = if ($user.LockedOut) {
         if ($user.AccountLockoutTime) { (Tr 'Verrouillé depuis le {0}') -f (Format-TextDate $user.AccountLockoutTime) } else { Tr 'Verrouillé' }
     } else { Tr 'Non verrouillé' }
-    $threshold = if ($Detail.Policy -and $Detail.Policy.LockoutThreshold) { [int]$Detail.Policy.LockoutThreshold }
+    # The lockout's policy: the fine-grained one (PSO) that applies to the user, named, else the domain's. A PSO whose
+    # settings couldn't be read gives no threshold: the domain's isn't the one that applies.
+    $pso = $Detail['Pso']
+    $policy = if ($pso) { $pso.Policy } else { $Detail.Policy }
+    $threshold = if ($policy -and $policy.LockoutThreshold) { [int]$policy.LockoutThreshold }
     $bad = [int]$user.badPwdCount
     $badText = if ($threshold) { (Tr '{0} (le compte se verrouille à {1})') -f $bad, $threshold } else { "$bad" }
     $policyText = if ($threshold) {
-        $duration = [timespan]$Detail.Policy.LockoutDuration
-        $window = [int]([timespan]$Detail.Policy.LockoutObservationWindow).TotalMinutes
+        $duration = [timespan]$policy.LockoutDuration
+        $window = [int]([timespan]$policy.LockoutObservationWindow).TotalMinutes
         if ($duration.TotalMinutes -gt 0) {
             (Tr '{0} mauvais mots de passe en {1} min : verrouillé {2} min') -f $threshold, $window, [int]$duration.TotalMinutes
         }
         else { (Tr '{0} mauvais mots de passe en {1} min : verrouillé jusqu''au déverrouillage manuel') -f $threshold, $window }
-    } else { Tr 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.' }
+    }
+    elseif (-not $pso) { Tr 'Le domaine ne verrouille pas les comptes après de mauvais mots de passe.' }
+    elseif ($pso.Policy) { Tr 'ne verrouille pas le compte après de mauvais mots de passe.' }
+    elseif ($pso.Problem) { (Tr 'paramètres non lus ({0})') -f "$(ConvertTo-FrenchError $pso.Problem)".TrimEnd('.') }
+    else { Tr 'paramètres non lus' }
+    if ($pso) { $policyText = "$(Get-DnName $pso.Dn) · $policyText" }
+    $policyLabel = if ($pso) { Tr 'Stratégie affinée' } else { Tr 'Stratégie du domaine' }
     $homeFolder = if ($user.HomeDirectory) { (@($user.HomeDrive, $user.HomeDirectory | Where-Object { $_ }) -join ' → ') }
     [ordered]@{
         Compte = @(
@@ -191,7 +226,7 @@ function Get-UserDetailSection($Detail) {
             , @((Tr 'Verrouillage'), $lockout, 'lockout', $(if ($user.LockedOut) { 'danger' }))
             , @((Tr 'Mauvais mots de passe'), $badText, 'bad_count')
             , @((Tr 'Dernier mauvais mot de passe'), $(Format-TextDate $user.LastBadPasswordAttempt), 'bad_last')
-            , @((Tr 'Stratégie du domaine'), $policyText, 'policy')
+            , @($policyLabel, $policyText, 'policy')
         )
         'Mot de passe' = @(
             , @((Tr 'Dernier changement'), $(Format-TextDate $user.PasswordLastSet), 'password_set')
@@ -211,7 +246,7 @@ function Get-UserDetailSection($Detail) {
             , @((Tr 'Service'), $user.Department, 'department')
             , @((Tr 'Société'), $user.Company, 'company')
             , @((Tr 'Bureau'), $user.Office, 'office')
-            , @((Tr 'Responsable'), $(Get-DnName $user.Manager), 'manager')
+            , @((Tr 'Responsable'), $(Get-DnName $user.Manager), 'manager', $null, $null, $(Get-UserManagerTarget ([string]$user.Manager)))
             , @((Tr 'Téléphone'), $user.OfficePhone, 'phone')
             , @((Tr 'Mobile'), $user.MobilePhone, 'mobile')
             , @((Tr 'Description'), $user.Description, 'description')
@@ -423,6 +458,8 @@ function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$C
     # A label and its value per row (the value named $Prefix_<id>); a missing value is a faint « — », one that calls
     # for attention amber or red. The ids in $Copy, when they have a value, have a small Copier button after it
     # ($Prefix_copy_<id>; Register-DetailCopy wires it, and a right-click on the value).
+    # Each row: its label, value, id, then optionally its tone, its tooltip (which the window sets once the XAML is
+    # parsed, ComputerDetails.ps1) and its target. Two different things: a tooltip alone leaves the value as text.
     $x = { param($value) ConvertTo-XamlValue $value }
     $lines = for ($i = 0; $i -lt $Rows.Count; $i++) {
         $entry = $Rows[$i]
@@ -434,6 +471,14 @@ function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$C
                  elseif ($tone -eq 'warn') { ' Foreground="{DynamicResource R.WarnText}"' }
                  elseif ($tone -eq 'danger') { ' Foreground="{DynamicResource R.DangerText}"' }
         $label = "<TextBlock Grid.Row=`"$i`" Style=`"{StaticResource Txt.Muted}`" Text=`"$(& $x $entry[0])`" Margin=`"0,0,12,4`"/>"
+        # A row with a target, its sixth element (a user's Responsable): its value is a link to that object's
+        # Propriétés (Update-UserDetail wires the Responsable's).
+        if (-not $missing -and $entry.Count -gt 5 -and $entry[5]) {
+            $open = (Tr 'Propriétés de {0}') -f $value
+            $label + "<Button x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Style=`"{StaticResource Btn.Ghost}`" HorizontalAlignment=`"Left`" MinHeight=`"0`" Padding=`"3,0`" Margin=`"-3,0,0,4`"" +
+            " Foreground=`"{DynamicResource R.AccentText}`" ToolTip=`"$(& $x $open)`" AutomationProperties.Name=`"$(& $x $value)`"><TextBlock Text=`"$(& $x $value)`" TextDecorations=`"Underline`" TextWrapping=`"Wrap`"/></Button>"
+            continue
+        }
         if ($missing -or $Copy -notcontains $entry[2]) {
             $label + "<TextBlock x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Text=`"$(& $x $value)`" TextWrapping=`"Wrap`" Margin=`"0,0,0,4`"$color/>"
             continue
@@ -598,7 +643,8 @@ function Update-DetailFilter($Box) {
 function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
     # The groups and users of a card's list ($Targets, in its order: each with a Name, DistinguishedName and Domain,
     # and Kind « Utilisateur » for a user; $null for an item that doesn't open): their button, a right-click on their row
-    # (Propriétés…) and a double-click open them.
+    # (Propriétés…) and a double-click open them. The row's Tag stays what its list's box matches (Get-DetailListXaml):
+    # a double-click opens what the row's button holds.
     for ($i = 0; $i -lt @($Targets).Count; $i++) {
         $target = @($Targets)[$i]
         $button = $Root.FindName("$($Prefix)_open_$i")
@@ -606,7 +652,6 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
         $button.CommandParameter = $target
         $button.Add_Click({ param($control) Open-DetailTarget $control })
         $row = $Root.FindName("$($Prefix)_row_$i")
-        $row.Tag = $target
         $menu = [System.Windows.Controls.ContextMenu]::new()
         $item = [System.Windows.Controls.MenuItem]::new()
         $item.Header = Tr 'Propriétés…'
@@ -615,9 +660,15 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
         $null = $menu.Items.Add($item)
         $row.ContextMenu = $menu
         # A double-click on a box ticks it twice, and stays there.
-        $row.Add_MouseLeftButtonDown({ param($control, $e) if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget $control } })
+        $row.Add_MouseLeftButtonDown({
+            param($control, $e)
+            if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget $control.FindName(($control.Name -replace '_row_', '_open_')) }
+        })
     }
 }
+
+# The windows reading a user listed in one of their cards (Open-DetailTarget), by reference.
+$script:DetailTargetReads = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
 
 function Open-DetailTarget($Control) {
     # Propriétés of a group or a user listed in a window's card, in a window of its own (Show-DetailWindow); the window
@@ -630,19 +681,22 @@ function Open-DetailTarget($Control) {
     # A member has a Kind (an id, in French); a group of Membre de or of a user's Groupes (Get-ObjectGroup) has none.
     $kind = $target.PSObject.Properties['Kind']
     # While a user is read, the window waits: another click, on a user or a group, is ignored.
-    if ($window.Cursor -eq [System.Windows.Input.Cursors]::Wait) { return }
+    if ($script:DetailTargetReads.Contains($window)) { return }
     if ($kind -and $kind.Value -eq 'Utilisateur') {
         # Already open, or no room for it: not read for nothing.
         if (Show-OpenDetailWindow (Get-DetailWindowKey 'user_detail' $target)) { return }
         if (-not (Test-DetailWindowRoom ([string]$target.Name) $window)) { return }
-        # Read in the background, the window waiting meanwhile.
-        $window.Cursor = [System.Windows.Input.Cursors]::Wait
+        # Read in the background, the window's pointer saying so meanwhile (Enter-BusyWindow: counted, so a change of
+        # the window that ends first doesn't take it away).
+        $null = $script:DetailTargetReads.Add($window)
+        Enter-BusyWindow $window
         $filter = "(&(objectCategory=person)(objectClass=user)(distinguishedName=$(Get-LdapText ([string]$target.DistinguishedName))))"
         try {
             Start-UserRowRead $filter @([string]$target.Domain) -Context @{ Window = $window; Target = $target } -OnDone {
                 param($context, $row, $problem)
                 $window = $context.Window
-                $window.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+                $null = $script:DetailTargetReads.Remove($window)
+                Exit-BusyWindow $window
                 # Closed meanwhile: nothing to open from.
                 if (-not $window.IsVisible) { return }
                 if (-not $row) {
@@ -655,7 +709,8 @@ function Open-DetailTarget($Control) {
         }
         catch {
             # Not started: the window doesn't wait for it.
-            $window.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
+            $null = $script:DetailTargetReads.Remove($window)
+            Exit-BusyWindow $window
             Show-Dialog -Title (Tr 'Propriétés') -Message ((Tr '✖ {0} : propriétés non lues ({1})') -f $target.Name, $_.Exception.Message) -Owner $window
         }
         return
@@ -686,7 +741,8 @@ function Update-UserDetail($State, $Detail) {
     $row = $State.Row
     $row.IsLocked = [bool]$user.LockedOut
     $row.IsEnabled = [bool]$user.Enabled
-    $row.State = if (-not $user.Enabled) { Tr 'Désactivé' } elseif ($user.LockedOut) { Tr 'Verrouillé' } else { Tr 'Actif' }
+    $row.IsExpired = Test-UserExpired $user.AccountExpirationDate (Get-Date)
+    $row.State = Get-UserState $row.IsEnabled $row.IsLocked $row.IsExpired
     # Mot de passe as just read, as a search shows it: the window's copy of the row would be the page's old one (a
     # Nouveau mot de passe… there meanwhile).
     $password = Get-UserPasswordState $user (Get-Date).Date (Get-UserPasswordText)
@@ -733,6 +789,12 @@ function Update-UserDetail($State, $Detail) {
         $pick.Add_Unchecked({ param($box) Update-UserGroupPick ([System.Windows.Window]::GetWindow($box).Tag) })
     }
     Register-DetailOpen $body 'user_group' $State.Detail.Groups
+    # The Responsable, when it has a target: a link to its Propriétés (Get-DetailRowsXaml).
+    $manager = $body.FindName('user_detail_manager')
+    if ($manager -is [System.Windows.Controls.Button]) {
+        $manager.CommandParameter = Get-UserManagerTarget ([string]$State.Detail.User.Manager)
+        $manager.Add_Click({ param($control) Open-DetailTarget $control })
+    }
     Register-DetailFilter $body 'user_group' $State
     Register-DetailSection $body
     Register-DetailCopy $body (Get-UserDetailSection $State.Detail) $script:UserDetailCopy
@@ -787,16 +849,20 @@ function Get-UserEditValue($User, $Field) {
     if ($property -and $null -ne $property.Value) { [string]$property.Value } else { '' }
 }
 
-function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$Login) {
-    # What Enregistrer sends for a card: each field whose value as typed ($Values, by id; trimmed) differs from AD's
-    # ($User), in Replace (attribute -> value) or, emptied, in Clear; Fields, those fields (Id, Label, Attribute), in the
-    # card's order. Problems: each value AD would refuse or Windows couldn't use, « Label : why » with its field's Id,
-    # checked on the fields changed only, so a value AD already has never holds the others back. The drive and the home
-    # folder are checked together when either changed: a drive maps a network path.
+function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$Login, [hashtable]$Original) {
+    # What Enregistrer sends for a card: each field whose value as typed ($Values, by id; trimmed) differs from the one
+    # its edit started from ($Original, by id: AD's at Modifier…; AD's now, $User, without it) and from AD's now, in
+    # Replace (attribute -> value) or, emptied, in Clear; Fields, those fields (Id, Label, Attribute), in the card's
+    # order. A value someone changed in AD meanwhile, left as it was here, isn't sent: theirs stays (the window may have
+    # read it again since). Conflicts: each field changed both here and in AD since (Id, Label, Kind, and Current, AD's
+    # value now), sent neither. Problems: each value AD would refuse or Windows couldn't use, « Label : why » with its
+    # field's Id, checked on the fields changed only, so a value AD already has never holds the others back. The drive
+    # and the home folder are checked together when either changed: a drive maps a network path.
     $replace = @{}
     $clear = [System.Collections.Generic.List[string]]::new()
     $fields = [System.Collections.Generic.List[object]]::new()
     $problems = [System.Collections.Generic.List[object]]::new()
+    $conflicts = [System.Collections.Generic.List[object]]::new()
     $typed = @{}
     foreach ($field in $script:UserEditFields[$Card]) {
         if (-not $field['Attribute']) { continue }
@@ -811,11 +877,16 @@ function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$L
         if (-not $field['Attribute']) { continue }
         $value = $typed[$field.Id]
         $current = Get-UserEditValue $User $field
+        $started = if ($Original) { [string]$Original[$field.Id] } else { $current }
         # A DN's case is AD's to keep; any other value, as typed.
-        $same = if ($field['Kind'] -eq 'Manager') { $value -eq $current } else { $value -ceq $current }
-        if ($same) { continue }
-        $fields.Add(@{ Id = $field.Id; Label = $field.Label; Attribute = $field.Attribute })
-        if ($value) { $replace[$field.Attribute] = $value } else { $clear.Add($field.Attribute) }
+        $same = if ($field['Kind'] -eq 'Manager') { { param($a, $b) $a -eq $b } } else { { param($a, $b) $a -ceq $b } }
+        # Left as it was, or already AD's (saved by an Enregistrer before, or typed as someone else did): nothing to send.
+        if ((& $same $value $started) -or (& $same $value $current)) { continue }
+        if (-not (& $same $current $started)) { $conflicts.Add(@{ Id = $field.Id; Label = $field.Label; Kind = $field['Kind']; Current = $current }) }
+        else {
+            $fields.Add(@{ Id = $field.Id; Label = $field.Label; Attribute = $field.Attribute })
+            if ($value) { $replace[$field.Attribute] = $value } else { $clear.Add($field.Attribute) }
+        }
         if ($field['Kind'] -in 'Drive', 'Home') { $driveChanged = $true }
         if (-not $value) { continue }
         if ($field['Max'] -and $value.Length -gt $field.Max) { & $add $field ((Tr '{0} caractères au plus (il y en a {1}).') -f $field.Max, $value.Length); continue }
@@ -835,7 +906,21 @@ function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$L
             & $add $homeField (Tr 'un chemin réseau, \\serveur\partage\…, ou local, C:\…')
         }
     }
-    @{ Replace = $replace; Clear = @($clear); Fields = @($fields); Problems = @($problems) }
+    @{ Replace = $replace; Clear = @($clear); Fields = @($fields); Problems = @($problems); Conflicts = @($conflicts) }
+}
+
+function Set-UserEditConflict($Edit, $Conflicts) {
+    # Enregistrer found values changed in AD since the card's edit started (Get-UserEditChange's Conflicts): nothing is
+    # sent, and the card's error names each with AD's value now, its field framed in red. That value becomes the one the
+    # edit started from: Enregistrer again writes what was typed over it, and Annuler keeps it.
+    $lines = foreach ($conflict in $Conflicts) {
+        $Edit.Original[$conflict.Id] = $conflict.Current
+        $shown = if ($conflict.Kind -eq 'Manager') { Get-DnName $conflict.Current } else { $conflict.Current }
+        if ($shown) { (Tr '{0} : changé dans l''AD pendant la modification, maintenant « {1} ».') -f $conflict.Label, $shown }
+        else { (Tr '{0} : vidé dans l''AD pendant la modification.') -f $conflict.Label }
+    }
+    $Edit.Error = (@($lines) + (Tr 'Enregistrer de nouveau pour écrire vos valeurs, ou Annuler pour garder celles de l''AD.')) -join "`n"
+    $Edit.Bad = @($Conflicts | ForEach-Object { $_.Id })
 }
 
 function Save-UserEditChange($Row, $Change) {
@@ -937,12 +1022,14 @@ function Register-UserEdit($State, $Body) {
 }
 
 function Start-UserCardEdit($State, [string]$Card) {
-    # Modifier…: the card's fields, each holding AD's value, the first one focused.
+    # Modifier…: the card's fields, each holding AD's value, the first one focused. Those values kept as the edit's
+    # Original: what Enregistrer compares with (Get-UserEditChange), however often the window reads the account again
+    # meanwhile.
     if (-not $State.Detail) { return }
     $user = $State.Detail.User
     $values = @{}
     foreach ($field in $script:UserEditFields[$Card]) { if ($field['Attribute']) { $values[$field.Id] = Get-UserEditValue $user $field } }
-    $State.Edits[$Card] = @{ Values = $values; ManagerName = (Get-DnName ([string]$user.Manager)); Error = $null; Bad = @(); Started = [datetime]::UtcNow }
+    $State.Edits[$Card] = @{ Values = $values; Original = $values.Clone(); ManagerName = (Get-DnName ([string]$user.Manager)); Error = $null; Bad = @(); Started = [datetime]::UtcNow }
     Show-UserCardEdit $State $Card
     $first = @($script:UserEditFields[$Card] | ForEach-Object { $State.Body.Content.FindName("user_field_$($_.Id)") } | Where-Object { $_ -is [System.Windows.Controls.TextBox] })[0]
     $null = $first.Focus()
@@ -1028,17 +1115,23 @@ function Undo-UserCardEdit($State) {
 }
 
 function Save-UserCard($State, [string]$Card) {
-    # Enregistrer: the card's changes checked first (Get-UserEditChange: nothing is sent while a value is wrong), then
+    # Enregistrer: the card's changes checked first (Get-UserEditChange: nothing is sent while a value is wrong, nor
+    # while one typed was changed in AD too since Modifier…, as the window last read it: Set-UserEditConflict), then
     # sent in the background (Save-UserEditChange, Start-ADWrite), the window usable meanwhile; Enregistrer again while
     # they're sent is ignored. Then Complete-UserCardSave.
     Read-UserCardEdit $State
     $edit = $State.Edits[$Card]
     if (-not $edit -or -not $State.Detail) { return }
     $row = $State.Row
-    $change = Get-UserEditChange $Card $State.Detail.User $edit.Values $row.Login
+    $change = Get-UserEditChange $Card $State.Detail.User $edit.Values $row.Login $edit.Original
     if ($change.Problems.Count) {
         $edit.Error = @($change.Problems | ForEach-Object { $_.Text }) -join "`n"
         $edit.Bad = @($change.Problems | ForEach-Object { $_.Id })
+        Show-UserCardEdit $State $Card
+        return
+    }
+    if ($change.Conflicts.Count) {
+        Set-UserEditConflict $edit $change.Conflicts
         Show-UserCardEdit $State $Card
         return
     }
@@ -1341,8 +1434,13 @@ function Invoke-UserDetailToggle($State) {
             -Message ((Tr "Repère ne désactive pas votre propre compte ({0}) : vous ne pourriez plus ouvrir de session.") -f $row.Login)
         return
     }
+    # A sensitive account (adminCount = 1, the built-in Administrateur, krbtgt): said, not refused (Get-SensitiveAccount).
+    $message = Tr 'Un compte désactivé ne peut plus ouvrir de session. Rien n''est perdu : Activer le rétablit.'
+    $sensitive = Get-SensitiveDisableNote @($row)
+    if (-not $sensitive) { $sensitive = Get-SensitiveDisableNote @($State.Detail.User) }
+    if ($sensitive) { $message += "`n`n" + $sensitive }
     Show-Dialog -Title (Tr 'Désactiver') -Heading ((Tr 'Désactiver {0} ?') -f $row.Name) -Icon 'ban' -Tone 'danger' -Owner $State.Window `
-        -Message (Tr 'Un compte désactivé ne peut plus ouvrir de session. Rien n''est perdu : Activer le rétablit.') `
+        -Message $message `
         -OkText (Tr 'Désactiver') -CancelIsDefault -State @{ Detail = $State } -OnOk {
         param($dialog)
         $state = $dialog.Detail
@@ -1547,6 +1645,95 @@ function Test-AdminGroupSid([string]$Sid) {
     [bool]($Sid -match '-(\d+)$' -and [int]$Matches[1] -in 512, 516, 518, 519, 521, 526, 527, 544, 548, 549, 550, 551, 552)
 }
 
+function Get-SensitiveAccount($Account) {
+    # Whether $Account (a row, or an account as AD gives it: SID, adminCount, SamAccountName or Login) is one whose change
+    # deserves a word more, and why, or $null. Kind: Krbtgt (RID 502, or named krbtgt: the domain's Kerberos key),
+    # Administrator (RID 500, the built-in one) or Protected (adminCount = 1: in a protected group now, or once; AD never
+    # clears it). Said in the confirmations (Désactiver, Nouveau mot de passe…), never refused: as Supprimer de l'AD…, the
+    # technician acts on what they chose. An account without those properties (a row made elsewhere) is none of them.
+    if ($null -eq $Account) { return }
+    $value = { param($name) $property = $Account.PSObject.Properties[$name]; if ($property) { $property.Value } }
+    $sid = [string](& $value 'SID')
+    $login = [string](& $value 'SamAccountName')
+    if (-not $login) { $login = [string](& $value 'Login') }
+    $rid = if ($sid -match '-(\d+)$') { [int64]$Matches[1] }
+    $admin = 0
+    $null = [int]::TryParse([string](& $value 'adminCount'), [ref]$admin)
+    if ($rid -eq 502 -or $login -eq 'krbtgt') {
+        [pscustomobject]@{ Kind = 'Krbtgt'; Reason = Tr 'le compte krbtgt du domaine (les clés Kerberos)' }
+    }
+    elseif ($rid -eq 500) { [pscustomobject]@{ Kind = 'Administrator'; Reason = Tr 'le compte Administrateur intégré du domaine' } }
+    elseif ($admin -ge 1) { [pscustomobject]@{ Kind = 'Protected'; Reason = Tr 'adminCount = 1 : est ou a été dans un groupe protégé' } }
+}
+
+function Get-SensitiveDisableNote($Accounts) {
+    # What Désactiver says of the sensitive accounts among $Accounts, a line each (« ⚠ htremblay : adminCount = 1… »), or
+    # $null when none is.
+    $lines = @(foreach ($account in @($Accounts)) {
+        $sensitive = Get-SensitiveAccount $account
+        if ($sensitive) {
+            $login = $account.PSObject.Properties['Login']
+            if (-not $login) { $login = $account.PSObject.Properties['SamAccountName'] }
+            '⚠ ' + ((Tr '{0} : {1}') -f $login.Value, $sensitive.Reason)
+        }
+    })
+    if ($lines.Count) { $lines -join "`n" }
+}
+
+function Get-SensitiveResetNote($Account) {
+    # What Nouveau mot de passe… says of a sensitive account, or $null: krbtgt's reset invalidates the Kerberos tickets of
+    # the whole domain, and Microsoft's procedure does it twice.
+    $sensitive = Get-SensitiveAccount $Account
+    if ($sensitive) {
+        switch ($sensitive.Kind) {
+            'Krbtgt' { Tr "Compte krbtgt : réinitialiser son mot de passe invalide les tickets Kerberos de tout le domaine. Selon la procédure de réinitialisation de krbtgt de Microsoft, cela se fait deux fois, en attendant la réplication entre les deux." }
+            'Administrator' { Tr "Compte Administrateur intégré du domaine." }
+            default { Tr "adminCount = 1 : ce compte est ou a été dans un groupe protégé." }
+        }
+    }
+}
+
+# The SID of the account running Repère, read the first time Test-OwnAccount needs it. Set here so strict mode can read
+# it before then.
+$script:SelfSid = $null
+
+function Test-OwnAccount($Account) {
+    # Whether $Account (a row or a member: SID, Login, Domain) is the account running Repère: by its SID when it has one,
+    # and by its name in its domain as the pages do (Test-SelfAccount), which is all a member listed has.
+    $value = { param($name) $property = $Account.PSObject.Properties[$name]; if ($property) { [string]$property.Value } }
+    $sid = & $value 'SID'
+    if ($sid) {
+        if (-not $script:SelfSid) { $script:SelfSid = try { [string][System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { '' } }
+        if ($script:SelfSid -and $sid -eq $script:SelfSid) { return $true }
+    }
+    Test-SelfAccount (& $value 'Login') (& $value 'Domain')
+}
+
+function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged) {
+    # What a removal from groups says besides what the groups give: that it takes the technician's own account out
+    # ($OwnLogin), and, of those groups, which are privileged ones (Test-PrivilegedGroup): they may no longer have the
+    # rights to put it back. Nothing for another account: the groups are marked in the list. $null when there is nothing
+    # to say.
+    $Privileged = @($Privileged | Where-Object { $_ })
+    $lines = @(
+        if ($OwnLogin) {
+            (Tr 'Vous retirez votre propre compte ({0}).') -f $OwnLogin
+            if ($Privileged.Count -eq 1) { (Tr 'Groupe privilégié : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f $Privileged[0] }
+            elseif ($Privileged.Count) { (Tr 'Groupes privilégiés : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f ($Privileged -join ', ') }
+        }
+    )
+    if ($lines.Count) { $lines -join "`n" }
+}
+
+function Get-PrivilegedGroupName([string[]]$GroupDNs) {
+    # Those of $GroupDNs that are privileged groups (Test-PrivilegedGroup), by name: each read in its domain for its
+    # adminCount and SID. One that can't be read is left out: the removal is said as it is, AD says what it refuses.
+    @(foreach ($dn in @($GroupDNs)) {
+        $group = try { Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop } catch { $null }
+        if ($group -and (Test-PrivilegedGroup $group)) { [string]$group.Name }
+    })
+}
+
 function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
     # The group picker of Ajouter à un groupe… (a user's Propriétés, and the pages' selection, SelectionGroups.ps1): a
     # search box and the groups found as the typing pauses (Find-UserGroupChoice), several ticked at once (its
@@ -1744,6 +1931,11 @@ function Remove-UserGroup($State) {
     else {
         ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
     }
+    # The technician's own account: said, with the privileged groups among those ticked (Get-GroupRemovalNote).
+    if (Test-OwnAccount $row) {
+        $own = Get-GroupRemovalNote $row.Login (Get-PrivilegedGroupName @($groups | ForEach-Object { $_.DistinguishedName }))
+        $message += "`n`n" + $own
+    }
     Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
         -Message $message -OkText (Tr 'Retirer') -CancelIsDefault `
         -State @{ Detail = $State; Groups = $groups } -OnOk {
@@ -1781,7 +1973,7 @@ function Get-UserDetailRead($State) {
     # What Start-DetailRead runs for a user, and the functions it needs.
     # What the cache knows of the domain, and since when (Update-DomainCache keeps what changed after).
     @{ Command = 'Read-UserDetail'; Arguments = @($State.Row, $script:DomainCache[$State.Row.Domain], [datetime]::UtcNow)
-       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-PdcFallback', 'Get-DomainFallback', 'Test-ServerDown' }
+       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-PdcFallback', 'Get-DomainFallback', 'Test-ServerDown', 'Get-DomainDown', 'Set-DomainDown' }
 }
 
 # Per domain, read once a session: its PDC and password policy (they hardly change). While the PDC is kept as down
@@ -2171,7 +2363,7 @@ function Get-DetailReadVariable {
     @{
         domainList = $script:domainList; GroupTypes = $script:GroupTypes; GroupScopes = $script:GroupScopes; MemberKinds = $script:MemberKinds
         MemberListMax = $script:MemberListMax; MemberForeignMax = $script:MemberForeignMax; GlobalCatalog = $script:GlobalCatalog
-        DomainSidMap = $script:DomainSidMap
+        DomainSidMap = $script:DomainSidMap; DomainDown = $script:DomainDown
     }
 }
 

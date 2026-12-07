@@ -302,6 +302,8 @@ $script:Icons = @{
     eyeoff = 'M2,12 C4.5,7 8,5 12,5 C16,5 19.5,7 22,12 C19.5,17 16,19 12,19 C8,19 4.5,17 2,12 Z M9,12 A3,3 0 1 0 15,12 A3,3 0 1 0 9,12 Z M3,3 L21,21'
     layers = 'M12,4 L4,8 L12,12 L20,8 Z M4,12 L12,16 L20,12 M4,16 L12,20 L20,16'
     open = 'M14,4 H20 V10 M20,4 L11,13 M18,14 V19 A1,1 0 0 1 17,20 H5 A1,1 0 0 1 4,19 V7 A1,1 0 0 1 5,6 H10'
+    pin = 'M12,17 V22 M5,17 H19 V15.24 A2,2 0 0 0 17.89,13.45 L16.11,12.55 A2,2 0 0 1 15,10.76 V6 H16 A2,2 0 0 0 16,2 H8 A2,2 0 0 0 8,6 H9 V10.76 A2,2 0 0 1 7.89,12.55 L6.11,13.45 A2,2 0 0 0 5,15.24 Z'
+    pinoff = 'M2,2 L22,22 M12,17 V22 M9,9 V10.76 A2,2 0 0 1 7.89,12.55 L6.11,13.45 A2,2 0 0 0 5,15.24 V17 H17 M15,9.34 V6 H16 A2,2 0 0 0 16,2 H7.89'
 }
 
 $script:AppearancePath = Get-SettingPath 'apparence.json'
@@ -515,11 +517,40 @@ function Get-ThemeBrush([string]$Variant, $Spec) {
     $brushes
 }
 
+function Get-SystemColorHex {
+    # Windows' own colors, as #RRGGBB, for Get-HighContrastBrush.
+    $sc = [System.Windows.SystemColors]
+    $hex = { param($Color) '#{0:X2}{1:X2}{2:X2}' -f $Color.R, $Color.G, $Color.B }
+    @{ Window = & $hex $sc::WindowColor; WindowText = & $hex $sc::WindowTextColor; GrayText = & $hex $sc::GrayTextColor
+       Highlight = & $hex $sc::HighlightColor; HighlightText = & $hex $sc::HighlightTextColor; HotTrack = & $hex $sc::HotTrackColor }
+}
+
+function Get-HighContrastBrush($Brushes, [hashtable]$System) {
+    # The colors of a theme (Get-ThemeBrush's) replaced by Windows' own, each by its role, when Windows' high contrast is
+    # on: whatever theme is chosen, the user's contrast theme is what they asked to see. Surfaces and states are the
+    # window's color, edges and text its text color (a state is told by its border and its text, as the contrast themes
+    # do), the accent the highlight color with the text on it.
+    $surface = $System.Window
+    $text = $System.WindowText
+    $role = @{ Accent = $System.Highlight; AccentHover = $System.Highlight; AccentPressed = $System.Highlight; OnAccent = $System.HighlightText
+               AccentText = $System.HotTrack; Faint = $System.GrayText }
+    $result = [ordered]@{}
+    foreach ($key in $Brushes.Keys) {
+        $name = $key -replace '^R\.', ''
+        $result[$key] = if ($role.ContainsKey($name)) { $role[$name] }
+                        elseif ($name -match '(Border|BorderStrong|Text|Muted)$') { $text }
+                        else { $surface }
+    }
+    $result
+}
+
 function Update-ThemeResource([string]$Scheme = $script:Appearance.Scheme) {
     # Replaces each color in the application's resources (every DynamicResource follows), then switches Fluent's
-    # controls to the same variant. -Scheme: a theme to show rather than the one chosen (Show-ThemePreview).
+    # controls to the same variant. -Scheme: a theme to show rather than the one chosen (Show-ThemePreview). In Windows'
+    # high contrast, the colors are Windows' (Get-HighContrastBrush), whatever the theme.
     $variant = Get-ThemeVariant
     $brushes = Get-ThemeBrush $variant (Get-SchemeSpec $Scheme)
+    if ([System.Windows.SystemParameters]::HighContrast) { $brushes = Get-HighContrastBrush $brushes (Get-SystemColorHex) }
     $app = [System.Windows.Application]::Current
     foreach ($key in $brushes.Keys) {
         $brush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString($brushes[$key]))
@@ -701,7 +732,11 @@ function Save-Appearance {
 }
 
 function Get-ThemeVariant {
-    # 'Light' or 'Dark'. Système reads Windows' setting for apps.
+    # 'Light' or 'Dark'. Système reads Windows' setting for apps. In high contrast, the variant of Windows' window color.
+    if ([System.Windows.SystemParameters]::HighContrast) {
+        $window = Get-SystemColorHex
+        return $(if ((Get-Contrast $window.Window '#FFFFFF') -gt (Get-Contrast $window.Window '#000000')) { 'Dark' } else { 'Light' })
+    }
     switch ($script:Appearance.Theme) {
         'Clair' { 'Light' }
         'Sombre' { 'Dark' }
@@ -1057,6 +1092,8 @@ $script:SharedResources = @'
 </Style>
 
 <Style TargetType="TextBox">
+  <!-- The hint drawn from Tag is the name a screen reader reads; a box's own AutomationProperties.Name wins. -->
+  <Setter Property="AutomationProperties.Name" Value="{Binding Tag, RelativeSource={RelativeSource Self}}"/>
   <Setter Property="Background" Value="{DynamicResource R.Input}"/>
   <Setter Property="BorderBrush" Value="{DynamicResource R.Border}"/>
   <Setter Property="Foreground" Value="{DynamicResource R.Text}"/>
@@ -1556,14 +1593,29 @@ function Set-UiDensity {
 function Set-WindowMinSize($Window) {
     # A larger text needs a larger window: its minimum size grows with it (within the screen), which widens it when it's
     # narrower, so the action bar or a dialog's buttons aren't cut off. A wider font too: the width its content was
-    # measured to need, when it's more.
+    # measured to need, when it's more. Within the work area of the screen it's on (Get-ScreenWorkArea), not only the
+    # main screen's: a window that grows past that screen's right or bottom edge is moved back in first.
     $base = $script:BaseMinSize[$Window]
     if (-not $base) { return }
-    $area = [System.Windows.SystemParameters]::WorkArea
-    $width = $base.Width * $script:Appearance.TextScale
-    if ($script:ContentMinWidth.ContainsKey($Window)) { $width = [Math]::Max($width, $script:ContentMinWidth[$Window]) }
-    $Window.MinWidth = [Math]::Min($width, $area.Width)
-    $Window.MinHeight = [Math]::Min($base.Height * $script:Appearance.TextScale, $area.Height)
+    $width = if ($Window.ActualWidth -gt 0) { $Window.ActualWidth } else { $Window.Width }
+    $height = if ($Window.ActualHeight -gt 0) { $Window.ActualHeight } else { $Window.Height }
+    $placed = -not ([double]::IsNaN($Window.Left) -or [double]::IsNaN($Window.Top) -or [double]::IsNaN($width) -or [double]::IsNaN($height))
+    $place = if ($placed) { [System.Windows.Rect]::new($Window.Left, $Window.Top, $width, $height) } else { [System.Windows.Rect]::Empty }
+    $area = Get-ScreenWorkArea $place
+    $minWidth = $base.Width * $script:Appearance.TextScale
+    if ($script:ContentMinWidth.ContainsKey($Window)) { $minWidth = [Math]::Max($minWidth, $script:ContentMinWidth[$Window]) }
+    $minWidth = [Math]::Min($minWidth, $area.Width)
+    $minHeight = [Math]::Min($base.Height * $script:Appearance.TextScale, $area.Height)
+    # Only when it grows: one moved off its screen's edge by hand stays there otherwise. Maximized or minimized, Windows
+    # places it.
+    if ($placed -and $Window.WindowState -eq 'Normal' -and ($minWidth -gt $width -or $minHeight -gt $height)) {
+        $grown = [System.Windows.Rect]::new($Window.Left, $Window.Top, [Math]::Max($width, $minWidth), [Math]::Max($height, $minHeight))
+        $fit = Get-RectInArea $grown $area
+        if ($fit.Left -ne $Window.Left) { $Window.Left = $fit.Left }
+        if ($fit.Top -ne $Window.Top) { $Window.Top = $fit.Top }
+    }
+    $Window.MinWidth = $minWidth
+    $Window.MinHeight = $minHeight
 }
 
 function Set-WindowContentWidth($Window, [double]$Width) {
@@ -1577,7 +1629,8 @@ function Set-WindowContentWidth($Window, [double]$Width) {
 function Get-WindowPlacement($Saved, [System.Windows.Rect]$Area, [double]$Width, [double]$Height, [double]$MinWidth, [double]$MinHeight) {
     # The main window's size and place as it opens: always centered on $Area, the work area of the screen Repère was
     # launched on (Get-CursorWorkArea), wherever it was closed. Its size as saved (fenetre.json), or $Width by $Height
-    # without a usable one; at least its minimum size, at most $Area's. Maximized if it was closed maximized.
+    # without a usable one; at least its minimum size (at the text size chosen: Set-WindowMinSize), at most $Area's,
+    # even when that minimum is larger. Maximized if it was closed maximized.
     $size = @{ Width = $Width; Height = $Height }
     if ($Saved) {
         $Saved = $Saved | Select-Object Width, Height, Maximized
@@ -1590,8 +1643,8 @@ function Get-WindowPlacement($Saved, [System.Windows.Rect]$Area, [double]$Width,
         if ($read.Count -eq 2) { $size = $read }
     }
     $placement = @{
-        Width = [Math]::Max($MinWidth, [Math]::Min($size.Width, $Area.Width))
-        Height = [Math]::Max($MinHeight, [Math]::Min($size.Height, $Area.Height))
+        Width = [Math]::Min($Area.Width, [Math]::Max($MinWidth, $size.Width))
+        Height = [Math]::Min($Area.Height, [Math]::Max($MinHeight, $size.Height))
         Maximized = [bool]($Saved -and $Saved.Maximized -eq $true)
     }
     $placement.Left = $Area.Left + ($Area.Width - $placement.Width) / 2
@@ -1809,18 +1862,22 @@ function Register-WindowHeightCap([System.Windows.Window]$Window) {
 }
 
 function Register-OwnerFocus([System.Windows.Window]$Window) {
-    # A window that leaves its owner usable (Propriétés, Caractéristiques, Comparer les groupes, Paramètres): when it
+    # A window that leaves its owner usable (Propriétés, Caractéristiques, Comparer les groupes; Paramètres calls
+    # Set-OwnerFocus itself): when it
     # closes, or hides, while it's the active window, Windows gives the focus to the next window in its own order, which
     # can be another application's: Repère then goes behind it, as if minimized. The window it was opened from is
     # activated first: its Tag's ReturnTo (a group's Propriétés opened from Comparer les groupes is owned by the main
     # window, so it outlives the comparison), while that's shown, otherwise its owner. Not while Repère closes.
-    $Window.Add_Closing({
-        param($window)
-        if (-not $window.IsActive -or $script:Settings.Exiting) { return }
-        $back = if ($window.Tag -is [hashtable] -and $window.Tag['ReturnTo'] -is [System.Windows.Window]) { $window.Tag['ReturnTo'] }
-        if (-not $back -or -not $back.IsVisible) { $back = $window.Owner }
-        if ($back -and $back.IsVisible -and $back.WindowState -ne 'Minimized') { $null = $back.Activate() }
-    })
+    $Window.Add_Closing({ param($window) Set-OwnerFocus $window })
+}
+
+function Set-OwnerFocus($Window) {
+    # Register-OwnerFocus's part, for a window that may refuse to close: called once it's sure to close or hide, just
+    # before (Paramètres hides itself, or stays on what it can't save, and then keeps the keyboard).
+    if (-not $Window.IsActive -or $script:Settings.Exiting) { return }
+    $back = if ($Window.Tag -is [hashtable] -and $Window.Tag['ReturnTo'] -is [System.Windows.Window]) { $Window.Tag['ReturnTo'] }
+    if (-not $back -or -not $back.IsVisible) { $back = $Window.Owner }
+    if ($back -and $back.IsVisible -and $back.WindowState -ne 'Minimized') { $null = $back.Activate() }
 }
 
 function Update-WindowCaption($Window) {
@@ -1900,6 +1957,14 @@ function Initialize-Theme {
         $script:Appearance.Scheme = 'Repere'
         Update-ThemeResource
     }
+    # Windows' high contrast switched on or off while Repère runs: the colors follow (once the system colors have changed).
+    [System.Windows.SystemParameters]::add_StaticPropertyChanged([System.ComponentModel.PropertyChangedEventHandler]{
+        param($Sender, $Event)
+        if ($Event.PropertyName -ne 'HighContrast') { return }
+        $null = [System.Windows.Application]::Current.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{
+            try { Update-ThemeResource; Update-AppearancePanel } catch { }
+        })
+    })
 }
 
 #endregion
@@ -2093,7 +2158,8 @@ function Get-AppearanceXaml {
   </ComboBox.ItemTemplate>
 </ComboBox>
 "@
-    $languageList = "<ComboBox x:Name=`"language_list`" Height=`"{DynamicResource R.ControlHeight}`" FontFamily=`"Segoe UI`" ItemContainerStyle=`"{StaticResource Combo.Item}`" AutomationProperties.Name=`"Langue`"/>"
+    # The restart button shows once the language chosen isn't the one this run is in (Update-LanguageRestart).
+    $languageList = "<StackPanel><ComboBox x:Name=`"language_list`" Height=`"{DynamicResource R.ControlHeight}`" FontFamily=`"Segoe UI`" ItemContainerStyle=`"{StaticResource Combo.Item}`" AutomationProperties.Name=`"Langue`"/><Button x:Name=`"language_restart`" Content=`"Redémarrer Repère`" HorizontalAlignment=`"Left`" Margin=`"0,6,0,0`" Padding=`"10,3`" Visibility=`"Collapsed`"/></StackPanel>"
     Expand-Icon @"
 <Grid>
   <!-- All of it in Segoe UI whatever font is chosen: a font that can't be read must not hide the way back. Each list is
@@ -2411,7 +2477,8 @@ function Connect-AppearancePanel($Root) {
             Save-Appearance
         })
     }
-    # Langue: saved with Paramètres' other settings (SettingsWindow.ps1), for the next launch.
+    # Langue: saved with Paramètres' other settings (Save-LanguageChoice), for the next launch. Only the language: the
+    # rest of the file stays as another Repère open meanwhile may have saved it.
     $languageBox = $Root.FindName('language_list')
     foreach ($name in $script:LanguageChoices.Keys) { $languageBox.Items.Add($name) | Out-Null }
     $languageBox.Add_SelectionChanged({
@@ -2420,8 +2487,10 @@ function Connect-AppearancePanel($Root) {
         $choice = $script:LanguageChoices[[string]$box.SelectedItem]
         if ($choice -eq $script:LanguageChoice) { return }
         $script:LanguageChoice = $choice
-        Save-SettingFile
+        Save-LanguageChoice $choice
+        Update-LanguageRestart
     })
+    $Root.FindName('language_restart').Add_Click({ Request-RepereRestart })
     $Root.FindName('text_reset').Add_Click({
         $script:Appearance.FontFamily = 'Segoe UI'
         $script:Appearance.TextScale = 1.0
@@ -2522,6 +2591,13 @@ function Update-TextSetting {
     # Par défaut has nothing to do once the font, size and weight are the defaults: its state says so (#186).
     $root.FindName('text_reset').IsEnabled = $script:Appearance.FontFamily -ne 'Segoe UI' -or $script:Appearance.TextScale -ne 1.0 -or $script:Appearance.FontWeight -ne 'SemiBold'
     $root.FindName('language_list').SelectedItem = @($script:LanguageChoices.Keys | Where-Object { $script:LanguageChoices[$_] -eq $script:LanguageChoice })[0]
+    Update-LanguageRestart
+}
+
+function Update-LanguageRestart {
+    # Redémarrer Repère is offered once the language chosen would change this run's (Langue de Windows may be the one
+    # it is in already).
+    $script:AppearanceRoot.FindName('language_restart').Visibility = if ((Resolve-Language $script:LanguageChoice) -ne $script:UILanguage) { 'Visible' } else { 'Collapsed' }
 }
 
 function ConvertTo-HexInput([string]$Text) {

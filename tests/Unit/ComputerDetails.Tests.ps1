@@ -64,20 +64,32 @@ Describe 'Read-ComputerDetail' {
 }
 
 Describe 'Get-ComputerDetailSection and its chips' {
-    It 'a computer that never logged on: Jamais, in amber, and a chip' {
+    It 'a computer that never logged on: Jamais, in amber, why in its tooltip, and a chip' {
         $detail = Read-TestComputer 'ORD-03'
         $logon = Get-SectionRow $detail 'Connexion' 'last_logon'
         $logon[1] | Should -BeExactly 'Jamais'
         $logon[3] | Should -BeExactly 'warn'
+        $logon[4] | Should -BeExactly 'Jamais connecté : pas encore mis en service, ou inutilisé.'
         # A chip's text starts with a character reference (ConvertTo-XamlValue).
         Get-ComputerDetailChipXaml $detail | Should -Match 'amais connecté'
     }
 
-    It 'a Windows past its support: said in Système, in amber, and a chip' {
+    It 'a computer not seen for 90 days or more: its date in amber, why in its tooltip' {
+        # ORD-05: 210 days ago.
+        $logon = Get-SectionRow (Read-TestComputer 'ORD-05') 'Connexion' 'last_logon'
+        $logon[1] | Should -BeLike '* (il y a 7 mois)'
+        $logon[3] | Should -BeExactly 'warn'
+        $logon[4] | Should -BeExactly 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.'
+    }
+
+    It 'a Windows past its support: said in Système, in amber, when in its tooltip, and a chip' {
         $detail = Read-TestComputer 'ORD-04'
         $system = Get-SectionRow $detail 'Système' 'system'
         $system[1] | Should -BeExactly 'Win 10 22H2 (plus supporté)'
         $system[3] | Should -BeExactly 'warn'
+        # As the grid's: the full value, when its support ended, for every edition of Windows 10 22H2, then ESU.
+        $system[4] | Should -BeExactly ("Windows 10 Professionnel 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n" +
+            'Un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.')
         Get-ComputerDetailChipXaml $detail | Should -Match 'indows plus supporté'
     }
 
@@ -91,6 +103,7 @@ Describe 'Get-ComputerDetailSection and its chips' {
     It 'a computer on the domain lately, on a supported Windows: no chip, its dates in the default color' {
         $detail = Read-TestComputer 'ORD-01'
         (Get-SectionRow $detail 'Connexion' 'last_logon')[3] | Should -BeNullOrEmpty
+        (Get-SectionRow $detail 'Connexion' 'last_logon')[4] | Should -BeNullOrEmpty
         (Get-SectionRow $detail 'Connexion' 'password_set')[3] | Should -BeNullOrEmpty
         Get-ComputerDetailChipXaml $detail | Should -Not -Match '<Border'
     }
@@ -112,7 +125,7 @@ Describe 'Get-ComputerDetailSection and its chips' {
         $detail = Read-TestComputer 'ORD-01'
         $xaml = Get-ComputerDetailXaml $detail
         foreach ($name in 'computer_detail_toggle', 'computer_detail_edit', 'computer_detail_move', 'computer_detail_laps_open', 'computer_detail_bitlocker_open', 'computer_detail_physical_edit',
-                          'computer_detail_manager', 'computer_detail_protect', 'computer_group_0', 'computer_group_pick_0', 'computer_group_add', 'computer_group_remove') {
+                          'computer_detail_manager', 'computer_detail_protect', 'computer_detail_specs', 'computer_group_0', 'computer_group_pick_0', 'computer_group_add', 'computer_group_remove') {
             $xaml | Should -Match "x:Name=`"$name`""
         }
         # Mot de passe LAPS… while it has one; Clés BitLocker… waits for a key.
@@ -121,6 +134,97 @@ Describe 'Get-ComputerDetailSection and its chips' {
         # Each name once: XAML refuses a name twice, and the window would show no card (a button named as a value).
         $twice = @([regex]::Matches($xaml, 'x:Name="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name)
         $twice | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Mot de passe LAPS… and Clés BitLocker… from Propriétés: their window over it, or over the main one once it has closed' {
+    # A closed window can't own another: setting it as Owner throws, and what was read would be lost, nothing shown.
+    BeforeAll {
+        # ComputerActions.ps1's, which loads only with the window: the computers as they are.
+        function ConvertTo-ReadComputer($Computers) { $Computers }
+        $script:hasLapsCommand = $true
+    }
+
+    BeforeEach {
+        $script:Read = $null
+        $script:Owner = 'not shown'
+        Mock Start-WindowRead { $script:Read = @{ OnDone = $OnDone; Context = $Context } }
+        Mock Show-LapsWindow { $script:Owner = $Owner }
+        Mock Show-BitLockerWindow { $script:Owner = $Owner }
+        Mock Get-ComputerDetailTarget { [pscustomobject]@{ ComputerName = 'ORD-09'; DistinguishedName = 'CN=ORD-09,OU=Postes,DC=demo,DC=local'; Domain = 'demo.local' } }
+        $script:Properties = [System.Windows.Window]::new()
+        $script:State = @{ Window = $script:Properties; Detail = @{ Computer = $null } }
+    }
+
+    It '<Action>: <Case>' -ForEach @(
+        @{ Action = 'Laps'; Case = 'still open'; Closed = $false }
+        @{ Action = 'Laps'; Case = 'closed while it read'; Closed = $true }
+        @{ Action = 'BitLocker'; Case = 'still open'; Closed = $false }
+        @{ Action = 'BitLocker'; Case = 'closed while it read'; Closed = $true }
+    ) {
+        Invoke-ComputerDetailAction $script:State $Action
+        if ($Closed) { $script:State.Closed = $true }
+        $read = if ($Action -eq 'Laps') { @{ Entries = @([pscustomobject]@{ Name = 'ORD-09'; Laps = [pscustomobject]@{ Password = 'x' }; Error = $null; Text = 'ORD-09' }) } }
+                else { @{ Rows = [System.Collections.Generic.List[object]]@([pscustomobject]@{ ComputerName = 'ORD-09' }); Missing = @(); Failed = @() } }
+        & $script:Read.OnDone $script:Read.Context $read $null
+        # $null: Show-LapsWindow and Show-BitLockerWindow then open over the main window.
+        if ($Closed) { $script:Owner | Should -BeNullOrEmpty }
+        else { [object]::ReferenceEquals($script:Owner, $script:Properties) | Should -BeTrue }
+    }
+}
+
+Describe 'Caractéristiques… from Propriétés: the page''s check, for the window''s computer, selected in the grid or not' {
+    BeforeAll {
+        # ComputerActions.ps1's, which loads only with the window: the check that opens Caractéristiques, and the
+        # computers it's checking.
+        function Start-SpecsCheck($Computer) { $Computer }
+        $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $script:WindowCopy = [pscustomobject]@{ ComputerName = 'ORD-01'; HostName = 'ord-01.demo.local'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $script:GridRow = [pscustomobject]@{ ComputerName = 'ORD-01'; HostName = 'ord-01.demo.local'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $script:OtherRow = [pscustomobject]@{ ComputerName = 'ORD-02'; HostName = 'ord-02.demo.local'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-02,OU=Postes,DC=demo,DC=local' }
+    }
+
+    BeforeEach {
+        $script:SpecsChecks.Clear()
+        $script:Checked = $null
+        $script:Notice = $null
+        # A check started: the computer is being checked until it ends.
+        Mock Start-SpecsCheck { $script:Checked = $Computer; $null = $script:SpecsChecks.Add($Computer.HostName) }
+        Mock Show-DetailNotice { $script:Notice = $Text }
+        $row = [pscustomobject]@{ Name = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = $script:WindowCopy.DistinguishedName; Computer = $script:WindowCopy }
+        $script:State = @{ Row = $row; Detail = @{ Computer = $null } }
+    }
+
+    AfterEach {
+        Remove-Variable results -Scope Script -ErrorAction Ignore
+    }
+
+    It 'checks <Case>, and the window''s toast says where the check shows' -ForEach @(
+        @{ Case = 'the window''s copy when the grid lists other computers'; Rows = 'OtherRow'; Expected = 'WindowCopy' }
+        @{ Case = 'the grid''s row while the grid lists it, whatever is selected'; Rows = 'OtherRow', 'GridRow'; Expected = 'GridRow' }
+    ) {
+        $script:results = @{ Rows = @($Rows | ForEach-Object { Get-Variable $_ -Scope Script -ValueOnly }) }
+        Invoke-ComputerDetailAction $script:State 'Specs'
+        Should -Invoke Start-SpecsCheck -Times 1 -Exactly
+        [object]::ReferenceEquals($script:Checked, (Get-Variable $Expected -Scope Script -ValueOnly)) | Should -BeTrue
+        $script:Notice | Should -BeExactly "Connexion à ORD-01… : son état s'affiche en bas de la fenêtre principale."
+    }
+
+    It 'says nothing when no check starts: <Case>' -ForEach @(
+        @{ Case = 'its window already open, brought to the front'; Checking = $false }
+        @{ Case = 'a check of it already under way'; Checking = $true }
+    ) {
+        Mock Start-SpecsCheck { }
+        if ($Checking) { $null = $script:SpecsChecks.Add('ord-01.demo.local') }
+        Invoke-ComputerDetailAction $script:State 'Specs'
+        Should -Invoke Start-SpecsCheck -Times 1 -Exactly
+        $script:Notice | Should -BeNullOrEmpty
+    }
+
+    It 'waits for the window to have read the computer' {
+        $script:State.Detail = $null
+        Invoke-ComputerDetailAction $script:State 'Specs'
+        Should -Invoke Start-SpecsCheck -Times 0 -Exactly
     }
 }
 

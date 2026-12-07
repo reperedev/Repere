@@ -26,15 +26,40 @@ function Read-TokenGroup([scriptblock]$Read) {
 
 # Each domain's SID, read once a session (Get-DomainOfSid): shared with the reads' runspaces, hence synchronized.
 $script:DomainSidMap = [hashtable]::Synchronized(@{})
+# The domains found not answering (Set-DomainDown), by name: until when they aren't asked again (UTC), and why. Shared
+# with the reads' runspaces, hence synchronized: one domain down then costs one wait, not one per read and per group.
+$script:DomainDown = [hashtable]::Synchronized(@{})
+
+function Get-DomainDown([string]$Domain) {
+    # Why $Domain isn't asked (it didn't answer a few minutes ago), and until when; nothing when it is to be asked.
+    $entry = if ($script:DomainDown) { $script:DomainDown[$Domain] }
+    if ($entry -and $entry.Until -gt [datetime]::UtcNow) { (Tr '{0} (pas réessayé avant {1})') -f $entry.Problem, $entry.Until.ToLocalTime().ToString('HH:mm') }
+}
+
+function Set-DomainDown([string]$Domain, $ErrorRecord) {
+    # $Domain kept as down for 3 minutes when $ErrorRecord says its DCs didn't answer (Test-ServerDown); any other error
+    # (access, an object not found) says nothing of the domain.
+    if ($script:DomainDown -and (Test-ServerDown $ErrorRecord)) {
+        $script:DomainDown[$Domain] = @{ Until = [datetime]::UtcNow.AddMinutes(3); Problem = $ErrorRecord.Exception.Message }
+    }
+}
 
 function Get-DomainOfSid([string]$Sid, [string]$Default) {
     # The domain a group's SID is of: the one whose SID starts it (without its last part). $Default when none (a SID of
-    # another forest, or of a domain that can't be read).
+    # another forest, or of a domain that can't be read). A domain whose SID couldn't be read is asked again a few
+    # minutes later, not before (nor while it's kept as down).
     foreach ($domain in @($script:domainList)) {
-        if ($script:DomainSidMap.ContainsKey("domain:$domain")) { continue }
-        $script:DomainSidMap["domain:$domain"] = $true
-        try { $script:DomainSidMap[[string](Get-ADDomain -Server $domain -ErrorAction Stop).DomainSID] = $domain }
-        catch { Write-Verbose "SID de $domain non lu : $_" }
+        $known = $script:DomainSidMap["domain:$domain"]
+        if ($known -is [bool] -or ($known -is [datetime] -and $known -gt [datetime]::UtcNow) -or (Get-DomainDown $domain)) { continue }
+        try {
+            $script:DomainSidMap[[string](Get-ADDomain -Server $domain -ErrorAction Stop).DomainSID] = $domain
+            $script:DomainSidMap["domain:$domain"] = $true
+        }
+        catch {
+            $script:DomainSidMap["domain:$domain"] = [datetime]::UtcNow.AddMinutes(3)
+            Set-DomainDown $domain $_
+            Write-Verbose "SID de $domain non lu : $_"
+        }
     }
     $prefix = $Sid.Substring(0, [Math]::Max(0, $Sid.LastIndexOf('-')))
     if ($script:DomainSidMap.ContainsKey($prefix)) { $script:DomainSidMap[$prefix] } else { $Default }
@@ -64,12 +89,18 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
             DistinguishedName = [string]$Group.DistinguishedName
         }
     }
+    # A domain kept as down (Get-DomainDown) isn't asked: its groups are listed with why.
     $read = {
         param([string]$Identity, [string]$Server, [string]$Membership)
-        try { & $row (Get-ADGroup -Server $Server -Identity $Identity -Properties Description -ErrorAction Stop) $Membership }
-        catch {
-            [pscustomobject]@{ Name = $Identity; Type = ''; Scope = ''; Membership = $Membership; Domain = $Server; Description = (Tr 'non lu : {0}') -f (ConvertTo-FrenchError $_.Exception.Message); DistinguishedName = $Identity }
+        $why = Get-DomainDown $Server
+        if (-not $why) {
+            try { return & $row (Get-ADGroup -Server $Server -Identity $Identity -Properties Description -ErrorAction Stop) $Membership }
+            catch {
+                Set-DomainDown $Server $_
+                $why = $_.Exception.Message
+            }
         }
+        [pscustomobject]@{ Name = $Identity; Type = ''; Scope = ''; Membership = $Membership; Domain = $Server; Description = (Tr 'non lu : {0}') -f (ConvertTo-FrenchError $why); DistinguishedName = $Identity }
     }
     # Many groups at once: up to 50 per search, by DN or by SID (an OR of them), each in its server; those a search
     # doesn't return are read one by one, so the reason they can't be is said.
@@ -86,14 +117,19 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
             for ($start = 0; $start -lt $serverKeys.Count; $start += 50) {
                 $chunk = @($serverKeys[$start..([Math]::Min($start + 49, $serverKeys.Count - 1))])
                 $found = @{}
-                try {
-                    $filter = "(|$(-join ($chunk | ForEach-Object { "($Attribute=$(Get-LdapText $_))" })))"
-                    foreach ($group in @(Get-ADGroup -Server $server -LDAPFilter $filter -Properties Description -ErrorAction Stop)) {
-                        $found[$(if ($Attribute -eq 'objectSid') { [string]$group.SID } else { [string]$group.DistinguishedName })] = $true
-                        & $row $group $Membership
+                if (-not (Get-DomainDown $server)) {
+                    try {
+                        $filter = "(|$(-join ($chunk | ForEach-Object { "($Attribute=$(Get-LdapText $_))" })))"
+                        foreach ($group in @(Get-ADGroup -Server $server -LDAPFilter $filter -Properties Description -ErrorAction Stop)) {
+                            $found[$(if ($Attribute -eq 'objectSid') { [string]$group.SID } else { [string]$group.DistinguishedName })] = $true
+                            & $row $group $Membership
+                        }
+                    }
+                    catch {
+                        Set-DomainDown $server $_
+                        Write-Verbose "Groupes lus un par un ($server) : $_"
                     }
                 }
-                catch { Write-Verbose "Groupes lus un par un ($server) : $_" }
                 foreach ($key in $chunk) { if (-not $found.ContainsKey($key)) { & $read $key $server $Membership } }
             }
         }
@@ -105,16 +141,31 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
     )
     # The groups of the forest's other domains that list it: a DC knows only its own domain's member lists, so MemberOf
     # leaves out a domain local group of another domain, and a universal one when the DC isn't a global catalog. One
-    # search per other domain (none with a single domain); a domain that can't be searched is said in a row.
+    # search per other domain (none with a single domain); a domain that can't be searched is said in a row, once.
     $listed = @{}
     foreach ($group in $groups) { $listed[[string]$group.DistinguishedName] = $true }
-    $groups += @(foreach ($other in @($script:domainList | Where-Object { $_ -and $_ -ne $Domain })) {
-        try {
-            foreach ($group in @(Get-ADGroup -Server $other -LDAPFilter "(member=$(Get-LdapText ([string]$object.DistinguishedName)))" -Properties Description -ErrorAction Stop)) {
-                if (-not $listed.ContainsKey([string]$group.DistinguishedName)) { & $row $group 'Directe' }
+    $others = @($script:domainList | Where-Object { $_ -and $_ -ne $Domain })
+    $unsearched = @{}
+    $notSearched = {
+        param([string]$Other, [string]$Why, [string]$Membership)
+        $unsearched[$Other] = $true
+        [pscustomobject]@{ Name = $Other; Type = ''; Scope = ''; Membership = $Membership; Domain = $Other; Description = (Tr 'groupes de ce domaine non lus : {0}') -f (ConvertTo-FrenchError $Why); DistinguishedName = $Other }
+    }
+    $groups += @(foreach ($other in $others) {
+        $why = Get-DomainDown $other
+        if (-not $why) {
+            try {
+                foreach ($group in @(Get-ADGroup -Server $other -LDAPFilter "(member=$(Get-LdapText ([string]$object.DistinguishedName)))" -Properties Description -ErrorAction Stop)) {
+                    if (-not $listed.ContainsKey([string]$group.DistinguishedName)) { & $row $group 'Directe' }
+                }
+                continue
+            }
+            catch {
+                Set-DomainDown $other $_
+                $why = $_.Exception.Message
             }
         }
-        catch { [pscustomobject]@{ Name = $other; Type = ''; Scope = ''; Membership = 'Directe'; Domain = $other; Description = (Tr 'groupes de ce domaine non lus : {0}') -f (ConvertTo-FrenchError $_.Exception.Message); DistinguishedName = $other } }
+        & $notSearched $other $why 'Directe'
     })
     # tokenGroups: every security group, nested ones included. Those not already listed come through other groups. A
     # group's Propriétés doesn't read it: none then.
@@ -125,6 +176,45 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
     $throughOthers = @(& $readMany $unseen 'objectSid' 'Héritée' { param($sid) Get-DomainOfSid $sid $Domain })
     if ($Inherited -and $Inherited.Problem) {
         $throughOthers += [pscustomobject]@{ Name = (Tr 'Groupes hérités'); Type = ''; Scope = ''; Membership = 'Héritée'; Domain = $Domain; Description = (Tr 'non lus : {0}') -f (ConvertTo-FrenchError $Inherited.Problem); DistinguishedName = '' }
+    }
+    # The security groups of the other domains that hold one of its groups (AGDLP: a user in a global group, that group
+    # in a domain local group of another domain): tokenGroups leaves out another domain's domain local groups, and only
+    # that domain's DCs know their member lists. Each other domain is asked for the groups found, 50 per search, then
+    # for those it finds, until none is new; a group asked about once isn't again, as nesting can loop. Not for a
+    # group's own groups (asked without tokenGroups): direct only. A distribution group gives no access: left out.
+    if ($others.Count -and ($Inherited -or $tokens)) {
+        foreach ($group in @($groups) + @($throughOthers)) { if ($group.DistinguishedName) { $listed[[string]$group.DistinguishedName] = $true } }
+        $asked = @{}
+        $next = @(@($groups) + @($throughOthers) | Where-Object { $_.Type -and $_.DistinguishedName } | ForEach-Object { [string]$_.DistinguishedName })
+        while ($next.Count) {
+            $batch = [System.Collections.Generic.List[string]]::new()
+            foreach ($dn in $next) { if (-not $asked.ContainsKey($dn)) { $asked[$dn] = $true; $batch.Add($dn) } }
+            $next = [System.Collections.Generic.List[string]]::new()
+            foreach ($other in $others) {
+                for ($start = 0; $start -lt $batch.Count -and -not $unsearched.ContainsKey($other); $start += 50) {
+                    $chunk = @($batch.GetRange($start, [Math]::Min(50, $batch.Count - $start)))
+                    $why = Get-DomainDown $other
+                    if (-not $why) {
+                        try {
+                            $filter = "(|$(-join ($chunk | ForEach-Object { "(member=$(Get-LdapText $_))" })))"
+                            foreach ($group in @(Get-ADGroup -Server $other -LDAPFilter $filter -Properties Description -ErrorAction Stop)) {
+                                $dn = [string]$group.DistinguishedName
+                                if ($listed.ContainsKey($dn) -or [string]$group.GroupCategory -ne 'Security') { continue }
+                                $listed[$dn] = $true
+                                $throughOthers += & $row $group 'Héritée'
+                                $next.Add($dn)
+                            }
+                            continue
+                        }
+                        catch {
+                            Set-DomainDown $other $_
+                            $why = $_.Exception.Message
+                        }
+                    }
+                    $throughOthers += & $notSearched $other $why 'Héritée'
+                }
+            }
+        }
     }
     $order = @{ Directe = 0; Principale = 1; 'Héritée' = 2 }
     @($groups) + @($throughOthers) | Sort-Object { $order[$_.Membership] }, Name
@@ -179,8 +269,8 @@ function Read-ComputerGroup($Computer) {
 function Show-GroupsDialog($Computer, $Owner, $Icon) {
     # Reads the groups first, in the background: a slow domain doesn't freeze the window, and an error is reported like
     # the other actions instead of an empty window.
-    Start-WindowRead -Kind 'Groups' -Command 'Read-ComputerGroup' -Arguments @(ConvertTo-ReadComputer $Computer) `
-        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText' `
+    Start-WindowRead -Kind 'Groups' -Target (Get-WindowReadTarget @($Computer)) -Owner $Owner -Command 'Read-ComputerGroup' -Arguments @(ConvertTo-ReadComputer $Computer) `
+        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown' `
         -Variables (Get-DetailReadVariable) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon } -OnDone {
         param($context, $read, $problem)
         if ($problem -or -not $read) {

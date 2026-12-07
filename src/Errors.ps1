@@ -47,6 +47,7 @@ $script:FrenchErrorList = @(
     , @('This operation returned because the timeout period expired', "Délai d'attente dépassé")
     , @('The RPC server is unavailable', "Le serveur RPC n'est pas disponible")
     , @('The network path was not found', 'Chemin réseau introuvable')
+    , @('The target principal name is incorrect', "Le nom du principal cible est incorrect : l'ordinateur joint n'est pas celui que ce nom désigne")
 )
 
 # Built once: whole messages only, so « Access is denied » inside a longer word or message of its own isn't touched.
@@ -74,6 +75,9 @@ function ConvertTo-FrenchError([string]$Text) {
 # - RpcUnavailable: 1722 (0x800706BA), « the RPC server is unavailable »: the computer didn't answer DCOM or RPC.
 # - WinRMUnreachable: 0x80338012, WinRM's client couldn't connect to the computer.
 # - InvalidNamespace: WMI's 0x8004100E, or a CIM InvalidNamespace (an SCCM site that isn't on its server).
+# - WrongPrincipal: 0x80090322 (SEC_E_WRONG_PRINCIPAL), Kerberos reached a computer that isn't the one the name
+#   stands for: a stale DNS record, usually. WinRM gives it only inside its message (« errorcode 0x80090322 »), in
+#   Windows' language: the number is read from there.
 function Get-ErrorKind($Failure) {
     # The kinds above that $Failure holds, each once; none when it has no code Repère knows. $Failure: an
     # ErrorRecord, an exception, and everything inside them (InnerException, the ErrorRecord PowerShell wraps an error
@@ -83,7 +87,7 @@ function Get-ErrorKind($Failure) {
     $given = $Failure.PSObject.Properties['ErrorKind']
     if ($given) { return @($given.Value) }
     # Int64 keys, as the codes are read: a hashtable's 1722 and 1722L are different keys.
-    $codes = @{ 5L = 'AccessDenied'; 1722L = 'RpcUnavailable'; 0x80041003L = 'AccessDenied'; 0x80338012L = 'WinRMUnreachable'; 0x8004100EL = 'InvalidNamespace' }
+    $codes = @{ 5L = 'AccessDenied'; 1722L = 'RpcUnavailable'; 0x80041003L = 'AccessDenied'; 0x80338012L = 'WinRMUnreachable'; 0x8004100EL = 'InvalidNamespace'; 0x80090322L = 'WrongPrincipal' }
     $kinds = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[int64]]::new()
     $pending = [System.Collections.Generic.Queue[object]]::new()
@@ -105,6 +109,8 @@ function Get-ErrorKind($Failure) {
         }
         if ($item -is [System.UnauthorizedAccessException]) { $kinds.Add('AccessDenied') }
         $found.Add($item.HResult)
+        # WinRM says this one only in its message: the number is the same in every language.
+        if ("$($item.Message)" -match '\b0x80090322\b') { $kinds.Add('WrongPrincipal') }
         # ADException's and PSRemotingTransportException's ErrorCode, Win32Exception's NativeErrorCode: a Win32 code, or
         # an HRESULT. CimException's NativeErrorCode and ManagementException's ErrorCode are enums, read by their name:
         # their values aren't Win32 codes (a CIM AccessDenied is 2).
@@ -114,6 +120,9 @@ function Get-ErrorKind($Failure) {
             if ($property.Value -is [enum]) { if ("$($property.Value)" -in 'AccessDenied', 'InvalidNamespace') { $kinds.Add("$($property.Value)") } }
             elseif ($property.Value -is [int] -or $property.Value -is [uint32] -or $property.Value -is [int64]) { $found.Add([int64]$property.Value) }
         }
+        # A CimException's StatusCode: CIM's status, in NativeErrorCode's numbers (2: access denied). A CIM error made
+        # from its error instance has it alone, its NativeErrorCode saying Ok.
+        if ($item.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException' -and $item.StatusCode -eq 2) { $kinds.Add('AccessDenied') }
         # A CIM error's own: error_Code (an HRESULT or a Win32 code) and MessageId (« HRESULT 0x80338012 »).
         $data = $item.PSObject.Properties['ErrorData']
         if ($data -and $data.Value -and $data.Value.PSObject.Properties['CimInstanceProperties']) {

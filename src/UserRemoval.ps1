@@ -340,12 +340,12 @@ function Get-UserRemovalReadFunction {
 
 function Start-UserRemoval($Rows, [System.Windows.Window]$Owner, $Detail) {
     # Supprimer de l'AD…: the read before the confirmation in the background (Read-UserRemoval), the window usable
-    # meanwhile, then Show-UserRemovalConfirmation. One at a time: another Supprimer while it reads is ignored
-    # (Start-WindowRead). An account already being deleted is left out. $Owner, $Detail: the Propriétés it was asked
-    # from, if any.
+    # meanwhile, then Show-UserRemovalConfirmation. One at a time for the same accounts: another Supprimer of them
+    # while it reads is ignored (Start-WindowRead). An account already being deleted is left out. $Owner, $Detail: the
+    # Propriétés it was asked from, if any, whose pointer says it reads.
     $Rows = @($Rows | Where-Object { $_ -and -not (Test-ADWriteBusy (Get-UserWriteKey 'Remove' $_)) })
     if (-not $Rows.Count) { return }
-    Start-WindowRead -Kind 'UserRemoval' -Command 'Read-UserRemoval' -Arguments @(, @(ConvertTo-WriteUser $Rows)) `
+    Start-WindowRead -Kind 'UserRemoval' -Target (Get-WindowReadTarget $Rows) -Owner $Owner -Command 'Read-UserRemoval' -Arguments @(, @(ConvertTo-WriteUser $Rows)) `
         -Functions (@(Get-UserRemovalReadFunction) + @(Get-ADWriteFunction)) -Variables @{ Self = $script:Self; DomainCache = $script:DomainCache.Clone(); WriteProgress = $null } `
         -Timeout (Get-ReadTimeout (2 * $Rows.Count)) -Context @{ Rows = $Rows; Owner = $Owner; Detail = $Detail } -OnDone {
         param($context, $read, $problem)

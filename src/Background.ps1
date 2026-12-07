@@ -55,7 +55,7 @@ function Test-ReadTimedOut($Read, [datetime]$Now = [datetime]::UtcNow) {
 
 function Get-SccmReadPool {
     # The runspaces SCCM's reads run on (Start-BackgroundRead -Sccm), opened at the first: one can wait minutes for
-    # SCCM, and two on the search runspaces would hold all of a single domain's, its searches then waiting. Two: SCCM
+    # SCCM, and on the search runspaces it would hold one that searches and reads wait for. Two: SCCM
     # answers one at a time anyway (Sccm.ps1's gate), and a second lets one stuck after its time limit end on its own
     # while the next goes on. Without the AD module, which no read of SCCM uses and which would take its time to load
     # first; with the fake AD, its module, as the search runspaces have it. One that broke is disposed of for a new one.
@@ -112,14 +112,26 @@ $($definitions -join [Environment]::NewLine)
     $script:BackgroundReadTimer.Start()
 }
 
+function Show-BackgroundError($ErrorRecord) {
+    # An OnDone that failed: in the console, and in the toast too, as Repère's console is hidden (Repère.cmd): the
+    # result would otherwise just never show. Never throws: the timer goes on with the other reads.
+    Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $ErrorRecord)
+    try {
+        $message = $ErrorRecord.Exception.Message
+        Show-ActionNotice (Tr 'Erreur') ('✖ ' + ((Tr 'Le résultat n''a pas pu être affiché : {0}') -f $message)) $message
+    }
+    catch { Write-Host ((Tr 'Erreur : {0}') -f $_) }
+}
+
 function Complete-BackgroundRead {
-    # The reads that ran out of time: stopped without waiting for them, and their OnDone told why at once.
+    # The reads that ran out of time: stopped without waiting for them, and their OnDone told why at once. An OnDone
+    # that fails is said (Show-BackgroundError), and the others still run.
     foreach ($read in @($script:BackgroundReadList | Where-Object { Test-ReadTimedOut $_ })) {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
         $null = $read.Shell.BeginStop($null, $null)
         $script:BackgroundStopping.Add($read)
         try { & $read.OnDone $read.Context $null (Get-ReadTimeoutProblem $read.Timeout) $true }
-        catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+        catch { Show-BackgroundError $_ }
     }
     foreach ($read in @($script:BackgroundStopping | Where-Object { $_.Handle.IsCompleted })) {
         if ($script:BackgroundStopping.Remove($read)) { $read.Shell.Dispose() }
@@ -130,7 +142,7 @@ function Complete-BackgroundRead {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
         $read.Shell.Dispose()
         try { & $read.OnDone $read.Context $null ([System.Management.Automation.PipelineStoppedException]::new().Message) $false }
-        catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+        catch { Show-BackgroundError $_ }
     }
     # Those that waited for their runspaces, which have opened or never will: the error then goes to their OnDone. Not
     # one an OnDone above stopped: the next tick drops it.
@@ -142,7 +154,7 @@ function Complete-BackgroundRead {
             $null = $script:BackgroundReadList.Remove($read)
             $read.Shell.Dispose()
             try { & $read.OnDone $read.Context $null $why $false }
-            catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+            catch { Show-BackgroundError $_ }
         }
     }
     # The reads that ended: their result (the last object written), or their error, to their OnDone.
@@ -158,7 +170,7 @@ function Complete-BackgroundRead {
         catch { $problem = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message } }
         finally { $read.Shell.Dispose() }
         try { & $read.OnDone $read.Context $result $problem $false }
-        catch { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $_) }
+        catch { Show-BackgroundError $_ }
     }
     # Going on while a read stopped hasn't ended, so it's disposed of.
     if (-not $script:BackgroundReadList.Count -and -not $script:BackgroundStopping.Count) { $script:BackgroundReadTimer.Stop() }
@@ -228,13 +240,12 @@ function Set-SecretClipboard([string]$Text) {
 }
 
 function Register-SecretCopy([System.Windows.Controls.TextBox]$Box, [System.Windows.Controls.Button]$Button) {
-    # A box that shows secrets for the user to copy (Show-Dialog's -SecretDetails: the BitLocker keys a deletion takes
-    # with it), or a password shown in plain text (its eye, Mot de passe réinitialisé). Ctrl+C, Ctrl+Insert and its
-    # menu's Copier (all ApplicationCommands.Copy) copy through Set-SecretClipboard (Copy-SecretText): what's selected,
-    # or all of it. $Button, when there's one, always copies all of it: the keys are about to be deleted, and a
-    # selection left over shouldn't make it copy part of them. WPF's own copy, which would leave the secret in the
-    # clipboard history, never runs: the command is handled before it, and its data object, which a drag of the
-    # selection or a cut also makes, is refused.
+    # A box that shows a secret for the user to copy: a password shown in plain text (its eye, Mot de passe
+    # réinitialisé). Ctrl+C, Ctrl+Insert and its menu's Copier (all ApplicationCommands.Copy) copy through
+    # Set-SecretClipboard (Copy-SecretText): what's selected, or all of it. $Button, when there's one, always copies all
+    # of it: a selection left over shouldn't make it copy part of the secret. WPF's own copy, which would leave the
+    # secret in the clipboard history, never runs: the command is handled before it, and its data object, which a drag
+    # of the selection or a cut also makes, is refused.
     $Box.Resources['Repere.SecretCopy'] = $Button
     if ($Button) {
         $Button.CommandParameter = $Box
@@ -295,8 +306,8 @@ function Clear-SecretClipboard([switch]$Closing) {
     $secret.Timer.Start()
 }
 
-# The reads the main window waits on (Mot de passe LAPS…, Clés BitLocker…), by kind.
-$script:WindowReadList = [System.Collections.Generic.HashSet[string]]::new()
+# The reads a window waits on (Mot de passe LAPS…, Clés BitLocker…), by kind and what they read (Start-WindowRead).
+$script:WindowReadList = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 # The windows waiting on something in the background, and how many things each (Enter-BusyWindow): their pointer says
 # so meanwhile, the window still usable. By reference: a Propriétés window that closed may still be waited on.
 $script:BusyWindows = [System.Collections.Generic.Dictionary[object, int]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
@@ -320,10 +331,17 @@ function Exit-BusyWindow($Window) {
     $Window.Cursor = $null
 }
 
+function Get-WindowReadTarget($Objects) {
+    # What a read is of, for Start-WindowRead's -Target: the objects' DNs, in any order.
+    @($Objects | ForEach-Object { [string]$_.DistinguishedName } | Sort-Object -Unique) -join ';'
+}
+
 function Start-WindowRead {
-    # A read whose result opens a window: Start-BackgroundRead, the main window usable meanwhile, its pointer saying
-    # something runs in the background. The same kind asked again while it runs is ignored: one window, not two.
-    # $Timeout: as Start-BackgroundRead's; $OnDone is told $TimedOut too.
+    # A read whose result opens a window: Start-BackgroundRead, the window usable meanwhile, its pointer saying
+    # something runs in the background: $Owner's, the window it was asked from, or the main one's without. The same
+    # kind asked again for the same $Target (Get-WindowReadTarget) while it runs is ignored: one window, not two.
+    # Another target goes on: a slow read of one computer doesn't hold up another's. $Timeout: as
+    # Start-BackgroundRead's; $OnDone is told $TimedOut too.
     param(
         [Parameter(Mandatory)] [string]$Kind,
         [Parameter(Mandatory)] [string]$Command,
@@ -332,23 +350,27 @@ function Start-WindowRead {
         [hashtable]$Variables = @{},
         [Parameter(Mandatory)] [scriptblock]$OnDone,
         $Context,
-        [int]$Timeout = $script:ReadTimeout
+        [int]$Timeout = $script:ReadTimeout,
+        [string]$Target,
+        $Owner
     )
-    if (-not $script:WindowReadList.Add($Kind)) { return }
-    Enter-BusyWindow $script:win
+    $key = if ($Target) { "$Kind|$Target" } else { $Kind }
+    $window = if ($Owner) { $Owner } else { $script:win }
+    if (-not $script:WindowReadList.Add($key)) { return }
+    Enter-BusyWindow $window
     try {
         Start-BackgroundRead -Command $Command -Arguments $Arguments -Functions $Functions -Variables $Variables -Timeout $Timeout `
-            -Context @{ Kind = $Kind; OnDone = $OnDone; Context = $Context } -OnDone {
+            -Context @{ Key = $key; Window = $window; OnDone = $OnDone; Context = $Context } -OnDone {
             param($read, $result, $problem, $timedOut)
-            $null = $script:WindowReadList.Remove($read.Kind)
-            Exit-BusyWindow $script:win
+            $null = $script:WindowReadList.Remove($read.Key)
+            Exit-BusyWindow $read.Window
             & $read.OnDone $read.Context $result $problem $timedOut
         }
     }
     catch {
         # Not started: the next click can try again.
-        $null = $script:WindowReadList.Remove($Kind)
-        Exit-BusyWindow $script:win
+        $null = $script:WindowReadList.Remove($key)
+        Exit-BusyWindow $window
         throw
     }
 }

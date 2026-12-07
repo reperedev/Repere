@@ -34,10 +34,11 @@ param(
 
 # Repère's version, shown in Paramètres; tools\New-RepereRelease.ps1 names the release after it (CHANGELOG.md says
 # what each one brought).
-$script:RepereVersion = '0.16.0'
+$script:RepereVersion = '0.16.1'
 
 # For the UI tests' -Strict: a variable never set, or a property an object doesn't have, is an error instead of a
-# silent $null.
+# silent $null. Read as the script starts, so on a real domain too (not through Get-TestHook): it only makes Repère
+# stricter, it changes no result and no file.
 if ($env:REPERE_STRICT) {
     Set-StrictMode -Version Latest
     # Room for every error of a session in $Error, written as they come (Write-StrictError).
@@ -110,6 +111,77 @@ Set-RepereAppId
 . "$PSScriptRoot\Splash.ps1"
 Show-RepereSplash "$PSScriptRoot\compass.png"
 
+# The forest's domains, when -Domains doesn't name them, are asked for from here on, on a thread of their own, while the
+# rest loads: GetCurrentForest asks a domain controller, and off the network (a VPN not up yet) it can take long to
+# answer, or not answer at all. The window's thread never waits on it for long (Resolve-DomainList, below): the list
+# the forest last gave is kept in %APPDATA%\Repere\domaines.json, Repère starts on it, and the answer updates it once
+# the window shows (Update-DomainList). With the fake AD, asked once it's imported, below.
+
+# Run on the lookup's runspace, which has no commands, only .NET and the language (opened in a few milliseconds, as the
+# splash's): the forest's domains, by name. With -Fake, the fake AD's, given (Get-ADForest, read on the main runspace,
+# where the fake AD is imported), after -Delay milliseconds, or -Failure as its error: the UI tests' (Get-TestHook).
+$script:DomainLookupScript = {
+    param([bool]$Fake, [string[]]$Domains, [int]$Delay, [string]$Failure)
+    $ErrorActionPreference = 'Stop'
+    if ($Fake) {
+        if ($Delay -gt 0) { [System.Threading.Thread]::Sleep($Delay) }
+        if ($Failure) { throw $Failure }
+        return $Domains
+    }
+    $forest = [System.DirectoryServices.ActiveDirectory.Forest]::GetCurrentForest()
+    try { foreach ($domain in $forest.Domains) { [string]$domain.Name } }
+    finally { $forest.Dispose() }
+}.ToString()
+
+function Start-DomainLookup([switch]$Fake, [string[]]$Domains, [int]$Delay, [string]$Failure) {
+    # Asks for the forest's domains on a runspace of its own (DomainLookupScript), and returns at once: what
+    # Receive-DomainLookup reads the answer from. One that can't even start has its answer already: why.
+    try {
+        # Loaded here: that runspace has no Add-Type.
+        if (-not $Fake) { Add-Type -AssemblyName System.DirectoryServices }
+        $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::Create()
+        # Empty, it would run no script at all (NoLanguage).
+        $sessionState.LanguageMode = 'FullLanguage'
+        $runspace = [runspacefactory]::CreateRunspace($sessionState)
+        $runspace.Open()
+        $shell = [powershell]::Create()
+        $shell.Runspace = $runspace
+        $null = $shell.AddScript($script:DomainLookupScript).AddArgument([bool]$Fake).AddArgument([string[]]@($Domains)).AddArgument($Delay).AddArgument($Failure)
+        @{ Shell = $shell; Run = $shell.BeginInvoke(); Watch = [System.Diagnostics.Stopwatch]::StartNew() }
+    }
+    catch { @{ Answer = @{ Error = "$($_.Exception.Message)" }; Watch = [System.Diagnostics.Stopwatch]::StartNew() } }
+}
+
+function Receive-DomainLookup($Lookup, [int]$Wait = 0) {
+    # The lookup's answer once it has come, waited for up to -Wait milliseconds: Domains (their names, each once, in the
+    # forest's order), or Error, why there are none. $null while it hasn't answered. Its runspace is closed once it has;
+    # the answer is kept, read again as often as asked.
+    if (-not $Lookup) { return }
+    if ($Lookup.Contains('Answer')) { return $Lookup.Answer }
+    if (-not $Lookup.Run.AsyncWaitHandle.WaitOne($Wait)) { return }
+    $answer = try {
+        $names = @($Lookup.Shell.EndInvoke($Lookup.Run) | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Unique)
+        if ($names.Count) { @{ Domains = $names } } else { @{ Error = Tr 'la forêt ne donne aucun domaine' } }
+    }
+    catch {
+        # The first cause, not PowerShell's wrapping of it (« Exception calling "EndInvoke" with "1" argument(s) »).
+        $cause = $_.Exception
+        while ($cause.InnerException) { $cause = $cause.InnerException }
+        @{ Error = $cause.Message }
+    }
+    finally {
+        $Lookup.Shell.Runspace.Dispose()
+        $Lookup.Shell.Dispose()
+    }
+    $Lookup.Answer = $answer
+    $answer
+}
+
+# The domains to search: -Domains, or every domain of the forest. With pwsh -File, "a.local,b.local" arrives
+# as one string, so it's split here.
+$domainList = @($Domains -split ',' | ForEach-Object Trim | Where-Object { $_ })
+$script:DomainLookup = if (-not $FakeAD -and -not $domainList.Count) { Start-DomainLookup }
+
 # AD's English error messages in French when Repère is (ConvertTo-FrenchError), for everything that shows text.
 . "$PSScriptRoot\Errors.ps1"
 # Colors, icons, shared styles and the Apparence menu (theme and accent color).
@@ -133,6 +205,8 @@ Initialize-Theme
 . "$PSScriptRoot\Changelog.ps1"
 # The Propriétés windows' and dialogs' reads, on the search runspaces.
 . "$PSScriptRoot\Background.ps1"
+# The OU trees' OUs (Déplacer vers…, Chercher dans une OU, Paramètres › Déplacer vers), read with those reads.
+. "$PSScriptRoot\OuTree.ps1"
 # What asks SCCM (Prochain nom…, Paramètres › SCCM).
 . "$PSScriptRoot\Sccm.ps1"
 # The results grids' column filters (each page's).
@@ -157,6 +231,8 @@ Initialize-Theme
 . "$PSScriptRoot\SelectionGroups.ps1"
 # Prochain nom…: the next free name of a series, in AD and SCCM.
 . "$PSScriptRoot\NextName.ps1"
+# Accès rapide: the actions each user pins at the top of a right-click menu (the Ordinateurs page's: ComputerActions.ps1).
+. "$PSScriptRoot\QuickAccess.ps1"
 
 # Off a domain there's no AD to search, so use the fake AD (demo.local and nord.demo.local) to try the app out.
 # This checks domain membership, not whether a DC answers, so an unreachable domain still shows an error. The fake AD
@@ -219,45 +295,188 @@ function Test-SelfAccount([string]$Name, [string]$Domain, [switch]$Computer) {
     [bool]$Name -and $Domain -eq $selfDomain -and @($selfNames) -contains $Name
 }
 
-# The domains to search: -Domains, or every domain of the forest. With pwsh -File, "a.local,b.local" arrives
-# as one string, so it's split here.
-$domainList = @($Domains -split ',' | ForEach-Object Trim | Where-Object { $_ })
 # A DN has commas of its own, so the roots are separated by semicolons. Without -MoveRoots, those chosen in Paramètres.
 $moveRootList = @($MoveRoots -split ';' | ForEach-Object Trim | Where-Object { $_ })
 $Settings.Imposed = [bool]$moveRootList.Count
 if (-not $Settings.Imposed) { $moveRootList = @(Read-SavedMoveRoot) }
-if (-not $domainList.Count) {
+
+function Read-SavedDomainList([string]$Source) {
+    # The domains the forest last gave, as domaines.json keeps them, when they're $Source's (the user's domain, or
+    # « AD fictif » for the fake AD): none when the file is missing or unreadable, or kept for another source, so a run
+    # on the fake AD and one on a real domain never start on each other's.
+    $saved = Read-JsonSetting (Get-SettingPath 'domaines.json') Source, Domains
+    if (-not $saved -or "$($saved.Source)" -ne $Source) { return @() }
+    @($saved.Domains | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Save-DomainList([string]$Source, [string[]]$Domains) {
+    # The forest's answer, for the next start (Read-SavedDomainList); only when it changed, not at each start.
+    if ((@(Read-SavedDomainList $Source) -join ',') -ceq (@($Domains) -join ',')) { return }
+    Save-JsonSetting (Get-SettingPath 'domaines.json') ([ordered]@{ Source = $Source; Domains = @($Domains) })
+}
+
+function Get-DefaultDomain([string[]]$Domains) {
+    # The domain Repère starts on: the user's own when it's offered, the first otherwise.
+    $own = $Domains | Where-Object { $_ -eq $env:USERDNSDOMAIN } | Select-Object -First 1
+    if ($own) { $own } else { $Domains | Select-Object -First 1 }
+}
+
+function Show-DomainLookupDialog([string]$Reason, [string]$Domain) {
+    # Said when Repère has no list of the forest's domains yet (a first start) and the forest gave none: why, with
+    # Réessayer, Continuer avec $Domain (alone: its searches say whether it answers) and Quitter, which closing the
+    # window or Échap also means. 'Retry', 'Continue' or 'Quit'. Before the main window: the splash goes first, and WPF
+    # mustn't take this window's closing for Repère's (it stops the application once its last window closes). Without
+    # anyone to ask (-NonInteractive, as the unit tests start Repère), 'Continue', as Repère did before it asked.
+    Close-RepereSplash
+    if (-not [Environment]::UserInteractive -or ([Environment]::GetCommandLineArgs() -match '^-noni')) { return 'Continue' }
+    $app = [System.Windows.Application]::Current
+    $mode = $app.ShutdownMode
+    $app.ShutdownMode = 'OnExplicitShutdown'
     try {
-        # The real forest through .NET, which doesn't need the ActiveDirectory module (it isn't loaded yet).
-        $domainList = if ($useFakeAD) { @((Get-ADForest -Current LoggedOnUser -ErrorAction Stop).Domains) }
-                      else {
-                          Add-Type -AssemblyName System.DirectoryServices
-                          @([System.DirectoryServices.ActiveDirectory.Forest]::GetCurrentForest().Domains | ForEach-Object { [string]$_.Name })
-                      }
+        $dialog = [System.Windows.Window]::new()
+        $dialog.Title = Tr 'Repère'
+        $dialog.Icon = [System.Windows.Media.Imaging.BitmapFrame]::Create([Uri]"$PSScriptRoot\compass.ico", 'None', 'OnLoad')
+        # As wide as its buttons need, its domain's name in one of them.
+        $dialog.SizeToContent = 'WidthAndHeight'
+        $dialog.MinWidth = 460
+        $dialog.ResizeMode = 'NoResize'
+        $dialog.WindowStartupLocation = 'CenterScreen'
+        $dialog.SetResourceReference([System.Windows.Window]::BackgroundProperty, 'R.Bg')
+        $dialog.SetResourceReference([System.Windows.Window]::ForegroundProperty, 'R.Text')
+        $dialog.Tag = 'Quit'
+        $layout = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="20,6,20,18">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Border Width="36" Height="36" CornerRadius="8" VerticalAlignment="Top" Margin="0,0,14,0" Background="{DynamicResource R.WarnBg}" TextElement.Foreground="{DynamicResource R.WarnText}">
+    <Grid HorizontalAlignment="Center" VerticalAlignment="Center">{{icon:warning:18}}</Grid>
+  </Border>
+  <StackPanel Grid.Column="1" MaxWidth="390" HorizontalAlignment="Left">
+    <TextBlock x:Name="forest_heading" FontSize="15" FontWeight="{DynamicResource R.FontWeightStrong}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+    <TextBlock x:Name="forest_message" TextWrapping="Wrap" Foreground="{DynamicResource R.Muted}"/>
+  </StackPanel>
+  <StackPanel x:Name="forest_buttons" Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+    <Button x:Name="forest_retry" Tag="Retry" MinWidth="90" IsDefault="True" Style="{DynamicResource Btn.Primary}"/>
+    <Button x:Name="forest_continue" Tag="Continue" MinWidth="90" Margin="8,0,0,0"/>
+    <Button x:Name="forest_quit" MinWidth="90" Margin="8,0,0,0" IsCancel="True"/>
+  </StackPanel>
+</Grid>
+'@))
+        $layout.FindName('forest_heading').Text = Tr 'Domaines de la forêt non lus'
+        $message = (Tr "Repère n'a pas encore la liste des domaines de la forêt, et Active Directory ne l'a pas donnée : {0}. Réessayez une fois connecté au réseau (ou au VPN), ou continuez avec le domaine {1} seul.") -f $Reason.TrimEnd('.'), $Domain
+        $layout.FindName('forest_message').Text = $message
+        [System.Windows.Automation.AutomationProperties]::SetName($layout.FindName('forest_message'), $message)
+        $retry = $layout.FindName('forest_retry')
+        $retry.Content = Tr 'Réessayer'
+        $continue = $layout.FindName('forest_continue')
+        $continue.Content = (Tr 'Continuer avec {0}') -f $Domain
+        if (-not $Domain) { $continue.Visibility = 'Collapsed' }
+        # Quitter is the window's Annuler: the default answer, Tag's.
+        $layout.FindName('forest_quit').Content = Tr 'Quitter'
+        foreach ($button in $retry, $continue) {
+            $button.Add_Click({
+                param($button)
+                $window = [System.Windows.Window]::GetWindow($button)
+                $window.Tag = $button.Tag
+                $window.DialogResult = $true
+            })
+        }
+        $dialog.Content = $layout
+        Set-WindowChrome $dialog
+        $null = $dialog.ShowDialog()
+        [string]$dialog.Tag
     }
-    catch {
-        # Off the network the forest can't be read: offer only the user's domain, whose searches then show the error.
-        Write-Host ((Tr 'Domaines de la forêt non lus : {0}') -f $_)
-        $domainList = @(if ($env:USERDNSDOMAIN) { $env:USERDNSDOMAIN.ToLowerInvariant() } else { $computerSystem.Domain })
+    finally {
+        # The main window, made next, is the application's (Theme.ps1 reads it), and closing it stops Repère again.
+        $app.MainWindow = $null
+        $app.ShutdownMode = $mode
     }
 }
+
+function Resolve-DomainList($Lookup, [string]$Source, [string]$Fallback, [int]$Timeout, [scriptblock]$Restart) {
+    # The domains Repère starts on, without waiting long for the forest ($Lookup, Start-DomainLookup):
+    # - its answer, when it has come already (saved for the next start);
+    # - otherwise the list domaines.json kept from the last one, when there is one: the answer, once the window shows,
+    #   updates it ($script:DomainLookup, Watch-DomainLookup). The forest failing is said in the console only: the list
+    #   kept stays;
+    # - with neither (a first start), the answer, waited for up to $Timeout seconds, the splash still turning. None by
+    #   then, or an error: Show-DomainLookupDialog says so. Réessayer waits as long again for a lookup still under way,
+    #   and asks again ($Restart) after an error; Continuer avec starts on $Fallback alone, the answer updating it if it
+    #   comes; Quitter returns nothing, and Repère stops.
+    $script:DomainLookup = $null
+    $saved = @(Read-SavedDomainList $Source)
+    $answer = Receive-DomainLookup $Lookup
+    if (-not $answer -and $saved.Count) {
+        $script:DomainLookup = $Lookup
+        return $saved
+    }
+    while ($true) {
+        if (-not $answer) { $answer = Receive-DomainLookup $Lookup ($Timeout * 1000) }
+        if ($answer -and $answer.Contains('Domains')) {
+            Save-DomainList $Source $answer.Domains
+            return $answer.Domains
+        }
+        $reason = if ($answer) { $answer.Error } else { (Tr 'pas de réponse en {0} secondes') -f $Timeout }
+        Write-Host ((Tr 'Domaines de la forêt non lus : {0}') -f $reason)
+        if ($saved.Count) { return $saved }
+        $choice = Show-DomainLookupDialog $reason $Fallback
+        if ($choice -eq 'Quit') { return }
+        # The rest of the start, as before the dialog.
+        Show-RepereSplash "$PSScriptRoot\compass.png"
+        if ($choice -eq 'Continue') {
+            if (-not $answer) { $script:DomainLookup = $Lookup }
+            return @($Fallback)
+        }
+        if ($answer) {
+            $Lookup = & $Restart
+            $answer = $null
+        }
+    }
+}
+
+if (-not $domainList.Count) {
+    if ($useFakeAD) {
+        # The fake AD's forest, read here where it's imported, and handed to the lookup: slow or failing as the UI tests
+        # ask, its first time only (REPERE_FOREST_DELAY, in milliseconds; REPERE_FOREST_FAILURE, its error). A lookup
+        # started above (a computer off a domain) is for an AD Repère doesn't use: left to end on its own.
+        $fakeForest = Get-ADForest -Current LoggedOnUser -ErrorAction Stop
+        $fakeDomains = @($fakeForest.Domains)
+        $script:DomainSource = 'AD fictif'
+        $domainFallback = [string]$fakeForest.Name
+        $domainLookup = Start-DomainLookup -Fake -Domains $fakeDomains -Delay ([int](Get-TestHook FOREST_DELAY)) -Failure (Get-TestHook FOREST_FAILURE)
+        $domainRestart = { Start-DomainLookup -Fake -Domains $fakeDomains }.GetNewClosure()
+    }
+    else {
+        # Off the network, the user's domain alone, if asked (Continuer avec): its searches then show the error.
+        $script:DomainSource = $domainFallback = if ($env:USERDNSDOMAIN) { $env:USERDNSDOMAIN.ToLowerInvariant() } else { "$($computerSystem.Domain)".ToLowerInvariant() }
+        $domainLookup = $script:DomainLookup
+        $domainRestart = { Start-DomainLookup }
+    }
+    # Ten seconds: the forest answers in less than one on the network. REPERE_FOREST_TIMEOUT: the UI tests', in seconds.
+    $domainTimeout = if (Get-TestHook FOREST_TIMEOUT) { [int](Get-TestHook FOREST_TIMEOUT) } else { 10 }
+    $domainList = @(Resolve-DomainList $domainLookup $script:DomainSource $domainFallback $domainTimeout $domainRestart)
+    # Quitter.
+    if (-not $domainList.Count) { exit 0 }
+}
 # Start on the user's own domain when it's offered.
-$defaultDomain = $domainList | Where-Object { $_ -eq $env:USERDNSDOMAIN } | Select-Object -First 1
-if (-not $defaultDomain) { $defaultDomain = $domainList[0] }
+$defaultDomain = Get-DefaultDomain $domainList
 # The Domaine list and column only show when there's a choice to make.
 $showDomains = $domainList.Count -gt 1
 Write-Host ((Tr 'Domaines : {0}') -f ($domainList -join ', '))
 
 # Searches run in background runspaces, so the window stays responsive and can cancel them, and each domain is
-# searched on its own runspace, in parallel (up to 4 at once). The runspaces load the AD module once, in the
-# background, while the window opens. They follow the process's execution policy as it is, without being given it:
-# Get-ExecutionPolicy would load its module first, a tenth of a second of the start.
+# searched on its own runspace, in parallel. The runspaces load the AD module once, in the background, while the
+# window opens. They follow the process's execution policy as it is, without being given it: Get-ExecutionPolicy would
+# load its module first, a tenth of a second of the start.
 $searchModule = if ($useFakeAD) { "$PSScriptRoot\FakeAD\FakeAD.psm1" } else { 'ActiveDirectory' }
 $searchSessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
 $searchSessionState.ImportPSModule($searchModule)
-# Spare runspaces (up to twice as many) for the next searches while a cancelled query stuck on a DC ends on its own.
-$searchThreadCount = [Math]::Min([Math]::Max($domainList.Count, 1), 4)
-$searchPool = [runspacefactory]::CreateRunspacePool($searchThreadCount, 2 * $searchThreadCount, $searchSessionState, $Host)
+# The reads and changes in the background (Background.ps1) run on them too, so their number doesn't follow the domains':
+# opened at once, one per domain, at least 2 and at most 4; up to 8 as needed. A forest of one domain then doesn't run
+# a search, a Propriétés read and a change one after the other, and a cancelled query stuck on a DC ends on its own
+# while the next searches go on.
+$searchThreadCount = [Math]::Min([Math]::Max($domainList.Count, 2), 4)
+$searchPool = [runspacefactory]::CreateRunspacePool($searchThreadCount, 8, $searchSessionState, $Host)
 $null = $searchPool.BeginOpen($null, $null)
 
 # The window: an app bar, the actions on the selected computers, the search, then the results.
@@ -361,7 +580,7 @@ $windowXaml = @'
         <Button x:Name="act_ping" Margin="8,0,0,0" ToolTip="Dans la colonne En ligne, avec l'adresse IP (Ctrl+A pour tous les ordinateurs)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:activity}}<TextBlock x:Name="act_ping_label" Text="Vérifier en ligne" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="act_specs" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur (un à la fois, ou double-clic)" ToolTipService.ShowOnDisabled="True">
+        <Button x:Name="act_specs" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur (un à la fois)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:cpu}}<TextBlock x:Name="act_specs_label" Text="Caractéristiques" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <!-- Désactiver… or Activer, as the selected computers are (Update-MenuItem). -->
@@ -674,9 +893,9 @@ $windowXaml = @'
             <DataGridTemplateColumn Header="Système" SortMemberPath="OSBuild" Width="130">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <!-- Win 11 24H2, the full value in the tooltip, with what Repère adds about its support (a release it
-                       doesn't know yet, ESU). In orange once its support has ended; « Inconnu » when AD doesn't know
-                       (never logged on). Sorted by build. -->
+                  <!-- Win 11 24H2, the full value in the tooltip, with when its support ended or ends and what Repère adds
+                       about it (a release it doesn't know yet, ESU). In orange once its support has ended; « Inconnu »
+                       when AD doesn't know (never logged on). Sorted by build. -->
                   <TextBlock ToolTip="{Binding OSTip}">
                     <TextBlock.Text><Binding Path="OSShort"><Binding.TargetNullValue>Inconnu</Binding.TargetNullValue></Binding></TextBlock.Text>
                     <TextBlock.Style>
@@ -755,7 +974,8 @@ $windowXaml = @'
             </DataGridTemplateColumn>
           </DataGrid.Columns>
           <DataGrid.ContextMenu>
-            <!-- Grouped in submenus, Active Directory first. A group is enabled while one of its items is (Update-MenuItem). -->
+            <!-- Grouped in submenus, Active Directory first. A group is enabled while one of its items is (Update-MenuItem).
+                 Accès rapide, the actions the user pinned, goes above them (QuickAccess.ps1). -->
             <ContextMenu>
               <MenuItem x:Name="menu_group_ad" Header="Active Directory" HeaderTemplate="{StaticResource Menu.GroupHeader}"><MenuItem.Icon>{{icon:user}}</MenuItem.Icon>
                 <MenuItem x:Name="menu_properties" Header="Propriétés…" InputGestureText="Alt+Entrée" FontWeight="{DynamicResource R.FontWeightStrong}"><MenuItem.Icon>{{icon:monitor}}</MenuItem.Icon></MenuItem>
@@ -857,16 +1077,22 @@ $win.Add_SourceInitialized({
 $win.Width = 1180
 $win.Height = 760
 $win.MinHeight = 520
-# Wide enough for the action bar (its buttons square, and the selection text) and the search row. It
-# grows with the text size (Theme.ps1, Set-WindowMinSize), and with a wider font, as the action bar measures it
-# (Update-ActionLabel).
-$win.MinWidth = if ($showDomains) { 1142 } else { 1122 }
+function Get-MainMinWidth([bool]$ShowDomains) {
+    # Wide enough for the action bar (its buttons square, and the selection text) and the search row, its Domaine list
+    # with it when it shows. It grows with the text size (Theme.ps1, Set-WindowMinSize), and with a wider font, as the
+    # action bar measures it (Update-ActionLabel).
+    if ($ShowDomains) { 1142 } else { 1122 }
+}
+$win.MinWidth = Get-MainMinWidth $showDomains
 # Its size as it was closed, maximized or not, and the page it showed, in %APPDATA%\Repere\fenetre.json
 # (Save-WindowSetting). Always centered on the screen Repère was launched on, the one under the mouse pointer, where the
 # splash was: not where it was closed.
 $windowSettingPath = Get-SettingPath 'fenetre.json'
 $windowSetting = Read-JsonSetting $windowSettingPath Width, Height, Maximized, Page
-$placement = Get-WindowPlacement $windowSetting (Get-CursorWorkArea (Get-RepereLaunchCursor)) $win.Width $win.Height $win.MinWidth $win.MinHeight
+# Centered at the size its minimum will have at the text size chosen (Set-WindowMinSize, once it's loaded): centered
+# at 100 %'s, a larger text would then widen it past its screen's right edge.
+$placement = Get-WindowPlacement $windowSetting (Get-CursorWorkArea (Get-RepereLaunchCursor)) $win.Width $win.Height `
+    ($win.MinWidth * $script:Appearance.TextScale) ($win.MinHeight * $script:Appearance.TextScale)
 $win.WindowStartupLocation = 'Manual'
 $win.Left = $placement.Left
 $win.Top = $placement.Top
@@ -995,9 +1221,8 @@ function Show-Dialog {
     # -WithTextBox). Without it, there's only a Fermer button. -AltText: a second way to go on, between OK and
     # Annuler, which closes the dialog and runs -OnAlt with -State (Lire par DCOM, rather than Activer WinRM); -OtherText,
     # a third, after it, which runs -OnOther (Lire depuis SCCM).
-    # -Names: the computers concerned, as chips. -Details: a read-only box (BitLocker keys), so it can be selected and
-    # copied, under -DetailsLabel; with -SecretDetails, a Copier button by the label, and the box's own copy, copy it
-    # as every other secret (Register-SecretCopy). -Content: any element of the caller's (a report's rows).
+    # -Names: the computers concerned, as chips. -Details: a read-only box, so it can be selected and copied, under
+    # -DetailsLabel. -Content: any element of the caller's (a report's rows).
     # -TypeToConfirm: OK only once that's typed (a box to type it in, dialog_confirm), for what touches many objects at
     # once. -PickFrom: a list of -Content's whose ticks OK acts on, so OK waits for one (and for the number, with
     # -TypeToConfirm).
@@ -1020,7 +1245,6 @@ function Show-Dialog {
         [string]$Text,
         [string]$Details,
         [string]$DetailsLabel,
-        [switch]$SecretDetails,
         [System.Windows.UIElement]$Content,
         [string]$MessageName,
         [switch]$CancelIsDefault,
@@ -1107,7 +1331,7 @@ function Show-Dialog {
         $null = $body.Children.Add($Content)
     }
     if ($Details) {
-        if ($DetailsLabel -or $SecretDetails) {
+        if ($DetailsLabel) {
             $label = [System.Windows.Controls.TextBlock]::new()
             $label.Text = $DetailsLabel
             $label.SetResourceReference([System.Windows.FrameworkElement]::StyleProperty, 'Txt.Label')
@@ -1115,18 +1339,6 @@ function Show-Dialog {
             $label.VerticalAlignment = 'Center'
             $labelRow = [System.Windows.Controls.DockPanel]::new()
             $labelRow.Margin = '0,14,0,6'
-            if ($SecretDetails) {
-                # By the label, so copying the keys first is the obvious thing to do.
-                $copyButton = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
-<Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Name="dialog_details_copy" Style="{StaticResource Btn.Ghost}" Padding="8,2" MinHeight="0" FontSize="12" Margin="8,-4,0,-4"
-        ToolTip="Tout, hors de l'historique du Presse-papiers et effacé après une minute" AutomationProperties.Name="Copier">
-  <StackPanel Orientation="Horizontal">{{icon:copy:14}}<TextBlock Text="Copier" Margin="6,0,0,0"/></StackPanel>
-</Button>
-'@))
-                [System.Windows.Controls.DockPanel]::SetDock($copyButton, 'Right')
-                $null = $labelRow.Children.Add($copyButton)
-            }
             $null = $labelRow.Children.Add($label)
             $null = $body.Children.Add($labelRow)
         }
@@ -1141,9 +1353,8 @@ function Show-Dialog {
         $detailsBox.Padding = '10,8'
         $detailsBox.VerticalContentAlignment = 'Top'
         $detailsBox.VerticalScrollBarVisibility = 'Auto'
-        $detailsBox.Margin = if ($DetailsLabel -or $SecretDetails) { '0' } else { '0,14,0,0' }
+        $detailsBox.Margin = if ($DetailsLabel) { '0' } else { '0,14,0,0' }
         $null = $body.Children.Add($detailsBox)
-        if ($SecretDetails) { Register-SecretCopy $detailsBox $copyButton }
     }
     if ($WithTextBox) {
         $textBox = [System.Windows.Controls.TextBox]::new()
@@ -1522,21 +1733,121 @@ if (-not $useFakeAD) {
     })
 }
 
+function Update-DomainBox($Box, [string[]]$Domains, [string]$Default) {
+    # A Domaine list made again: Tous les domaines, then $Domains in their order. What it showed stays chosen while it's
+    # still offered, $Default otherwise. What stays isn't taken out and put back: the list doesn't lose its choice.
+    $wanted = @(Tr 'Tous les domaines') + @($Domains)
+    $shown = [string]$Box.SelectedItem
+    for ($i = $Box.Items.Count - 1; $i -ge 0; $i--) { if ($wanted -cnotcontains [string]$Box.Items[$i]) { $Box.Items.RemoveAt($i) } }
+    for ($i = 0; $i -lt $wanted.Count; $i++) {
+        if ($i -lt $Box.Items.Count -and [string]$Box.Items[$i] -ceq $wanted[$i]) { continue }
+        $at = $Box.Items.IndexOf($wanted[$i])
+        if ($at -ge 0) { $Box.Items.RemoveAt($at) }
+        $Box.Items.Insert($i, $wanted[$i])
+    }
+    $choice = if ($shown -and $wanted -ccontains $shown) { $shown } else { $Default }
+    if ([string]$Box.SelectedItem -cne $choice) { $Box.SelectedItem = $choice }
+}
+
+function Update-DomainList([string[]]$Domains) {
+    # The forest's answer, come once the window shows, in place of the list Repère started on (domaines.json's, or its
+    # own domain alone): what reads the list as it's used (a search of every domain, Groupes…, Prochain nom…,
+    # Paramètres) has it from now on, and the Domaine lists already made are made again. Going from one domain to
+    # several, or back, also shows or hides those lists and the Domaine column, and changes the window's minimum width;
+    # the columns' menu, made with the page, has its Domaine item from the next start. A toast says which domains came
+    # or went. $false when it's the same list.
+    $before = @($script:domainList)
+    if (($before -join ',') -ceq (@($Domains) -join ',')) { return $false }
+    $hadChoice = $script:showDomains
+    $script:domainList = @($Domains)
+    $script:defaultDomain = Get-DefaultDomain $Domains
+    $script:showDomains = $Domains.Count -gt 1
+    Update-DomainBox $script:comboBoxDomain $Domains $script:defaultDomain
+    # The Utilisateurs and Groupes pages made so far; the others read the list when they're made.
+    foreach ($page in @($script:SearchPages.Values)) {
+        $box = $page.Root.FindName("$($page.Prefix)_domain")
+        Update-DomainBox $box $Domains $script:defaultDomain
+        $box.Visibility = ConvertTo-Visibility $script:showDomains
+    }
+    if ($script:showDomains -ne $hadChoice) {
+        # The Ordinateurs page's list, taken out of its row when there was a single domain (ComputerPage.ps1).
+        $panel = $script:root.FindName('scope_panel')
+        if ($script:showDomains) { $panel.Children.Insert(0, $script:comboBoxDomain) }
+        else { $panel.Children.Remove($script:comboBoxDomain) }
+        Update-ColumnVisibility
+        $width = Get-MainMinWidth $script:showDomains
+        if ($script:BaseMinSize.ContainsKey($script:win)) {
+            $script:BaseMinSize[$script:win].Width = $width
+            Set-WindowMinSize $script:win
+        }
+        else { $script:win.MinWidth = $width }
+    }
+    # The search runspaces opened at once, as $searchThreadCount gives them for this many domains.
+    $null = $script:searchPool.SetMinRunspaces([Math]::Min([Math]::Max($Domains.Count, 2), 4))
+    Write-Host ((Tr 'Domaines : {0}') -f ($Domains -join ', '))
+    $added = @($Domains | Where-Object { $before -notcontains $_ })
+    $removed = @($before | Where-Object { $Domains -notcontains $_ })
+    $changes = @(
+        if ($added.Count -gt 1) { (Tr '{0} ajoutés') -f ($added -join ', ') } elseif ($added.Count) { (Tr '{0} ajouté') -f $added[0] }
+        if ($removed.Count -gt 1) { (Tr '{0} retirés') -f ($removed -join ', ') } elseif ($removed.Count) { (Tr '{0} retiré') -f $removed[0] }
+    )
+    if ($changes.Count) { Show-ActionNotice (Tr 'Domaines de la forêt') ($changes -join ' · ') }
+    $true
+}
+
+function Watch-DomainLookup {
+    # The forest's answer, when Repère started before it came (Resolve-DomainList): looked for four times a second once
+    # the window shows, the list updated with it (Update-DomainList) and saved for the next start. An error, or no answer
+    # in two minutes, is said in the console only: the list Repère started on stays.
+    $timer = [System.Windows.Threading.DispatcherTimer]::new()
+    $timer.Interval = [timespan]::FromMilliseconds(250)
+    $timer.Add_Tick({
+        param($timer)
+        $lookup = $script:DomainLookup
+        # Already read (by another watch).
+        if (-not $lookup) { $timer.Stop(); return }
+        $answer = Receive-DomainLookup $lookup
+        if (-not $answer) {
+            if ($lookup.Watch.Elapsed.TotalSeconds -lt 120) { return }
+            $answer = @{ Error = (Tr 'pas de réponse en {0} secondes') -f 120 }
+        }
+        $timer.Stop()
+        $script:DomainLookup = $null
+        if (-not $answer.Contains('Domains')) {
+            Write-Host ((Tr 'Domaines de la forêt non lus : {0}') -f $answer.Error)
+            return
+        }
+        Save-DomainList $script:DomainSource $answer.Domains
+        $null = Update-DomainList $answer.Domains
+    })
+    $timer.Start()
+}
+
+# The forest's answer, once the window shows, when Repère started before it came.
+if ($script:DomainLookup) { $win.Add_ContentRendered({ if ($script:DomainLookup) { Watch-DomainLookup } }) }
+
 # Paramètres is built the first time it's opened (most launches never do). When Repère closes, it closes with it.
+# WinRM is put back where Repère turned it on and only its windows used it, a few seconds at most (Exit-WinRMLease).
 $win.Add_Closing({
     $script:Settings.Exiting = $true
     if ($script:Settings.Window) { $script:Settings.Window.Close() }
     Save-WindowSetting
     Clear-SecretClipboard -Closing
+    Exit-WinRMLease
 })
 
+# Whether the window was maximized before it was reduced: closed from the taskbar while reduced, it opens again as it
+# was shown (Save-WindowSetting).
+$windowMaximized = [bool]$placement.Maximized
+$win.Add_StateChanged({ if ($script:win.WindowState -ne 'Minimized') { $script:windowMaximized = $script:win.WindowState -eq 'Maximized' } })
+
 function Save-WindowSetting {
-    # The window's size (its normal one when it's maximized or reduced), and the page shown. Not its place: it opens
-    # centered on the screen it's launched on.
+    # The window's size (its normal one when it's maximized or reduced), whether it's maximized (or was, before it was
+    # reduced), and the page shown. Not its place: it opens centered on the screen it's launched on.
     $bounds = if ($script:win.WindowState -eq 'Normal') { [System.Windows.Rect]::new($script:win.Left, $script:win.Top, $script:win.ActualWidth, $script:win.ActualHeight) } else { $script:win.RestoreBounds }
     $setting = [ordered]@{}
     if (-not $bounds.IsEmpty) { $setting.Width = [Math]::Round($bounds.Width); $setting.Height = [Math]::Round($bounds.Height) }
-    $setting.Maximized = $script:win.WindowState -eq 'Maximized'
+    $setting.Maximized = if ($script:win.WindowState -eq 'Minimized') { $script:windowMaximized } else { $script:win.WindowState -eq 'Maximized' }
     $setting.Page = if ($script:UserPage.Shown) { 'users' } elseif ($script:GroupPage.Shown) { 'groups' } else { 'computers' }
     Save-JsonSetting $script:windowSettingPath $setting
 }
@@ -1545,23 +1856,25 @@ function Save-WindowSetting {
 # answer kept in version.json: GitHub limits how often an address may ask, and a team often shares one). Nothing is
 # said when there's none, or when GitHub can't be reached (no Internet, a proxy): it's asked again at the next start.
 # Not with the fake AD (a demo, the tests), unless $env:REPERE_UPDATE_RELEASE gives GitHub's answer (the UI tests', not
-# kept); never with -NoUpdateCheck.
+# kept); never with -NoUpdateCheck. That variable counts with the fake AD only (Get-TestHook): on a real domain it can't
+# point the check, and the notice with its link, at an answer of its own.
 $updateCheckScript = {
     param([string]$Answer)
     if ($Answer) { return $Answer | ConvertFrom-Json }
     Invoke-RestMethod -Uri 'https://api.github.com/repos/reperedev/Repere/releases/latest' -Headers @{ 'User-Agent' = 'Repere' } -TimeoutSec 10 -ErrorAction Stop
 }.ToString()
 $releaseCheckPath = Get-SettingPath 'version.json'
-if (-not $NoUpdateCheck -and (-not $useFakeAD -or $env:REPERE_UPDATE_RELEASE)) {
-    $lastCheck = if (-not $env:REPERE_UPDATE_RELEASE) { Read-ReleaseCheck $releaseCheckPath ([datetime]::UtcNow) }
+$script:updateAnswer = Get-TestHook UPDATE_RELEASE
+if (-not $NoUpdateCheck -and (-not $useFakeAD -or $script:updateAnswer)) {
+    $lastCheck = if (-not $script:updateAnswer) { Read-ReleaseCheck $releaseCheckPath ([datetime]::UtcNow) }
     if ($lastCheck) { Update-ReleaseNotice (Get-NewerRelease $lastCheck $script:RepereVersion) }
     else {
         $win.Add_ContentRendered({
-            Start-BackgroundAction $script:updateCheckScript @{ Answer = "$env:REPERE_UPDATE_RELEASE" } 20 {
+            Start-BackgroundAction $script:updateCheckScript @{ Answer = "$script:updateAnswer" } 20 {
                 param($output, $failure)
                 if ($failure) { Write-Verbose "Nouvelle version non vérifiée : $failure"; return }
                 $release = @($output)[0]
-                if (-not $env:REPERE_UPDATE_RELEASE) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
+                if (-not $script:updateAnswer) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
                 Update-ReleaseNotice (Get-NewerRelease $release $script:RepereVersion)
             }
         })
@@ -1612,5 +1925,15 @@ if ($env:REPERE_STRICT) {
 # Started: from here, the trap at the top lets an error be written and the script carry on.
 $script:RepereStarting = $false
 $null = $win.ShowDialog()
+
+# Redémarrer Repère (Paramètres): the window is closed and everything saved, so the new one starts only now, with the
+# options this one had and the same environment. Never when the close was cancelled: ShowDialog hasn't returned then.
+if ($script:RestartRequested) {
+    try {
+        $start = Get-RepereRestartStart (Get-Process -Id $PID).Path $PSCommandPath $PSBoundParameters
+        $null = Start-Process -FilePath $start.FilePath -ArgumentList $start.Arguments -WindowStyle Hidden -ErrorAction Stop
+    }
+    catch { Exit-Repere ((Tr 'Repère n''a pas pu redémarrer : {0}. Relancez-le.') -f $_.Exception.Message) }
+}
 
 if ($env:REPERE_STRICT) { Write-StrictError }

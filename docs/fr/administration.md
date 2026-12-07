@@ -46,7 +46,7 @@ Repère ne demande aucun droit de plus que la console : chaque action réussit s
 | Utilisateurs : déverrouiller, nouveau mot de passe, groupes | les droits délégués au soutien sur ces comptes et ces groupes. |
 | Utilisateurs : supprimer de l'AD | *Supprimer* sur ces comptes, ou *Supprimer des objets Utilisateur* sur leur OU ; et *Supprimer la sous-arborescence* pour un compte qui contient des objets (appareils ActiveSync…). Voir [Supprimer des utilisateurs](#supprimer-des-utilisateurs). |
 | Outils à distance, Caractéristiques, Redémarrer | être administrateur de l'ordinateur. Caractéristiques et PowerShell à distance utilisent WinRM, ou DCOM. |
-| Prochain nom avec SCCM | la console Configuration Manager sur l'ordinateur où Repère est ouvert, et des droits de lecture sur SCCM. |
+| Prochain nom avec SCCM, Caractéristiques lues depuis SCCM | la console Configuration Manager sur l'ordinateur où Repère est ouvert, et des droits de lecture sur SCCM. |
 
 ### WinRM
 
@@ -78,9 +78,11 @@ Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fa
 | `parametres.json` | **Déplacer vers**, le site SCCM, la langue, et la dernière version lancée, pour montrer **Nouveautés** une fois par mise à jour |
 | `recherche.json` | le domaine, le type de recherche et les recherches récentes |
 | `redemarrage.json` | le délai et le message de **Redémarrer…** |
-| `motdepasse.json` | le choix de mot de passe, et le mot de passe par défaut, chiffré pour votre compte Windows |
+| `motdepasse.json` | le choix de mot de passe, le nombre de mots d'un mot de passe généré, et le mot de passe par défaut, chiffré pour votre compte Windows |
 | `prochainnom.json` | les modèles récents, les domaines cochés et les options de **Prochain nom…** |
+| `accesrapide.json` | les actions épinglées dans **Accès rapide**, en haut du clic droit, dans leur ordre |
 | `fenetre.json` | la taille et la place de la fenêtre, et la page affichée |
+| `domaines.json` | les domaines de la forêt lus la dernière fois, pour démarrer sans attendre le contrôleur de domaine |
 
 Supprimer un fichier, Repère fermé, remet sa partie par défaut. Un fichier illisible est gardé tel quel et mis de côté sous `.illisible` au prochain enregistrement.
 

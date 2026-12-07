@@ -1,6 +1,7 @@
 ﻿# Déplacer vers…: which OUs a domain offers (ComputerActions.ps1's Get-MoveTarget), never Domain Controllers, only those
 # under -MoveRoots or the OUs chosen in Paramètres, each domain its own, even a child domain whose DNs end like its
-# parent's. The dialog itself is tested by Test-RepereUI.ps1's Actions and MoveRootsLong sessions.
+# parent's. And how Paramètres saves the OUs chosen (SettingsWindow.ps1's Save-MoveRoot). The dialog itself is tested by
+# Test-RepereUI.ps1's Actions and MoveRootsLong sessions.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
@@ -13,7 +14,7 @@ BeforeAll {
     }
 
     function New-OuInfo([string]$DomainDN, [string[]]$OUs, [string]$Computers = "CN=Computers,$DomainDN") {
-        # A domain's OUs as the OU cache keeps them (ComputerActions.ps1's $ouLoadScript).
+        # A domain's OUs as the OU cache keeps them (OuTree.ps1's Read-DomainOU).
         [pscustomobject]@{
             DomainDN = $DomainDN; Computers = $Computers; Error = $null
             OUs = @(foreach ($ou in $OUs) { [pscustomobject]@{ Name = ($ou -split ',')[0] -replace '^OU=', ''; DistinguishedName = "$ou,$DomainDN" } })
@@ -69,5 +70,52 @@ Describe 'Get-MoveTarget' {
         $script:moveRootList = @('OU=Postes,DC=nom,DC=local')
         try { @(Get-MoveTarget 'nom.local').DN | Should -Be @('OU=Postes,DC=nom,DC=local') }
         finally { $script:ouCache.Remove('nom.local') }
+    }
+}
+
+Describe 'Save-MoveRoot: two Repère open at once keep each other''s Déplacer vers' {
+    BeforeEach {
+        $script:SavedSettingsPath = $script:SettingsPath
+        $script:SettingsPath = Join-Path $TestDrive "$([guid]::NewGuid())\parametres.json"
+        # This Repère read Postes as it started; another one added Serveurs since, and chose English.
+        Save-JsonSetting $SettingsPath ([ordered]@{ MoveRoots = @('OU=Postes,DC=demo,DC=local', 'OU=Serveurs,DC=demo,DC=local'); Language = 'en'; SccmSite = 'DEM' })
+        $script:moveRootList = @('OU=Postes,DC=demo,DC=local')
+    }
+    AfterEach { $script:SettingsPath = $script:SavedSettingsPath }
+
+    It 'Adds an OU to those the file holds now, and leaves the rest of the file as it is' {
+        $roots = @(Save-MoveRoot 'OU=Kiosques,DC=demo,DC=local' $true)
+        $roots -join ' | ' | Should -BeExactly 'OU=Postes,DC=demo,DC=local | OU=Serveurs,DC=demo,DC=local | OU=Kiosques,DC=demo,DC=local'
+        $saved = Read-JsonSetting $SettingsPath
+        @($saved.MoveRoots) -join ' | ' | Should -BeExactly ($roots -join ' | ')
+        "$($saved.Language) $($saved.SccmSite)" | Should -BeExactly 'en DEM'
+    }
+
+    It 'Removes only the OUs given' {
+        @(Save-MoveRoot 'OU=Postes,DC=demo,DC=local' $false) -join ' | ' | Should -BeExactly 'OU=Serveurs,DC=demo,DC=local'
+        @(Save-MoveRoot @('OU=Serveurs,DC=demo,DC=local') $false).Count | Should -Be 0
+        @((Read-JsonSetting $SettingsPath).MoveRoots).Count | Should -Be 0
+    }
+
+    It 'An OU added takes the place of those under it' {
+        @(Save-MoveRoot 'DC=demo,DC=local' $true) -join ' | ' | Should -BeExactly 'DC=demo,DC=local'
+    }
+
+    It 'Starts from the OUs this Repère has when the file can''t be read' {
+        Set-Content -LiteralPath $SettingsPath -Value '{ "MoveRoots": [' -Encoding utf8
+        Mock Write-Host { }
+        @(Save-MoveRoot 'OU=Kiosques,DC=demo,DC=local' $true) -join ' | ' | Should -BeExactly 'OU=Postes,DC=demo,DC=local | OU=Kiosques,DC=demo,DC=local'
+        Test-Path -LiteralPath "$SettingsPath.illisible" | Should -BeTrue
+    }
+
+    It 'Gives the OUs as they were when it can''t save, so the boxes show what''s saved: here, the file kept open by another program' {
+        Mock Write-Host { }
+        $held = [System.IO.File]::Open($SettingsPath, 'Open', 'Read', 'None')
+        try { @(Save-MoveRoot 'OU=Kiosques,DC=demo,DC=local' $true) -join ' | ' | Should -BeExactly 'OU=Postes,DC=demo,DC=local' }
+        finally { $held.Dispose() }
+        $saved = Read-JsonSetting $SettingsPath
+        @($saved.MoveRoots) -join ' | ' | Should -BeExactly 'OU=Postes,DC=demo,DC=local | OU=Serveurs,DC=demo,DC=local'
+        "$($saved.Language) $($saved.SccmSite)" | Should -BeExactly 'en DEM'
+        Test-Path -LiteralPath "$SettingsPath.illisible" | Should -BeFalse
     }
 }

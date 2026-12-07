@@ -136,7 +136,7 @@ Describe 'Read-RestartSetting: the saved defaults' {
     }
 }
 
-Describe 'Invoke-ComputerRestart: the command sent to shutdown.exe' {
+Describe 'Confirm-ComputerRestart: the command sent to shutdown.exe' {
     BeforeAll {
         function Start-Shutdown { param([string]$Title, [string]$Kind, $Computer, [string[]]$Arguments) $script:Started = @{ Kind = $Kind; Arguments = $Arguments } }
         $script:Computer = [pscustomobject]@{ ComputerName = 'ORD-05'; HostName = 'ORD-05.demo.local' }
@@ -146,21 +146,116 @@ Describe 'Invoke-ComputerRestart: the command sent to shutdown.exe' {
 
     It 'Restarts the computer by its DNS name, after the delay, with the message, closing the apps' {
         function Show-RestartDialog { @{ Seconds = 300; Message = 'Dans 5 minutes.' } }
-        Invoke-ComputerRestart $script:Computer
+        Confirm-ComputerRestart $script:Computer
         $script:Started.Kind | Should -BeExactly 'restart'
         $script:Started.Arguments | Should -Be '/r', '/f', '/m', '\\ORD-05.demo.local', '/t', '300', '/c', 'Dans 5 minutes.'
     }
 
     It 'Sends no /c without a message' {
         function Show-RestartDialog { @{ Seconds = 0; Message = '' } }
-        Invoke-ComputerRestart $script:Computer
+        Confirm-ComputerRestart $script:Computer
         $script:Started.Arguments | Should -Be '/r', '/f', '/m', '\\ORD-05.demo.local', '/t', '0'
     }
 
     It 'Sends nothing when the dialog is cancelled' {
         function Show-RestartDialog { $null }
-        Invoke-ComputerRestart $script:Computer
+        Confirm-ComputerRestart $script:Computer
         $script:Started | Should -BeNullOrEmpty
+    }
+
+    It 'Gives the dialog its warnings, and still restarts when it is confirmed: it warns, never refuses (S6)' {
+        function Show-RestartDialog { param($Computer, $Owner, $Icon, [string[]]$Warnings) $script:Warned = $Warnings; @{ Seconds = 60; Message = '' } }
+        Confirm-ComputerRestart $script:Computer $null $null @('⚠ ORD-05 est un serveur')
+        $script:Warned | Should -Be '⚠ ORD-05 est un serveur'
+        $script:Started.Arguments | Should -Be '/r', '/f', '/m', '\\ORD-05.demo.local', '/t', '60'
+    }
+}
+
+Describe 'Get-RestartWarning: what Redémarrer… warns of (S6)' {
+    It 'Says nothing of a workstation' {
+        Get-RestartWarning 'ORD-05' @{ Skipped = @(); System = 'Windows 11 Pro' } '' | Should -BeNullOrEmpty
+        Get-RestartWarning 'ORD-05' @{ Skipped = @(); System = '' } '' | Should -BeNullOrEmpty
+    }
+
+    It 'Warns of a domain controller, once, though it runs a server system' {
+        $lines = @(Get-RestartWarning 'DC-01' @{ Skipped = @('DC-01 (contrôleur de domaine)'); System = 'Windows Server 2022 Standard' } '')
+        $lines | Should -HaveCount 1
+        $lines[0] | Should -BeLike '⚠ DC-01 est un contrôleur de domaine*'
+    }
+
+    It 'Warns of the computer Repère runs on' {
+        $lines = @(Get-RestartWarning 'PC-001' @{ Skipped = @("PC-001 (l'ordinateur où Repère est ouvert)"); System = 'Windows 11 Pro' } '')
+        $lines | Should -Be '⚠ PC-001 est l''ordinateur où Repère est ouvert : Repère se fermera avec lui.'
+    }
+
+    It 'Warns of a server that is not a domain controller, with its system' {
+        Get-RestartWarning 'SRV-FICHIERS' @{ Skipped = @(); System = 'Windows Server 2019 Standard' } '' |
+            Should -Be '⚠ SRV-FICHIERS est un serveur (Windows Server 2019 Standard) : son redémarrage coupe les services qu''il rend.'
+    }
+
+    It 'Says what AD could not tell, with its reason, whatever the computer is' {
+        $line = Get-RestartWarning 'ORD-05' @{ Skipped = @('ORD-05 (contrôleur de domaine ou non, AD ne le dit pas : délai dépassé)'); System = '' } ''
+        $line | Should -Be '⚠ ORD-05 : contrôleur de domaine ou non, AD ne le dit pas : délai dépassé'
+    }
+
+    It 'Says the read failed, and still lets the restart go' {
+        Get-RestartWarning 'ORD-05' $null 'pas de réponse' | Should -Be '⚠ ORD-05 : on ne sait pas si c''est un contrôleur de domaine ou un serveur (pas de réponse)'
+    }
+}
+
+Describe 'Invoke-ComputerRestart: what the computer is is read before the dialog (S6)' {
+    BeforeAll {
+        $script:Computer = [pscustomobject]@{ ComputerName = 'DC-01'; HostName = 'DC-01.demo.local'; DistinguishedName = 'CN=DC-01,OU=Domain Controllers,DC=demo,DC=local'; Domain = 'demo.local' }
+        function Start-WindowRead { param($Kind, $Command, $Arguments, $Functions, $Variables, $OnDone, $Context, $Timeout, $Target, $Owner) $script:Read = @{ Kind = $Kind; Command = $Command; Arguments = $Arguments; Functions = $Functions; Target = $Target; Owner = $Owner }; & $OnDone $Context $script:Guard $script:Problem }
+        function Confirm-ComputerRestart { param($Computer, $Owner, $Icon, [string[]]$Warnings) $script:Confirmed = $Warnings }
+        # ComputerActions.ps1's: it loads only with the window.
+        function ConvertTo-ReadComputer($Computers) { foreach ($computer in $Computers) { @{ ComputerName = $computer.ComputerName; DistinguishedName = $computer.DistinguishedName; Domain = $computer.Domain } } }
+        $script:Self = @{}
+    }
+
+    It 'Reads the computer alone, with what Get-ComputerGuard needs, and hands the warnings to the dialog' {
+        $script:Guard = @{ Skipped = @('DC-01 (contrôleur de domaine)'); System = 'Windows Server 2022 Standard' }
+        $script:Problem = $null
+        Invoke-ComputerRestart $script:Computer $null $null
+        $script:Read.Command | Should -BeExactly 'Read-RestartGuard'
+        # One at a time for this computer, not for every computer (B5).
+        $script:Read.Target | Should -BeExactly $script:Computer.DistinguishedName
+        @($script:Read.Arguments[0]) | Should -HaveCount 1
+        $script:Read.Arguments[0][0].DistinguishedName | Should -BeExactly $script:Computer.DistinguishedName
+        $script:Read.Functions | Should -Contain 'Get-ComputerGuard'
+        $script:Confirmed | Should -BeLike '⚠ DC-01 est un contrôleur de domaine*'
+    }
+
+    It 'Goes on to the dialog, with a warning, when the read fails' {
+        $script:Guard = $null
+        $script:Problem = 'pas de réponse'
+        Invoke-ComputerRestart $script:Computer $null $null
+        $script:Confirmed | Should -BeLike '⚠ DC-01 : on ne sait pas*(pas de réponse)'
+    }
+}
+
+Describe 'Read-RestartGuard, with the fake AD' {
+    BeforeAll {
+        Import-RepereFakeAD
+        # ComputerActions.ps1 loads only with the window, and Test-SelfAccount is the main script's: the functions alone,
+        # from their source (as ComputerGuard.Tests.ps1).
+        $actions = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        foreach ($function in @(
+            @{ Ast = $actions; Name = 'Get-DomainControllerDN' }, @{ Ast = $actions; Name = 'Get-SelfComputerDN' }, @{ Ast = $actions; Name = 'Get-ComputerGuard' },
+            @{ Ast = $main; Name = 'Test-SelfAccount' }, @{ Ast = (Get-RepereScriptAst (Join-Path $script:RepereSource 'GroupsDialog.ps1')); Name = 'Get-DomainOfDN' })) {
+            $definition = $function.Ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $function.Name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $script:Self = @{ Computer = @('PC-AILLEURS'); ComputerDN = ''; ComputerDomain = 'demo.local'; User = ''; UserDomain = '' }
+    }
+
+    It 'Tells a domain controller by Get-ComputerGuard''s words, and reads the system of any computer' {
+        $row = @{ ComputerName = 'DC1'; Domain = 'demo.local'; DistinguishedName = 'CN=DC1,OU=Domain Controllers,DC=demo,DC=local' }
+        (Read-RestartGuard @($row)).Skipped | Should -Be @('DC1 (contrôleur de domaine)')
+        $workstation = Read-RestartGuard @(@{ ComputerName = 'ORD-02'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-02,OU=Postes,DC=demo,DC=local' })
+        @($workstation.Skipped) | Should -HaveCount 0
+        $workstation.System | Should -BeOfType [string]
     }
 }
 

@@ -18,6 +18,7 @@ Describe 'ConvertTo-FrenchError: the messages it knows' {
         @{ English = 'The server is not operational'; French = 'Le serveur ne répond pas' }
         @{ English = 'The specified account name is already a member of the group'; French = 'Déjà membre du groupe' }
         @{ English = 'The RPC server is unavailable'; French = "Le serveur RPC n'est pas disponible" }
+        @{ English = 'The target principal name is incorrect'; French = "Le nom du principal cible est incorrect : l'ordinateur joint n'est pas celui que ce nom désigne" }
         @{ English = 'Unable to contact the server. This may be because this server does not exist, it is currently down, or it does not have the Active Directory Web Services running'
            French = "Le serveur ne répond pas : il n'existe pas, il est arrêté ou les services Web Active Directory n'y fonctionnent pas" }
     ) {
