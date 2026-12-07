@@ -3,10 +3,10 @@
 ## 0.16.1 — à venir
 
 ### Utilisateurs
-- **Les utilisateurs se suppriment de l'AD** : **Supprimer de l'AD…**, au clic droit, dans la barre d'actions, avec Suppr ou dans **Propriétés**, pour un ou plusieurs comptes. La confirmation dit si la forêt peut rendre un compte supprimé (corbeille AD), et ce que chacun emporte ou laisse derrière lui : encore actif, groupes protégés, boîte aux lettres, Entra ID, subordonnés, dossier de base. **Annuler** est le bouton par défaut.
+- **Les utilisateurs peuvent être supprimés de l'AD** : **Supprimer de l'AD…**, au clic droit, dans la barre d'actions, avec Suppr ou dans **Propriétés**, pour un ou plusieurs comptes. La confirmation dit si la forêt peut rendre un compte supprimé (corbeille AD), et ce que chacun emporte ou laisse derrière lui : encore actif, groupes protégés, boîte aux lettres, Entra ID, subordonnés, dossier de base. **Annuler** est le bouton par défaut.
   - Repère laisse de côté le compte qui l'ouvre, les comptes intégrés, les approbations entre domaines et les comptes protégés contre la suppression accidentelle ; le reste est votre décision.
 - **Avant chaque suppression, Repère enregistre la fiche du compte** (SID, groupes, responsable, dossiers…) en JSON dans `%APPDATA%\Repere\Suppressions`, pour le recréer ou remettre ce qu'une restauration sans la corbeille AD perd. Sans fiche, le compte n'est pas supprimé.
-- **Paramètres › Mots de passe choisit combien de mots a un mot de passe généré** : de 2 à 6, 3 par défaut, tirés de listes d'environ 200 mots faciles à dicter (Pomme-Nuage-Lapin-47).
+- **Vous choisissez combien de mots a un mot de passe généré**, dans **Paramètres › Mots de passe** : de 2 à 6, 3 par défaut, tirés de listes d'environ 200 mots faciles à dicter (Pomme-Nuage-Lapin-47).
   - Les mots qui se dictent mal n'y sont plus : un accent perdu (Velo pour Vélo) ou un mot qui sonne comme un autre. Jamais moins de 14 caractères, pour que le domaine l'accepte.
 - **Nouveau mot de passe… dit pourquoi « Doit le changer » est imposé** pour un mot de passe généré ou celui par défaut.
 - **Une recherche qui ne trouve qu'un compte le sélectionne**, et **Déverrouiller** devient le bouton principal quand ce compte est verrouillé (**Propriétés…** le reste dans les autres cas).
@@ -21,21 +21,27 @@
 - **Désactiver…, Nouveau mot de passe… et Retirer d'un groupe… disent ce que le compte a de sensible** : adminCount = 1, l'Administrateur intégré, krbtgt (sa réinitialisation invalide les tickets Kerberos du domaine et se fait deux fois), et, quand vous retirez votre propre compte d'un groupe privilégié, que vous pourriez ne plus pouvoir l'y remettre. Rien n'est refusé : la confirmation porte les faits.
 
 ### Ordinateurs
-- **Accès rapide, en haut du clic droit, garde vos actions à un clic** : un clic droit sur une action, dans son sous-menu ou dans Accès rapide (ou Maj+F10, ou la touche Menu), l'épingle ou la retire, sans fermer le menu ; glissez une action épinglée, ou utilisez Alt+↑ et Alt+↓, pour changer sa place. Au départ **Propriétés…**, **Caractéristiques…**, **Bureau à distance** et **Copier le nom** ; les sous-menus gardent toutes les actions, et la liste de chacun est gardée dans accesrapide.json.
-- **Un double-clic sur un ordinateur ouvre ses Propriétés** : comme Alt+Entrée, et comme pour un utilisateur ou un groupe. **Caractéristiques…** est dans leur carte **Système**, au clavier aussi, même quand un autre ordinateur est sélectionné.
-- **Les valeurs en orange disent pourquoi dans leur infobulle** : dans **Système**, la date de fin de support de cette version ou de cette édition de Windows ; dans **Dernière connexion**, « probablement inutilisé » après 90 jours sans connexion, ou pour un ordinateur jamais connecté. Dans la grille comme dans **Propriétés**, où **Mot de passe du compte** dit aussi pourquoi il est en orange : inchangé depuis 60 jours, l'ordinateur n'a sans doute pas contacté le domaine depuis.
+- **Accès rapide, en haut du clic droit, garde vos actions à un clic** : au départ **Propriétés…**, **Caractéristiques…**, **Bureau à distance** et **Copier le nom**. Les sous-menus gardent toutes les actions.
+  - Pour épingler une action ou la retirer, faites un clic droit dessus, dans son sous-menu ou dans Accès rapide (ou Maj+F10, ou la touche Menu) : le menu reste ouvert.
+  - Pour changer sa place, glissez-la, ou utilisez Alt+↑ et Alt+↓.
+  - Chacun a sa liste, gardée dans `accesrapide.json`.
+- **Un double-clic sur un ordinateur ouvre ses Propriétés** : comme Alt+Entrée, et comme pour un utilisateur ou un groupe. **Caractéristiques…** est dans leur carte **Système**, et ouvre celles de cet ordinateur même si un autre est sélectionné dans la grille.
+- **Les valeurs en orange disent pourquoi dans leur infobulle**, dans la grille comme dans **Propriétés** :
+  - **Système** : la date de fin de support de cette version ou de cette édition de Windows ;
+  - **Dernière connexion** : « probablement inutilisé » après 90 jours sans connexion, ou pour un ordinateur jamais connecté ;
+  - **Mot de passe du compte**, dans **Propriétés** : inchangé depuis 60 jours, l'ordinateur n'a sans doute pas contacté le domaine depuis.
 - **Windows 11 26H2 et 26H1 sont reconnus** : la colonne **Système**, **Propriétés** et Caractéristiques les nomment et disent quand leur support se termine, au lieu de leur seul build.
-- **Caractéristiques s'ouvre plus vite** : plus de ping avant chaque lecture (seulement pour expliquer un échec), la connexion choisie par la vérification (WinRM ou DCOM, ou **Lire par DCOM**) est utilisée directement, et l'ordinateur et son système ne sont plus lus deux fois.
+- **Caractéristiques s'ouvre plus vite** : Repère ne fait plus de ping avant chaque lecture (seulement pour expliquer un échec), passe directement par la connexion retenue à la vérification (WinRM, DCOM, ou **Lire par DCOM**), et ne lit plus deux fois l'ordinateur et son système.
 - **Caractéristiques met à part les cartes réseau virtuelles** : les adresses des cartes virtuelles (Hyper-V vEthernet, VPN, WSL, VirtualBox ou VMware en réseau privé hôte, bouclage) sont sous « Cartes virtuelles », en grisé, après celle de la carte physique, qui est celle du résumé de la section.
 - **Chaque alerte de Caractéristiques mène à sa section** : « Aller à … » (clic, ou Tab puis Entrée) déplie la section si besoin et l'affiche.
-- **Un enregistrement DNS périmé est dit comme tel** : quand un autre ordinateur répond au nom (erreur Kerberos 0x80090322), Caractéristiques et les actions à distance le disent, au lieu d'un ordinateur éteint ou d'un pare-feu.
+- **Repère signale un enregistrement DNS périmé** : quand un autre ordinateur répond au nom (erreur Kerberos 0x80090322), Caractéristiques et les actions à distance le disent, au lieu d'un ordinateur éteint ou d'un pare-feu.
 
 ### Ordinateurs, Utilisateurs et Groupes
 - **En contraste élevé de Windows, Repère prend les couleurs de Windows**, quel que soit le thème choisi, et les suit si le contraste change pendant que Repère est ouvert.
 - **Les lecteurs d'écran annoncent les zones de recherche et de filtre par leur indication** (« Description (ex. accueil) »…), au lieu d'une zone sans nom.
 
 ### Paramètres
-- **Redémarrer Repère après un changement de langue** : un bouton sous la langue ferme Repère (réglages enregistrés, WinRM remis comme avant) puis le relance dans la langue choisie, avec les mêmes options de lancement.
+- **Un bouton redémarre Repère après un changement de langue** : **Redémarrer Repère**, sous la langue, ferme Repère (réglages enregistrés, WinRM remis comme avant) puis le relance dans la langue choisie, avec les mêmes options de lancement.
 
 ### Corrections
 

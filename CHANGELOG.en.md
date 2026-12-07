@@ -7,8 +7,8 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ### Users
 - **Users can be deleted from AD**: **Delete from AD…**, from the right-click menu, the action bar, Del or **Properties**, for one or more accounts. The confirmation says whether the forest can give a deleted account back (AD Recycle Bin), and what each one takes with it or leaves behind: still enabled, protected groups, mailbox, Entra ID, direct reports, home folder. **Cancel** is the default button.
   - Repère leaves out the account it runs as, built-in accounts, trusts between domains and accounts protected from accidental deletion; the rest is your call.
-- **Before each delete, Repère saves the account's record** (SID, groups, manager, folders…) as JSON in `%APPDATA%\Repere\Suppressions`, to recreate it or put back what a restore without the AD Recycle Bin loses. Without a record, the account isn't deleted.
-- **Settings › Passwords chooses how many words a generated password has**: 2 to 6, 3 by default, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-47).
+- **Before each deletion, Repère saves the account's record** (SID, groups, manager, folders…) as JSON in `%APPDATA%\Repere\Suppressions`, to recreate it or put back what a restore without the AD Recycle Bin loses. Without a record, the account isn't deleted.
+- **You choose how many words a generated password has**, in **Settings › Passwords**: 2 to 6, 3 by default, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-47).
   - Words that are hard to dictate are gone, such as one that sounds like another. Never under 14 characters, so the domain accepts it.
 - **New password… says why "Must change it at next logon" is forced** for a generated or default password.
 - **A search that finds one account selects it**, and **Unlock** becomes the primary button when that account is locked out (**Properties…** stays primary otherwise).
@@ -23,21 +23,27 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Disable…, New password… and Remove from a group… say what makes an account sensitive**: adminCount = 1, the built-in Administrator, krbtgt (resetting it invalidates the domain's Kerberos tickets and is done twice), and, when you remove your own account from a privileged group, that you may not be able to put it back. Nothing is refused: the confirmation carries the facts.
 
 ### Computers
-- **Quick access, at the top of the right-click menu, keeps your actions one click away**: right-clicking an action, in its submenu or in Quick access (or Shift+F10, or the Menu key), pins or unpins it without closing the menu; drag a pinned action, or use Alt+↑ and Alt+↓, to change its place. To begin with **Properties…**, **Specifications…**, **Remote Desktop** and **Copy name**; the submenus keep every action, and each user's list is kept in accesrapide.json.
-- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in their **OS** card, by the keyboard too, even when another computer is selected.
-- **Values in orange say why in their tooltip**: in **OS**, the end of support date for this version or this edition of Windows; in **Last logon**, "probably unused" after 90 days without a logon, or for a computer that never logged on. In the grid as in **Properties**, where **Account password** also says why it's in orange: unchanged for 60 days, the computer probably hasn't contacted the domain since.
+- **Quick access, at the top of the right-click menu, keeps your actions one click away**: to begin with **Properties…**, **Specifications…**, **Remote Desktop** and **Copy name**. The submenus keep every action.
+  - To pin or unpin an action, right-click it, in its submenu or in Quick access (or Shift+F10, or the Menu key): the menu stays open.
+  - To change its place, drag it, or use Alt+↑ and Alt+↓.
+  - Each user has their own list, kept in `accesrapide.json`.
+- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in their **OS** card, and opens that computer's, even if another one is selected in the grid.
+- **Values in orange say why in their tooltip**, in the grid as in **Properties**:
+  - **OS**: the end of support date for this version or this edition of Windows;
+  - **Last logon**: "probably unused" after 90 days without a logon, or for a computer that never logged on;
+  - **Account password**, in **Properties**: unchanged for 60 days, the computer probably hasn't contacted the domain since.
 - **Windows 11 26H2 and 26H1 are recognized**: the **OS** column, **Properties** and Specifications name them and say when their support ends, instead of only their build.
-- **Specifications opens faster**: no more ping before each read (only to explain a failure), the connection the check chose (WinRM or DCOM, or **Read over DCOM**) is used directly, and the computer and its system are no longer read twice.
+- **Specifications opens faster**: Repère no longer pings before each read (only to explain a failure), goes straight through the connection the check settled on (WinRM, DCOM, or **Read over DCOM**), and no longer reads the computer and its system twice.
 - **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted, after the physical adapter's, which is the one in the section's summary.
 - **Each alert in Specifications leads to its section**: "Go to …" (click, or Tab then Enter) opens the section if it's collapsed and brings it into view.
-- **A stale DNS record is said as such**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
+- **Repère points out a stale DNS record**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
 
 ### Computers, Users and Groups
 - **In Windows high contrast, Repère uses Windows' colors**, whatever the theme chosen, and follows a change of contrast while Repère is open.
 - **Screen readers announce the search and filter boxes by their hint** (e.g. "Description (ex. accueil)"), instead of as an unnamed box.
 
 ### Settings
-- **Restart Repère after a language change**: a button under the language closes Repère (settings saved, WinRM put back) and starts it again in the language chosen, with the same launch options.
+- **A button restarts Repère after a language change**: **Restart Repère**, under the language, closes Repère (settings saved, WinRM put back) and starts it again in the language chosen, with the same launch options.
 
 ### Fixes
 

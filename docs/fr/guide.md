@@ -166,7 +166,7 @@ Avec plusieurs comptes, elle compte ce qu'il faut vérifier (« À vérifier : 2
 - synchronisé avec Entra ID : le compte cloud sera supprimé à la prochaine synchronisation (⚠) ;
 - ses subordonnés, qui perdent leur responsable (⚠) ;
 - les objets qu'il contient, supprimés avec lui (`ExchangeActiveSyncDevices`, par exemple) ;
-- son dossier de base et son profil itinérant, qui restent derrière ;
+- son dossier de base et son profil itinérant, qui restent après la suppression ;
 - son nombre de groupes.
 
 **Annuler** est le bouton par défaut. Au-delà de 25 comptes, il faut taper leur nombre pour confirmer, comme pour les ordinateurs.
