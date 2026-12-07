@@ -1663,7 +1663,7 @@ function Get-SensitiveAccount($Account) {
         [pscustomobject]@{ Kind = 'Krbtgt'; Reason = Tr 'le compte krbtgt du domaine (les clés Kerberos)' }
     }
     elseif ($rid -eq 500) { [pscustomobject]@{ Kind = 'Administrator'; Reason = Tr 'le compte Administrateur intégré du domaine' } }
-    elseif ($admin -ge 1) { [pscustomobject]@{ Kind = 'Protected'; Reason = Tr 'adminCount = 1 : est ou a été dans un groupe protégé' } }
+    elseif ($admin -ge 1) { [pscustomobject]@{ Kind = 'Protected'; Reason = Tr 'est ou a été dans un groupe protégé (adminCount = 1)' } }
 }
 
 function Get-SensitiveDisableNote($Accounts) {
@@ -1688,7 +1688,7 @@ function Get-SensitiveResetNote($Account) {
         switch ($sensitive.Kind) {
             'Krbtgt' { Tr "Compte krbtgt : réinitialiser son mot de passe invalide les tickets Kerberos de tout le domaine. Selon la procédure de réinitialisation de krbtgt de Microsoft, cela se fait deux fois, en attendant la réplication entre les deux." }
             'Administrator' { Tr "Compte Administrateur intégré du domaine." }
-            default { Tr "adminCount = 1 : ce compte est ou a été dans un groupe protégé." }
+            default { Tr "Ce compte est ou a été dans un groupe protégé (adminCount = 1)." }
         }
     }
 }

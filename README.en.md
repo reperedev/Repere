@@ -7,7 +7,7 @@ The IT support tool for Active Directory. Find a computer, a user or a group fro
 ![The computers whose name contains ORD, with ORD-01 selected](docs/en/images/apercu.png)
 
 - **Computers**: search by name, description, IP address, list of names or BitLocker key ID. BitLocker keys, LAPS password, specifications, Remote Desktop, take control, restart, move to an OU, groups… all a right-click away.
-- **Users**: unlock an account, give a new password that's easy to dictate, see why an account is locked out, and manage its groups.
+- **Users**: unlock an account, give a new password that's easy to dictate, see why an account is locked out, manage its groups, and delete it from AD (**Delete from AD…**, after a confirmation that says what the account takes with it or leaves behind).
 - **Groups**: their members, from the whole forest, to add or remove.
 
 Repère acts with **your** rights: what your account can't do in the console, Repère can't do either.

@@ -21,6 +21,9 @@ Repère ne peut pas savoir si l'ordinateur est joint à un domaine. Redémarrer 
 **« Option de lancement inconnue »**
 La cible du raccourci contient une option que Repère ne connaît pas, ou une liste avec des espaces. Écrivez `-Domains a.local,b.local`, sans espace après les virgules. Les options sont dans [Administration](administration.md#options-de-lancement).
 
+**« Domaines de la forêt non lus »**
+Au tout premier lancement, Repère n'a pas encore la liste des domaines de la forêt, et Active Directory ne l'a pas donnée en 10 secondes, ou a répondu par une erreur ; la fenêtre en donne la raison. Branchez-vous au réseau (ou au VPN) puis cliquez **Réessayer**, ou **Continuer avec** votre domaine seul (les autres domaines apparaissent si la forêt répond ensuite). **Quitter** ferme Repère. Aux lancements suivants, Repère démarre avec la liste lue la dernière fois (`domaines.json`) et ne pose plus la question.
+
 **Rien ne s'ouvre après le double-clic**
 Le premier lancement après le démarrage de Windows peut prendre une quinzaine de secondes ; l'écran de démarrage de Repère le montre. S'il n'apparaît pas, lancez Repère.cmd depuis une invite de commandes pour voir le message.
 
@@ -52,6 +55,9 @@ WinRM n'est pas actif sur l'ordinateur. Repère propose de l'activer le temps de
 **« Accès refusé »**
 Votre compte n'a pas le droit de faire cette action sur cet ordinateur ou dans cette OU. Repère agit avec vos droits : demandez-les à l'administrateur du domaine.
 
+**« un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée »**
+Repère a atteint une adresse, mais c'est un autre ordinateur qui y a répondu (erreur Kerberos 0x80090322) : l'enregistrement DNS du nom pointe vers un autre ordinateur, par exemple parce que l'adresse a été réattribuée. Corrigez ou supprimez l'enregistrement dans le DNS (le nettoyage des enregistrements périmés, le *scavenging*, évite que cela revienne), ou joignez l'ordinateur par son adresse IP.
+
 **Prendre la main ne fonctionne pas**
 La prise en main demande des réglages dans le domaine : voir [Administration](administration.md#prendre-la-main).
 
@@ -60,6 +66,7 @@ Une notification le dit. Soit l'AD n'en a pas pour cet ordinateur, soit votre co
 
 **« Laissés de côté »**
 Repère ne désactive, ne supprime ni ne déplace jamais un contrôleur de domaine, ni l'ordinateur où il est ouvert. Un ordinateur protégé contre la suppression accidentelle n'est pas déplacé.
+Pour les utilisateurs, **Supprimer de l'AD…** laisse de côté le compte qui ouvre Repère, les comptes intégrés du domaine, les comptes d'approbation entre domaines et les comptes protégés contre la suppression accidentelle. Voir [Supprimer de l'AD](guide.md#supprimer-de-lad).
 
 **Prochain nom : « Vérification SCCM impossible »**
 Le site SCCM n'est pas configuré, la console Configuration Manager manque sur cet ordinateur, ou votre compte n'a pas le droit de lire SCCM. La raison est affichée ; **Paramètres › SCCM › Tester** aide à trouver laquelle. Les noms proposés viennent alors de l'AD seul.
@@ -69,8 +76,11 @@ Le site SCCM n'est pas configuré, la console Configuration Manager manque sur c
 **« parametres.json illisible »**
 Le fichier a été modifié à la main et contient une erreur. Repère le garde tel quel et utilise les valeurs par défaut. Corrigez-le dans `%APPDATA%\Repere`, ou enregistrez un paramètre : le fichier est alors mis de côté sous `parametres.json.illisible`.
 
+**« occupé par un autre programme, valeurs par défaut »**
+Un fichier de paramètres de `%APPDATA%\Repere` est ouvert par un autre programme (une sauvegarde, un antivirus, une synchronisation). Repère attend un instant, puis utilise les valeurs par défaut pour ce fichier, sans l'écraser : ce qu'il aurait enregistré n'est pas écrit tant que le fichier est occupé. Attendez la fin du programme, ou excluez le dossier de sa surveillance, puis relancez Repère.
+
 **Repère est en anglais (ou en français) et vous voulez l'autre langue**
-**Paramètres › Apparence › Langue**, ou l'option de lancement `-Language fr` ou `-Language en`.
+**Paramètres › Apparence › Langue**, ou l'option de lancement `-Language fr` ou `-Language en`. Après le changement, **Redémarrer Repère**, sous la langue, ferme Repère et le relance dans la langue choisie.
 
 **Retrouver la fenêtre, les thèmes et les recherches par défaut**
 Fermez Repère et supprimez le fichier correspondant dans `%APPDATA%\Repere` (voir [Administration](administration.md#où-repère-garde-ses-paramètres)).

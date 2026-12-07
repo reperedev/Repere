@@ -370,7 +370,7 @@ Describe 'Get-ObjectGroup' {
         $rows = @(Get-ObjectGroup $user 'demo.local' | Where-Object Domain -eq 'nord.demo.local')
         @(Read-FakeADLog | Where-Object Server -eq 'nord.demo.local') | Should -BeNullOrEmpty
         $rows.Count | Should -Be 1
-        $rows[0].Description | Should -BeLike 'groupes de ce domaine non lus : Le serveur ne répond pas* (pas réessayé avant *:*)'
+        $rows[0].Description | Should -BeLike 'groupes de ce domaine non lus : Le serveur ne répond pas* (nouvel essai après *:*)'
         # Once that time has passed, asked again.
         $script:DomainDown['nord.demo.local'].Until = [datetime]::UtcNow.AddSeconds(-1)
         $env:REPERE_FAKEAD_UNREACHABLE = $null
@@ -389,7 +389,7 @@ Describe 'Get-ObjectGroup' {
         $groups = @(Get-ObjectGroup $computer 'demo.local')
         # The search of the groups that list it fails, and nord.demo.local isn't asked again in this read.
         @(Read-FakeADLog | Where-Object Server -eq 'nord.demo.local').Count | Should -Be 1
-        ($groups | Where-Object Name -eq 'S-1-5-21-4444-5555-6666-1201').Description | Should -BeLike 'non lu : Le serveur ne répond pas* (pas réessayé avant *)'
+        ($groups | Where-Object Name -eq 'S-1-5-21-4444-5555-6666-1201').Description | Should -BeLike 'non lu : Le serveur ne répond pas* (nouvel essai après *)'
     }
 
     It 'Keeps a domain as down only when its DCs did not answer' {
@@ -397,7 +397,7 @@ Describe 'Get-ObjectGroup' {
         Get-DomainDown 'demo.local' | Should -BeNullOrEmpty
         $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
         try { Get-ADGroup -Server demo.local -Identity 'CN=GG-Absent,OU=Groupes,DC=demo,DC=local' -ErrorAction Stop } catch { Set-DomainDown 'demo.local' $_ }
-        Get-DomainDown 'demo.local' | Should -BeLike 'Unable to contact the server* (pas réessayé avant *)'
+        Get-DomainDown 'demo.local' | Should -BeLike 'Unable to contact the server* (nouvel essai après *)'
     }
 
     It "Lists a group's own groups: direct only, without a primary group or tokenGroups" {

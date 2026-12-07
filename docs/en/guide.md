@@ -67,7 +67,7 @@ The **Copy** submenu copies the name, the names on one line (separated by commas
 
 **Quick access**, at the top of the menu, keeps the actions you use most one click away: to begin with **Properties…**, **Specifications…**, **Remote Desktop** and **Copy name**. To add an action, right-click it in its submenu (or press Shift+F10, or the Menu key, when it has the focus), then **Pin to Quick access**; to remove one, do the same on the pinned action, then **Unpin from Quick access**. Drag a pinned action to change its place, or use Alt+↑ and Alt+↓. The submenus keep every action. Your list is kept from one time to the next; unpin every action and the section goes away.
 
-![The right-click menu, with the remote tools](images/menu.png)
+![The right-click menu, with Quick access at the top and the remote tools](images/menu.png)
 
 ### BitLocker keys
 
@@ -130,7 +130,7 @@ Type the start of the first name, last name, logon name or email: `bert` finds J
 ![The Bertrands of two domains](images/utilisateurs.png)
 
 - **Unlock**, without touching the password.
-- **New password…**: a generated password that's easy to dictate (`Apple-Cloud-Rabbit-47`), the default one from **Settings**, or another. It shows once and is saved nowhere.
+- **New password…**: a generated password that's easy to dictate (`Apple-Cloud-Rabbit-47`), the default one from **Settings**, or another. It shows once and is saved nowhere. For a locked-out account, **Also unlock the account** (ticked) unlocks it once the password is set.
 - **Disable…** and **Enable**.
 - **Delete from AD…**, after a confirmation that says what each account takes with it or leaves behind: see [below](#delete-from-ad).
 - **Properties…**: since when the account is locked out and why, when the account and the password expire, and its groups, direct or inherited, to add or remove.
@@ -164,7 +164,7 @@ With several accounts, it counts what to check ("To check: 2 still enabled, 1 wi
 - still enabled (⚠), with its last logon, or disabled, and since when: when its state last changed, from replication metadata. The last logon comes from `lastLogonTimestamp`, which can be up to 14 days behind;
 - expired, with its last day: the day before its `AccountExpirationDate`, as in **Properties**;
 - member of a protected (privileged) group, nested ones included (⚠), or `adminCount = 1`, which says it once was (⚠);
-- an Exchange mailbox, which the delete disconnects (⚠), or one in Exchange Online (⚠);
+- an Exchange mailbox, which the deletion disconnects (⚠), or one in Exchange Online (⚠);
 - synced with Entra ID: the cloud account will be deleted at the next sync (⚠);
 - its direct reports, who lose their manager (⚠);
 - the objects it holds, deleted with it (`ExchangeActiveSyncDevices`, for example);
@@ -173,9 +173,9 @@ With several accounts, it counts what to check ("To check: 2 still enabled, 1 wi
 
 **Cancel** is the default button. Past 25 accounts, you type their number to confirm, as for computers.
 
-Just before deleting each account, Repère saves its record as JSON in `%APPDATA%\Repere\Suppressions`, one file per account (`2026-12-02_143005_srey_demo.local.json`): its DN, objectGUID, SID, logon name and UPN, display name, first and last name, email, title, department, company, office, description, employee ID, manager and direct reports, groups (`memberOf`) and primary group, home folder and drive, profile path, logon script, whether it was enabled, when it was created and when it expires; and when, by whom and on which domain controller it was deleted. Nothing secret. It isn't an audit log: it's what you need to recreate the account, or to put back what a restore without the AD Recycle Bin loses. If the record can't be saved, the account isn't deleted; if AD refuses the delete, the record is removed.
+Just before deleting each account, Repère saves its record as JSON in `%APPDATA%\Repere\Suppressions`, one file per account (`2026-12-02_143005_srey_demo.local.json`): its DN, objectGUID, SID, logon name and UPN, display name, first and last name, email, title, department, company, office, description, employee ID, manager and direct reports, groups (`memberOf`) and primary group, home folder and drive, profile path, logon script, whether it was enabled, when it was created and when it expires; and when, by whom and on which domain controller it was deleted. Nothing secret. It isn't an audit log: it's what you need to recreate the account, or to put back what a restore without the AD Recycle Bin loses. If the record can't be saved, the account isn't deleted; if AD refuses the deletion, the record is removed.
 
-To delete, Repère reads the account again on that domain controller, and refuses it again if it's one it leaves out. If AD refuses the delete because the account holds objects (ActiveSync devices…), Repère deletes those objects, with everything under them, then the account. It then looks for it on that domain controller: a row only leaves the grid once the account can't be found there; if the domain controller can't confirm it, the report says so (⚠) and the row stays. The report gives ✔, ✖ or ⚠ for each account, and the open **Properties** of deleted accounts close.
+To delete, Repère reads the account again on that domain controller, and refuses it again if it's one it leaves out. If AD refuses the deletion because the account holds objects (ActiveSync devices…), Repère deletes those objects, with everything under them, then the account. It then looks for it on that domain controller: a row only leaves the grid once the account can't be found there; if the domain controller can't confirm it, the report says so (⚠) and the row stays. The report gives ✔, ✖ or ⚠ for each account, and the open **Properties** of deleted accounts close.
 
 Repère doesn't restore accounts: with the AD Recycle Bin, `Restore-ADObject` or the Active Directory Administrative Center (**Deleted Objects**) brings one back, and by default only a domain admin can see it there and restore it. The rights deleting and restoring need: see [Administration](administration.md#deleting-users).
 
@@ -189,7 +189,7 @@ Search by name or description, or find the groups with **No members**. **Propert
 
 The **Settings** button, at the top right, has these pages:
 
-- **Appearance**: light or dark mode, themes (or your own, with the editor), font, text size, density, and the language, French or English.
+- **Appearance**: light or dark mode, themes (or your own, with the editor), font, text size, density, and the language, French or English. After a language change, **Restart Repère** closes Repère and starts it again in the chosen language.
 - **Move to**: the OUs offered to move a computer to.
 - **Restart**: the delay and message **Restart…** suggests.
 - **Passwords**: a generated password, of 2 to 6 words (3 by default; at least 14 characters, so the domain accepts it), or always the same temporary password, kept encrypted for your Windows account.

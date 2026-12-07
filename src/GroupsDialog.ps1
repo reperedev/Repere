@@ -33,7 +33,7 @@ $script:DomainDown = [hashtable]::Synchronized(@{})
 function Get-DomainDown([string]$Domain) {
     # Why $Domain isn't asked (it didn't answer a few minutes ago), and until when; nothing when it is to be asked.
     $entry = if ($script:DomainDown) { $script:DomainDown[$Domain] }
-    if ($entry -and $entry.Until -gt [datetime]::UtcNow) { (Tr '{0} (pas réessayé avant {1})') -f $entry.Problem, $entry.Until.ToLocalTime().ToString('HH:mm') }
+    if ($entry -and $entry.Until -gt [datetime]::UtcNow) { (Tr '{0} (nouvel essai après {1})') -f $entry.Problem, $entry.Until.ToLocalTime().ToString('HH:mm') }
 }
 
 function Set-DomainDown([string]$Domain, $ErrorRecord) {

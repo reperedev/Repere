@@ -261,7 +261,7 @@ function New-FakeADStore {
         'ORD-01' = 'Windows 11 Professionnel', '10.0 (26200)'; 'ORD-02' = 'Windows 11 Professionnel', '10.0 (26100)'
         'ORD-04' = 'Windows 10 Professionnel', '10.0 (19045)'; 'ORD-05' = 'Windows 10 Entreprise', '10.0 (19045)'
         'ORD-06' = 'Windows 11 Professionnel', '10.0 (26100)'; 'ORD-08' = 'Windows 11 Éducation', '10.0 (22631)'
-        'ORD-09' = 'Windows 10 Professionnel', '10.0 (19044)'; 'ORD-10' = 'Windows 11 Professionnel', '10.0 (26300)'
+        'ORD-09' = 'Windows 10 Professionnel', '10.0 (19044)'; 'ORD-10' = 'Windows 11 Professionnel', '10.0 (29100)'
         'ORD-11' = 'Windows 11 Entreprise', '10.0 (22631)'; 'ORD-12' = 'Windows Server 2022 Standard', '10.0 (20348)'
         'NRD-01' = 'Windows 10 Professionnel', '10.0 (19045)'; 'DC1' = 'Windows Server 2022 Datacenter', '10.0 (20348)'
     }

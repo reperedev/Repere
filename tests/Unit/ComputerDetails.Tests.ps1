@@ -82,6 +82,23 @@ Describe 'Get-ComputerDetailSection and its chips' {
         $logon[4] | Should -BeExactly 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.'
     }
 
+    It 'an account password unchanged for 60 days or more: its date in amber, why in its tooltip; a recent one has none' {
+        # ORD-05: its password was set 12 days before its last logon, 210 days ago.
+        $old = Get-SectionRow (Read-TestComputer 'ORD-05') 'Connexion' 'password_set'
+        $old[3] | Should -BeExactly 'warn'
+        $old[4] | Should -BeExactly "Mot de passe du compte inchangé depuis 60 jours ou plus : l'ordinateur le change de lui-même tous les 30 jours, il n'a sans doute pas contacté le domaine depuis."
+        (Get-SectionRow (Read-TestComputer 'ORD-01') 'Connexion' 'password_set')[4] | Should -BeNullOrEmpty
+    }
+
+    It 'an account password never changed: Jamais, in amber, with its own tooltip' {
+        $detail = Read-TestComputer 'ORD-01'
+        $detail.Computer.PasswordLastSet = $null
+        $password = Get-SectionRow $detail 'Connexion' 'password_set'
+        $password[1] | Should -BeExactly 'Jamais'
+        $password[3] | Should -BeExactly 'warn'
+        $password[4] | Should -BeExactly 'Mot de passe du compte jamais changé : compte créé d''avance, ou ordinateur jamais joint au domaine avec ce compte.'
+    }
+
     It 'a Windows past its support: said in Système, in amber, when in its tooltip, and a chip' {
         $detail = Read-TestComputer 'ORD-04'
         $system = Get-SectionRow $detail 'Système' 'system'
