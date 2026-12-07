@@ -68,7 +68,7 @@
 - **Caractéristiques s'arrête quand la connexion à l'ordinateur est perdue en cours de lecture** : les sections restantes n'attendent plus chacune leur délai, et la fenêtre le dit.
 - **WinRM est remis comme avant quand son activation ne répond pas à temps** : il pouvait rester activé jusqu'à 4 heures alors que Repère disait le contraire. Le rapport dit qu'il a peut-être été activé, et qu'il a été remis comme avant ou quand l'ordinateur le fera.
 - **Fermer Repère remet WinRM comme avant** là où seules ses fenêtres l'utilisaient (Caractéristiques), en quelques secondes au plus. Un terminal encore ouvert le garde ; l'ordinateur le remet de lui-même après 4 heures ou à son démarrage.
-- **Un terminal rouvert pendant que WinRM est remis comme avant attend la fin** au lieu d'être coupé : PowerShell à distance reprend ensuite et propose de réactiver WinRM.
+- **Un terminal ou Caractéristiques rouvert pendant que WinRM est remis comme avant attend la fin** au lieu d'être coupé : PowerShell à distance reprend ensuite et propose de réactiver WinRM.
 - **Une description modifiée avant un déplacement n'est plus perdue** par la recherche en cours.
 - **Liste de noms garde entière une adresse IP collée**, au lieu d'en faire « 10 ».
 - **Recherche avancée relit les OU à chaque recherche** : une OU créée ou renommée est trouvée par **Nom commence par** sans redémarrer Repère.

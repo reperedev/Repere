@@ -330,13 +330,24 @@ function Get-RestartWarning([string]$Name, $Guard, [string]$Problem, [string]$Li
     # What Redémarrer… warns of, a line each, from what Read-RestartGuard read ($Guard) or why it couldn't ($Problem): a
     # domain controller, the computer Repère runs on, a server. None for a workstation. They inform; the restart stays allowed.
     # $Listed: the system the grid's row has, read with the search, for when AD couldn't be asked it again.
+    # One « couldn't check » line at most: the broader one when neither the controllers nor the system could be read.
     $lines = [System.Collections.Generic.List[string]]::new()
     $isController = $false
+    $system = ''
     if ($Problem -or -not $Guard) {
         $why = if ($Problem) { $Problem } else { Tr 'AD n''a rien renvoyé' }
         $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $why))
+        # The row's system still tells a server.
+        $system = $Listed
     }
     else {
+        $system = "$($Guard.System)"
+        # By its key: strict mode refuses a missing one read as a property.
+        $systemProblem = $Guard['SystemProblem']
+        $unchecked = $systemProblem -and -not $Listed
+        $controllersUnknown = $false
+        # « contrôleur de domaine ou non, AD ne le dit pas : {0} »: what comes before its reason.
+        $unknownStart = ((Tr 'contrôleur de domaine ou non, AD ne le dit pas : {0}') -split '\{0\}')[0]
         foreach ($skipped in @($Guard.Skipped)) {
             # « ORD-01 (contrôleur de domaine) »: the reason, as Get-ComputerGuard says it.
             $why = if ("$skipped" -match '^\S+ \((?<why>.*)\)$') { $Matches.why } else { "$skipped" }
@@ -347,19 +358,20 @@ function Get-RestartWarning([string]$Name, $Guard, [string]$Problem, [string]$Li
             elseif ($why -eq (Tr "l'ordinateur où Repère est ouvert")) {
                 $lines.Add(((Tr '⚠ {0} est l''ordinateur où Repère est ouvert : Repère se fermera avec lui.') -f $Name))
             }
+            # Its system unread too: the line below says both.
+            elseif ($unchecked -and $why.StartsWith($unknownStart, [System.StringComparison]::Ordinal)) { $controllersUnknown = $true }
             else { $lines.Add(((Tr '⚠ {0} : {1}') -f $Name, $why)) }
         }
         # The system, when AD couldn't be asked it: the row's ($Listed); without one, a line says so rather than nothing.
-        # By its key: strict mode refuses a missing one read as a property.
-        $system = "$($Guard.System)"
-        $systemProblem = $Guard['SystemProblem']
+        # Get-ComputerGuard did check the controllers, unless it said it couldn't.
         if ($systemProblem -and -not $isController) {
             if ($Listed) { $system = $Listed }
-            else { $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $systemProblem)) }
+            elseif ($controllersUnknown) { $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur ({1})') -f $Name, $systemProblem)) }
+            else { $lines.Add(((Tr '⚠ {0} : Repère n''a pas pu vérifier si c''est un serveur ({1})') -f $Name, $systemProblem)) }
         }
-        if (-not $isController -and $system -match 'Server') {
-            $lines.Add(((Tr '⚠ {0} est un serveur ({1}) : son redémarrage coupe les services qu''il rend.') -f $Name, $system))
-        }
+    }
+    if (-not $isController -and $system -match 'Server') {
+        $lines.Add(((Tr '⚠ {0} est un serveur ({1}) : son redémarrage coupe les services qu''il rend.') -f $Name, $system))
     }
     @($lines)
 }

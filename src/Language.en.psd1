@@ -516,6 +516,7 @@
         @('⚠ {0} est l''ordinateur où Repère est ouvert : Repère se fermera avec lui.', '⚠ {0} is the computer Repère runs on: Repère will close with it.'),
         @('⚠ {0} est un serveur ({1}) : son redémarrage coupe les services qu''il rend.', '⚠ {0} is a server ({1}): restarting it cuts the services it provides.'),
         @('⚠ {0} : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur ({1})', '⚠ {0}: Repère couldn''t check whether it''s a domain controller or a server ({1})'),
+        @('⚠ {0} : Repère n''a pas pu vérifier si c''est un serveur ({1})', '⚠ {0}: Repère couldn''t check whether it''s a server ({1})'),
         @('{délai} et {heure} sont remplacés.', '{delay} and {time} are filled in.'),
         @('✔ {0} : redémarrage annulé', '✔ {0}: restart canceled'),
         @('✔ {0} : redémarrage prévu, message affiché', '✔ {0}: restart scheduled, message shown'),

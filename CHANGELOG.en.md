@@ -70,7 +70,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Specifications stops when the connection to the computer is lost during the read**: the remaining sections no longer each wait out their timeout, and the window says so.
 - **WinRM is put back when turning it on doesn't answer in time**: it could stay on for up to 4 hours while Repère said it wasn't. The report says it may have been turned on, and that it was put back, or when the computer will do it.
 - **Closing Repère puts WinRM back** where only its windows used it (Specifications), within a few seconds at most. A terminal still open keeps it; the computer puts it back on its own after 4 hours or when it starts.
-- **A terminal reopened while WinRM is being put back waits for it to finish** instead of being cut: Remote PowerShell then carries on and offers to turn WinRM on again.
+- **A terminal or Specifications reopened while WinRM is being put back waits for it to finish** instead of being cut: Remote PowerShell then carries on and offers to turn WinRM on again.
 - **A description edited before a move is no longer lost** by the search under way.
 - **List of names keeps a pasted IP address whole**, instead of turning it into "10".
 - **Advanced search reads the OUs again at each search**: a new or renamed OU is found by **Name starts with** without restarting Repère.

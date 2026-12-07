@@ -209,12 +209,38 @@ Describe 'Get-RestartWarning: what Redémarrer… warns of (S6)' {
         Get-RestartWarning 'ORD-05' $guard '' 'Windows 11 Pro' | Should -BeNullOrEmpty
     }
 
-    It 'Says it could not tell, rather than nothing, when AD could not be asked the system and the row has none' {
+    It 'Says it could not tell a server, rather than nothing, when AD could not be asked the system and the row has none' {
+        # The controllers were checked: only the server is left unknown.
         Get-RestartWarning 'SRV-FICHIERS' @{ Skipped = @(); System = ''; SystemProblem = 'le serveur ne répond pas' } '' '' |
-            Should -Be '⚠ SRV-FICHIERS : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur (le serveur ne répond pas)'
+            Should -Be '⚠ SRV-FICHIERS : Repère n''a pas pu vérifier si c''est un serveur (le serveur ne répond pas)'
         # A domain controller is said as one, whatever its system.
         @(Get-RestartWarning 'DC-01' @{ Skipped = @('DC-01 (contrôleur de domaine)'); System = ''; SystemProblem = 'le serveur ne répond pas' } '' '') |
             Should -HaveCount 1
+    }
+
+    It 'Says once that it could not tell, when neither the controllers nor the system could be read' {
+        $guard = @{ Skipped = @('SRV-FICHIERS (contrôleur de domaine ou non, AD ne le dit pas : délai dépassé)'); System = ''; SystemProblem = 'le serveur ne répond pas' }
+        Get-RestartWarning 'SRV-FICHIERS' $guard '' '' |
+            Should -Be '⚠ SRV-FICHIERS : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur (le serveur ne répond pas)'
+        # With the row's system, only the controllers are unknown.
+        $lines = @(Get-RestartWarning 'SRV-FICHIERS' $guard '' 'Windows Server 2019 Standard')
+        $lines | Should -Be '⚠ SRV-FICHIERS : contrôleur de domaine ou non, AD ne le dit pas : délai dépassé',
+            '⚠ SRV-FICHIERS est un serveur (Windows Server 2019 Standard) : son redémarrage coupe les services qu''il rend.'
+        # In English too: Get-ComputerGuard's words are the run's language.
+        [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', (Read-TextTable (Join-Path $script:RepereSource 'Language.en.psd1')))
+        try {
+            $english = @{ Skipped = @('SRV-FICHIERS (AD can''t tell whether it''s a domain controller: timeout)'); System = ''; SystemProblem = 'no answer' }
+            Get-RestartWarning 'SRV-FICHIERS' $english '' '' |
+                Should -Be '⚠ SRV-FICHIERS: Repère couldn''t check whether it''s a domain controller or a server (no answer)'
+        }
+        finally { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
+    }
+
+    It 'Takes the system the row has when the read failed, and still warns of a server' {
+        $lines = @(Get-RestartWarning 'SRV-FICHIERS' $null 'délai dépassé' 'Windows Server 2019 Standard')
+        $lines | Should -Be '⚠ SRV-FICHIERS : Repère n''a pas pu vérifier si c''est un contrôleur de domaine ou un serveur (délai dépassé)',
+            '⚠ SRV-FICHIERS est un serveur (Windows Server 2019 Standard) : son redémarrage coupe les services qu''il rend.'
+        @(Get-RestartWarning 'ORD-05' $null 'délai dépassé' 'Windows 11 Pro') | Should -HaveCount 1
     }
 }
 
