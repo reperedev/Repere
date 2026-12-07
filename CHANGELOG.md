@@ -83,6 +83,7 @@
 - **Le mot de passe par défaut, chiffré sur un autre ordinateur ou pour un autre compte, n'est plus effacé** par un autre changement dans **Paramètres › Mots de passe**.
 
 ### Documentation
+- **Le dépannage explique les nouveaux messages** : les domaines de la forêt non lus au premier lancement, l'adresse périmée dans le DNS, le fichier de paramètres occupé et les comptes laissés de côté à la suppression d'utilisateurs.
 - **Les captures sont refaites** sur cette version, en français et en anglais.
 - **L'administration dit que Caractéristiques lues depuis SCCM demandent aussi la console Configuration Manager**, comme Prochain nom.
 

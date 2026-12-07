@@ -85,6 +85,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The default password, encrypted on another computer or for another account, is no longer erased** by another change in **Settings › Passwords**.
 
 ### Documentation
+- **Troubleshooting explains the new messages**: the forest's domains that couldn't be read at first start, the stale DNS record, the settings file in use, and the accounts left out when deleting users.
 - **The screenshots are taken again** on this version, in French and English.
 - **Administration says Specifications read from SCCM need the Configuration Manager console too**, as Next name does.
 

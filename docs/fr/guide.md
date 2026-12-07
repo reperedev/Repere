@@ -65,7 +65,7 @@ Le sous-menu **Copier** copie le nom, les noms sur une ligne (séparés par des 
 
 **Accès rapide**, en haut du menu, garde à portée d'un clic les actions que vous utilisez le plus : au départ **Propriétés…**, **Caractéristiques…**, **Bureau à distance** et **Copier le nom**. Pour y ajouter une action, faites un clic droit dessus dans son sous-menu (ou Maj+F10, ou la touche Menu, quand elle a le focus), puis **Épingler à l'accès rapide** ; pour l'en retirer, faites de même sur l'action épinglée, puis **Retirer de l'accès rapide**. Glissez une action épinglée pour changer sa place, ou utilisez Alt+↑ et Alt+↓. Les sous-menus gardent toutes les actions. Votre liste est gardée d'une fois à l'autre ; retirez toutes les actions et la section disparaît.
 
-![Le clic droit, avec les outils à distance](images/menu.png)
+![Le clic droit, avec Accès rapide en haut et les outils à distance](images/menu.png)
 
 ### Clés BitLocker
 
@@ -128,7 +128,7 @@ Tapez le début du prénom, du nom, de l'identifiant ou du courriel : `bert` tro
 ![Les Bertrand de deux domaines](images/utilisateurs.png)
 
 - **Déverrouiller**, sans toucher au mot de passe.
-- **Nouveau mot de passe…** : un mot de passe généré et facile à dicter (`Pomme-Nuage-Lapin-47`), celui par défaut de **Paramètres**, ou un autre. Il s'affiche une fois et n'est enregistré nulle part.
+- **Nouveau mot de passe…** : un mot de passe généré et facile à dicter (`Pomme-Nuage-Lapin-47`), celui par défaut de **Paramètres**, ou un autre. Il s'affiche une fois et n'est enregistré nulle part. Pour un compte verrouillé, **Déverrouiller aussi le compte** (coché) le déverrouille une fois le mot de passe défini.
 - **Désactiver…** et **Activer**.
 - **Supprimer de l'AD…**, après une confirmation qui dit ce que chaque compte emporte ou laisse derrière lui : voir [plus bas](#supprimer-de-lad).
 - **Propriétés…** : depuis quand le compte est verrouillé et pourquoi, l'expiration du compte et du mot de passe, et ses groupes, directs ou hérités, à ajouter ou retirer.
@@ -187,7 +187,7 @@ Cherchez par nom ou par description, ou trouvez les groupes **Sans membres**. **
 
 Le bouton **Paramètres**, en haut à droite, a ces pages :
 
-- **Apparence** : mode clair ou sombre, thèmes (ou les vôtres, avec l'éditeur), police, taille du texte, densité, et la langue, français ou anglais.
+- **Apparence** : mode clair ou sombre, thèmes (ou les vôtres, avec l'éditeur), police, taille du texte, densité, et la langue, français ou anglais. Après un changement de langue, **Redémarrer Repère** ferme Repère et le relance dans la langue choisie.
 - **Déplacer vers** : les OU proposées pour déplacer un ordinateur.
 - **Redémarrage** : le délai et le message proposés par **Redémarrer…**.
 - **Mots de passe** : un mot de passe généré, de 2 à 6 mots (3 par défaut ; 14 caractères au moins, pour que le domaine l'accepte), ou toujours le même mot de passe temporaire, gardé chiffré pour votre compte Windows.

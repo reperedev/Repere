@@ -7,7 +7,7 @@ L'outil du soutien informatique pour Active Directory. Trouvez un ordinateur, un
 ![Les ordinateurs dont le nom contient ORD, ORD-01 sélectionné](docs/fr/images/apercu.png)
 
 - **Ordinateurs** : cherchez par nom, description, adresse IP, liste de noms ou ID de clé BitLocker. Clés BitLocker, mot de passe LAPS, caractéristiques, Bureau à distance, prise en main, redémarrage, déplacement d'OU, groupes… au clic droit.
-- **Utilisateurs** : déverrouillez un compte, donnez un nouveau mot de passe facile à dicter, voyez pourquoi un compte est verrouillé et gérez ses groupes.
+- **Utilisateurs** : déverrouillez un compte, donnez un nouveau mot de passe facile à dicter, voyez pourquoi un compte est verrouillé, gérez ses groupes et supprimez-le de l'AD (**Supprimer de l'AD…**, après une confirmation qui dit ce que le compte emporte ou laisse derrière lui).
 - **Groupes** : leurs membres, de toute la forêt, à ajouter ou retirer.
 
 Repère agit avec **vos** droits : ce que votre compte ne peut pas faire dans la console, il ne le peut pas non plus.
