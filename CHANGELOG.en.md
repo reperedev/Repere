@@ -30,17 +30,17 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in their **OS** card, and opens that computer's, even if another one is selected in the grid.
 - **Values in orange say why in their tooltip**, in the grid as in **Properties**:
   - **OS**: the end of support date for this version or this edition of Windows;
-  - **Last logon**: "probably unused" after 90 days without a logon, or for a computer that never logged on;
+  - **Last logon**: "probably unused" after 90 days without a logon, or "never logged on";
   - **Account password**, in **Properties**: unchanged for 60 days, the computer probably hasn't contacted the domain since.
 - **Windows 11 26H2 and 26H1 are recognized**: the **OS** column, **Properties** and Specifications name them and say when their support ends, instead of only their build.
-- **Specifications opens faster**: Repère no longer pings before each read (only to explain a failure), goes straight through the connection the check settled on (WinRM, DCOM, or **Read over DCOM**), and no longer reads the computer and its system twice.
+- **Specifications now opens faster**: Repère no longer pings before each read (only to explain a failure), goes straight through the connection the check settled on (WinRM, DCOM, or **Read over DCOM**), and no longer reads the computer and its system twice.
 - **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted, after the physical adapter's, which is the one in the section's summary.
 - **Each alert in Specifications leads to its section**: "Go to …" (click, or Tab then Enter) opens the section if it's collapsed and brings it into view.
 - **Repère points out a stale DNS record**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
 
 ### Computers, Users and Groups
 - **In Windows high contrast, Repère uses Windows' colors**, whatever the theme chosen, and follows a change of contrast while Repère is open.
-- **Screen readers announce the search and filter boxes by their hint** (e.g. "Description (ex. accueil)"), instead of as an unnamed box.
+- **Screen readers announce the search and filter boxes by their hint** (e.g. "Description (e.g. reception)"), instead of as an unnamed box.
 
 ### Settings
 - **A button restarts Repère after a language change**: **Restart Repère**, under the language, closes Repère (settings saved, WinRM put back) and starts it again in the language chosen, with the same launch options.
@@ -85,7 +85,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Esc or a new search during a change no longer brings back the rows from before it**: a disabled computer no longer shows as enabled, nor an unlocked account as still locked.
 - **When the filters hide every row, the grid says so**, instead of "No … found" (Users, Groups).
 - **The filter on Properties lists only searches the name and detail**: "dc", "name" or the domain name kept every row (a user's or computer's **Groups**, a group's **Member of**).
-- **Remove from a group… says why** when the groups can't be read.
+- **Remove from a group… says why when the groups can't be read**.
 - **When a background read's result can't be shown, a notification says so**, instead of nothing.
 - **The busy pointer no longer goes away** when one task ends while another is still running.
 - **Searches, reads and changes no longer wait on each other** in a single-domain forest.
@@ -110,7 +110,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
 - **CI's actions, runner image and PowerShell, PSScriptAnalyzer and Pester versions are pinned.**
 - **`tools\New-RepereRelease.ps1` refuses a release** whose commit isn't master's and the tag's, or that CI hasn't passed; the notes give the commit and the zip's SHA-256.
-- **The real-domain check (`tests\Test-RepereAD.ps1`) sends what Repère sends**, from its own code, and searches a description holding * and \.
+- **The real-domain check (`tests\Test-RepereAD.ps1`) sends what Repère sends**, from its own code, and searches a description holding `*` and `\`.
 
 ## 0.16.0 — 2026-12-01
 

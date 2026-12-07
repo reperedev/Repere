@@ -28,7 +28,7 @@
 - **Un double-clic sur un ordinateur ouvre ses Propriétés** : comme Alt+Entrée, et comme pour un utilisateur ou un groupe. **Caractéristiques…** est dans leur carte **Système**, et ouvre celles de cet ordinateur même si un autre est sélectionné dans la grille.
 - **Les valeurs en orange disent pourquoi dans leur infobulle**, dans la grille comme dans **Propriétés** :
   - **Système** : la date de fin de support de cette version ou de cette édition de Windows ;
-  - **Dernière connexion** : « probablement inutilisé » après 90 jours sans connexion, ou pour un ordinateur jamais connecté ;
+  - **Dernière connexion** : « probablement inutilisé » après 90 jours sans connexion, ou « jamais connecté » ;
   - **Mot de passe du compte**, dans **Propriétés** : inchangé depuis 60 jours, l'ordinateur n'a sans doute pas contacté le domaine depuis.
 - **Windows 11 26H2 et 26H1 sont reconnus** : la colonne **Système**, **Propriétés** et Caractéristiques les nomment et disent quand leur support se termine, au lieu de leur seul build.
 - **Caractéristiques s'ouvre plus vite** : Repère ne fait plus de ping avant chaque lecture (seulement pour expliquer un échec), passe directement par la connexion retenue à la vérification (WinRM, DCOM, ou **Lire par DCOM**), et ne lit plus deux fois l'ordinateur et son système.
@@ -108,7 +108,7 @@
 - **Les variables d'environnement des tests de l'interface ne comptent qu'avec l'AD fictif** : sur un vrai domaine, elles ne changent ni le dossier d'export, ni les limites, ni les délais, ni la réponse de la mise à jour.
 - **Les actions, l'image et les versions de PowerShell, PSScriptAnalyzer et Pester de la CI sont figées.**
 - **`tools\New-RepereRelease.ps1` refuse une release** dont le commit n'est pas celui de master et du tag, ou que la CI n'a pas passée ; les notes donnent le commit et le SHA-256 du zip.
-- **La vérification sur un vrai domaine (`tests\Test-RepereAD.ps1`) envoie ce qu'envoie Repère**, avec son propre code, et cherche une description contenant * et \.
+- **La vérification sur un vrai domaine (`tests\Test-RepereAD.ps1`) envoie ce qu'envoie Repère**, avec son propre code, et cherche une description contenant `*` et `\`.
 
 ## 0.16.0 — 2026-12-01
 
