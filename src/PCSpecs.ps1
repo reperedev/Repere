@@ -1378,6 +1378,8 @@ $script:WindowsReleases = @{
     22631 = @{ Name = 'Windows 11 23H2'; Pro = [datetime]'2025-11-11'; Ent = [datetime]'2026-11-10' }
     26100 = @{ Name = 'Windows 11 24H2'; Pro = [datetime]'2026-10-13'; Ent = [datetime]'2027-10-12' }
     26200 = @{ Name = 'Windows 11 25H2'; Pro = [datetime]'2027-10-12'; Ent = [datetime]'2028-10-10' }
+    26300 = @{ Name = 'Windows 11 26H2'; Pro = [datetime]'2028-10-10'; Ent = [datetime]'2029-10-09' }
+    28000 = @{ Name = 'Windows 11 26H1'; Pro = [datetime]'2028-03-14'; Ent = [datetime]'2029-03-13' }
 }
 
 function Get-WindowsRelease([int]$Build, [string]$OSName) {

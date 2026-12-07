@@ -782,6 +782,17 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
         (Get-SystemInfo 'Windows 11 Professionnel' '10.0 (26100)' ([datetime]'2026-11-01')).Outdated | Should -BeTrue
     }
 
+    It 'Names Windows 11 26H2 and 26H1, with their end of support for each edition' -ForEach @(
+        @{ Build = 26300; Name = 'Windows 11 26H2'; Short = 'Win 11 26H2'; Pro = '2028-10-10'; Ent = '2029-10-09' }
+        @{ Build = 28000; Name = 'Windows 11 26H1'; Short = 'Win 11 26H1'; Pro = '2028-03-14'; Ent = '2029-03-13' }
+    ) {
+        $release = Get-WindowsRelease $Build 'Windows 11 Professionnel'
+        $release.Name | Should -BeExactly $Name
+        $release.End | Should -Be ([datetime]$Pro)
+        (Get-WindowsRelease $Build 'Windows 11 Entreprise').End | Should -Be ([datetime]$Ent)
+        (Get-SystemInfo 'Windows 11 Professionnel' "10.0 ($Build)" ([datetime]'2026-12-06')).Short | Should -BeExactly $Short
+    }
+
     It 'Says a known build past its end of support in an alert, and one near it as a warning' {
         $past = Get-BuildAlert 22621 'Windows 11 Professionnel'
         $past.Level | Should -BeExactly 'crit'
@@ -804,11 +815,11 @@ Describe 'Windows'' support: Get-WindowsRelease, its alerts and the Système col
 
     It 'Says it under the build in Caractéristiques, for a computer whose release the table does not have' {
         (Get-PCSpec 'ord-01.demo.local').General.BuildNumber | Should -BeExactly '10.0.26200'
-        # ord-01 is on 26200: without it, the table's newest is older.
-        $saved = $script:WindowsReleases[26200]
-        $script:WindowsReleases.Remove(26200)
+        # ord-01 is on 26200: without it and the releases after it, the table's newest is older.
+        $saved = @{}
+        foreach ($build in @($script:WindowsReleases.Keys | Where-Object { $_ -ge 26200 })) { $saved[$build] = $script:WindowsReleases[$build]; $script:WindowsReleases.Remove($build) }
         try { $specs = Get-PCSpec 'ord-01.demo.local' }
-        finally { $script:WindowsReleases[26200] = $saved }
+        finally { foreach ($build in $saved.Keys) { $script:WindowsReleases[$build] = $saved[$build] } }
         $specs.General.BuildNumber | Should -BeExactly "10.0.26200`n$UnknownNote"
         @($specs.Alerts | Where-Object Field -eq 'BuildNumber') | Should -BeNullOrEmpty
     }
