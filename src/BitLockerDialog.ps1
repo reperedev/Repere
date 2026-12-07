@@ -297,7 +297,7 @@ function New-BitLockerCopyRow([string]$Label, [scriptblock]$OnCopy, $Context) {
   <StackPanel Margin="0,0,0,-8">
     <DockPanel>
       <Button x:Name="dialog_keys_copy" DockPanel.Dock="Right" Style="{DynamicResource Btn.Ghost}" Padding="8,2" MinHeight="0" FontSize="12" Margin="8,-4,0,-4"
-              ToolTip="Les mots de passe de récupération, hors de l'historique du Presse-papiers et effacés après une minute" AutomationProperties.Name="Copier les clés">
+              ToolTip="Copie les mots de passe de récupération sans les garder dans l'historique du Presse-papiers, et les en efface après une minute" AutomationProperties.Name="Copier les clés">
         <StackPanel Orientation="Horizontal">{{icon:copy:14}}<TextBlock Text="Copier les clés" Margin="6,0,0,0"/></StackPanel>
       </Button>
       <TextBlock Style="{DynamicResource Txt.Label}" TextWrapping="Wrap" VerticalAlignment="Center" Text="$(ConvertTo-XamlValue $Label)"/>
