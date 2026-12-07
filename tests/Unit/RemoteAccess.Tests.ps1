@@ -375,12 +375,12 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     }
 }
 
-Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.ps1 Start-RemotePowerShell, Update-WinRMLease)' {
+Describe 'PowerShell à distance and Caractéristiques while WinRM is being put back (ComputerActions.ps1 Start-RemotePowerShell, Start-SpecsCheck, Update-WinRMLease)' {
     BeforeAll {
         # ComputerActions.ps1 loads only with the window: the functions alone, from its source. The background actions,
-        # the bar, the reports and the terminal stand in, noting what they were given.
+        # the bar, the reports, the terminal and Caractéristiques' toast stand in, noting what they were given.
         $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
-        foreach ($name in 'Start-RemotePowerShell', 'Update-WinRMLease', 'Test-WinRMHolderDone') {
+        foreach ($name in 'Start-RemotePowerShell', 'Start-SpecsCheck', 'Update-WinRMLease', 'Test-WinRMHolderDone') {
             $definition = $source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
             . ([scriptblock]::Create($definition.Extent.Text))
         }
@@ -391,10 +391,15 @@ Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.
         function Show-ActionReport { param([string[]]$Lines, [string]$Title) $script:Said.Add("REPORT: $($Lines -join ' ')") }
         function Get-RemoteFailureReason($Failure) { "$Failure" }
         function Open-RemoteTerminal($Computer) { $script:Said.Add("TERMINAL: $($Computer.ComputerName)") }
+        function Show-OpenSpecsWindow($Computer) { $false }
+        function Enter-BusyWindow($Window) { }
+        function Show-SpecsCheckNotice([string]$HostName, [string]$Text) { $script:Said.Add("CHECK: $Text") }
         $script:winrmTimer = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Start -Value { } -PassThru | Add-Member -MemberType ScriptMethod -Name Stop -Value { } -PassThru
         $script:winrmCheckScript = 'check'
         $script:winrmRestoreScript = 'restore'
+        $script:specsCheckScript = 'specs'
         $script:fakeADModule = ''
+        $script:win = $null
         $script:Computer = [pscustomobject]@{ ComputerName = 'ORD-04'; HostName = 'ord-04.demo.local' }
         function Add-TestLease {
             # Turned on by Repère, its last terminal closed.
@@ -406,6 +411,7 @@ Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.
         $script:Said.Clear()
         $script:WinRMLeases = @{}
         $script:WinRMRestoring = @{}
+        $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     }
 
     It 'Asks again for a terminal asked for while WinRM is being put back, once that is done' {
@@ -439,6 +445,35 @@ Describe 'PowerShell à distance while WinRM is being put back (ComputerActions.
         & $script:Started[1].OnDone $null 'pas de réponse après 90 secondes' $script:Started[1].State
         $script:Said[-1] | Should -BeLike 'REPORT: ✖ ORD-04 : WinRM pas encore remis comme avant (pas de réponse après 90 secondes)*'
         $script:Started[2].Script | Should -Be 'check'
+    }
+
+    It 'Checks Caractéristiques again, asked for while WinRM is being put back, once that is done' {
+        # Its window, which held Repère's WinRM, just closed.
+        Add-TestLease
+        Update-WinRMLease
+        $restore = $script:Started[0]
+        # Reopened meanwhile: neither read over a WinRM about to go, nor checked under the restore.
+        Start-SpecsCheck $script:Computer
+        $script:Started | Should -HaveCount 1
+        $script:Said | Should -Be "NOTICE: ORD-04 : WinRM est en train d'être remis comme avant. Caractéristiques reprend ensuite."
+        $script:SpecsChecks.Count | Should -Be 0
+        # Put back: checked again, as for any computer (which offers to turn WinRM on when it's off).
+        & $restore.OnDone $null $null $restore.State
+        $script:Said[-2] | Should -Be 'REPORT: ✔ ORD-04 : WinRM remis comme avant'
+        $script:Said[-1] | Should -Be 'CHECK: Connexion à ORD-04…'
+        $script:Started | Should -HaveCount 2
+        $script:Started[1].Script | Should -Be 'specs'
+        $script:WinRMRestoring.Count | Should -Be 0
+    }
+
+    It 'Asks again for both a terminal and Caractéristiques asked for meanwhile' {
+        Add-TestLease
+        Update-WinRMLease
+        Start-RemotePowerShell $script:Computer
+        Start-SpecsCheck $script:Computer
+        $script:Started | Should -HaveCount 1
+        & $script:Started[0].OnDone $null $null $script:Started[0].State
+        @($script:Started | Select-Object -Skip 1 | ForEach-Object { $_.Script }) | Should -Be 'check', 'specs'
     }
 }
 
