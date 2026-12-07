@@ -8,11 +8,7 @@
 - **Avant chaque suppression, Repère enregistre la fiche du compte** (SID, groupes, responsable, dossiers…) en JSON dans `%APPDATA%\Repere\Suppressions`, pour le recréer ou remettre ce qu'une restauration sans la corbeille AD perd. Sans fiche, le compte n'est pas supprimé.
 - **Paramètres › Mots de passe choisit combien de mots a un mot de passe généré** : de 2 à 6, 3 par défaut, tirés de listes d'environ 200 mots faciles à dicter (Pomme-Nuage-Lapin-47).
   - Les mots qui se dictent mal n'y sont plus : un accent perdu (Velo pour Vélo) ou un mot qui sonne comme un autre. Jamais moins de 14 caractères, pour que le domaine l'accepte.
-- **Enregistrer ne remet plus dans l'AD une valeur changée entre-temps** : seules les valeurs modifiées dans la carte sont envoyées. Une valeur changée des deux côtés n'est pas écrasée : la carte la montre en rouge avec celle de l'AD, et **Enregistrer** de nouveau écrit la vôtre.
-- **Un compte expiré n'apparaît plus « Actif »** : la colonne **État** dit « Expiré », en rouge, et **Nouveau mot de passe…** prévient quand le compte est expiré ou désactivé, car le nouveau mot de passe ne suffira pas pour ouvrir une session.
-- **Le verrouillage tient compte des stratégies de mot de passe affinées** : quand l'une s'applique au compte, la carte la nomme et compte les mauvais mots de passe selon son seuil, sa durée et sa fenêtre. Si elle ne peut pas être lue, elle est nommée sans seuil.
 - **Nouveau mot de passe… dit pourquoi « Doit le changer » est imposé** pour un mot de passe généré ou celui par défaut.
-- **Un long mot de passe passe à la ligne** dans **Mot de passe réinitialisé**, au lieu de pousser **Copier** hors de la fenêtre.
 - **Une recherche qui ne trouve qu'un compte le sélectionne**, et **Déverrouiller** devient le bouton principal quand ce compte est verrouillé (**Propriétés…** le reste dans les autres cas).
 - **Les Propriétés d'un utilisateur gardent une largeur confortable dans une fenêtre agrandie**, et le **Responsable** est un lien qui ouvre ses propriétés.
 
@@ -22,10 +18,34 @@
 - **Nouveau mot de passe… reconnaît les comptes à carte à puce** : il prévient qu'un mot de passe connu donne quand même accès au réseau, et **Réinitialiser** attend une case cochée.
 - **PowerShell à distance ne se fie plus qu'à ses propres tâches pour savoir comment était WinRM** : une tâche créée sous un nom de Repère par un utilisateur de l'ordinateur pouvait faire arrêter et désactiver WinRM quand Repère le remettait comme avant.
 - **Redémarrer… prévient pour un contrôleur de domaine, un serveur ou l'ordinateur où Repère est ouvert**, sans empêcher le redémarrage.
-- **Les variables d'environnement des tests de l'interface ne comptent qu'avec l'AD fictif** : sur un vrai domaine, elles ne changent ni le dossier d'export, ni les limites, ni les délais, ni la réponse de la mise à jour.
 - **Désactiver…, Nouveau mot de passe… et Retirer d'un groupe… disent ce que le compte a de sensible** : adminCount = 1, l'Administrateur intégré, krbtgt (sa réinitialisation invalide les tickets Kerberos du domaine et se fait deux fois), et, quand vous retirez votre propre compte d'un groupe privilégié, que vous pourriez ne plus pouvoir l'y remettre. Rien n'est refusé : la confirmation porte les faits.
 
-### Groupes
+### Ordinateurs
+- **Accès rapide, en haut du clic droit, garde vos actions à un clic** : un clic droit sur une action, dans son sous-menu ou dans Accès rapide (ou Maj+F10, ou la touche Menu), l'épingle ou la retire, sans fermer le menu ; glissez une action épinglée, ou utilisez Alt+↑ et Alt+↓, pour changer sa place. Au départ **Propriétés…**, **Caractéristiques…**, **Bureau à distance** et **Copier le nom** ; les sous-menus gardent toutes les actions, et la liste de chacun est gardée dans accesrapide.json.
+- **Un double-clic sur un ordinateur ouvre ses Propriétés** : comme Alt+Entrée, et comme pour un utilisateur ou un groupe. **Caractéristiques…** est dans leur carte **Système**, au clavier aussi, même quand un autre ordinateur est sélectionné.
+- **Les valeurs en orange disent pourquoi dans leur infobulle** : dans **Système**, la date de fin de support de cette version ou de cette édition de Windows ; dans **Dernière connexion**, « probablement inutilisé » après 90 jours sans connexion, ou pour un ordinateur jamais connecté. Dans la grille comme dans **Propriétés**, où **Mot de passe du compte** dit aussi pourquoi il est en orange : inchangé depuis 60 jours, l'ordinateur n'a sans doute pas contacté le domaine depuis.
+- **Windows 11 26H2 et 26H1 sont reconnus** : la colonne **Système**, **Propriétés** et Caractéristiques les nomment et disent quand leur support se termine, au lieu de leur seul build.
+- **Caractéristiques s'ouvre plus vite** : plus de ping avant chaque lecture (seulement pour expliquer un échec), la connexion choisie par la vérification (WinRM ou DCOM, ou **Lire par DCOM**) est utilisée directement, et l'ordinateur et son système ne sont plus lus deux fois.
+- **Caractéristiques met à part les cartes réseau virtuelles** : les adresses des cartes virtuelles (Hyper-V vEthernet, VPN, WSL, VirtualBox ou VMware en réseau privé hôte, bouclage) sont sous « Cartes virtuelles », en grisé, après celle de la carte physique, qui est celle du résumé de la section.
+- **Chaque alerte de Caractéristiques mène à sa section** : « Aller à … » (clic, ou Tab puis Entrée) déplie la section si besoin et l'affiche.
+- **Un enregistrement DNS périmé est dit comme tel** : quand un autre ordinateur répond au nom (erreur Kerberos 0x80090322), Caractéristiques et les actions à distance le disent, au lieu d'un ordinateur éteint ou d'un pare-feu.
+
+### Ordinateurs, Utilisateurs et Groupes
+- **En contraste élevé de Windows, Repère prend les couleurs de Windows**, quel que soit le thème choisi, et les suit si le contraste change pendant que Repère est ouvert.
+- **Les lecteurs d'écran annoncent les zones de recherche et de filtre par leur indication** (« Description (ex. accueil) »…), au lieu d'une zone sans nom.
+
+### Paramètres
+- **Redémarrer Repère après un changement de langue** : un bouton sous la langue ferme Repère (réglages enregistrés, WinRM remis comme avant) puis le relance dans la langue choisie, avec les mêmes options de lancement.
+
+### Corrections
+
+#### Utilisateurs
+- **Enregistrer ne remet plus dans l'AD une valeur changée entre-temps** : seules les valeurs modifiées dans la carte sont envoyées. Une valeur changée des deux côtés n'est pas écrasée : la carte la montre en rouge avec celle de l'AD, et **Enregistrer** de nouveau écrit la vôtre.
+- **Un compte expiré n'apparaît plus « Actif »** : la colonne **État** dit « Expiré », en rouge, et **Nouveau mot de passe…** prévient quand le compte est expiré ou désactivé, car le nouveau mot de passe ne suffira pas pour ouvrir une session.
+- **Le verrouillage tient compte des stratégies de mot de passe affinées** : quand l'une s'applique au compte, la carte la nomme et compte les mauvais mots de passe selon son seuil, sa durée et sa fenêtre. Si elle ne peut pas être lue, elle est nommée sans seuil.
+- **Un long mot de passe passe à la ligne** dans **Mot de passe réinitialisé**, au lieu de pousser **Copier** hors de la fenêtre.
+
+#### Groupes
 - **Les groupes de domaine local d'un autre domaine, atteints par imbrication (AGDLP), sont listés comme hérités** dans **Groupes**, **Propriétés** et **Comparer les groupes**.
 - **Un domaine qui ne répond pas n'est plus redemandé pendant 3 minutes par les lectures de groupes** : elles ne l'attendent plus et disent jusqu'à quand.
 - **Comparer les groupes lit chaque utilisateur sur le contrôleur principal de son domaine** : un groupe tout juste ajouté y apparaît.
@@ -33,19 +53,12 @@
 - **Les Propriétés d'un groupe gardent la recherche de membres en cours** quand elles sont relues.
 - **Un groupe d'exactement 200 membres ne s'affiche plus comme tronqué**.
 
-### Ordinateurs
-- **Accès rapide, en haut du clic droit, garde vos actions à un clic** : un clic droit sur une action, dans son sous-menu ou dans Accès rapide (ou Maj+F10, ou la touche Menu), l'épingle ou la retire, sans fermer le menu ; glissez une action épinglée, ou utilisez Alt+↑ et Alt+↓, pour changer sa place. Au départ **Propriétés…**, **Caractéristiques…**, **Bureau à distance** et **Copier le nom** ; les sous-menus gardent toutes les actions, et la liste de chacun est gardée dans accesrapide.json.
-- **Un double-clic sur un ordinateur ouvre ses Propriétés** : comme Alt+Entrée, et comme pour un utilisateur ou un groupe. **Caractéristiques…** est dans leur carte **Système**, au clavier aussi, même quand un autre ordinateur est sélectionné.
-- **Les valeurs en orange disent pourquoi dans leur infobulle** : dans **Système**, la date de fin de support de cette version ou de cette édition de Windows ; dans **Dernière connexion**, « probablement inutilisé » après 90 jours sans connexion, ou pour un ordinateur jamais connecté. Dans la grille comme dans **Propriétés**.
-- **Caractéristiques s'ouvre plus vite** : plus de ping avant chaque lecture (seulement pour expliquer un échec), la connexion choisie par la vérification (WinRM ou DCOM, ou **Lire par DCOM**) est utilisée directement, et l'ordinateur et son système ne sont plus lus deux fois.
+#### Ordinateurs
 - **Caractéristiques reconnaît un accès refusé dans toutes les langues de Windows** à son code d'erreur, et propose alors **Lire depuis SCCM** comme sur un Windows en français ou en anglais.
-- **Caractéristiques met à part les cartes réseau virtuelles** : les adresses des cartes virtuelles (Hyper-V vEthernet, VPN, WSL, VirtualBox ou VMware en réseau privé hôte, bouclage) sont sous « Cartes virtuelles », en grisé, après celle de la carte physique, qui est celle du résumé de la section.
-- **Chaque alerte de Caractéristiques mène à sa section** : « Aller à … » (clic, ou Tab puis Entrée) déplie la section si besoin et l'affiche.
 - **Caractéristiques ne dit plus le build deux fois** : « 10.0.26200 » au lieu de « 10.0.26200 (build 26200) ».
 - **La lecture lente d'un ordinateur n'empêche plus de lire un autre** : mot de passe LAPS, clés BitLocker, groupes.
 - **Mot de passe LAPS et Clés BitLocker ouverts depuis Propriétés s'affichent même si cette fenêtre a été fermée pendant la lecture**, au lieu d'être perdus sans rien dire.
 - **Prendre la main fonctionne sur un Windows dans toutes les langues** (allemand, italien, néerlandais…), et avec un nom de connexion qui contient une espace.
-- **Un enregistrement DNS périmé est dit comme tel** : quand un autre ordinateur répond au nom (erreur Kerberos 0x80090322), Caractéristiques et les actions à distance le disent, au lieu d'un ordinateur éteint ou d'un pare-feu.
 - **Caractéristiques s'arrête quand la connexion à l'ordinateur est perdue en cours de lecture** : les sections restantes n'attendent plus chacune leur délai, et la fenêtre le dit.
 - **WinRM est remis comme avant quand son activation ne répond pas à temps** : il pouvait rester activé jusqu'à 4 heures alors que Repère disait le contraire. Le rapport dit qu'il a peut-être été activé, et qu'il a été remis comme avant ou quand l'ordinateur le fera.
 - **Fermer Repère remet WinRM comme avant** là où seules ses fenêtres l'utilisaient (Caractéristiques), en quelques secondes au plus. Un terminal encore ouvert le garde ; l'ordinateur le remet de lui-même après 4 heures ou à son démarrage.
@@ -58,11 +71,9 @@
 - **Un domaine qui ne répond pas n'est plus attendu indéfiniment** par **Déplacer vers…**, **Chercher dans une OU** et **Paramètres › Déplacer vers** : après une minute, l'arbre le dit. Fermer la fenêtre ou choisir un autre domaine arrête la lecture.
 - **Le filtre des OU attend une courte pause dans la frappe** au lieu de parcourir tout l'arbre à chaque touche.
 
-### Ordinateurs, Utilisateurs et Groupes
+#### Ordinateurs, Utilisateurs et Groupes
 - **Repère ne reste plus bloqué au démarrage quand le contrôleur de domaine tarde à donner les domaines de la forêt** : il démarre sur la liste lue la dernière fois et la met à jour dès que la forêt répond, avec un message quand un domaine s'ajoute ou disparaît. Au tout premier démarrage, sans réponse après 10 secondes ou en cas d'erreur, une fenêtre le dit et propose **Réessayer**, **Continuer avec** le domaine de l'utilisateur ou **Quitter**.
-- **En contraste élevé de Windows, Repère prend les couleurs de Windows**, quel que soit le thème choisi, et les suit si le contraste change pendant que Repère est ouvert.
-- **Les lecteurs d'écran annoncent les zones de recherche et de filtre par leur indication** (« Description (ex. accueil) »…), au lieu d'une zone sans nom.
-- **Libellés** : « Liste : » prend sa majuscule dans les recherches récentes ; le message de limite ne répète plus **Tout afficher** (« précisez la recherche pour les voir tous ») ; la copie d'une clé BitLocker parle du mot de passe de récupération. En anglais, les identifiants s'appellent partout « logon names ».
+- **Des libellés plus justes, en français comme en anglais** : « Liste : » prend sa majuscule dans les recherches récentes ; le message de limite ne répète plus **Tout afficher** (« précisez la recherche pour les voir tous ») ; la copie d'une clé BitLocker parle du mot de passe de récupération. En anglais, les identifiants s'appellent partout « logon names ».
 - **Échap ou une nouvelle recherche pendant une modification ne remet plus les lignes d'avant** : un ordinateur désactivé ne s'affiche plus actif, ni un compte déverrouillé encore verrouillé.
 - **Quand les filtres masquent toutes les lignes, la grille le dit**, au lieu de « Aucun … trouvé » (Utilisateurs, Groupes).
 - **Le filtre des listes de Propriétés ne cherche plus que dans le nom et le détail** : « dc », « name » ou le nom du domaine gardaient toutes les lignes (**Groupes** d'un utilisateur ou d'un ordinateur, **Membre de** d'un groupe).
@@ -74,8 +85,7 @@
 - **La fenêtre principale ne dépasse plus de son écran** avec un texte plus grand.
 - **La fenêtre principale se rouvre agrandie** quand elle a été fermée réduite après avoir été agrandie.
 
-### Paramètres
-- **Redémarrer Repère après un changement de langue** : un bouton sous la langue ferme Repère (réglages enregistrés, WinRM remis comme avant) puis le relance dans la langue choisie, avec les mêmes options de lancement.
+#### Paramètres
 - **Déplacer vers dit pourquoi les OU d'un domaine n'ont pas pu être lues**, dans la langue de Repère, et les relit chaque fois que la section s'affiche.
 - **Deux Repère ouverts en même temps ne s'écrasent plus leurs réglages** : les OU de **Déplacer vers…** et la langue.
 - **Paramètres, gardé ouvert sur ce qu'il ne peut pas enregistrer, garde le clavier** : Échap ne va plus à la fenêtre principale.
@@ -89,6 +99,7 @@
 
 ### Qualité
 - **Les tests de l'interface tournent en mode strict sur GitHub**, en quatre parties côte à côte : une pull request ne lance que les sessions que ses changements touchent, master les lance toutes.
+- **Les variables d'environnement des tests de l'interface ne comptent qu'avec l'AD fictif** : sur un vrai domaine, elles ne changent ni le dossier d'export, ni les limites, ni les délais, ni la réponse de la mise à jour.
 - **Les actions, l'image et les versions de PowerShell, PSScriptAnalyzer et Pester de la CI sont figées.**
 - **`tools\New-RepereRelease.ps1` refuse une release** dont le commit n'est pas celui de master et du tag, ou que la CI n'a pas passée ; les notes donnent le commit et le SHA-256 du zip.
 - **La vérification sur un vrai domaine (`tests\Test-RepereAD.ps1`) envoie ce qu'envoie Repère**, avec son propre code, et cherche une description contenant * et \.

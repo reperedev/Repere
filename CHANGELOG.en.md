@@ -10,11 +10,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Before each delete, Repère saves the account's record** (SID, groups, manager, folders…) as JSON in `%APPDATA%\Repere\Suppressions`, to recreate it or put back what a restore without the AD Recycle Bin loses. Without a record, the account isn't deleted.
 - **Settings › Passwords chooses how many words a generated password has**: 2 to 6, 3 by default, drawn from lists of about 200 words that are easy to dictate (Apple-Cloud-Rabbit-47).
   - Words that are hard to dictate are gone, such as one that sounds like another. Never under 14 characters, so the domain accepts it.
-- **Save no longer writes back to AD a value changed meanwhile**: only the values changed in the card are sent. A value changed on both sides isn't overwritten: the card shows it in red with AD's, and **Save** again writes yours.
-- **An expired account no longer shows "Active"**: the **Status** column says "Expired", in red, and **New password…** warns when the account is expired or disabled, since the new password alone won't let them sign in.
-- **Lockout takes fine-grained password policies into account**: when one applies to the account, the card names it and counts bad passwords against its threshold, duration and window. If it can't be read, it's named without a threshold.
 - **New password… says why "Must change it at next logon" is forced** for a generated or default password.
-- **A long password goes on to a second line** in **Password reset**, instead of pushing **Copy** out of the window.
 - **A search that finds one account selects it**, and **Unlock** becomes the primary button when that account is locked out (**Properties…** stays primary otherwise).
 - **A user's Properties keep a comfortable width in a maximized window**, and the **Manager** is a link that opens their Properties.
 
@@ -24,10 +20,34 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **New password… recognizes smart card accounts**: it warns that a known password still gives network access, and **Reset** waits for a ticked box.
 - **Remote PowerShell only trusts its own tasks to know how WinRM was**: a task created under a Repère name by a user of the computer could have WinRM stopped and disabled when Repère put it back.
 - **Restart… warns for a domain controller, a server or the computer Repère runs on**, without preventing the restart.
-- **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
 - **Disable…, New password… and Remove from a group… say what makes an account sensitive**: adminCount = 1, the built-in Administrator, krbtgt (resetting it invalidates the domain's Kerberos tickets and is done twice), and, when you remove your own account from a privileged group, that you may not be able to put it back. Nothing is refused: the confirmation carries the facts.
 
-### Groups
+### Computers
+- **Quick access, at the top of the right-click menu, keeps your actions one click away**: right-clicking an action, in its submenu or in Quick access (or Shift+F10, or the Menu key), pins or unpins it without closing the menu; drag a pinned action, or use Alt+↑ and Alt+↓, to change its place. To begin with **Properties…**, **Specifications…**, **Remote Desktop** and **Copy name**; the submenus keep every action, and each user's list is kept in accesrapide.json.
+- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in their **OS** card, by the keyboard too, even when another computer is selected.
+- **Values in orange say why in their tooltip**: in **OS**, the end of support date for this version or this edition of Windows; in **Last logon**, "probably unused" after 90 days without a logon, or for a computer that never logged on. In the grid as in **Properties**, where **Account password** also says why it's in orange: unchanged for 60 days, the computer probably hasn't contacted the domain since.
+- **Windows 11 26H2 and 26H1 are recognized**: the **OS** column, **Properties** and Specifications name them and say when their support ends, instead of only their build.
+- **Specifications opens faster**: no more ping before each read (only to explain a failure), the connection the check chose (WinRM or DCOM, or **Read over DCOM**) is used directly, and the computer and its system are no longer read twice.
+- **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted, after the physical adapter's, which is the one in the section's summary.
+- **Each alert in Specifications leads to its section**: "Go to …" (click, or Tab then Enter) opens the section if it's collapsed and brings it into view.
+- **A stale DNS record is said as such**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
+
+### Computers, Users and Groups
+- **In Windows high contrast, Repère uses Windows' colors**, whatever the theme chosen, and follows a change of contrast while Repère is open.
+- **Screen readers announce the search and filter boxes by their hint** (e.g. "Description (ex. accueil)"), instead of as an unnamed box.
+
+### Settings
+- **Restart Repère after a language change**: a button under the language closes Repère (settings saved, WinRM put back) and starts it again in the language chosen, with the same launch options.
+
+### Fixes
+
+#### Users
+- **Save no longer writes back to AD a value changed meanwhile**: only the values changed in the card are sent. A value changed on both sides isn't overwritten: the card shows it in red with AD's, and **Save** again writes yours.
+- **An expired account no longer shows "Active"**: the **Status** column says "Expired", in red, and **New password…** warns when the account is expired or disabled, since the new password alone won't let them sign in.
+- **Lockout takes fine-grained password policies into account**: when one applies to the account, the card names it and counts bad passwords against its threshold, duration and window. If it can't be read, it's named without a threshold.
+- **A long password goes on to a second line** in **Password reset**, instead of pushing **Copy** out of the window.
+
+#### Groups
 - **Another domain's domain local groups, reached through nesting (AGDLP), are listed as inherited** in **Groups**, **Properties** and **Compare groups**.
 - **A domain that doesn't answer is no longer asked again for 3 minutes by group reads**: they don't wait for it and say until when.
 - **Compare groups reads each user on their domain's primary DC**: a group just added shows.
@@ -35,19 +55,12 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **A group's Properties keep the member search under way** when they're read again.
 - **A group of exactly 200 members no longer shows as cut**.
 
-### Computers
-- **Quick access, at the top of the right-click menu, keeps your actions one click away**: right-clicking an action, in its submenu or in Quick access (or Shift+F10, or the Menu key), pins or unpins it without closing the menu; drag a pinned action, or use Alt+↑ and Alt+↓, to change its place. To begin with **Properties…**, **Specifications…**, **Remote Desktop** and **Copy name**; the submenus keep every action, and each user's list is kept in accesrapide.json.
-- **Double-clicking a computer opens its Properties**: as Alt+Enter does, and as for a user or a group. **Specifications…** is in their **OS** card, by the keyboard too, even when another computer is selected.
-- **Values in orange say why in their tooltip**: in **OS**, the end of support date for this version or this edition of Windows; in **Last logon**, "probably unused" after 90 days without a logon, or for a computer that never logged on. In the grid as in **Properties**.
-- **Specifications opens faster**: no more ping before each read (only to explain a failure), the connection the check chose (WinRM or DCOM, or **Read over DCOM**) is used directly, and the computer and its system are no longer read twice.
+#### Computers
 - **Specifications recognizes access denied in every Windows language** by its error code, and then offers **Read from SCCM** as on a French or English Windows.
-- **Specifications sets virtual network adapters apart**: the addresses of virtual adapters (Hyper-V vEthernet, VPN, WSL, VirtualBox or VMware host-only, loopback) are under "Virtual adapters", muted, after the physical adapter's, which is the one in the section's summary.
-- **Each alert in Specifications leads to its section**: "Go to …" (click, or Tab then Enter) opens the section if it's collapsed and brings it into view.
 - **Specifications no longer says the build twice**: "10.0.26200" instead of "10.0.26200 (build 26200)".
 - **A slow read of one computer no longer holds up another's**: LAPS password, BitLocker keys, groups.
 - **LAPS password and BitLocker keys opened from Properties show even if that window was closed while they were read**, instead of being lost without a word.
 - **Take control works on Windows in any language** (German, Italian, Dutch…), and with a logon name that contains a space.
-- **A stale DNS record is said as such**: when another computer answers to the name (Kerberos error 0x80090322), Specifications and the remote actions say so, instead of a computer that's off or a firewall.
 - **Specifications stops when the connection to the computer is lost during the read**: the remaining sections no longer each wait out their timeout, and the window says so.
 - **WinRM is put back when turning it on doesn't answer in time**: it could stay on for up to 4 hours while Repère said it wasn't. The report says it may have been turned on, and that it was put back, or when the computer will do it.
 - **Closing Repère puts WinRM back** where only its windows used it (Specifications), within a few seconds at most. A terminal still open keeps it; the computer puts it back on its own after 4 hours or when it starts.
@@ -60,11 +73,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **A domain that doesn't answer is no longer waited on forever** by **Move to…**, **Search in an OU** and **Settings › Move to**: after a minute, the tree says so. Closing the window or choosing another domain stops the read.
 - **The OU filter waits for a short pause in typing** instead of going through the whole tree at each key.
 
-### Computers, Users and Groups
+#### Computers, Users and Groups
 - **Repère no longer hangs at startup when the domain controller is slow to give the forest's domains**: it starts on the list read last time and updates it as soon as the forest answers, with a message when a domain is added or gone. On the very first start, with no answer after 10 seconds or an error, a window says so and offers **Try again**, **Continue with** the user's domain or **Quit**.
-- **In Windows high contrast, Repère uses Windows' colors**, whatever the theme chosen, and follows a change of contrast while Repère is open.
-- **Screen readers announce the search and filter boxes by their hint** (e.g. "Description (ex. accueil)"), instead of as an unnamed box.
-- **Wording**: "List:" is capitalized in the recent searches; the limit message no longer repeats **Show all** ("narrow the search to see them all"); copying a BitLocker key says recovery password; logins are called logon names everywhere ("List of logon names").
+- **Clearer wording, in French and in English**: "List:" is capitalized in the recent searches; the limit message no longer repeats **Show all** ("narrow the search to see them all"); copying a BitLocker key says recovery password; logins are called logon names everywhere ("List of logon names").
 - **Esc or a new search during a change no longer brings back the rows from before it**: a disabled computer no longer shows as enabled, nor an unlocked account as still locked.
 - **When the filters hide every row, the grid says so**, instead of "No … found" (Users, Groups).
 - **The filter on Properties lists only searches the name and detail**: "dc", "name" or the domain name kept every row (a user's or computer's **Groups**, a group's **Member of**).
@@ -76,8 +87,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The main window no longer runs off its screen** with a larger text size.
 - **The main window opens maximized again** when it was closed minimized after being maximized.
 
-### Settings
-- **Restart Repère after a language change**: a button under the language closes Repère (settings saved, WinRM put back) and starts it again in the language chosen, with the same launch options.
+#### Settings
 - **Move to says why a domain's OUs couldn't be read**, in Repère's language, and reads them again each time the section shows.
 - **Two copies of Repère open at once no longer overwrite each other's settings**: the **Move to…** OUs and the language.
 - **Settings, kept open on what it can't save, keeps the keyboard**: Esc no longer goes to the main window.
@@ -91,6 +101,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Quality
 - **The interface tests run in strict mode on GitHub**, in four parts side by side: a pull request runs only the sessions its changes touch, master runs them all.
+- **The interface tests' environment variables only count with the sample AD**: on a real domain, they change neither the export folder, nor the limits, the timeouts or the update answer.
 - **CI's actions, runner image and PowerShell, PSScriptAnalyzer and Pester versions are pinned.**
 - **`tools\New-RepereRelease.ps1` refuses a release** whose commit isn't master's and the tag's, or that CI hasn't passed; the notes give the commit and the zip's SHA-256.
 - **The real-domain check (`tests\Test-RepereAD.ps1`) sends what Repère sends**, from its own code, and searches a description holding * and \.
