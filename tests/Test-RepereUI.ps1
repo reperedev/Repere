@@ -5122,11 +5122,25 @@ function Test-UserPage {
         $mail.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Milliseconds 300
         Close-Menu
-        # Waited for: Courriel makes the columns wider than the grid, and on a slow runner the row read just after had
-        # only its fixed-width columns' cells and Courriel's (« Actif | jbertrand@demo.local | hier | … »).
+        # Courriel makes the columns wider than the grid. On GitHub's runner (PowerShell 7.6, .NET 10), the row then had
+        # only its fixed-width columns' cells and Courriel's (« Actif | jbertrand@demo.local | hier | … »), still after
+        # 6 s; here (7.7, .NET 11) it has them all. Said with the headers, the horizontal scroll and a screenshot.
         $julieRow = { @(Get-DialogRow (Find-Control 'user_grid'))[1] }
         $withMail = Wait-Until { $shownRow = & $julieRow; if ($shownRow -like 'Actif | Julie Bertrand | jbertrand | jbertrand@demo.local | *') { $shownRow } } 3
-        if (-not $withMail) { $problems.Add("with Courriel, the row says '$(& $julieRow)'") }
+        if (-not $withMail) {
+            $grid = Find-Control 'user_grid'
+            $isHeader = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::HeaderItem)
+            $headers = @($grid.FindAll($Descendants, $isHeader) | ForEach-Object { "$($_.Current.Name) ($([int]$_.Current.BoundingRectangle.Width) px)" }) -join ', '
+            $scroll = try { $grid.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).Current } catch { $null }
+            $scrolled = if ($scroll) { '{0:0}% across, {1:0}% of the width in view' -f $scroll.HorizontalScrollPercent, $scroll.HorizontalViewSize } else { 'no scroll pattern' }
+            # Every text of the row, whatever its AutomationId: are the missing cells gone, or only named otherwise?
+            $isRow = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
+            $isText = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+            $rowElement = @($grid.FindAll($Descendants, $isRow) | Sort-Object { $_.Current.BoundingRectangle.Top })[1]
+            $texts = @($rowElement.FindAll($Descendants, $isText) | ForEach-Object { "$($_.Current.Name) [$($_.Current.AutomationId)]" }) -join ', '
+            $problems.Add("with Courriel, the row says '$(& $julieRow)'; its texts: $texts; headers: $headers; $scrolled; grid $([int]$grid.Current.BoundingRectangle.Width) px wide")
+        }
+        if ($ScreenshotDirectory) { Save-Screenshot 'utilisateurs-colonnes-courriel' }
         Invoke-Element (Find-Control 'user_columns')
         for ($i = 0; $i -lt 20 -and -not @(Get-OpenMenuItem).Count; $i++) { Start-Sleep -Milliseconds 150 }
         @(Get-OpenMenuItem | Where-Object { $_.Current.AutomationId -eq 'user_column_reset' })[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
