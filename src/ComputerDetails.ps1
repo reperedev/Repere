@@ -77,16 +77,24 @@ function Get-ComputerDetailAge($Date, [int]$StaleDays) {
     }
 }
 
+function Get-PasswordStaleText($Date) {
+    # Why the account password is in amber, as the last logon's tooltip says it (Get-LogonStaleText): never changed, or
+    # not for $script:ComputerPasswordStaleDays days or more (a joined computer changes it on its own every 30 days).
+    if (-not $Date) { return Tr 'Mot de passe du compte jamais changé : compte créé d''avance, ou ordinateur jamais joint au domaine avec ce compte.' }
+    (Tr 'Mot de passe du compte inchangé depuis {0} jours ou plus : l''ordinateur le change de lui-même tous les 30 jours, il n''a sans doute pas contacté le domaine depuis.') -f $script:ComputerPasswordStaleDays
+}
+
 function Get-ComputerDetailSection($Detail) {
     # The cards, as [ordered] title -> rows (label, value, id, tone), as a user's (Get-UserDetailSection); a fifth, its
     # tooltip, for the values the grid has one for: Système's (its full name, and when its support ended or ends), and
-    # the last logon's once it's in amber (why: Get-LogonStaleText).
+    # the last logon's and the account password's once they're in amber (why: Get-LogonStaleText, Get-PasswordStaleText).
     $computer = $Detail.Computer
     $system = Get-SystemInfo $computer.OperatingSystem $computer.OperatingSystemVersion (Get-Date).Date
     $systemText = if ($system.Short -and $system.Outdated) { (Tr '{0} (plus supporté)') -f $system.Short } else { $system.Short }
     $logon = Get-ComputerDetailAge $computer.LastLogonDate $script:ComputerLogonStaleDays
     $logonTip = if ($logon.Tone) { Get-LogonStaleText $computer.LastLogonDate }
     $password = Get-ComputerDetailAge $computer.PasswordLastSet $script:ComputerPasswordStaleDays
+    $passwordTip = if ($password.Tone) { Get-PasswordStaleText $computer.PasswordLastSet }
     $laps = if ($Detail.Laps.Kind) { @($Detail.Laps.Kind, (Format-LapsDate $Detail.Laps.Expires)) -join ' · ' } else { Tr 'Aucun mot de passe' }
     $keys = $Detail.BitLocker
     $keysText = if ($keys.Problem) { (Tr 'non lues : {0}') -f (ConvertTo-FrenchError $keys.Problem) }
@@ -120,7 +128,7 @@ function Get-ComputerDetailSection($Detail) {
         )
         Connexion = @(
             , @((Tr 'Dernière connexion'), $logon.Text, 'last_logon', $logon.Tone, $logonTip)
-            , @((Tr 'Mot de passe du compte'), $password.Text, 'password_set', $password.Tone)
+            , @((Tr 'Mot de passe du compte'), $password.Text, 'password_set', $password.Tone, $passwordTip)
         )
         Sécurité = @(
             , @('LAPS', $laps, 'laps')

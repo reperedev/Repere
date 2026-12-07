@@ -1306,6 +1306,8 @@
         @('Fin de support le {0} pour cette version.', 'End of support on {0} for this version.'),
         @('Jamais connecté : pas encore mis en service, ou inutilisé.', 'Never logged on: not in service yet, or unused.'),
         @('Aucune connexion depuis {0} jours ou plus : probablement inutilisé.', 'No logon for {0} days or more: probably unused.'),
+        @('Mot de passe du compte jamais changé : compte créé d''avance, ou ordinateur jamais joint au domaine avec ce compte.', 'Account password never changed: account created in advance, or the computer never joined the domain with it.'),
+        @('Mot de passe du compte inchangé depuis {0} jours ou plus : l''ordinateur le change de lui-même tous les 30 jours, il n''a sans doute pas contacté le domaine depuis.', 'Account password unchanged for {0} days or more: the computer changes it on its own every 30 days, so it probably hasn''t contacted the domain since.'),
         @('Non vérifié', 'Not checked'),
         @('Désactivé', 'Disabled'),
         @('Aucun ordinateur ne correspond au filtre.', 'No computers match the filter.'),

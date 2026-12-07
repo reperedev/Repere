@@ -3971,7 +3971,7 @@ function Test-ComputerDetail {
         finally { Close-UserDetail $details }
     }
 
-    Invoke-Check 'An amber value says why in its tooltip, in the grid and in Propriétés: a Windows past its support, a computer not seen for 90 days or never' {
+    Invoke-Check 'An amber value says why in its tooltip, in the grid and in Propriétés: a Windows past its support, a computer not seen for 90 days or never, an account password unchanged for 60 days' {
         param($problems)
         $esu = 'Un ordinateur inscrit aux mises à jour de sécurité étendues (ESU) reste à jour pour la sécurité.'
         $unused = 'Aucune connexion depuis 90 jours ou plus : probablement inutilisé.'
@@ -3995,8 +3995,10 @@ function Test-ComputerDetail {
             if ($system -ne "Windows 10 Entreprise 10.0 (19045)`nSupport terminé le 2025-10-14 pour cette version.`n$esu") { $problems.Add("Propriétés' Système: '$system'") }
             $logon = (Get-DialogPart $details 'computer_detail_last_logon').Current.HelpText
             if ($logon -ne $unused) { $problems.Add("Propriétés' Dernière connexion: '$logon'") }
+            $password = (Get-DialogPart $details 'computer_detail_password_set').Current.HelpText
+            if ($password -ne "Mot de passe du compte inchangé depuis 60 jours ou plus : l'ordinateur le change de lui-même tous les 30 jours, il n'a sans doute pas contacté le domaine depuis.") { $problems.Add("Propriétés' Mot de passe du compte: '$password'") }
             # Text, not a link as a user's Responsable is: a tooltip is no target.
-            foreach ($id in 'system', 'last_logon') {
+            foreach ($id in 'system', 'last_logon', 'password_set') {
                 $type = (Get-DialogPart $details "computer_detail_$id").Current.ControlType.ProgrammaticName
                 if ($type -ne 'ControlType.Text') { $problems.Add("Propriétés' $id is a $type") }
             }
