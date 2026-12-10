@@ -3915,6 +3915,28 @@ function Test-ComputerDetail {
         finally { Close-UserDetail $details }
     }
 
+    Invoke-Check 'Propriétés of ORD-01 has the Réseau (DHCP) card: its lease, read apart from AD, and Voir dans DHCP once it has an address' {
+        param($problems)
+        $details = Open-ComputerDetail 'ORD-01'
+        try {
+            # The AD cards are there (Wait-DetailRead) whether or not the DHCP read ended: it has its own job.
+            $card = Get-DialogPart $details 'computer_detail_dhcp_card'
+            if (-not $card) { throw 'Propriétés has no Réseau (DHCP) card.' }
+            $said = @{ Text = '' }
+            $null = Wait-Until { $said.Text = [string](Get-DialogPart $details 'computer_detail_dhcp_ip').Current.Name; $said.Text } 10 150
+            if ($said.Text -ne '10.0.1.11 · bail actif') { $problems.Add("the address reads '$($said.Text)'") }
+            $mac = Get-ComputerDetailValue $details 'dhcp_mac'
+            if ($mac -ne '00-15-5D-0A-12-01') { $problems.Add("the MAC reads '$mac'") }
+            $server = Get-ComputerDetailValue $details 'dhcp_server'
+            if ($server -notlike 'DHCP-01*') { $problems.Add("the server reads '$server'") }
+            $link = Get-DialogPart $details 'computer_detail_dhcp_open'
+            if (-not $link) { $problems.Add('Voir dans DHCP is missing') }
+            elseif (-not $link.Current.IsEnabled) { $problems.Add('Voir dans DHCP is off with an address') }
+            if ($ScreenshotDirectory) { Save-Screenshot 'proprietes-ordinateur-dhcp' $details }
+        }
+        finally { Close-UserDetail $details }
+    }
+
     Invoke-Check 'Alt+Entrée opens Propriétés of the computer selected; again, it brings the same window back' {
         param($problems)
         $details = Open-ComputerDetail 'ORD-03' 'key'

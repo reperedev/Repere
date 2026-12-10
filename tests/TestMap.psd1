@@ -26,7 +26,7 @@
         # Accès rapide, at the top of the right-click menu: Actions tests it with the rest of the menu.
         'src/QuickAccess.ps1'                              = @{ Unit = 'QuickAccess'; UI = 'Actions' }
         'src/OuTree.ps1'                                   = @{ Unit = 'OuTree', 'MoveTarget'; UI = 'Actions', 'Settings', 'MoveRootsLong', 'SpecsDelay', 'Advanced', 'Unreachable' }
-        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
+        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'ComputerDhcp', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
         'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
         'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
         'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard'; UI = 'Actions', 'ComputerDetail' }
@@ -42,7 +42,7 @@
         'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
         # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), and the fake module that stands in for theirs.
-        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp'; UI = @() }
+        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'ComputerDhcp'; UI = @() }
         'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp'; UI = @() }
 
         # Utilisateurs and Groupes.

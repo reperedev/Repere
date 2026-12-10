@@ -26,6 +26,7 @@ BeforeAll {
         $env:REPERE_FAKEAD_LOG = $null
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
+        $script:DhcpModuleCheckedAt = [datetime]::MinValue
         $script:DhcpADBatchSize = 50
         if (Test-Path variable:script:fakeADModule) { Remove-Variable fakeADModule -Scope Script }
         # The module the reads load: the fake one, which these tests have loaded (a test that asks for another sets its own).
@@ -577,6 +578,39 @@ Describe 'Why a server can''t be read' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = $null
         $script:fakeADModule = Join-Path $TestDrive 'FakeAD\FakeAD.psm1'
         Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+    }
+
+    It 'A module not found is looked for again after a minute, not at each call; one found is kept for good' {
+        # Without the fake AD, the real scan of the module folders: counted, and answered as asked.
+        $script:Scans = 0
+        $script:Installed = $false
+        Mock Get-Module { $script:Scans++; if ($script:Installed) { [pscustomobject]@{ Name = 'DhcpServer' } } } -ParameterFilter { $ListAvailable }
+        $text = 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+        $start = [datetime]'2026-12-10 12:00:00'
+        Get-DhcpModuleProblem $start | Should -BeExactly $text
+        $script:Scans | Should -Be 1
+        Get-DhcpModuleProblem $start.AddSeconds(1) | Should -BeExactly $text
+        Get-DhcpModuleProblem $start.AddSeconds(59) | Should -BeExactly $text
+        $script:Scans | Should -Be 1 -Because 'the answer is kept for a minute'
+        # RSAT installed meanwhile: seen at the next look.
+        $script:Installed = $true
+        Get-DhcpModuleProblem $start.AddSeconds(59) | Should -BeExactly $text
+        Get-DhcpModuleProblem $start.AddSeconds(60) | Should -BeExactly ''
+        $script:Scans | Should -Be 2
+        # Found: kept, never looked for again.
+        $script:Installed = $false
+        Get-DhcpModuleProblem $start.AddHours(5) | Should -BeExactly ''
+        $script:Scans | Should -Be 2
+    }
+
+    It 'The fake AD''s module is never looked for with a scan' {
+        $script:Scans = 0
+        Mock Get-Module { $script:Scans++ } -ParameterFilter { $ListAvailable }
+        $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
+        Get-DhcpModuleProblem | Should -BeExactly ''
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        Get-DhcpModuleProblem | Should -Not -BeNullOrEmpty
+        $script:Scans | Should -Be 0
     }
 }
 

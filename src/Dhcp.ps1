@@ -50,8 +50,12 @@ $script:DhcpCache = @{}
 # whichever of the DHCP tab and Propriétés' Réseau card asks first, and kept for the other. Actualiser reads it again.
 $script:DhcpServerList = $null
 # Whether the DhcpServer module was found: a positive answer is kept (Get-Module -ListAvailable looks through every module
-# folder), a negative one is looked for again, as RSAT may be installed while Repère is open.
+# folder), a negative one is looked for again, as RSAT may be installed while Repère is open, but at most once a minute
+# (DhcpModuleCheckedAt: when it last looked): every Propriétés of a computer asks, on the window's thread, and on a PC
+# without the DHCP tools, most of them, each look would be a scan of every module folder.
 $script:DhcpModuleFound = $false
+$script:DhcpModuleCheckedAt = [datetime]::MinValue
+$script:DhcpModuleRecheckSeconds = 60
 # The runspaces' pool, made by the first read that needs it (Get-DhcpReadPool).
 $script:DhcpReadPool = $null
 
@@ -82,16 +86,21 @@ function Get-DhcpFakeModule {
 }
 
 function Get-DhcpModuleProblem {
+    param([datetime]$Now = [datetime]::Now)
     # Why DHCP can't be read here, in words, or '' when it can: the DhcpServer module isn't installed (RSAT's DHCP Server
     # tools), or with the fake AD its module is missing, or REPERE_FAKEAD_DHCP_NOMODULE says to behave as if it were. Asked
-    # on the window's thread before any read starts, so that the tab says it without waiting for a runspace to fail.
+    # on the window's thread before any read starts, so that the tab says it without waiting for a runspace to fail. A
+    # module not found is looked for again after a minute, not at each call. $Now: the time, for the tests.
     $text = Tr 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
     $fake = Get-DhcpFakeModule
     if ($fake) {
         if ($env:REPERE_FAKEAD_DHCP_NOMODULE -or -not (Test-Path -LiteralPath $fake)) { return $text }
         return ''
     }
-    if (-not $script:DhcpModuleFound) { $script:DhcpModuleFound = [bool](Get-Module -ListAvailable -Name DhcpServer -ErrorAction Ignore) }
+    if (-not $script:DhcpModuleFound -and ($Now - $script:DhcpModuleCheckedAt).TotalSeconds -ge $script:DhcpModuleRecheckSeconds) {
+        $script:DhcpModuleFound = [bool](Get-Module -ListAvailable -Name DhcpServer -ErrorAction Ignore)
+        $script:DhcpModuleCheckedAt = $Now
+    }
     if ($script:DhcpModuleFound) { '' } else { $text }
 }
 
