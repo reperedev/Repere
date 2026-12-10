@@ -47,6 +47,7 @@ Repère ne demande aucun droit de plus que la console : chaque action réussit s
 | Utilisateurs : supprimer de l'AD | *Supprimer* sur ces comptes, ou *Supprimer des objets Utilisateur* sur leur OU ; et *Supprimer la sous-arborescence* pour un compte qui contient des objets (appareils ActiveSync…). Voir [Supprimer des utilisateurs](#supprimer-des-utilisateurs). |
 | Outils à distance, Caractéristiques, Redémarrer | être administrateur de l'ordinateur. Caractéristiques et PowerShell à distance utilisent WinRM, ou DCOM. |
 | Prochain nom avec SCCM, Caractéristiques lues depuis SCCM | la console Configuration Manager sur l'ordinateur où Repère est ouvert, et des droits de lecture sur SCCM. |
+| DHCP, carte Réseau (DHCP) | les outils RSAT du serveur DHCP sur l'ordinateur où Repère est ouvert, et le groupe *Utilisateurs DHCP* sur chaque serveur à lire. Voir [DHCP](#dhcp). |
 
 ### WinRM
 
@@ -68,6 +69,19 @@ Restaurer un compte supprimé demande plus que le supprimer : par défaut, seuls
 
 Sur le contrôleur de domaine, chaque suppression laisse l'événement 4726 (*Un compte d'utilisateur a été supprimé*) dans le journal Sécurité, et 5141 (*Un objet du service d'annuaire a été supprimé*) quand l'audit des modifications du service d'annuaire est activé. La fiche que Repère enregistre avant chaque suppression n'est pas un journal d'audit : voir le [guide](guide.md#supprimer-de-lad).
 
+### DHCP
+
+La page **DHCP** et la carte **Réseau (DHCP)** des Propriétés lisent les serveurs avec le module PowerShell *DhcpServer*. Repère ne change rien sur les serveurs.
+
+- **Outils** : sur l'ordinateur du technicien, les outils RSAT du serveur DHCP, qui donnent le module : `Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`. Rien à installer sur les serveurs.
+- **Droits** : lire suffit. Le compte du technicien doit être membre du groupe *Utilisateurs DHCP* de chaque serveur à lire. Qu'il suffise, pour une lecture par WinRM, dépend du site : voir plus bas.
+- **Réseau** : le module lit les serveurs à distance, par WinRM (CIM). Le pare-feu doit le permettre, du poste vers chaque serveur.
+- **Serveurs** : ceux que l'AD autorise comme serveurs DHCP. Un serveur qui n'y est pas n'apparaît pas.
+- **Charge** : à la demande seulement, rien en arrière-plan ni à intervalles. Une seule lecture à la fois par serveur, les serveurs côte à côte (quatre au plus), et ce qui est lu est gardé jusqu'à **Actualiser**. Deux serveurs en basculement se lisent par un seul : le premier par son nom qui répond, l'autre seulement s'il échoue.
+- **Choix** : les serveurs décochés sont gardés dans `parametres.json`, sous `DhcpUnchecked` ; un serveur nouveau dans l'AD apparaît coché.
+
+Avant de compter dessus, vérifiez la lecture sur place. `tools\Test-DhcpRead.ps1` est un seul fichier, à copier sur le poste et à lancer avec le compte du technicien : `pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1`. Il ne fait que lire. Il dit comment le module se charge, ce que répond chaque serveur autorisé (ou son refus), la durée de chaque lecture et les limites de temps qui conviendraient. Il n'affiche ni serveur, ni adresse, ni nom : des nombres, des durées et des codes d'erreur, qu'on peut coller dans un ticket. Relisez-le avant. `-Server` ne lit qu'un serveur.
+
 ## Où Repère garde ses paramètres
 
 Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fasse perdre que la sienne :
@@ -75,7 +89,7 @@ Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fa
 | Fichier | Contient |
 |---|---|
 | `apparence.json` | le mode, le thème et vos thèmes, la police, la taille du texte, la densité |
-| `parametres.json` | **Déplacer vers**, le site SCCM, la langue, et la dernière version lancée, pour montrer **Nouveautés** une fois par mise à jour |
+| `parametres.json` | **Déplacer vers**, le site SCCM, la langue, les serveurs DHCP décochés (`DhcpUnchecked`), et la dernière version lancée, pour montrer **Nouveautés** une fois par mise à jour |
 | `recherche.json` | le domaine, le type de recherche et les recherches récentes |
 | `redemarrage.json` | le délai et le message de **Redémarrer…** |
 | `motdepasse.json` | le choix de mot de passe, le nombre de mots d'un mot de passe généré, et le mot de passe par défaut, chiffré pour votre compte Windows |
@@ -100,4 +114,5 @@ Le dépôt contient aussi ce que le zip n'a pas :
 - `tests` : les tests unitaires (Pester) et les tests de l'interface (`Test-RepereUI.ps1`) ;
 - `tests\Test-Changed.ps1` : lance seulement les tests unitaires des fichiers modifiés sur la branche, et nomme les sessions des tests de l'interface qui passent par eux (`-UI` les lance aussi). `tests\TestMap.psd1` dit quels tests vont avec chaque fichier ;
 - `tests\Capture-Docs.ps1` : refait les captures de cette documentation, en français et en anglais (`-Language en`) ;
+- `tools\Test-DhcpRead.ps1` : la sonde de lecture DHCP décrite plus haut, essayée sur un faux module DhcpServer (`src\FakeAD\FakeDhcp.psm1`) ;
 - `tools\New-RepereRelease.ps1` : construit le zip d'une release et ses notes, tirées du [journal des versions](../../CHANGELOG.md). La version doit aussi être dans [CHANGELOG.en.md](../../CHANGELOG.en.md), que **Nouveautés** montre en anglais.

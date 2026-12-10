@@ -9,6 +9,7 @@ L'outil du soutien informatique pour Active Directory. Trouvez un ordinateur, un
 - **Ordinateurs** : cherchez par nom, description, adresse IP, liste de noms ou ID de clé BitLocker. Clés BitLocker, mot de passe LAPS, caractéristiques, Bureau à distance, prise en main, redémarrage, déplacement d'OU, groupes… au clic droit.
 - **Utilisateurs** : déverrouillez un compte, donnez un nouveau mot de passe facile à dicter, voyez pourquoi un compte est verrouillé, gérez ses groupes et supprimez-le de l'AD (**Supprimer de l'AD…**, après une confirmation qui dit ce que le compte emporte ou laisse derrière lui).
 - **Groupes** : leurs membres, de toute la forêt, à ajouter ou retirer.
+- **DHCP** : quel ordinateur a cette adresse IP, et à quel point une étendue est pleine, en lecture seule, avec les outils RSAT du serveur DHCP.
 
 Repère agit avec **vos** droits : ce que votre compte ne peut pas faire dans la console, il ne le peut pas non plus.
 
@@ -34,7 +35,7 @@ Quand une nouvelle version sort, un point apparaît sur **Paramètres**. Une foi
 2. **Tapez quelques lettres** d'un nom (`ORD`) ou d'une description (`accueil`), puis Entrée.
 3. **Faites un clic droit** sur un résultat : toutes les actions sont là, groupées par sujet.
 
-Changez de page avec **Ordinateurs**, **Utilisateurs** et **Groupes** en haut de la fenêtre (Ctrl+1, Ctrl+2, Ctrl+3). Avant de désactiver, déplacer ou supprimer, Repère demande confirmation.
+Changez de page avec **Ordinateurs**, **Utilisateurs**, **Groupes** et **DHCP** en haut de la fenêtre (Ctrl+1 à Ctrl+4). Avant de désactiver, déplacer ou supprimer, Repère demande confirmation.
 
 ## Documentation
 

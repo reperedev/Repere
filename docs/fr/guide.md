@@ -14,12 +14,14 @@
 - [Utilisateurs](#utilisateurs)
   - [Supprimer de l'AD](#supprimer-de-lad)
 - [Groupes](#groupes)
+- [DHCP](#dhcp)
+  - [La carte Réseau (DHCP)](#la-carte-réseau-dhcp)
 - [Paramètres](#paramètres)
 - [Raccourcis clavier](#raccourcis-clavier)
 
 ## La fenêtre
 
-La fenêtre a trois pages, **Ordinateurs**, **Utilisateurs** et **Groupes**, et le même fonctionnement sur chacune :
+La fenêtre a quatre pages : **Ordinateurs**, **Utilisateurs**, **Groupes** et [**DHCP**](#dhcp). Les trois premières ont le même fonctionnement :
 
 1. le **domaine** où chercher, ou **Tous les domaines** ;
 2. le **type de recherche** (par nom, par description…) ;
@@ -183,6 +185,30 @@ Cherchez par nom ou par description, ou trouvez les groupes **Sans membres**. **
 
 ![Les propriétés de GG-Accueil](images/groupes.png)
 
+## DHCP
+
+La page **DHCP** (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point une étendue est pleine. Elle lit les serveurs DHCP et ne change rien sur eux.
+
+<!-- Capture à ajouter : la page DHCP, une étendue ouverte (images/dhcp.png) -->
+
+**À gauche**, les serveurs DHCP autorisés dans l'AD, chacun avec une case : un serveur décoché n'est jamais interrogé. Deux serveurs en basculement n'ont qu'une case (**DHCP-01 ⇄ DHCP-02**). Sous chaque serveur, ses étendues, avec le pourcentage d'adresses utilisées (la barre devient rouge à partir de 90 %) et **inactive** pour une étendue désactivée. Un serveur qui ne répond pas dit pourquoi sous son nom. Vos cases sont gardées d'une fois à l'autre.
+
+**À droite**, l'étendue choisie : sa plage, la durée de ses baux, et ses baux, réservations et adresses libres. **Baux** et **Réservations** changent de liste. Un bail a un **État** (**Actif**, **Réservé**, **Expiré**, **Refusé** ou **Offert**), un **Nom**, une **Adresse IP**, une **Adresse MAC**, un **Expire** et un **Emplacement AD** : l'OU de l'ordinateur de ce nom dans l'AD, avec **· Désactivé** s'il l'est, ou **Absent d'AD**. Repère cherche l'ordinateur par le nom d'hôte du bail : un ordinateur renommé dans l'AD seulement n'est pas trouvé. **Colonnes** masque l'**Emplacement AD**, qui s'affiche par défaut, et ajoute **Nom d'hôte** et **Description**. Une réservation est **Utilisée** ou **Libre**.
+
+**Chercher** : tapez une adresse IP, une adresse MAC (avec ou sans séparateurs) ou un nom dans le champ en haut à gauche (Ctrl+F), puis Entrée, ou attendez un instant (au moins 2 caractères). Repère cherche dans les serveurs cochés. Une adresse IP complète ne lit que les étendues qui peuvent la contenir ; tout autre texte, comme un début d'adresse, est cherché dans toutes les étendues, lues au fur et à mesure. Les résultats ajoutent le **Serveur** et l'**Étendue**. Échap efface la recherche.
+
+Sur une ligne, **Ouvrir l'ordinateur** (ou un double-clic) ouvre les **Propriétés** de l'ordinateur, quand l'AD le connaît. Le clic droit propose aussi **Copier** : l'adresse IP (Ctrl+C), l'adresse MAC, le nom ou les lignes (Ctrl+Maj+C). **Exporter** enregistre en CSV les lignes affichées, **Filtrer les résultats** garde celles qui contiennent un texte, et **Filtres** filtre une colonne.
+
+Rien ne se lit en arrière-plan ni à intervalles réguliers. Repère lit les serveurs cochés à l'ouverture de la page et les baux d'une étendue quand vous la choisissez ; il garde ce qu'il a lu jusqu'à **Actualiser** (ou F5), qui relit les serveurs cochés. Les droits et les outils qu'il faut : voir [Administration](administration.md#dhcp).
+
+### La carte Réseau (DHCP)
+
+Les **Propriétés** d'un ordinateur ont une carte **Réseau (DHCP)**, après **Connexion** : le bail de cet ordinateur. Repère prend l'adresse IPv4 que le DNS donne pour le nom DNS de l'ordinateur, la cherche dans les serveurs cochés (d'abord ceux dont une étendue peut la contenir) et s'arrête au premier bail trouvé. La carte montre l'**Adresse IP** (`10.0.1.14 · bail actif`), l'**Adresse MAC**, le **Serveur**, l'**Étendue**, le **Bail** (`expire dans 6 jours`) et la **Réservation**.
+
+Si le nom d'hôte du bail n'est pas celui de l'ordinateur, la carte ajoute **Nom dans DHCP** avec *Le DNS donne … pour … : un ancien enregistrement ?* : l'adresse du DNS est sans doute celle d'un autre ordinateur. **Voir dans DHCP** ouvre la page DHCP et y cherche cette adresse.
+
+La carte se lit à l'ouverture des **Propriétés** et quand vous les relisez (F5). Elle n'apparaît pas quand les outils RSAT du serveur DHCP manquent, ou quand l'AD n'autorise aucun serveur DHCP ou n'en donne pas la liste : sans DHCP, aucune fenêtre ne montre d'échec. Les messages de la carte : voir [Dépannage](depannage.md#dhcp).
+
 ## Paramètres
 
 Le bouton **Paramètres**, en haut à droite, a ces pages :
@@ -204,7 +230,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 
 | Où | Touches | Pour |
 |---|---|---|
-| Fenêtre principale | Ctrl+1, Ctrl+2, Ctrl+3 | Ordinateurs, Utilisateurs, Groupes |
+| Fenêtre principale | Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4 | Ordinateurs, Utilisateurs, Groupes, DHCP |
 | | Ctrl+F | Aller au champ de recherche |
 | | Entrée | Rechercher |
 | | F5 | Relancer la recherche |
@@ -226,5 +252,8 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | | Ctrl+C | Copier le rapport |
 | | Échap | Arrêter la lecture, puis fermer la fenêtre |
 | Utilisateurs | Suppr | Supprimer de l'AD… (avec confirmation) |
+| DHCP | Ctrl+F | Aller au champ de recherche |
+| | F5 | Actualiser |
+| | Échap | Effacer la recherche, puis le filtre |
 | Propriétés | F5 | Lire de nouveau |
 | | Échap | Annuler la modification en cours, puis fermer la fenêtre |

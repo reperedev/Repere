@@ -43,7 +43,7 @@
 
         # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), the tab, and the fake module that stands in for theirs.
         'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
-        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'ComputerDhcp', 'DhcpPage', 'DhcpProbe'; UI = 'DhcpPage', 'ComputerDetail' }
         'src/DhcpPage.ps1'                                 = @{ Unit = 'DhcpPage', 'Dhcp'; UI = 'DhcpPage' }
 
         # Utilisateurs and Groupes.
@@ -71,6 +71,7 @@
         'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'CHANGELOG.en.md'                                  = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'tools/Test-SccmInventory.ps1'                     = @{ Unit = 'SccmProbe'; UI = @() }
+        'tools/Test-DhcpRead.ps1'                          = @{ Unit = 'DhcpProbe'; UI = @() }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }
         'tests/Unit/StaticAnalysis.ps1'                    = @{ Unit = 'StaticChecks', 'Language'; UI = @() }

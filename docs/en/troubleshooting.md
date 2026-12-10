@@ -71,6 +71,55 @@ For users, **Delete from AD…** leaves out the account Repère runs as, the dom
 **Next name: "Couldn't check SCCM"**
 The SCCM site isn't set, the Configuration Manager console is missing on this computer, or your account can't read SCCM. The reason is shown; **Settings › SCCM › Test** helps find which. The names offered then come from AD alone.
 
+## DHCP
+
+What the **DHCP** page and the **Network (DHCP)** card in Properties say. The rights and the tools: see [Administration](administration.md#dhcp). `tools\Test-DhcpRead.ps1` shows the same, server by server.
+
+**"DhcpServer module not found: install the RSAT DHCP Server tools."**
+The DHCP page says it in place of the servers, and the Network (DHCP) card doesn't show. Install the RSAT DHCP Server tools (`Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`), then click **Refresh**.
+
+**"the DhcpServer module won't load: …"**
+The tools are there, but PowerShell couldn't load the module; the reason follows. Reinstall the RSAT DHCP Server tools, and try `Import-Module DhcpServer` in PowerShell 7 to see the whole error.
+
+**"access denied (DHCP Users)"**
+The server refuses your account the read. Ask to be a member of that server's *DHCP Users* group, then sign in to Windows again: a group you were added to counts only from the next session. The page says it under the server's name, the card as *DHCP-03: access denied*.
+
+**"WinRM refused or unreachable"**
+Repère couldn't reach the server over WinRM: it's off or off the network, a firewall blocks WinRM, or WinRM refuses your account. Check with `Test-WSMan SERVER-NAME` from your computer, then click **Refresh**.
+
+**"the server isn't answering"**
+The server was reached, but the DHCP call didn't go through: the *DHCP Server* service is stopped, or the server is busy. Try again with **Refresh**; the other servers show anyway.
+
+**"another computer answered to this name: its address in DNS is probably out of date"**
+For a DHCP server, the DNS record of its name points to another computer. Fix it in DNS: see [Acting on a computer](#acting-on-a-computer).
+
+**"no answer within 30 seconds" (or 60, or 120)**
+A server is too slow: Repère set that read aside (30 seconds for the list of servers and for an address, 60 for a server, 120 for a scope). The other reads go on. Try again with **Refresh**; `tools\Test-DhcpRead.ps1` measures the times on your site.
+
+**"No DHCP server is authorized in AD."**
+The page finds no server to read: the list comes from AD, which authorizes none. Authorize the server in the DHCP console. As long as that's so, the Network (DHCP) card doesn't show.
+
+**"No server checked: check one on the left."**
+Every server is unchecked, and a server that's unchecked is never asked. Check one; the Network (DHCP) card also reads only the servers that are checked.
+
+**"Scope can't be read: …"**
+Reading this scope failed; the reason follows, one of those on this page.
+
+**The Network (DHCP) card: "No lease for … on the checked DHCP servers"**
+No checked server has a lease for the address DNS gives the computer: the lease expired and was removed, the address is fixed, the server that gave it is unchecked, or the address in DNS is out of date. Under the line, the servers that couldn't answer, with their reason: a lease may be there.
+
+**The Network (DHCP) card: "No IPv4 address in DNS for …"**
+DNS gives no IPv4 address for the computer's name, or doesn't answer: the reason, when there is one, follows the colon. A computer that's been off for a long time may have no record any more. **This computer has no DNS name**: the card has no name to ask DNS.
+
+**The Network (DHCP) card: "DNS gives … for …: an old record?"**
+The lease for this address is under another host name: the address was given to another computer, and this computer's DNS record is out of date. Fix it in DNS. **Name in DHCP** gives the lease's name.
+
+**The Network (DHCP) card: "Not read: …"**
+The read failed; the reason follows, one of those on this page.
+
+**The Network (DHCP) card isn't there**
+It's left out on purpose when the DhcpServer module is missing, or when AD authorizes no DHCP server or can't give the list. See the first messages above.
+
 ## Settings
 
 **"parametres.json" can't be read**

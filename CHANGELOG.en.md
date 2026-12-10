@@ -2,6 +2,18 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
+## 0.17.0 — coming soon
+
+### DHCP
+- **A DHCP page (Ctrl+4) says which computer has an IP address, and how full a scope is**: the DHCP servers authorized in AD, their scopes with how much of each is used, and the leases and reservations of the chosen scope.
+  - Each server has a box: a server that's unchecked is never asked. Two servers in failover share one. The choice is kept in `parametres.json`.
+  - Leases and reservations have an **AD location** column, shown by default (**Columns** hides it): the OU of the computer of that name, with **Disabled**, or **Not in AD**.
+  - **Open computer**, or a double-click, opens its **Properties**. **Copy**, **Export**, **Columns**, **Filters** and **Filter results** work as on the other pages.
+- **A search finds an IP address, a MAC address (with or without separators) or a name** in the servers that are checked. A full IP address reads only the scopes that can hold it.
+- **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. **See in DHCP** searches that address on the page; if the lease is under another name, the card says so: the DNS record is probably old.
+- **Repère only reads, and only when you ask**: nothing in the background or at regular intervals, and what was read is kept until **Refresh** (F5).
+- **You need the RSAT DHCP Server tools on the computer Repère runs on, and to be a member of the DHCP Users group on each server to read.** Without the tools, the page says so and the card doesn't show. `tools\Test-DhcpRead.ps1` checks the read on site without printing anything about the servers, and the guide, the administration page and the troubleshooting page say the rest.
+
 ## 0.16.1 — 2026-12-07
 
 ### Users
