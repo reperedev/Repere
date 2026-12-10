@@ -1,0 +1,1374 @@
+﻿# What reads the DHCP servers (Dhcp.ps1), with the fake DhcpServer module (FakeDhcp.psm1): the pure functions that make the rows
+# the DHCP tab shows (scopes, leases, reservations), merge a failover pair into one group, match what's searched and say
+# when a lease ends; why a server can't be read, in words; the fake module's own behaviour and each of its hooks; a server
+# and a scope read through it; the cache; and the reads on their own runspaces, which load the module as the real ones do
+# and read servers side by side. Then the AD match, which looks the names up in the fake AD.
+
+# The fake servers are named in the calls on purpose: they are what the fake module is asked about.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingComputerNameHardcoded', '', Justification = 'The servers asked are the fake ones.')]
+param()
+
+# Fixed, so that what's said of the dates doesn't change with the day the tests run (the test cases need it before BeforeAll runs).
+$script:Now = [datetime]'2026-12-10 12:00'
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
+    Import-RepereFakeAD
+    $script:FakeDhcpModule = Join-Path $script:RepereSource 'FakeAD\FakeDhcp.psm1'
+    Import-Module $script:FakeDhcpModule -Force -Global -ErrorAction Stop
+    $script:SpecsPath = Join-Path $script:RepereSource 'PCSpecs.ps1'
+
+    $script:Now = [datetime]'2026-12-10 12:00'
+
+    function Reset-Dhcp {
+        # As Repère starts: the fake server as it is by default, nothing kept, no module path (a test sets its own).
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        $env:REPERE_FAKEAD_LOG = $null
+        Clear-DhcpCache
+        $script:DhcpModuleFound = $false
+        $script:DhcpADBatchSize = 50
+        if (Test-Path variable:script:fakeADModule) { Remove-Variable fakeADModule -Scope Script }
+        # The module the reads load: the fake one, which these tests have loaded (a test that asks for another sets its own).
+        $script:DhcpModule = $script:FakeDhcpModule
+        if ($script:DhcpReadPool) { $script:DhcpReadPool.Dispose(); $script:DhcpReadPool = $null }
+    }
+
+    function ConvertTo-TestNumber($Address) {
+        # An IPv4 address as a number, to count the addresses between two.
+        $number = [int64]0
+        foreach ($byte in [System.Net.IPAddress]::Parse("$Address").GetAddressBytes()) { $number = $number * 256 + $byte }
+        $number
+    }
+
+    function Get-Failure([scriptblock]$Script) {
+        # The error a script throws, as a catch gets it.
+        try { & $Script } catch { return $_ }
+        throw 'The script did not fail.'
+    }
+
+    function New-TestScope([string]$Id = '10.0.1.0', [string]$Name = 'Postes', [string]$State = 'Active', [timespan]$Duration = [timespan]::FromDays(8)) {
+        [pscustomobject]@{
+            ScopeId = [System.Net.IPAddress]::Parse($Id); SubnetMask = [System.Net.IPAddress]::Parse('255.255.255.0'); Name = $Name; State = $State
+            StartRange = [System.Net.IPAddress]::Parse(($Id -replace '\.0$', '.10')); EndRange = [System.Net.IPAddress]::Parse(($Id -replace '\.0$', '.209'))
+            LeaseDuration = $Duration; Description = 'Ordinateurs'
+        }
+    }
+
+    function New-TestStatistic([string]$Id = '10.0.1.0', [int]$InUse = 50, [int]$Free = 150, [int]$Reserved = 2, $Percent = 25) {
+        [pscustomobject]@{ ScopeId = [System.Net.IPAddress]::Parse($Id); InUse = [uint32]$InUse; Free = [uint32]$Free; Reserved = [uint32]$Reserved; Pending = [uint32]0; PercentageInUse = $Percent }
+    }
+
+    function New-TestLease([string]$Address = '10.0.1.11', [string]$ClientId = '00-15-5d-0a-12-01', $HostName = 'ord-01.demo.local', [string]$State = 'Active', $Expires = $script:Now.AddDays(6).AddHours(3)) {
+        [pscustomobject]@{
+            IPAddress = [System.Net.IPAddress]::Parse($Address); ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); ClientId = $ClientId; HostName = $HostName
+            AddressState = $State; LeaseExpiryTime = $Expires; Description = $null
+        }
+    }
+
+    function New-TestServerRead([string]$Server, [string[]]$ScopeId = @(), [string]$Partner = '', [string]$Problem = '', [string[]]$FailoverScope = $ScopeId) {
+        # A server read as Read-DhcpServer gives it, its scopes in failover with $Partner when it has one.
+        $read = New-DhcpServerRead $Server $Problem
+        $read.Scopes = @($ScopeId | ForEach-Object { ConvertTo-DhcpScopeRow (New-TestScope $_ "Scope $_") (New-TestStatistic $_) $Server $(if ($Partner -and $_ -in $FailoverScope) { $Partner } else { '' }) })
+        if ($Partner) { $read.Failover = @([pscustomobject]@{ Name = 'pair'; Partner = $Partner; ScopeIds = $FailoverScope; Mode = 'LoadBalance'; State = 'Normal' }) }
+        $read
+    }
+
+    function Wait-Read($Done) { for ($i = 0; $i -lt 300 -and @($Done | Where-Object { -not $_.Ended }).Count; $i++) { Start-Sleep -Milliseconds 100; Complete-BackgroundRead } }
+
+    function Start-TestRead([string]$Command, [object[]]$Arguments, $Pool, [int]$Timeout = 60) {
+        # A read on the runspaces' own, with what Dhcp.ps1 gives it, and where its answer goes: Result, Problem, TimedOut, Ended.
+        $done = @{ Result = $null; Problem = $null; TimedOut = $false; Ended = $false }
+        $parameters = @{
+            Command = $Command; Arguments = $Arguments; Functions = (Get-DhcpReadFunction); Variables = (Get-DhcpReadVariable); Timeout = $Timeout
+            OnDone = { param($context, $result, $problem, $timedOut) $done.Result, $done.Problem, $done.TimedOut, $done.Ended = $result, $problem, $timedOut, $true }.GetNewClosure()
+        }
+        if ($Pool) { $parameters.Pool = $Pool }
+        Start-BackgroundRead @parameters
+        $done
+    }
+}
+
+AfterAll {
+    Reset-Dhcp
+    Remove-Module FakeDhcp -Force -ErrorAction Ignore
+}
+
+Describe 'MACs: how they are shown and compared' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It 'ConvertTo-DhcpMacKey drops every separator and the case: <Text>' -ForEach @(
+        @{ Text = '00-15-5D-0A-12-01' }, @{ Text = '00:15:5d:0a:12:01' }, @{ Text = '0015.5d0a.1201' }, @{ Text = '00155d0a1201' }, @{ Text = '00 15 5D 0A 12 01' }
+    ) {
+        ConvertTo-DhcpMacKey $Text | Should -BeExactly '00155d0a1201'
+    }
+
+    It 'Format-DhcpMac: pairs, dashes and capitals whatever it came as; a text ID as it is' {
+        Format-DhcpMac '00-15-5d-0a-12-01' | Should -BeExactly '00-15-5D-0A-12-01'
+        Format-DhcpMac '0015.5d0a.1201' | Should -BeExactly '00-15-5D-0A-12-01'
+        Format-DhcpMac 'a4bb6d310c60' | Should -BeExactly 'A4-BB-6D-31-0C-60'
+        Format-DhcpMac 'client-xyz' | Should -BeExactly 'CLIENT-XYZ'
+        Format-DhcpMac '' | Should -BeExactly ''
+    }
+}
+
+Describe 'When a lease ends' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It '<Expected>' -ForEach @(
+        @{ Date = $script:Now.AddDays(6).AddHours(3); Expected = 'dans 6 jours' }
+        @{ Date = $script:Now.AddHours(14).AddMinutes(20); Expected = 'dans 14 h' }
+        @{ Date = $script:Now.AddDays(-95); Expected = 'il y a 3 mois' }
+        @{ Date = $null; Expected = 'jamais' }
+        @{ Date = $script:Now.AddMinutes(25); Expected = 'dans 25 min' }
+        @{ Date = $script:Now.AddSeconds(20); Expected = 'dans 1 min' }
+        @{ Date = $script:Now.AddMinutes(-5); Expected = 'il y a 5 min' }
+        @{ Date = $script:Now.AddHours(-3).AddMinutes(-10); Expected = 'il y a 3 h' }
+        @{ Date = $script:Now.AddDays(1); Expected = 'demain' }
+        @{ Date = $script:Now.AddDays(-1); Expected = 'hier' }
+        @{ Date = $script:Now.AddDays(-10); Expected = 'il y a 10 jours' }
+        @{ Date = $script:Now.AddDays(-40); Expected = 'il y a 1 mois' }
+        @{ Date = $script:Now.AddDays(-400); Expected = 'il y a 1 an' }
+        @{ Date = $script:Now.AddDays(-800); Expected = 'il y a 2 ans' }
+        @{ Date = $script:Now.AddDays(45); Expected = 'dans 1 mois' }
+        @{ Date = $script:Now.AddDays(100); Expected = 'dans 3 mois' }
+        @{ Date = $script:Now.AddDays(400); Expected = 'dans 1 an' }
+        @{ Date = $script:Now.AddDays(800); Expected = 'dans 2 ans' }
+    ) {
+        Format-DhcpExpiry $Date $script:Now | Should -BeExactly $Expected
+    }
+
+    It 'Is in English too, with the words the other pages already have for the past' {
+        $table = Read-TextTable (Join-Path $script:RepereSource 'Language.en.psd1')
+        [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $table)
+        try {
+            Format-DhcpExpiry $script:Now.AddDays(6) $script:Now | Should -BeExactly 'in 6 days'
+            Format-DhcpExpiry $script:Now.AddHours(14) $script:Now | Should -BeExactly 'in 14 h'
+            Format-DhcpExpiry $script:Now.AddDays(-95) $script:Now | Should -BeExactly '3 months ago'
+            Format-DhcpExpiry $script:Now.AddDays(-1) $script:Now | Should -BeExactly 'yesterday'
+            Format-DhcpExpiry $null $script:Now | Should -BeExactly 'never'
+            Get-DhcpStateText 'ActiveReservation' | Should -BeExactly 'Reserved'
+            Format-DhcpDuration ([timespan]::FromDays(8)) | Should -BeExactly '8 days'
+        }
+        finally { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
+    }
+
+    It 'Format-DhcpDuration: the largest unit that holds it whole' -ForEach @(
+        @{ Duration = [timespan]::FromDays(8); Expected = '8 jours' }
+        @{ Duration = [timespan]::FromDays(1); Expected = '1 jour' }
+        @{ Duration = [timespan]::FromHours(4); Expected = '4 heures' }
+        @{ Duration = [timespan]::FromHours(1); Expected = '1 heure' }
+        @{ Duration = [timespan]::FromHours(36); Expected = '36 heures' }
+        @{ Duration = [timespan]::FromMinutes(90); Expected = '90 minutes' }
+        @{ Duration = [timespan]::FromMinutes(1); Expected = '1 minute' }
+        @{ Duration = [timespan]::MaxValue; Expected = 'illimitée' }
+    ) {
+        Format-DhcpDuration $Duration | Should -BeExactly $Expected
+    }
+
+    It 'Get-DhcpStateText: what the grid says of each state' -ForEach @(
+        @{ State = 'Active'; Expected = 'Actif' }, @{ State = 'ActiveReservation'; Expected = 'Réservé' }, @{ State = 'Expired'; Expected = 'Expiré' }
+        @{ State = 'Declined'; Expected = 'Refusé' }, @{ State = 'Offered'; Expected = 'Offert' }, @{ State = 'InactiveReservation'; Expected = 'Libre' }
+        @{ State = 'Quelque'; Expected = 'Quelque' }
+    ) {
+        Get-DhcpStateText $State | Should -BeExactly $Expected
+    }
+}
+
+Describe 'The rows' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It 'A scope: what the list shows, from the scope and its statistics' {
+        $row = ConvertTo-DhcpScopeRow (New-TestScope) (New-TestStatistic) 'dhcp-01.demo.local' 'dhcp-02.demo.local'
+        $row.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $row.Partner | Should -BeExactly 'dhcp-02.demo.local'
+        $row.ScopeId | Should -BeExactly '10.0.1.0'
+        $row.Name | Should -BeExactly 'Postes'
+        $row.Mask | Should -BeExactly '255.255.255.0'
+        $row.Prefix | Should -BeExactly '10.0.1.0/24'
+        $row.StartRange | Should -BeExactly '10.0.1.10'
+        $row.EndRange | Should -BeExactly '10.0.1.209'
+        $row.Range | Should -BeExactly '10.0.1.10 – 10.0.1.209'
+        $row.LeaseDuration | Should -Be ([timespan]::FromDays(8))
+        $row.DurationText | Should -BeExactly '8 jours'
+        $row.Active | Should -BeTrue
+        @($row.InUse, $row.Free, $row.Reserved, $row.Percent) | Should -Be @(50, 150, 2, 25)
+        $row.Description | Should -BeExactly 'Ordinateurs'
+        $row.PSObject.Properties.Name | Should -Be 'Server', 'Partner', 'ScopeId', 'Name', 'Mask', 'Prefix', 'StartRange', 'EndRange', 'Range', 'LeaseDuration', 'DurationText', 'Active', 'InUse', 'Free', 'Reserved', 'Percent', 'Description'
+    }
+
+    It 'A scope: the percentage is the server''s, rounded and kept in 0 to 100; worked out when it gave none; an inactive scope; no name' {
+        (ConvertTo-DhcpScopeRow (New-TestScope) (New-TestStatistic -Percent 97.94) 's').Percent | Should -Be 98
+        (ConvertTo-DhcpScopeRow (New-TestScope) (New-TestStatistic -Percent 140) 's').Percent | Should -Be 100
+        (ConvertTo-DhcpScopeRow (New-TestScope) (New-TestStatistic -InUse 30 -Free 90 -Percent $null) 's').Percent | Should -Be 25
+        (ConvertTo-DhcpScopeRow (New-TestScope) $null 's').Percent | Should -Be 0
+        (ConvertTo-DhcpScopeRow (New-TestScope) $null 's').Free | Should -Be 0
+        (ConvertTo-DhcpScopeRow (New-TestScope -State 'Inactive') $null 's').Active | Should -BeFalse
+        (ConvertTo-DhcpScopeRow (New-TestScope -Name ' ') $null 's').Name | Should -BeExactly '10.0.1.0'
+        (ConvertTo-DhcpScopeRow (New-TestScope -Duration ([timespan]::MaxValue)) $null 's').DurationText | Should -BeExactly 'illimitée'
+    }
+
+    It 'A scope: the statistics as the CIM object has them (AddressesFree...), when the module''s own names aren''t there' {
+        $cim = [pscustomobject]@{ ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); AddressesInUse = [uint32]30; AddressesFree = [uint32]90; ReservedAddress = [uint32]4; PendingOffers = [uint32]1; PercentageInUse = [single]25 }
+        $row = ConvertTo-DhcpScopeRow (New-TestScope) $cim 's'
+        @($row.InUse, $row.Free, $row.Reserved, $row.Percent) | Should -Be @(30, 90, 4, 25)
+        $noPercent = [pscustomobject]@{ AddressesInUse = [uint32]30; AddressesFree = [uint32]90; ReservedAddress = [uint32]4 }
+        (ConvertTo-DhcpScopeRow (New-TestScope) $noPercent 's').Percent | Should -Be 25
+        $both = [pscustomobject]@{ InUse = [uint32]5; AddressesInUse = [uint32]99; Free = [uint32]6; AddressesFree = [uint32]98; Reserved = [uint32]7; ReservedAddress = [uint32]97; PercentageInUse = [single]10 }
+        $row = ConvertTo-DhcpScopeRow (New-TestScope) $both 's'
+        @($row.InUse, $row.Free, $row.Reserved) | Should -Be @(5, 6, 7) -Because 'the module''s names are read first'
+        $none = [pscustomobject]@{ ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0') }
+        $row = ConvertTo-DhcpScopeRow (New-TestScope) $none 's'
+        @($row.InUse, $row.Free, $row.Reserved, $row.Percent) | Should -Be @(0, 0, 0, 0)
+    }
+
+    It 'A scope: the prefix follows the mask' -ForEach @(
+        @{ Mask = '255.255.252.0'; Expected = '10.0.4.0/22' }, @{ Mask = '255.255.255.128'; Expected = '10.0.4.0/25' }, @{ Mask = '255.255.0.0'; Expected = '10.0.4.0/16' }
+    ) {
+        $scope = New-TestScope '10.0.4.0'
+        $scope.SubnetMask = [System.Net.IPAddress]::Parse($Mask)
+        (ConvertTo-DhcpScopeRow $scope $null 's').Prefix | Should -BeExactly $Expected
+    }
+
+    It 'A lease: what the grid shows, and the AD fields to be filled later' {
+        $row = ConvertTo-DhcpLeaseRow (New-TestLease) 'dhcp-01.demo.local' 'Postes' $script:Now
+        $row.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $row.ScopeId | Should -BeExactly '10.0.1.0'
+        $row.ScopeName | Should -BeExactly 'Postes'
+        $row.IPAddress | Should -BeExactly '10.0.1.11'
+        $row.AddressKey | Should -BeExactly '010.000.001.011'
+        $row.MAC | Should -BeExactly '00-15-5D-0A-12-01'
+        $row.MacKey | Should -BeExactly '00155d0a1201'
+        $row.HostName | Should -BeExactly 'ord-01.demo.local'
+        $row.Name | Should -BeExactly 'ORD-01'
+        $row.State | Should -BeExactly 'Active'
+        $row.StateText | Should -BeExactly 'Actif'
+        $row.Expires | Should -Be $script:Now.AddDays(6).AddHours(3)
+        $row.ExpiresText | Should -BeExactly 'dans 6 jours'
+        $row.SearchText | Should -BeExactly 'ord-01 ord-01.demo.local 10.0.1.11'
+        $row.ADText | Should -BeExactly ''
+        $row.ADKind | Should -BeExactly ''
+        $row.ADComputer | Should -BeNullOrEmpty
+        $row.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'HostName', 'Name', 'State', 'StateText', 'Expires', 'ExpiresText', 'Description', 'SearchText', 'ADText', 'ADKind', 'ADComputer'
+    }
+
+    It 'A lease: without a name, without an end, from a MAC with other separators' {
+        $none = ConvertTo-DhcpLeaseRow (New-TestLease -HostName $null) 's'
+        $none.HostName | Should -BeExactly ''
+        $none.Name | Should -BeExactly ''
+        $none.ADKind | Should -BeExactly 'None'
+        $reserved = ConvertTo-DhcpLeaseRow (New-TestLease -State 'ActiveReservation' -Expires $null) 's' '' $script:Now
+        $reserved.Expires | Should -BeNullOrEmpty
+        $reserved.ExpiresText | Should -BeExactly 'jamais'
+        $reserved.StateText | Should -BeExactly 'Réservé'
+        (ConvertTo-DhcpLeaseRow (New-TestLease -ClientId '0015.5d0a.1201') 's').MAC | Should -BeExactly '00-15-5D-0A-12-01'
+        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'BAD ADDRESS') 's').ADKind | Should -BeExactly 'None'
+        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'ORD-04') 's').Name | Should -BeExactly 'ORD-04'
+    }
+
+    It 'A reservation: used when its address has its lease, free when not' {
+        $reservation = [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.8.11'); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = '00-17-c8-3a-5e-0b'; Name = 'IMP-ACCUEIL'; Description = 'RDC'; Type = 'Dhcp' }
+        $used = ConvertTo-DhcpReservationRow $reservation 'dhcp-01.demo.local' 'Imprimantes' $true
+        $used.InUse | Should -BeTrue
+        $used.StateText | Should -BeExactly 'Utilisée'
+        $used.MAC | Should -BeExactly '00-17-C8-3A-5E-0B'
+        $used.MacKey | Should -BeExactly '0017c83a5e0b'
+        $used.Name | Should -BeExactly 'IMP-ACCUEIL'
+        $used.SearchText | Should -BeExactly 'imp-accueil 10.0.8.11'
+        $used.ADKind | Should -BeExactly ''
+        $free = ConvertTo-DhcpReservationRow $reservation 'dhcp-01.demo.local' 'Imprimantes' $false
+        $free.InUse | Should -BeFalse
+        $free.StateText | Should -BeExactly 'Libre'
+        $used.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'Name', 'Description', 'InUse', 'StateText', 'SearchText', 'ADText', 'ADKind', 'ADComputer'
+        $reservation.Name = 'Imprimante RDC'
+        (ConvertTo-DhcpReservationRow $reservation 's').ADKind | Should -BeExactly 'None'
+    }
+
+    It 'The name an AD lookup goes by: the host name of a lease, the name of a reservation, none when it isn''t a computer''s' {
+        Get-DhcpRowName (ConvertTo-DhcpLeaseRow (New-TestLease) 's') | Should -BeExactly 'ord-01.demo.local'
+        Get-DhcpRowName (ConvertTo-DhcpLeaseRow (New-TestLease -HostName '') 's') | Should -BeExactly ''
+        Get-DhcpLookupName 'ORD-04' | Should -BeExactly 'ORD-04'
+        Get-DhcpLookupName 'ord-01.demo.local.' | Should -BeExactly 'ord-01.demo.local'
+        Get-DhcpLookupName "x') -or (Name -like '*" | Should -BeExactly ''
+        Get-DhcpLookupName 'a b' | Should -BeExactly ''
+        Get-DhcpLookupName '' | Should -BeExactly ''
+    }
+
+    It 'A server''s short name: its first label in capitals, an address as it is' {
+        Get-DhcpShortName 'dhcp-01.demo.local' | Should -BeExactly 'DHCP-01'
+        Get-DhcpShortName 'dhcp-01' | Should -BeExactly 'DHCP-01'
+        Get-DhcpShortName '10.0.0.21' | Should -BeExactly '10.0.0.21'
+    }
+}
+
+Describe 'What a search matches' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    BeforeAll {
+        $script:Lease = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.1.11' -ClientId '00-15-5d-0a-12-01' -HostName 'ord-01.demo.local') 's'
+        $script:Reservation = ConvertTo-DhcpReservationRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.8.11'); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = '00-17-c8-3a-5e-0b'; Name = 'IMP-ACCUEIL'; Description = ''; Type = 'Dhcp' }) 's' '' $true
+    }
+
+    It 'A MAC, with <Case> or none: <Text>' -ForEach @(
+        @{ Case = 'dashes'; Text = '00-15-5D-0A-12-01' }, @{ Case = 'colons'; Text = '00:15:5d:0a:12:01' }, @{ Case = 'dots'; Text = '0015.5d0a.1201' }, @{ Case = 'dots in fours (Cisco)'; Text = '0015.5d0a' }
+        @{ Case = 'no separator'; Text = '00155d0a1201' }, @{ Case = 'spaces'; Text = '00 15 5d' }, @{ Case = 'a part, capitals'; Text = '5D:0A' }, @{ Case = 'a part from the middle'; Text = 'a1201' }
+    ) {
+        Test-DhcpMatch $script:Lease $Text | Should -BeTrue
+    }
+
+    It 'A MAC of another computer, or one digit of it, isn''t' {
+        Test-DhcpMatch $script:Lease '00-15-5d-0a-12-02' | Should -BeFalse
+        Test-DhcpMatch $script:Lease '5' | Should -BeFalse
+        Test-DhcpMatch $script:Lease 'zz' | Should -BeFalse
+    }
+
+    It 'A dotted-decimal fragment is an IP search: « <Text> » doesn''t find a MAC that holds its digits' -ForEach @(
+        @{ Text = '10.0.1' }, @{ Text = '10.0.1.' }, @{ Text = ' 10.0.1 ' }
+    ) {
+        # MAC 00-10-01-aa-bb-cc holds 1001, which « 10.0.1 » is once its dots are gone; its address, 10.0.2.5, isn't in 10.0.1.
+        $other = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.2.5' -ClientId '00-10-01-aa-bb-cc' -HostName 'pc-x.demo.local') 's'
+        $other.MacKey | Should -BeLike '*1001*'
+        Test-DhcpMatch $other $Text | Should -BeFalse
+        Test-DhcpMatch $script:Lease $Text | Should -BeTrue
+    }
+
+    It 'What isn''t a dotted-decimal fragment still goes through the MAC: letters, or parts of four digits' {
+        $other = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.2.5' -ClientId '00-15-5d-0a-ee-01' -HostName 'pc-x.demo.local') 's'
+        Test-DhcpMatch $other '0015.5d0a' | Should -BeTrue
+        Test-DhcpMatch $other '0015.5d' | Should -BeTrue
+        $digits = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.2.5' -ClientId '00-15-12-34-ee-01' -HostName 'pc-x.demo.local') 's'
+        Test-DhcpMatch $digits '0015.1234' | Should -BeTrue
+        Test-DhcpMatch $digits '10.0.1' | Should -BeFalse
+    }
+
+    It 'An IP address, whole or in part' {
+        Test-DhcpMatch $script:Lease '10.0.1.11' | Should -BeTrue
+        Test-DhcpMatch $script:Lease '10.0.1.' | Should -BeTrue
+        Test-DhcpMatch $script:Lease '1.11' | Should -BeTrue
+        Test-DhcpMatch $script:Lease '10.0.2' | Should -BeFalse
+    }
+
+    It 'A name or a host name, whatever the case, in part' {
+        Test-DhcpMatch $script:Lease 'ORD-01' | Should -BeTrue
+        Test-DhcpMatch $script:Lease 'ord-' | Should -BeTrue
+        Test-DhcpMatch $script:Lease 'DEMO.LOCAL' | Should -BeTrue
+        Test-DhcpMatch $script:Lease 'ord-02' | Should -BeFalse
+        Test-DhcpMatch $script:Reservation 'imp-acc' | Should -BeTrue
+        Test-DhcpMatch $script:Reservation '3A:5E' | Should -BeTrue
+        Test-DhcpMatch $script:Reservation '10.0.8' | Should -BeTrue
+    }
+
+    It 'Text around it doesn''t count, no text matches all' {
+        Test-DhcpMatch $script:Lease '  ORD-01  ' | Should -BeTrue
+        Test-DhcpMatch $script:Lease '' | Should -BeTrue
+        Test-DhcpMatch $script:Lease '   ' | Should -BeTrue
+    }
+
+    It 'An address is in the scope whose subnet holds it' {
+        $scope = ConvertTo-DhcpScopeRow (New-TestScope '10.0.4.0') $null 's'
+        $scope.Mask = '255.255.252.0'
+        Test-DhcpInScope $scope '10.0.7.200' | Should -BeTrue
+        Test-DhcpInScope $scope '10.0.4.1' | Should -BeTrue
+        Test-DhcpInScope $scope '10.0.8.1' | Should -BeFalse
+        Test-DhcpInScope $scope 'fd00:10::11' | Should -BeFalse
+        Test-DhcpInScope $scope 'pas une adresse' | Should -BeFalse
+    }
+}
+
+Describe 'A failover pair is one group' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It 'Two servers in failover for all their scopes: one group, each scope once, from the first by name' {
+        $one = New-TestServerRead 'dhcp-01.demo.local' '10.0.1.0', '10.0.4.0' 'dhcp-02.demo.local'
+        $two = New-TestServerRead 'dhcp-02.demo.local' '10.0.1.0', '10.0.4.0' 'dhcp-01.demo.local'
+        $groups = @(Merge-DhcpServerScope @($two, $one))
+        $groups.Count | Should -Be 1
+        $groups[0].Id | Should -BeExactly 'dhcp-01.demo.local+dhcp-02.demo.local'
+        $groups[0].Servers | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        $groups[0].Label | Should -BeExactly 'DHCP-01 ⇄ DHCP-02'
+        $groups[0].Sub | Should -BeExactly 'basculement'
+        $groups[0].Problem | Should -BeExactly ''
+        @($groups[0].Failed).Count | Should -Be 0
+        @($groups[0].Scopes).Count | Should -Be 2
+        @($groups[0].Scopes | ForEach-Object Server | Select-Object -Unique) | Should -Be 'dhcp-01.demo.local'
+        @($groups[0].Scopes | ForEach-Object Partner | Select-Object -Unique) | Should -Be 'dhcp-02.demo.local'
+        $groups[0].PSObject.Properties.Name | Should -Be 'Id', 'Servers', 'Label', 'Sub', 'Problem', 'Failed', 'Scopes'
+    }
+
+    It 'The first partner failed: the scopes come from the other, said in Failed' {
+        $one = New-TestServerRead 'dhcp-01.demo.local' @() '' 'accès refusé (Utilisateurs DHCP)'
+        $two = New-TestServerRead 'dhcp-02.demo.local' '10.0.1.0' 'dhcp-01.demo.local'
+        $group = @(Merge-DhcpServerScope @($one, $two))
+        $group.Count | Should -Be 1
+        $group[0].Scopes[0].Server | Should -BeExactly 'dhcp-02.demo.local'
+        $group[0].Scopes[0].Partner | Should -BeExactly 'dhcp-01.demo.local'
+        $group[0].Problem | Should -BeExactly ''
+        @($group[0].Failed) | Should -Be 'DHCP-01 : accès refusé (Utilisateurs DHCP)'
+    }
+
+    It 'Both failed: a group with the problem, the one reason said once when it''s the same' {
+        $same = @(Merge-DhcpServerScope @((New-TestServerRead 'dhcp-01.demo.local' @() '' 'le serveur ne répond pas'), (New-TestServerRead 'dhcp-02.demo.local' @() '' 'le serveur ne répond pas')))
+        $same.Count | Should -Be 2
+        $same[0].Problem | Should -BeExactly 'le serveur ne répond pas'
+        $same[0].Sub | Should -BeExactly 'le serveur ne répond pas'
+        @($same[0].Scopes).Count | Should -Be 0
+    }
+
+    It 'Two failed that are in failover (known from the one that answered before) say each reason' {
+        # Their failover isn't known from a read that failed: the servers list is what ties them, when a partner is told.
+        $one = New-TestServerRead 'dhcp-01.demo.local' @() '' 'accès refusé (Utilisateurs DHCP)'
+        $one.Failover = @([pscustomobject]@{ Name = 'pair'; Partner = 'dhcp-02.demo.local'; ScopeIds = @('10.0.1.0'); Mode = 'LoadBalance'; State = 'Normal' })
+        $two = New-TestServerRead 'dhcp-02.demo.local' @() '' 'le serveur ne répond pas'
+        $group = @(Merge-DhcpServerScope @($one, $two))
+        $group.Count | Should -Be 1
+        $group[0].Problem | Should -BeExactly 'DHCP-01 : accès refusé (Utilisateurs DHCP) ; DHCP-02 : le serveur ne répond pas'
+    }
+
+    It 'A server with no failover is a group of its own, with its domain; a server that failed says why' {
+        $groups = @(Merge-DhcpServerScope @(
+                (New-TestServerRead 'dhcp-nord.nord.demo.local' '10.0.2.0'),
+                (New-TestServerRead 'dhcp-03.demo.local' @() '' 'accès refusé (Utilisateurs DHCP)'),
+                (New-TestServerRead 'dhcp-01.demo.local' '10.0.1.0' 'dhcp-02.demo.local')
+            ))
+        $groups.Count | Should -Be 3
+        @($groups.Label) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD'
+        $nord = $groups | Where-Object Label -EQ 'DHCP-NORD'
+        $nord.Sub | Should -BeExactly 'nord.demo.local'
+        $nord.Scopes[0].Partner | Should -BeExactly ''
+        $three = $groups | Where-Object Label -EQ 'DHCP-03'
+        $three.Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+        $three.Sub | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+    }
+
+    It 'A partner not read (unchecked) is in the group all the same, and its servers'' scopes still come once' {
+        $group = @(Merge-DhcpServerScope @(New-TestServerRead 'dhcp-01.demo.local' '10.0.1.0', '10.0.4.0' 'dhcp-02.demo.local'))
+        $group.Count | Should -Be 1
+        $group[0].Servers | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        $group[0].Label | Should -BeExactly 'DHCP-01 ⇄ DHCP-02'
+        @($group[0].Scopes).Count | Should -Be 2
+    }
+
+    It 'A partner given by its short name or its address is found among the servers' {
+        $servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local'; Short = 'DHCP-01'; Address = '10.0.0.21' }, [pscustomobject]@{ Name = 'dhcp-02.demo.local'; Short = 'DHCP-02'; Address = '10.0.0.22' })
+        foreach ($given in 'DHCP-02', '10.0.0.22', 'dhcp-02.demo.local.') {
+            $one = New-TestServerRead 'dhcp-01.demo.local' '10.0.1.0' $given
+            $two = New-TestServerRead 'dhcp-02.demo.local' '10.0.1.0' 'dhcp-01.demo.local'
+            $groups = @(Merge-DhcpServerScope @($one, $two) $servers)
+            $groups.Count | Should -Be 1 -Because $given
+            @($groups[0].Scopes).Count | Should -Be 1 -Because $given
+            # The row's partner is the server's name, which a read works with; the row the read kept is as it was.
+            $groups[0].Scopes[0].Partner | Should -BeExactly 'dhcp-02.demo.local' -Because $given
+            $one.Scopes[0].Partner | Should -BeExactly $given        }
+    }
+
+    It 'Only some scopes in failover: those come once, the others from their own server, in address order' {
+        $one = New-TestServerRead 'dhcp-01.demo.local' '10.0.4.0', '10.0.1.0', '10.0.9.0' 'dhcp-02.demo.local' -FailoverScope '10.0.1.0', '10.0.4.0'
+        $two = New-TestServerRead 'dhcp-02.demo.local' '10.0.1.0', '10.0.4.0', '10.0.12.0' 'dhcp-01.demo.local' -FailoverScope '10.0.1.0', '10.0.4.0'
+        $group = @(Merge-DhcpServerScope @($one, $two))
+        @($group[0].Scopes.ScopeId) | Should -Be '10.0.1.0', '10.0.4.0', '10.0.9.0', '10.0.12.0'
+        @($group[0].Scopes | Where-Object ScopeId -EQ '10.0.12.0').Server | Should -BeExactly 'dhcp-02.demo.local'
+        @($group[0].Scopes | Where-Object ScopeId -EQ '10.0.9.0').Partner | Should -BeExactly ''
+    }
+
+    It 'Nothing read is no group' {
+        @(Merge-DhcpServerScope @()).Count | Should -Be 0
+    }
+}
+
+Describe 'The cache' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It 'Keeps a server''s read and its scopes'' by server and scope, whatever the case of the name' {
+        $server = New-DhcpServerRead 'DHCP-01.demo.local'
+        Set-DhcpServerCache $server
+        Get-DhcpServerCache 'dhcp-01.demo.local' | Should -Be $server
+        Get-DhcpServerCache 'dhcp-02.demo.local' | Should -BeNullOrEmpty
+        $scope = New-DhcpScopeRead 'dhcp-01.demo.local' '10.0.1.0'
+        Set-DhcpScopeCache $scope
+        Set-DhcpScopeCache (New-DhcpScopeRead 'dhcp-01.demo.local' '10.0.4.0' 'accès refusé (Utilisateurs DHCP)')
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -Be $scope
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.8.0' | Should -BeNullOrEmpty
+        Get-DhcpScopeCache 'dhcp-02.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.4.0').Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+        @(Get-DhcpCachedScopeId 'dhcp-01.demo.local') | Should -Be '10.0.1.0', '10.0.4.0'
+        @(Get-DhcpCachedScopeId 'dhcp-02.demo.local').Count | Should -Be 0
+    }
+
+    It 'Keeps the list of servers as it was read, for whichever page asks first; a server''s refresh leaves it, Actualiser clears it' {
+        Get-DhcpServerListCache | Should -BeNullOrEmpty
+        $list = Get-DhcpServerList
+        Set-DhcpServerListCache $list
+        Get-DhcpServerListCache | Should -Be $list
+        @((Get-DhcpServerListCache).Servers).Count | Should -Be 4
+        Set-DhcpServerCache (New-DhcpServerRead 'dhcp-01.demo.local')
+        Clear-DhcpCache 'dhcp-01.demo.local'
+        Get-DhcpServerListCache | Should -Be $list
+        Clear-DhcpCache
+        Get-DhcpServerListCache | Should -BeNullOrEmpty
+    }
+
+    It 'Clearing a server leaves the others; clearing none leaves nothing' {
+        Set-DhcpServerCache (New-DhcpServerRead 'dhcp-01.demo.local')
+        Set-DhcpServerCache (New-DhcpServerRead 'dhcp-02.demo.local')
+        Set-DhcpScopeCache (New-DhcpScopeRead 'dhcp-01.demo.local' '10.0.1.0')
+        Clear-DhcpCache 'DHCP-01.demo.local'
+        Get-DhcpServerCache 'dhcp-01.demo.local' | Should -BeNullOrEmpty
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        Get-DhcpServerCache 'dhcp-02.demo.local' | Should -Not -BeNullOrEmpty
+        Clear-DhcpCache
+        Get-DhcpServerCache 'dhcp-02.demo.local' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Why a server can''t be read' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It 'Access denied, as the real cmdlets say it' {
+        $failure = Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop }
+        $failure.Exception | Should -BeOfType ([Microsoft.Management.Infrastructure.CimException])
+        Get-ErrorKind $failure | Should -Contain 'AccessDenied'
+        Get-DhcpFailureReason $failure | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+    }
+
+    It 'WinRM refused or unreachable' {
+        $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+        $failure = Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop }
+        Get-ErrorKind $failure | Should -Contain 'WinRMUnreachable'
+        Get-DhcpFailureReason $failure | Should -BeExactly 'WinRM refusé ou injoignable'
+    }
+
+    It 'The module not found' {
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        $failure = Get-Failure { Get-DhcpServerInDC -ErrorAction Stop }
+        $failure.Exception | Should -BeOfType ([System.Management.Automation.CommandNotFoundException])
+        Get-DhcpFailureReason $failure | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+    }
+
+    It 'A server that doesn''t answer (RPC), a stale DNS record (the wrong principal), the time limit' {
+        $rpc = [System.Runtime.InteropServices.COMException]::new('The RPC server is unavailable.', 0x800706BA)
+        Get-DhcpFailureReason $rpc | Should -BeExactly 'le serveur ne répond pas'
+        $principal = [System.InvalidOperationException]::new('The WinRM client cannot process the request. errorcode 0x80090322')
+        Get-DhcpFailureReason $principal | Should -BeExactly 'un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée'
+        Get-DhcpTimeoutReason 60 | Should -BeExactly 'pas de réponse en 60 secondes'
+    }
+
+    It 'Any other error: its first sentence, in French when it has a translation, without its period' {
+        Get-DhcpFailureReason ([System.InvalidOperationException]::new('Le service DHCP est arrêté. Voir le journal.')) | Should -BeExactly 'Le service DHCP est arrêté'
+        Get-DhcpFailureReason ([System.InvalidOperationException]::new('The network path was not found.')) | Should -BeExactly 'Chemin réseau introuvable'
+        $stopped = Get-Failure { Write-Error 'Échec complet' -ErrorAction Stop }
+        Get-DhcpFailureReason $stopped | Should -BeExactly 'Échec complet'
+    }
+
+    It 'A call that only found nothing isn''t a failure: the others are' {
+        $none = Get-Failure { Get-DhcpServerv4Failover -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop }
+        Test-DhcpNotFound $none | Should -BeTrue
+        Test-DhcpNotFound (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop }) | Should -BeFalse
+        $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-nord'
+        Test-DhcpNotFound (Get-Failure { Get-DhcpServerv4Failover -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop }) | Should -BeFalse
+        Test-DhcpNotFound ([System.Management.Automation.PipelineStoppedException]::new()) | Should -BeFalse
+        Test-DhcpNotFound ([System.Management.Automation.CommandNotFoundException]::new('not found')) | Should -BeFalse
+    }
+
+    It 'The module the page checks before it reads: with the fake AD, the fake module, unless it''s said to be missing' {
+        Get-DhcpModuleProblem | Should -BeIn @('', 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.')
+        $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
+        Get-DhcpModuleProblem | Should -BeExactly ''
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = $null
+        $script:fakeADModule = Join-Path $TestDrive 'FakeAD\FakeAD.psm1'
+        Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+    }
+}
+
+Describe 'The fake DhcpServer module' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It 'Has the real cmdlets'' names and parameters' {
+        $commands = Get-Command -Module FakeDhcp
+        @($commands.Name | Sort-Object) | Should -Be 'Get-DhcpServerInDC', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4Reservation', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics'
+        $lease = (Get-Command Get-DhcpServerv4Lease).Parameters
+        $lease.Keys | Should -Contain 'ComputerName'
+        $lease.Keys | Should -Contain 'ScopeId'
+        $lease.Keys | Should -Contain 'AllLeases'
+        $lease.Keys | Should -Contain 'IPAddress'
+        $lease.ScopeId.ParameterType | Should -Be ([System.Net.IPAddress[]])
+        (Get-Command Get-DhcpServerv4Reservation).Parameters.Keys | Should -Contain 'ScopeId'
+        (Get-Command Get-DhcpServerv4ScopeStatistics).Parameters.Keys | Should -Contain 'ComputerName'
+    }
+
+    It 'Lists the servers authorized in AD, with the real property names and types' {
+        $servers = @(Get-DhcpServerInDC)
+        @($servers.DnsName) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
+        $servers[0].IPAddress | Should -BeOfType ([System.Net.IPAddress])
+    }
+
+    It 'A scope: its properties, with their types' {
+        $scope = @(Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local) | Where-Object Name -EQ 'Wi-Fi invités'
+        foreach ($property in 'ScopeId', 'SubnetMask', 'StartRange', 'EndRange') { $scope.$property | Should -BeOfType ([System.Net.IPAddress]) -Because $property }
+        $scope.LeaseDuration | Should -BeOfType ([timespan])
+        $scope.State | Should -BeExactly 'Active'
+        $scope.SubnetMask.ToString() | Should -BeExactly '255.255.252.0'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0).Name | Should -BeExactly 'Imprimantes'
+    }
+
+    It 'The scopes of each server: the pair''s are the same, Nord''s are its own' {
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local).Name | Should -Be 'Postes', 'Wi-Fi invités', 'Imprimantes', 'Téléphonie IP'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-02.demo.local).Name | Should -Be 'Postes', 'Wi-Fi invités', 'Imprimantes', 'Téléphonie IP'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local).Name | Should -Be 'Nord – Postes', 'Nord – Wi-Fi'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local | Where-Object State -EQ 'Inactive').Name | Should -BeExactly 'Nord – Wi-Fi'
+        (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local -ScopeId 10.0.1.0 -ErrorAction Stop }).Exception | Should -BeOfType ([Microsoft.Management.Infrastructure.CimException])
+    }
+
+    It 'A server is found by its name, its short name or its address' {
+        @(Get-DhcpServerv4Scope -ComputerName DHCP-01).Count | Should -Be 4
+        @(Get-DhcpServerv4Scope -ComputerName 10.0.0.22).Count | Should -Be 4
+        Get-ErrorKind (Get-Failure { Get-DhcpServerv4Scope -ComputerName inconnu.demo.local -ErrorAction Stop }) | Should -Contain 'WinRMUnreachable'
+    }
+
+    It 'The statistics are the leases'' own: in use, free, reserved, and the percentage' {
+        foreach ($scope in Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local) {
+            $statistics = @(Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-01.demo.local -ScopeId $scope.ScopeId)
+            $statistics.Count | Should -Be 1
+            $leases = @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId $scope.ScopeId -AllLeases)
+            $size = (ConvertTo-TestNumber $scope.EndRange) - (ConvertTo-TestNumber $scope.StartRange) + 1
+            $statistics[0].InUse | Should -Be @($leases | Where-Object { $_.AddressState -in 'Active', 'ActiveReservation' }).Count -Because $scope.Name
+            $statistics[0].Free | Should -Be ($size - $leases.Count) -Because $scope.Name
+            $statistics[0].Reserved | Should -Be @(Get-DhcpServerv4Reservation -ComputerName dhcp-01.demo.local -ScopeId $scope.ScopeId).Count -Because $scope.Name
+            $statistics[0].PercentageInUse | Should -BeOfType ([single])
+        }
+        $all = @(Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-01.demo.local)
+        $all.Count | Should -Be 4
+        ($all | Where-Object { $_.ScopeId.ToString() -eq '10.0.4.0' }).PercentageInUse | Should -BeGreaterThan 90
+    }
+
+    It 'Wi-Fi invités: about 980 leases, nearly full, the same each time' {
+        $first = @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.4.0 -AllLeases)
+        $second = @(Get-DhcpServerv4Lease -ComputerName dhcp-02.demo.local -ScopeId 10.0.4.0 -AllLeases)
+        $first.Count | Should -Be 980
+        @($first | Where-Object AddressState -EQ 'Expired').Count | Should -BeGreaterThan 20
+        @($first.IPAddress | ForEach-Object ToString | Select-Object -Unique).Count | Should -Be 980
+        @($first.ClientId | Select-Object -Unique).Count | Should -Be 980
+        ($first | ForEach-Object { "$($_.IPAddress) $($_.ClientId) $($_.HostName) $($_.AddressState)" }) | Should -Be ($second | ForEach-Object { "$($_.IPAddress) $($_.ClientId) $($_.HostName) $($_.AddressState)" })
+        @($first | Where-Object { -not $_.HostName }).Count | Should -BeGreaterThan 100
+    }
+
+    It 'Without -AllLeases, the expired leases and the unused reservations are left out' {
+        @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0 | Where-Object AddressState -EQ 'Expired').Count | Should -Be 0
+        @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0 -AllLeases | Where-Object AddressState -EQ 'Expired').Count | Should -Be 1
+        @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0 -AllLeases | Where-Object AddressState -EQ 'InactiveReservation').Count | Should -Be 1
+        @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0 | Where-Object AddressState -EQ 'InactiveReservation').Count | Should -Be 0
+    }
+
+    It 'Postes: the cases the grid and AD have to handle' {
+        $leases = @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0 -AllLeases)
+        $leases[0].IPAddress | Should -BeOfType ([System.Net.IPAddress])
+        $leases[0].ClientId | Should -Match '^[0-9a-f]{2}(-[0-9a-f]{2}){5}$'
+        $leases[0].LeaseExpiryTime | Should -BeOfType ([datetime])
+        @($leases | Where-Object { -not $_.HostName }).Count | Should -BeGreaterOrEqual 1 -Because 'a lease with no name'
+        @($leases | Where-Object AddressState -EQ 'Expired').Count | Should -Be 1
+        ($leases | Where-Object HostName -EQ 'ord-08.demo.local').AddressState | Should -BeExactly 'ActiveReservation'
+        ($leases | Where-Object HostName -EQ 'ord-08.demo.local').LeaseExpiryTime | Should -BeNullOrEmpty
+        @($leases | Where-Object HostName -EQ 'LAPTOP-3F9K2').Count | Should -Be 1 -Because 'a name AD doesn''t have'
+        @($leases | Where-Object HostName -EQ 'ORD-04').Count | Should -Be 1 -Because 'a name without its domain'
+        @($leases | Where-Object AddressState -In 'Declined', 'Offered').Count | Should -Be 2
+        @(Get-DhcpServerv4Reservation -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0).Name | Should -BeExactly 'ord-08.demo.local'
+    }
+
+    It 'The leases are at the addresses the fake DNS gives the fake AD''s computers, but the one of a stale DNS record' {
+        $leases = @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0 -AllLeases) + @(Get-DhcpServerv4Lease -ComputerName dhcp-nord.nord.demo.local -ScopeId 10.0.2.0 -AllLeases)
+        $byAddress = @{}
+        foreach ($lease in $leases) { $byAddress[$lease.IPAddress.ToString()] = $lease }
+        $withLease = 'ord-01', 'ord-02', 'ord-04', 'ord-05', 'ord-06', 'ord-07', 'ord-08', 'ord-09', 'ord-10', 'ord-11'
+        foreach ($name in $withLease) {
+            $address = (Resolve-DnsName "$name.demo.local" -Type A | Where-Object Type -EQ 'A').IPAddress
+            $byAddress.ContainsKey($address) | Should -BeTrue -Because "$name has a lease at $address"
+            ($byAddress[$address].HostName -split '\.')[0] | Should -Be $name
+        }
+        foreach ($name in 'ord-01.nord.demo.local', 'nrd-01.nord.demo.local', 'nrd-02.nord.demo.local') {
+            $address = (Resolve-DnsName $name -Type A | Where-Object Type -EQ 'A').IPAddress
+            $byAddress.ContainsKey($address) | Should -BeTrue -Because $name
+            $byAddress[$address].HostName | Should -BeExactly $name
+        }
+        # ORD-12's address in the DNS is a tablet's, ORD-03 has no address and DC1 isn't a DHCP client.
+        $stale = (Resolve-DnsName 'ord-12.demo.local' -Type A).IPAddress
+        $byAddress[$stale].HostName | Should -BeExactly 'tablette-reunion.demo.local'
+        { Resolve-DnsName 'ord-03.demo.local' } | Should -Throw
+        $byAddress.ContainsKey((Resolve-DnsName 'dc1.demo.local' -Type A).IPAddress) | Should -BeFalse
+    }
+
+    It 'Imprimantes: mostly reservations, one that nobody uses, with no lease' {
+        $reservations = @(Get-DhcpServerv4Reservation -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0)
+        $reservations.Count | Should -Be 10
+        $reservations[0].IPAddress | Should -BeOfType ([System.Net.IPAddress])
+        $reservations[0].Type | Should -BeExactly 'Dhcp'
+        $leases = @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0 -AllLeases)
+        @($leases | Where-Object AddressState -EQ 'ActiveReservation').Count | Should -Be 9
+        @($leases | Where-Object AddressState -EQ 'Active').Count | Should -BeLessThan 3
+    }
+
+    It 'The lease of one address, or an error when it has none, which only says there is none' {
+        (Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11).HostName | Should -BeExactly 'ord-01.demo.local'
+        $failure = Get-Failure { Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.250 -ErrorAction Stop }
+        Test-DhcpNotFound $failure | Should -BeTrue
+    }
+
+    It 'The failover: both partners of the pair, none for Nord, each with the other as its partner' {
+        $one = Get-DhcpServerv4Failover -ComputerName dhcp-01.demo.local
+        $two = Get-DhcpServerv4Failover -ComputerName dhcp-02.demo.local
+        $one.PartnerServer | Should -BeExactly 'dhcp-02.demo.local'
+        $two.PartnerServer | Should -BeExactly 'dhcp-01.demo.local'
+        $one.Mode | Should -BeExactly 'LoadBalance'
+        $one.State | Should -BeExactly 'Normal'
+        @($one.ScopeId).Count | Should -Be 4
+        $one.ScopeId[0] | Should -BeOfType ([System.Net.IPAddress])
+        (Get-Failure { Get-DhcpServerv4Failover -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop }).Exception | Should -BeOfType ([Microsoft.Management.Infrastructure.CimException])
+    }
+
+    It 'dhcp-03 refuses by default, whatever is asked' -ForEach @(
+        @{ Script = { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } }
+        @{ Script = { Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-03.demo.local -ErrorAction Stop } }
+        @{ Script = { Get-DhcpServerv4Failover -ComputerName dhcp-03.demo.local -ErrorAction Stop } }
+        @{ Script = { Get-DhcpServerv4Lease -ComputerName dhcp-03.demo.local -ScopeId 10.0.1.0 -AllLeases -ErrorAction Stop } }
+    ) {
+        Get-ErrorKind (Get-Failure $Script) | Should -Contain 'AccessDenied'
+    }
+
+    It 'REPERE_FAKEAD_DHCP_DENIED: the servers it lists are refused, and dhcp-03 no more, or none at all' {
+        $env:REPERE_FAKEAD_DHCP_DENIED = 'dhcp-01, dhcp-nord.nord.demo.local'
+        Get-ErrorKind (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop }) | Should -Contain 'AccessDenied'
+        Get-ErrorKind (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop }) | Should -Contain 'AccessDenied'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local).Count | Should -Be 0
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-02.demo.local).Count | Should -Be 4
+        $env:REPERE_FAKEAD_DHCP_DENIED = 'none'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local).Count | Should -Be 4
+        { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } | Should -Not -Throw
+    }
+
+    It 'REPERE_FAKEAD_DHCP_UNREACHABLE: the servers it lists don''t answer, the others do' {
+        $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-02.demo.local,10.0.0.31'
+        Get-ErrorKind (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-02.demo.local -ErrorAction Stop }) | Should -Contain 'WinRMUnreachable'
+        Get-ErrorKind (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop }) | Should -Contain 'WinRMUnreachable'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local).Count | Should -Be 4
+        # AD still lists them.
+        @(Get-DhcpServerInDC).Count | Should -Be 4
+    }
+
+    It 'REPERE_FAKEAD_DHCP_NOMODULE: no cmdlet is found, the list of servers included' {
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        foreach ($script in { Get-DhcpServerInDC -ErrorAction Stop }, { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop }, { Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11 -ErrorAction Stop }) {
+            (Get-Failure $script).Exception | Should -BeOfType ([System.Management.Automation.CommandNotFoundException])
+        }
+    }
+
+    It 'REPERE_FAKEAD_DHCP_DELAY: each call takes that long' {
+        $env:REPERE_FAKEAD_DHCP_DELAY = '0.4'
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $null = Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local
+        $null = Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-01.demo.local
+        $watch.ElapsedMilliseconds | Should -BeGreaterOrEqual 750
+        $env:REPERE_FAKEAD_DHCP_DELAY = $null
+        $watch.Restart()
+        $null = Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local
+        $watch.ElapsedMilliseconds | Should -BeLessThan 700
+    }
+
+    It 'REPERE_FAKEAD_DHCP_LOG: each call, one line, the refused ones too, none without the module' {
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'dhcp.log'
+        $null = Get-DhcpServerInDC
+        $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0 -AllLeases
+        $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } catch { Write-Verbose "refusé : $_" }
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop } catch { Write-Verbose "absent : $_" }
+        @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be @(
+            'Get-DhcpServerInDC'
+            'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -AllLeases -ScopeId 10.0.8.0'
+            'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11'
+            'Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local'
+        )
+    }
+}
+
+Describe 'A server and a scope read through the fake module' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    It 'The servers authorized in AD: their name, short name and address' {
+        $list = Get-DhcpServerList
+        $list.Problem | Should -BeExactly ''
+        @($list.Servers.Name) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
+        @($list.Servers.Short) | Should -Be 'DHCP-01', 'DHCP-02', 'DHCP-03', 'DHCP-NORD'
+        $list.Servers[0].Address | Should -BeExactly '10.0.0.21'
+        $list.Servers[0].PSObject.Properties.Name | Should -Be 'Name', 'Short', 'Address'
+    }
+
+    It 'Each server once, the one without a name left out, the names in lower case' {
+        $found = @(
+            [pscustomobject]@{ DnsName = 'DHCP-02.Demo.Local.'; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.22') }
+            [pscustomobject]@{ DnsName = 'dhcp-02.demo.local'; IPAddress = [System.Net.IPAddress]::Parse('10.0.1.22') }
+            [pscustomobject]@{ DnsName = ''; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.99') }
+            [pscustomobject]@{ DnsName = 'dhcp-01.demo.local'; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.21') }
+        )
+        $servers = @(ConvertTo-DhcpServer $found)
+        @($servers.Name) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        $servers[1].Address | Should -BeExactly '10.0.0.22'
+    }
+
+    It 'The list when AD can''t be read, or the module is missing, says why' {
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        $list = Get-DhcpServerList
+        @($list.Servers).Count | Should -Be 0
+        $list.Problem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+    }
+
+    It 'A server: its scopes in address order with their statistics, and its failover' {
+        $read = Read-DhcpServer 'dhcp-01.demo.local'
+        $read.Problem | Should -BeExactly ''
+        $read.Server | Should -BeExactly 'dhcp-01.demo.local'
+        @($read.Scopes.ScopeId) | Should -Be '10.0.1.0', '10.0.4.0', '10.0.8.0', '10.0.12.0'
+        @($read.Scopes.Partner | Select-Object -Unique) | Should -Be 'dhcp-02.demo.local'
+        $wifi = $read.Scopes | Where-Object ScopeId -EQ '10.0.4.0'
+        $wifi.Name | Should -BeExactly 'Wi-Fi invités'
+        $wifi.Prefix | Should -BeExactly '10.0.4.0/22'
+        $wifi.Range | Should -BeExactly '10.0.4.10 – 10.0.7.241'
+        $wifi.DurationText | Should -BeExactly '4 heures'
+        $wifi.Percent | Should -BeGreaterThan 90
+        $wifi.InUse + $wifi.Free | Should -BeLessThan 1001
+        $read.Failover.Count | Should -Be 1
+        $read.Failover[0].Partner | Should -BeExactly 'dhcp-02.demo.local'
+        $read.Failover[0].Mode | Should -BeExactly 'LoadBalance'
+        $read.Failover[0].State | Should -BeExactly 'Normal'
+        @($read.Failover[0].ScopeIds) | Should -Be '10.0.1.0', '10.0.4.0', '10.0.8.0', '10.0.12.0'
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'Scopes', 'Failover', 'Problem', 'ReadAt'
+    }
+
+    It 'A server without failover is read all the same, its inactive scope listed' {
+        $read = Read-DhcpServer 'dhcp-nord.nord.demo.local'
+        $read.Problem | Should -BeExactly ''
+        @($read.Failover).Count | Should -Be 0
+        @($read.Scopes.Name) | Should -Be 'Nord – Postes', 'Nord – Wi-Fi'
+        ($read.Scopes | Where-Object Name -EQ 'Nord – Wi-Fi').Active | Should -BeFalse
+        ($read.Scopes | Where-Object Name -EQ 'Nord – Wi-Fi').Percent | Should -Be 0
+        @($read.Scopes.Partner | Select-Object -Unique) | Should -Be ''
+    }
+
+    It 'A server that fails says why, and has no scopes: <Case>' -ForEach @(
+        @{ Case = 'denied'; Server = 'dhcp-03.demo.local'; Setup = {}; Reason = 'accès refusé (Utilisateurs DHCP)' }
+        @{ Case = 'unreachable'; Server = 'dhcp-01.demo.local'; Setup = { $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01' }; Reason = 'WinRM refusé ou injoignable' }
+        @{ Case = 'no module'; Server = 'dhcp-01.demo.local'; Setup = { $env:REPERE_FAKEAD_DHCP_NOMODULE = '1' }; Reason = 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP' }
+        @{ Case = 'not in AD'; Server = 'dhcp-99.demo.local'; Setup = {}; Reason = 'WinRM refusé ou injoignable' }
+    ) {
+        & $Setup
+        $read = Read-DhcpServer $Server
+        $read.Problem | Should -BeExactly $Reason
+        @($read.Scopes).Count | Should -Be 0
+        @($read.Failover).Count | Should -Be 0
+    }
+
+    It 'The servers read, merged: the pair, Nord, and the server that refuses' {
+        $reads = 'dhcp-03.demo.local', 'dhcp-02.demo.local', 'dhcp-nord.nord.demo.local', 'dhcp-01.demo.local' | ForEach-Object { Read-DhcpServer $_ }
+        $groups = @(Merge-DhcpServerScope $reads (Get-DhcpServerList).Servers)
+        @($groups.Label) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD'
+        @($groups[0].Scopes).Count | Should -Be 4
+        @($groups[0].Scopes.Server | Select-Object -Unique) | Should -Be 'dhcp-01.demo.local'
+        $groups[1].Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+        @($groups[2].Scopes).Count | Should -Be 2
+    }
+
+    It 'A scope: its leases without the unused reservation, its reservations used or free' {
+        $read = Read-DhcpScope 'dhcp-01.demo.local' '10.0.8.0' 'Imprimantes'
+        $read.Problem | Should -BeExactly ''
+        $read.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $read.ScopeId | Should -BeExactly '10.0.8.0'
+        @($read.Leases).Count | Should -Be 11
+        @($read.Leases | Where-Object State -EQ 'InactiveReservation').Count | Should -Be 0
+        @($read.Leases.ScopeName | Select-Object -Unique) | Should -Be 'Imprimantes'
+        @($read.Reservations).Count | Should -Be 10
+        @($read.Reservations | Where-Object InUse).Count | Should -Be 9
+        $free = $read.Reservations | Where-Object { -not $_.InUse }
+        $free.Name | Should -BeExactly 'IMP-ARCHIVE'
+        $free.StateText | Should -BeExactly 'Libre'
+        ($read.Reservations | Where-Object Name -EQ 'IMP-ACCUEIL').StateText | Should -BeExactly 'Utilisée'
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Leases', 'Reservations', 'Problem', 'ReadAt'
+    }
+
+    It 'Postes: the reserved computer is used, its lease never ends; the expired one says when' {
+        $read = Read-DhcpScope 'dhcp-02.demo.local' '10.0.1.0' 'Postes'
+        $reserved = $read.Leases | Where-Object HostName -EQ 'ord-08.demo.local'
+        $reserved.StateText | Should -BeExactly 'Réservé'
+        $reserved.ExpiresText | Should -BeExactly 'jamais'
+        ($read.Reservations | Where-Object Name -EQ 'ord-08.demo.local').InUse | Should -BeTrue
+        $expired = $read.Leases | Where-Object HostName -EQ 'ord-09.demo.local'
+        $expired.StateText | Should -BeExactly 'Expiré'
+        $expired.ExpiresText | Should -BeExactly 'il y a 3 mois'
+        ($read.Leases | Where-Object HostName -EQ 'ORD-04').ExpiresText | Should -Match '^dans (13|14) h$'
+        ($read.Leases | Where-Object HostName -EQ 'ord-01.demo.local').ExpiresText | Should -Match '^dans [567] jours$'
+        @($read.Leases | Where-Object ADKind -EQ 'None').Count | Should -Be 3 -Because 'the leases without a name, and the declined one'
+    }
+
+    It 'A scope read the page can search: a MAC with colons finds one lease, and a part of an address several' {
+        $read = Read-DhcpScope 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
+        $read.Leases.Count | Should -Be 980
+        $mac = $read.Leases[123].MAC
+        @($read.Leases | Where-Object { Test-DhcpMatch $_ $mac.Replace('-', ':').ToLowerInvariant() }).Count | Should -Be 1
+        @($read.Leases | Where-Object { Test-DhcpMatch $_ '10.0.5.' }).Count | Should -BeGreaterThan 200
+    }
+
+    It 'A scope that fails says why; one that isn''t on that server too' {
+        (Read-DhcpScope 'dhcp-03.demo.local' '10.0.1.0').Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+        $read = Read-DhcpScope 'dhcp-nord.nord.demo.local' '10.0.1.0'
+        $read.Problem | Should -Not -BeNullOrEmpty
+        @($read.Leases).Count | Should -Be 0
+        (Read-DhcpScope 'dhcp-nord.nord.demo.local' '10.0.22.0').Leases.Count | Should -Be 0
+    }
+
+    It 'The lease of an address: found, with its row; none; a server that refuses' {
+        $found = Find-DhcpLease 'dhcp-01.demo.local' '10.0.1.16'
+        $found.Problem | Should -BeExactly ''
+        $found.Lease.HostName | Should -BeExactly 'ord-06.demo.local'
+        $found.Lease.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $found.Lease.ExpiresText | Should -Match '^dans [0-9]+ (jours|h)$'
+        $found.PSObject.Properties.Name | Should -Be 'Server', 'Address', 'Lease', 'Problem', 'ReadAt'
+        $none = Find-DhcpLease 'dhcp-01.demo.local' '10.0.1.250'
+        $none.Lease | Should -BeNullOrEmpty
+        $none.Problem | Should -BeExactly ''
+        (Find-DhcpLease 'dhcp-nord.nord.demo.local' '10.0.1.16').Lease | Should -BeNullOrEmpty
+        (Find-DhcpLease 'dhcp-03.demo.local' '10.0.1.16').Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+        (Find-DhcpLease 'dhcp-01.demo.local' 'fd00:10::11').Lease | Should -BeNullOrEmpty
+        (Find-DhcpLease 'dhcp-01.demo.local' 'pas une adresse').Problem | Should -BeExactly ''
+        # An unused reservation isn't a lease.
+        (Find-DhcpLease 'dhcp-01.demo.local' '10.0.8.20').Lease | Should -BeNullOrEmpty
+    }
+
+    It 'A computer''s own address: its lease, or another computer''s when the DNS is stale' {
+        $own = (Resolve-DnsName 'ord-02.demo.local' -Type A | Where-Object Type -EQ 'A').IPAddress
+        (Find-DhcpLease 'dhcp-02.demo.local' $own).Lease.Name | Should -BeExactly 'ORD-02'
+        $stale = (Resolve-DnsName 'ord-12.demo.local' -Type A).IPAddress
+        (Find-DhcpLease 'dhcp-02.demo.local' $stale).Lease.Name | Should -BeExactly 'TABLETTE-REUNION'
+    }
+}
+
+Describe 'The reads on their own runspaces' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    BeforeAll {
+        $script:rowBuilderScript = $script:LanguageScript + [Environment]::NewLine + [string](Get-RepereRowBuilder)
+    }
+
+    BeforeEach { $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1' }
+
+    AfterAll {
+        if (Test-Path variable:script:fakeADModule) { Remove-Variable fakeADModule -Scope Script }
+    }
+
+    It 'The pool has no module of its own: a read loads it, so that a module that won''t load is the read''s problem' {
+        $pool = Get-DhcpReadPool
+        # Opened first, as a read waits for it.
+        for ($i = 0; $i -lt 100 -and "$($pool.RunspacePoolStateInfo.State)" -ne 'Opened'; $i++) { Start-Sleep -Milliseconds 100 }
+        $shell = [powershell]::Create()
+        try {
+            $shell.RunspacePool = $pool
+            $null = $shell.AddScript('[bool](Get-Command -Name Get-DhcpServerv4Scope -ErrorAction Ignore)')
+            $found = $shell.Invoke()
+            $found[0] | Should -Be ([bool](Get-Module -ListAvailable -Name DhcpServer)) -Because 'nothing but an installed module could give it'
+        }
+        finally { $shell.Dispose() }
+    }
+
+    It 'A read loads the fake module as the real one would, in up to four runspaces made once' {
+        $pool = Get-DhcpReadPool
+        $pool.GetMaxRunspaces() | Should -Be 4
+        Get-DhcpReadPool | Should -Be $pool
+        $pool.RunspacePoolStateInfo.State | Should -BeIn 'Opened', 'Opening', 'BeforeOpen'
+        $done = Start-TestRead 'Get-DhcpServerList' @() $pool
+        Wait-Read $done
+        $done.Problem | Should -BeNullOrEmpty
+        @($done.Result.Servers).Count | Should -Be 4
+        $done.Result.Servers[0].Name | Should -BeExactly 'dhcp-01.demo.local'
+    }
+
+    It 'A pool that broke is made again' {
+        $pool = Get-DhcpReadPool
+        $pool.Dispose()
+        $new = Get-DhcpReadPool
+        $new | Should -Not -Be $pool
+        $new.RunspacePoolStateInfo.State | Should -Not -BeIn 'Closed', 'Broken'
+    }
+
+    It 'A server and a scope read there give what they give here' {
+        $pool = Get-DhcpReadPool
+        $server = Start-TestRead 'Read-DhcpServer' @('dhcp-01.demo.local') $pool
+        $scope = Start-TestRead 'Read-DhcpScope' @('dhcp-01.demo.local', '10.0.1.0', 'Postes') $pool
+        $lease = Start-TestRead 'Find-DhcpLease' @('dhcp-01.demo.local', '10.0.1.11') $pool
+        Wait-Read @($server, $scope, $lease)
+        @($server.Result.Scopes).Count | Should -Be 4
+        $server.Result.Failover[0].Partner | Should -BeExactly 'dhcp-02.demo.local'
+        @($scope.Result.Leases).Count | Should -Be 17
+        $scope.Result.Reservations[0].Name | Should -BeExactly 'ord-08.demo.local'
+        $lease.Result.Lease.HostName | Should -BeExactly 'ord-01.demo.local'
+        $scope.Result.Leases[0].ExpiresText | Should -Match '^dans '
+    }
+
+    It 'A refusing server and a missing module come back as the read''s Problem, not as an error' {
+        $pool = Get-DhcpReadPool
+        $denied = Start-TestRead 'Read-DhcpServer' @('dhcp-03.demo.local') $pool
+        Wait-Read $denied
+        $denied.Problem | Should -BeNullOrEmpty
+        $denied.Result.Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+        $script:DhcpReadPool.Dispose()
+        $script:DhcpReadPool = $null
+        $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        $pool = Get-DhcpReadPool
+        $missing = Start-TestRead 'Get-DhcpServerList' @() $pool
+        Wait-Read $missing
+        $missing.Result.Problem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+    }
+
+    It 'Servers are read side by side, not one after the other' {
+        $env:REPERE_FAKEAD_DHCP_DELAY = '1'
+        $pool = Get-DhcpReadPool
+        # The runspaces open first, so that what's timed is the reads.
+        Wait-Read (Start-TestRead 'Find-DhcpLease' @('dhcp-03.demo.local', '10.0.1.11') $pool)
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $reads = 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-nord.nord.demo.local' | ForEach-Object { Start-TestRead 'Read-DhcpServer' @($_) $pool }
+        Wait-Read $reads
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 7 -Because 'three servers of three calls of a second each, one after the other, would take nine'
+        @($reads | ForEach-Object { @($_.Result.Scopes).Count }) | Should -Be 4, 4, 2
+    }
+
+    It 'A read that takes longer than its limit is stopped, with the time limit as its problem' {
+        $env:REPERE_FAKEAD_DHCP_DELAY = '5'
+        $pool = Get-DhcpReadPool
+        $slow = Start-TestRead 'Read-DhcpServer' @('dhcp-01.demo.local') $pool 1
+        Wait-Read $slow
+        $slow.TimedOut | Should -BeTrue
+        $slow.Result | Should -BeNullOrEmpty
+        Get-DhcpTimeoutReason 1 | Should -BeExactly 'pas de réponse en 1 secondes'
+    }
+
+    It 'Without -Pool, a read goes where it always did: to the search runspaces' {
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2)
+        $script:searchPool.Open()
+        try {
+            function Get-WhichPool { 'search' }
+            $done = Start-TestRead 'Get-WhichPool' @() $null
+            Wait-Read $done
+            $done.Result | Should -BeExactly 'search'
+            $script:BackgroundReadList.Count | Should -Be 0
+        }
+        finally { $script:searchPool.Dispose(); $script:searchPool = $null }
+    }
+
+    It 'The time limits, by kind' {
+        Get-DhcpTimeout 'List' | Should -Be $script:DhcpListSeconds
+        Get-DhcpTimeout 'Server' | Should -Be 60
+        Get-DhcpTimeout 'Scope' | Should -Be 120
+        Get-DhcpTimeout 'Find' | Should -Be 30
+        Get-DhcpTimeout 'Match' | Should -Be (Get-ReadTimeout 1)
+        Get-DhcpTimeout 'Match' 5 | Should -Be (Get-ReadTimeout 5)
+        { Get-DhcpTimeout 'Autre' } | Should -Throw
+    }
+
+    It 'Every function a read needs is there to be sent, the variables too' {
+        foreach ($name in Get-DhcpReadFunction) { Get-Command $name -CommandType Function -ErrorAction Stop | Should -Not -BeNullOrEmpty -Because $name }
+        (Get-DhcpReadVariable).DhcpADBatchSize | Should -Be 50
+    }
+}
+
+Describe 'Loading the DhcpServer module' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach {
+        Reset-Dhcp
+        # The fake module as the other tests have it.
+        if (-not (Get-Module FakeDhcp)) { Import-Module $script:FakeDhcpModule -Force -Global }
+    }
+
+    It 'Does nothing when the module asked for is loaded already' {
+        Get-Module FakeDhcp | Should -Not -BeNullOrEmpty
+        { Import-DhcpModule } | Should -Not -Throw
+    }
+
+    It 'Asks for the module by its own name: another module with the same cmdlets isn''t it, and isn''t loaded in its place' {
+        # A machine with RSAT's DHCP tools, under the fake AD: Get-Command on a cmdlet would have loaded the real DhcpServer.
+        Remove-Module FakeDhcp -Force
+        $standIn = New-Module -Name DhcpServer -ScriptBlock {
+            function Get-DhcpServerv4Scope { [pscustomobject]@{ Name = 'REAL' } }
+            Export-ModuleMember -Function Get-DhcpServerv4Scope
+        }
+        try {
+            $standIn | Import-Module -Global
+            $script:DhcpModule = $script:FakeDhcpModule
+            Import-DhcpModule
+            Get-Module FakeDhcp | Should -Not -BeNullOrEmpty -Because 'the fake one was asked for'
+            # The fake, loaded last, is the one a read finds.
+            $read = Read-DhcpServer 'dhcp-01.demo.local'
+            $read.Problem | Should -BeExactly ''
+            @($read.Scopes).Count | Should -Be 4
+            @($read.Scopes.Name) | Should -Not -Contain 'REAL'
+            # And the stand-in is the module asked for by default, found loaded: nothing more is loaded.
+            Remove-Module FakeDhcp -Force
+            Remove-Variable DhcpModule -Scope Script
+            Import-DhcpModule
+            Get-Module FakeDhcp | Should -BeNullOrEmpty
+        }
+        finally { Remove-Module DhcpServer -Force -ErrorAction Ignore }
+    }
+
+    It 'A module that isn''t there is the missing module''s reason, said for any language by the error''s id' -Skip:([bool](Get-Module -ListAvailable -Name DhcpServer)) {
+        Remove-Module FakeDhcp -Force
+        $script:DhcpModule = Join-Path $TestDrive 'Absent\Absent.psm1'
+        $failure = Get-Failure { Import-DhcpModule }
+        "$($failure.FullyQualifiedErrorId)" | Should -BeLike 'Modules_ModuleNotFound*'
+        Get-DhcpFailureReason $failure | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+        (Read-DhcpServer 'dhcp-01.demo.local').Problem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+        (Get-DhcpServerList).Problem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+        (Read-DhcpScope 'dhcp-01.demo.local' '10.0.1.0').Problem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+        (Find-DhcpLease 'dhcp-01.demo.local' '10.0.1.11').Problem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+    }
+
+    It 'A module that is there and won''t load says so, with what it says' -Skip:([bool](Get-Module -ListAvailable -Name DhcpServer)) {
+        Remove-Module FakeDhcp -Force
+        $broken = Join-Path $TestDrive 'Broken.psm1'
+        Set-Content -LiteralPath $broken -Value "throw 'Le fichier est cassé. Autre phrase.'" -Encoding utf8
+        $script:DhcpModule = $broken
+        $reason = (Read-DhcpServer 'dhcp-01.demo.local').Problem
+        $reason | Should -BeLike 'le module DhcpServer ne se charge pas : *'
+        $reason | Should -Not -BeLike '*introuvable*'
+        $reason | Should -Not -BeLike '*Autre phrase*' -Because 'its first sentence'
+        (Get-DhcpServerList).Problem | Should -BeLike 'le module DhcpServer ne se charge pas : *'
+        (Find-DhcpLease 'dhcp-01.demo.local' '10.0.1.11').Problem | Should -BeLike 'le module DhcpServer ne se charge pas : *'
+    }
+
+    It 'The fake module is loaded by the read that finds it missing, for good' {
+        Remove-Module FakeDhcp -Force
+        $script:DhcpModule = $script:FakeDhcpModule
+        (Read-DhcpServer 'dhcp-01.demo.local').Problem | Should -BeExactly ''
+        Get-Module FakeDhcp | Should -Not -BeNullOrEmpty
+        (Read-DhcpScope 'dhcp-01.demo.local' '10.0.8.0').Problem | Should -BeExactly ''
+    }
+
+    It 'Every kind of missing module is the same reason: the command, the file, the module' {
+        $text = 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
+        Get-DhcpFailureReason ([System.Management.Automation.CommandNotFoundException]::new('x')) | Should -BeExactly $text
+        Get-DhcpFailureReason ([System.IO.FileNotFoundException]::new('x')) | Should -BeExactly $text
+        $record = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('Le module est introuvable.'), 'Modules_ModuleNotFound,Microsoft.PowerShell.Commands.ImportModuleCommand', 'ResourceUnavailable', 'DhcpServer')
+        Get-DhcpFailureReason $record | Should -BeExactly $text
+    }
+
+    It 'The module to load is sent with the read: the fake one with the fake AD, DhcpServer on a domain' {
+        (Get-DhcpReadVariable).DhcpModule | Should -BeExactly 'DhcpServer'
+        $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
+        (Get-DhcpReadVariable).DhcpModule | Should -BeExactly $script:FakeDhcpModule
+        'Import-DhcpModule' | Should -BeIn (Get-DhcpReadFunction)
+    }
+}
+
+Describe 'Which servers are read: the choice kept in parametres.json' {
+    BeforeEach {
+        Reset-Dhcp
+        $script:SavedSettingsPath = $script:SettingsPath
+        $script:SettingsPath = Join-Path $TestDrive "$([guid]::NewGuid())\parametres.json"
+    }
+    AfterEach {
+        $script:SettingsPath = $script:SavedSettingsPath
+        $script:UnreadableSettings.Remove('parametres.json')
+        Reset-Dhcp
+    }
+
+    It 'Keeps the servers unchecked, in lower case, once each, and gives them back' {
+        Save-DhcpServerChoice 'DHCP-03.demo.local', 'dhcp-01.demo.local', 'dhcp-03.demo.local' | Should -BeTrue
+        @(Get-DhcpServerChoice) | Should -Be 'dhcp-03.demo.local', 'dhcp-01.demo.local'
+        Save-DhcpServerChoice 'dhcp-nord.nord.demo.local' | Should -BeTrue
+        @(Get-DhcpServerChoice) | Should -Be 'dhcp-nord.nord.demo.local'
+        (Get-Content -LiteralPath $script:SettingsPath -Raw) | Should -Match '"DhcpUnchecked":\s*\[\s*"dhcp-nord.nord.demo.local"\s*\]' -Because 'a single name is still a list'
+    }
+
+    It 'Checking every server again leaves none unchecked' {
+        Save-DhcpServerChoice 'dhcp-03.demo.local' | Should -BeTrue
+        Save-DhcpServerChoice @() | Should -BeTrue
+        @(Get-DhcpServerChoice).Count | Should -Be 0
+        (Get-Content -LiteralPath $script:SettingsPath -Raw) | Should -Match '"DhcpUnchecked":\s*\[\s*\]'
+    }
+
+    It 'Is none without a file, or without the setting' {
+        @(Get-DhcpServerChoice).Count | Should -Be 0
+        Save-JsonSetting $script:SettingsPath ([ordered]@{ Language = 'en' })
+        @(Get-DhcpServerChoice).Count | Should -Be 0
+    }
+
+    It 'Is none when the file can''t be read, and the file is left to the one who reads it' {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
+        Set-Content -LiteralPath $script:SettingsPath -Value '{ "DhcpUnchecked": [' -Encoding utf8
+        Mock Write-Host { }
+        @(Get-DhcpServerChoice).Count | Should -Be 0
+    }
+
+    It 'Is none when what''s there isn''t a list of names: <Text>' -ForEach @(
+        @{ Text = 'a name alone'; Json = '{ "DhcpUnchecked": "dhcp-01.demo.local" }' }
+        @{ Text = 'numbers'; Json = '{ "DhcpUnchecked": [1, 2] }' }
+        @{ Text = 'a name and a number'; Json = '{ "DhcpUnchecked": ["dhcp-01.demo.local", 2] }' }
+        @{ Text = 'an object'; Json = '{ "DhcpUnchecked": { "a": 1 } }' }
+        @{ Text = 'null'; Json = '{ "DhcpUnchecked": null }' }
+    ) {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
+        Set-Content -LiteralPath $script:SettingsPath -Value $Json -Encoding utf8
+        @(Get-DhcpServerChoice).Count | Should -Be 0
+    }
+
+    It 'Keeps the file''s other settings, as the language and the OUs are' {
+        Save-JsonSetting $script:SettingsPath ([ordered]@{ Language = 'en'; SccmSite = 'DEM'; MoveRoots = @('OU=Postes,DC=demo,DC=local') })
+        Save-DhcpServerChoice 'dhcp-03.demo.local' | Should -BeTrue
+        $saved = Read-JsonSetting $script:SettingsPath
+        "$($saved.Language) $($saved.SccmSite)" | Should -BeExactly 'en DEM'
+        @($saved.MoveRoots) | Should -Be 'OU=Postes,DC=demo,DC=local'
+        @($saved.DhcpUnchecked) | Should -Be 'dhcp-03.demo.local'
+        # And what the others save leaves the choice.
+        Save-JsonSetting $script:SettingsPath ([ordered]@{ Language = 'fr' }) -Merge
+        @(Get-DhcpServerChoice) | Should -Be 'dhcp-03.demo.local'
+    }
+
+    It 'A server is checked unless it is among those unchecked, whatever the case: a new one is checked' {
+        Test-DhcpServerChecked 'dhcp-01.demo.local' @('dhcp-03.demo.local') | Should -BeTrue
+        Test-DhcpServerChecked 'DHCP-03.demo.local' @('dhcp-03.demo.local') | Should -BeFalse
+        Test-DhcpServerChecked 'dhcp-03.demo.local.' @('dhcp-03.demo.local') | Should -BeFalse
+        Test-DhcpServerChecked 'dhcp-neuf.demo.local' @('dhcp-03.demo.local') | Should -BeTrue
+        Test-DhcpServerChecked 'dhcp-03.demo.local' @() | Should -BeTrue
+        Test-DhcpServerChecked 'dhcp-03.demo.local' | Should -BeTrue
+    }
+
+    It 'The servers to read are the checked ones, in their order' {
+        $servers = (Get-DhcpServerList).Servers
+        @((Get-DhcpCheckedServer $servers @('dhcp-03.demo.local', 'DHCP-NORD.nord.demo.local')).Name) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        @((Get-DhcpCheckedServer $servers @()).Name).Count | Should -Be 4
+        @((Get-DhcpCheckedServer $servers).Name).Count | Should -Be 4
+        @(Get-DhcpCheckedServer @() @('dhcp-03.demo.local')).Count | Should -Be 0
+        @(Get-DhcpCheckedServer $servers @($servers.Name)).Count | Should -Be 0
+    }
+}
+
+Describe 'The names looked up in AD' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    BeforeAll {
+        $script:Domains = 'demo.local', 'nord.demo.local'
+        function Read-Match([string[]]$Name) { Read-DhcpADMatch $Name $script:Domains 'demo.local' $script:Now.Date $script:SpecsPath }
+        function Get-Match($Read, [string]$Name) { @($Read.Matches | Where-Object Name -EQ $Name)[0] }
+    }
+
+    It 'A computer found says where it is, as the Ordinateurs grid''s Emplacement does' {
+        $read = Read-Match 'ord-01.demo.local', 'ORD-04', 'ord-11.demo.local'
+        $read.Problems.Count | Should -Be 0
+        $one = Get-Match $read 'ord-01.demo.local'
+        $one.ADKind | Should -BeExactly 'Found'
+        $one.ADText | Should -BeExactly 'Postes'
+        (Get-Match $read 'ORD-04').ADText | Should -BeExactly 'Kiosques › Communs-Kiosques'
+        (Get-Match $read 'ord-11.demo.local').ADText | Should -BeExactly 'Postes › Communs › Communs-Entree'
+        $read.Matches.Count | Should -Be 3
+        $read.PSObject.Properties.Name | Should -Be 'Matches', 'Problems', 'ReadAt'
+        $one.PSObject.Properties.Name | Should -Be 'Name', 'ADKind', 'ADText', 'ADComputer'
+    }
+
+    It 'A computer that is off in AD says so, and is still found' {
+        $read = Read-Match 'ord-05.demo.local'
+        $match = Get-Match $read 'ord-05.demo.local'
+        $match.ADKind | Should -BeExactly 'Disabled'
+        $match.ADText | Should -BeExactly 'Postes › Communs · Désactivé'
+        $match.ADComputer.IsOn | Should -BeFalse
+    }
+
+    It 'A name AD doesn''t have is absent; no name, or not a computer''s, isn''t looked up' {
+        $read = Read-Match 'LAPTOP-3F9K2', '', 'BAD ADDRESS', "x') -or (Name -like '*"
+        (Get-Match $read 'LAPTOP-3F9K2').ADKind | Should -BeExactly 'Absent'
+        (Get-Match $read 'LAPTOP-3F9K2').ADText | Should -BeExactly 'Absent d''AD'
+        (Get-Match $read 'LAPTOP-3F9K2').ADComputer | Should -BeNullOrEmpty
+        foreach ($name in '', 'BAD ADDRESS', "x') -or (Name -like '*") {
+            (Get-Match $read $name).ADKind | Should -BeExactly 'None'
+            (Get-Match $read $name).ADText | Should -BeExactly ''
+        }
+    }
+
+    It 'A computer whose account has another login is found by its name, one of the same name in another domain by its domain' {
+        # ORD-10's account is SALLE-REU2$, its name ORD-10.
+        (Get-Match (Read-Match 'ord-10.demo.local') 'ord-10.demo.local').ADKind | Should -BeExactly 'Found'
+        $read = Read-Match 'ORD-01', 'ord-01.nord.demo.local', 'ord-01.demo.local'
+        (Get-Match $read 'ORD-01').ADComputer.Domain | Should -BeExactly 'demo.local'
+        (Get-Match $read 'ord-01.demo.local').ADComputer.Domain | Should -BeExactly 'demo.local'
+        (Get-Match $read 'ord-01.nord.demo.local').ADComputer.Domain | Should -BeExactly 'nord.demo.local'
+        (Get-Match $read 'ord-01.nord.demo.local').ADComputer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=nord,DC=demo,DC=local'
+    }
+
+    It 'A name with a domain that isn''t the forest''s is that computer only when its DNS name says so' {
+        $read = Read-Match 'ord-01.exemple.com', 'serveur.exemple.com'
+        (Get-Match $read 'ord-01.exemple.com').ADKind | Should -BeExactly 'Absent'
+        (Get-Match $read 'serveur.exemple.com').ADKind | Should -BeExactly 'Absent'
+    }
+
+    It 'The name case doesn''t matter, and a name given twice answers once' {
+        $read = Read-Match 'ORD-02.DEMO.LOCAL', 'ord-02.demo.local', 'Ord-02.Demo.Local'
+        $read.Matches.Count | Should -Be 1
+        $read.Matches[0].ADKind | Should -BeExactly 'Found'
+    }
+
+    It 'ADComputer is the Ordinateurs grid''s row for that computer, which Propriétés opens' {
+        $computer = (Get-Match (Read-Match 'ord-02.demo.local') 'ord-02.demo.local').ADComputer
+        $computer.ComputerName | Should -BeExactly 'ORD-02'
+        $computer.Domain | Should -BeExactly 'demo.local'
+        $computer.DistinguishedName | Should -BeExactly 'CN=ORD-02,OU=Postes,DC=demo,DC=local'
+        $computer.OUPath | Should -BeExactly 'Postes'
+        $computer.HostName | Should -BeExactly 'ord-02.demo.local'
+        $computer.Description | Should -BeExactly 'Salle de réunion 1'
+        $computer.IsOn | Should -BeTrue
+        $computer.OSShort | Should -Not -BeNullOrEmpty -Because 'Get-WindowsRelease was loaded for it'
+        # What Show-ComputerDetail reads, and keeps a copy of.
+        $computer.PSObject.Properties.Name | Should -Contain 'ComputerName'
+        $computer.PSObject.Copy().DistinguishedName | Should -BeExactly $computer.DistinguishedName
+        $reference = New-ResultRow ([pscustomobject]@{ Name = 'ORD-02'; Description = 'Salle de réunion 1'; Enabled = $true; DistinguishedName = $computer.DistinguishedName; LastLogonDate = $null; OperatingSystem = $null; OperatingSystemVersion = $null; DNSHostName = 'ord-02.demo.local' }) 'demo.local' $script:Now.Date @() @{}
+        $computer.PSObject.Properties.Name | Should -Be $reference.PSObject.Properties.Name
+    }
+
+    It 'One query for each domain and each batch of names, whatever the number of names' {
+        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'ad.log'
+        $names = 'ORD-01', 'ORD-02', 'ORD-04', 'ORD-05', 'ORD-06', 'ord-01.nord.demo.local', 'nrd-01.nord.demo.local'
+        $script:DhcpADBatchSize = 50
+        $null = Read-Match $names
+        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer').Count | Should -Be 2
+        Clear-FakeADLog
+        $script:DhcpADBatchSize = 2
+        $read = Read-Match $names
+        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer').Count | Should -Be 4 -Because 'three batches of demo.local''s five names, two of nord''s'
+        @($read.Matches | Where-Object ADKind -In 'Found', 'Disabled').Count | Should -Be 7
+        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer' | ForEach-Object Server | Sort-Object -Unique) | Should -Be 'demo.local', 'nord.demo.local'
+    }
+
+    It 'A domain that doesn''t answer leaves its names out, with its problem' {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'nord.demo.local'
+        try { $read = Read-Match 'ord-01.demo.local', 'ord-01.nord.demo.local' }
+        finally { $env:REPERE_FAKEAD_UNREACHABLE = $null }
+        $read.Matches.Count | Should -Be 1
+        $read.Matches[0].Name | Should -BeExactly 'ord-01.demo.local'
+        $read.Problems.Count | Should -Be 1
+        $read.Problems[0] | Should -BeLike 'nord.demo.local : *'
+    }
+
+    It 'Nothing asked, nothing read' {
+        $read = Read-DhcpADMatch @() $script:Domains 'demo.local'
+        $read.Matches.Count | Should -Be 0
+        $read.Problems.Count | Should -Be 0
+    }
+
+    It 'Runs on the search runspaces, with the AD module and the row builder they have' {
+        $script:rowBuilderScript = $script:LanguageScript + [Environment]::NewLine + [string](Get-RepereRowBuilder)
+        $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+        $state.ImportPSModule((Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'))
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
+        $script:searchPool.Open()
+        try {
+            $done = Start-TestRead 'Read-DhcpADMatch' @(@('ord-01.demo.local', 'ORD-05.demo.local', 'LAPTOP-3F9K2', ''), $script:Domains, 'demo.local', $script:Now.Date, $script:SpecsPath) $null
+            Wait-Read $done
+            $done.Problem | Should -BeNullOrEmpty
+            @($done.Result.Matches | ForEach-Object ADKind) | Should -Be 'Found', 'Disabled', 'Absent', 'None'
+            $done.Result.Matches[0].ADComputer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+            $done.Result.Matches[0].ADComputer.OSShort | Should -Not -BeNullOrEmpty
+        }
+        finally { $script:searchPool.Dispose(); $script:searchPool = $null }
+    }
+}

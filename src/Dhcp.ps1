@@ -1,0 +1,824 @@
+﻿# DHCP, only ever read: the one file that knows how it's reached. The DHCP tab (DhcpPage.ps1) and the Réseau (DHCP) card of
+# a computer's Propriétés (ComputerDetails.ps1) ask it through the functions below; none of them holds a call of its own to
+# the DHCP servers. No window here.
+#
+# The servers are read through the DhcpServer module (RSAT's DHCP Server tools), whose cmdlets reach a server over CIM with
+# -ComputerName: the servers authorized in AD (Get-DhcpServerList), then for each server its scopes, how full they are and
+# its failover relationships (Read-DhcpServer), then a scope's leases and reservations (Read-DhcpScope), or the lease of
+# one address (Find-DhcpLease). With the fake AD, FakeAD\FakeDhcp.psm1 stands in for the module, cmdlet for cmdlet.
+#
+# What asks a server runs on runspaces of its own (Start-BackgroundRead -Pool (Get-DhcpReadPool), given Get-DhcpReadFunction
+# and Get-DhcpReadVariable): a server that doesn't answer holds its runspace until Windows gives up on it, which on the
+# search runspaces would hold up the searches and the Propriétés reads. Up to four, so that the servers are read side by
+# side; one read at a time per server is for the page to see to. Each read says why it failed (Problem, in French, or ''),
+# and never throws for a server's failure: only a read that ran out of time (Start-BackgroundRead -Timeout, Get-DhcpTimeout)
+# has no answer, and Get-DhcpTimeoutReason says it.
+#
+# The rows the page shows (Get-DhcpServerList's servers, scope, lease and reservation rows, Merge-DhcpServerScope's groups)
+# are plain objects with the properties plans\DHCP-PLAN.md §5 lists, made by the pure functions below, which the unit tests
+# check. What was read stays in memory ($script:DhcpCache) until Actualiser clears it.
+#
+# Read-DhcpADMatch is the only read that isn't DHCP's: it looks the names of the leases up in AD, on the search runspaces.
+# Dot-sourced by the main script, after Sccm.ps1.
+
+# How long a read may wait for its server, in seconds, counted from when it starts on a runspace (Start-BackgroundRead's
+# -Timeout; Get-DhcpTimeout gives it by kind). None of them is measured on a real server yet: tools\Test-DhcpRead.ps1 does.
+# The list of servers (Get-DhcpServerInDC) is read from AD's configuration partition like any other AD read: the reads' own
+# 30 seconds, which leave room for a domain controller found down and the one asked in its place.
+$script:DhcpListSeconds = 30
+# A server's scopes, their statistics and its failover: three calls, each a CIM connection of its own. A server that answers
+# gives each in a second or two; one that's down makes Windows give up on the connection after about 21 seconds (TCP's
+# retries) and the read stops at the first call. 60 seconds leave room for a server with hundreds of scopes, and for the
+# one that takes its time to answer the first call, without waiting minutes for a server that doesn't.
+$script:DhcpServerSeconds = 60
+# A scope's leases, all of them (-AllLeases), and its reservations: what it takes grows with the scope, which can hold tens
+# of thousands of addresses, so twice a server's. A scope that takes longer than this is said as such, never shown cut.
+$script:DhcpScopeSeconds = 120
+# The lease of one address: one call, as the reads' own 30 seconds.
+$script:DhcpFindSeconds = 30
+# How many names one AD query looks up at most (Read-DhcpADMatch): the filter grows with each (one clause a name), and AD
+# answers a query of fifty as fast as one of ten, where a query for each name would be hundreds on a full scope.
+$script:DhcpADBatchSize = 50
+# The runspaces the DHCP reads share, at most (Get-DhcpReadPool): one per server read at the same time. Four is the number
+# of servers a site usually has (two failover pairs); more would load the servers the page is told to be gentle with.
+$script:DhcpReadRunspaces = 4
+
+# What's been read, by server (its name, lower case): Server is the server read, Scopes the scope reads by ScopeId. Failed
+# reads are kept too, so a search doesn't ask again and again for a scope that can't be read; Actualiser clears them.
+$script:DhcpCache = @{}
+# The servers authorized in AD, as Get-DhcpServerList gave them (its result object, Problem included): read once, by
+# whichever of the DHCP tab and Propriétés' Réseau card asks first, and kept for the other. Actualiser reads it again.
+$script:DhcpServerList = $null
+# Whether the DhcpServer module was found: a positive answer is kept (Get-Module -ListAvailable looks through every module
+# folder), a negative one is looked for again, as RSAT may be installed while Repère is open.
+$script:DhcpModuleFound = $false
+# The runspaces' pool, made by the first read that needs it (Get-DhcpReadPool).
+$script:DhcpReadPool = $null
+
+function Get-DhcpTimeout {
+    # The time limit of a read, in seconds, for Start-BackgroundRead's -Timeout: Kind is List (Get-DhcpServerList), Server
+    # (Read-DhcpServer), Scope (Read-DhcpScope), Find (Find-DhcpLease) or Match (Read-DhcpADMatch, with the number of AD
+    # queries it makes: Get-ReadTimeout, as the reads of several computers get).
+    param([Parameter(Mandatory)] [ValidateSet('List', 'Server', 'Scope', 'Find', 'Match')] [string]$Kind, [int]$Count = 1)
+    switch ($Kind) {
+        'List' { $script:DhcpListSeconds }
+        'Server' { $script:DhcpServerSeconds }
+        'Scope' { $script:DhcpScopeSeconds }
+        'Find' { $script:DhcpFindSeconds }
+        'Match' { Get-ReadTimeout $Count }
+    }
+}
+
+function Get-DhcpTimeoutReason([int]$Seconds) {
+    # Why a read that ran out of time (Start-BackgroundRead's OnDone is told $TimedOut) had no answer, as a Problem says it.
+    (Tr 'pas de réponse en {0} secondes') -f $Seconds
+}
+
+function Get-DhcpFakeModule {
+    # The fake DhcpServer module's path when the fake AD is in use (the main script's $fakeADModule is then set), '' on a
+    # domain.
+    $module = Get-Variable -Name fakeADModule -Scope Script -ValueOnly -ErrorAction Ignore
+    if ($module) { Join-Path (Split-Path $module) 'FakeDhcp.psm1' } else { '' }
+}
+
+function Get-DhcpModuleProblem {
+    # Why DHCP can't be read here, in words, or '' when it can: the DhcpServer module isn't installed (RSAT's DHCP Server
+    # tools), or with the fake AD its module is missing, or REPERE_FAKEAD_DHCP_NOMODULE says to behave as if it were. Asked
+    # on the window's thread before any read starts, so that the tab says it without waiting for a runspace to fail.
+    $text = Tr 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+    $fake = Get-DhcpFakeModule
+    if ($fake) {
+        if ($env:REPERE_FAKEAD_DHCP_NOMODULE -or -not (Test-Path -LiteralPath $fake)) { return $text }
+        return ''
+    }
+    if (-not $script:DhcpModuleFound) { $script:DhcpModuleFound = [bool](Get-Module -ListAvailable -Name DhcpServer -ErrorAction Ignore) }
+    if ($script:DhcpModuleFound) { '' } else { $text }
+}
+
+function Get-DhcpReadPool {
+    # The runspaces the DHCP reads run on (Start-BackgroundRead -Pool), opened at the first: one can wait most of a minute
+    # for a server, and on the search runspaces it would hold one that searches and Propriétés reads wait for. Up to four
+    # (DhcpReadRunspaces), the servers being read side by side. With no module and no AD module, which no DHCP read uses
+    # (the AD match runs on the search runspaces) and which would take its time to load first: the DhcpServer module is
+    # loaded by each read (Import-DhcpModule), not here, so that a module that's installed but won't load (or that
+    # PowerShell 7 loads in its own way, a compatibility session) is a read's problem, said in words, and not a pool that
+    # never opens, whose reads would all fail with a runspace error. One that broke is disposed of for a new one.
+    $pool = $script:DhcpReadPool
+    if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de DHCP : $_" } }
+    $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+    $script:DhcpReadPool = [runspacefactory]::CreateRunspacePool(1, $script:DhcpReadRunspaces, $state, $Host)
+    $null = $script:DhcpReadPool.BeginOpen($null, $null)
+    $script:DhcpReadPool
+}
+
+function Import-DhcpModule {
+    # Loads the DhcpServer module on this runspace (the fake one with the fake AD: DhcpModule, a variable the read is sent
+    # with, is its path or « DhcpServer »), the first time a read asks: not when that very module is loaded already
+    # (Get-Module by its name, « DhcpServer » or the file's, « FakeDhcp »), so it costs once per runspace. Not by looking
+    # for its cmdlets with Get-Command, which loads any module that has them: with the fake AD, on a machine that has RSAT's
+    # DHCP tools, that would load the real DhcpServer, and the reads would go to the servers of the demo for real.
+    # Get-Module without -ListAvailable never loads one. -Global: a module imported from a function is gone when the
+    # function returns. A module that isn't there fails as Import-Module says it
+    # (Modules_ModuleNotFound), which Get-DhcpFailureReason words; any other failure (a module that's installed but
+    # won't load) is given a mark (Data) for it to say « le module ne se charge pas ». Called by each read inside its
+    # try, before its first cmdlet.
+    $module = Get-Variable -Name DhcpModule -Scope Script -ValueOnly -ErrorAction Ignore
+    if (-not $module) { $module = 'DhcpServer' }
+    if (Get-Module -Name ([System.IO.Path]::GetFileNameWithoutExtension($module))) { return }
+    try { Import-Module -Name $module -Global -ErrorAction Stop }
+    catch {
+        $record = $_
+        if ($record.Exception -is [System.IO.FileNotFoundException] -or "$($record.FullyQualifiedErrorId)" -like 'Modules_ModuleNotFound*') { throw }
+        $failure = [System.InvalidOperationException]::new("$($record.Exception.Message)", $record.Exception)
+        $failure.Data['DhcpModuleLoad'] = $true
+        throw $failure
+    }
+}
+
+function Get-DhcpReadFunction {
+    # The functions a read needs on its runspace, as Start-BackgroundRead's -Functions: the reads themselves (the command
+    # given is shipped with them) and what they call. Read-DhcpADMatch runs on the search runspaces, with the same list.
+    'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'Read-DhcpADMatch', 'New-DhcpServerRead', 'New-DhcpScopeRead',
+    'ConvertTo-DhcpScopeRow', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
+    'ConvertTo-DhcpMacKey', 'ConvertTo-DhcpAddressKey', 'Get-DhcpStateText', 'Get-DhcpShortName', 'Get-DhcpLookupName', 'Get-DhcpFailureReason', 'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'Test-DhcpNotFound', 'Get-ErrorKind'
+}
+
+function Get-DhcpReadVariable {
+    # And its variables, as Start-BackgroundRead's -Variables: the module Import-DhcpModule loads (the fake one's path with
+    # the fake AD) and the AD match's batch.
+    $fake = Get-DhcpFakeModule
+    @{ DhcpModule = $(if ($fake) { $fake } else { 'DhcpServer' }); DhcpADBatchSize = $script:DhcpADBatchSize }
+}
+
+function Get-DhcpFailureReason {
+    # Why a DHCP server couldn't be read, in words, from the error of a call: not a sentence (the line that shows it, « dhcp-03
+    # : … », adds its own period, as SCCM's reasons are). By the error's codes and type (Get-ErrorKind), whatever Windows'
+    # language, never by its text, except for any other error, which keeps its first sentence. The module not found: the
+    # command isn't there. Access denied is the DHCP server's (the account isn't in Utilisateurs DHCP, or the group's
+    # rights don't reach over WinRM). WinRM refused or can't be reached is a firewall or a service stopped; the RPC
+    # error is the server not answering at all; WrongPrincipal is a stale DNS record, as Caractéristiques says it.
+    param($Failure)
+    $exception = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure.Exception } else { $Failure }
+    $module = Get-DhcpModuleFailure $Failure
+    if ($module -eq 'Missing') { return (Tr 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.').TrimEnd('.') }
+    if ($module -eq 'Load') { return (Tr 'le module DhcpServer ne se charge pas : {0}') -f (Get-DhcpFirstSentence $exception.Message) }
+    $kinds = @(Get-ErrorKind $Failure)
+    if ($kinds -contains 'WrongPrincipal') { return Tr 'un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée' }
+    if ($kinds -contains 'AccessDenied') { return Tr 'accès refusé (Utilisateurs DHCP)' }
+    if ($kinds -contains 'WinRMUnreachable') { return Tr 'WinRM refusé ou injoignable' }
+    if ($kinds -contains 'RpcUnavailable') { return Tr 'le serveur ne répond pas' }
+    # Any other: its first sentence, without its period. An error written by the cmdlet stops the script
+    # (ErrorActionPreference), and comes wrapped in PowerShell's « La commande en cours d'exécution s'est arrêtée, car… : ».
+    $inner = if ($exception.InnerException) { $exception.InnerException } else { $exception }
+    $message = if ($inner -is [System.Management.Automation.ActionPreferenceStopException] -and $inner.ErrorRecord) { $inner.ErrorRecord.Exception.Message } else { $inner.Message }
+    $message = "$message".Trim() -replace '^(?:The running command stopped because|La commande en cours d.ex.cution s.est arr.t.e)[^:]*:\s*'
+    Get-DhcpFirstSentence (ConvertTo-FrenchError $message)
+}
+
+function Get-DhcpFirstSentence([string]$Text) {
+    # The first sentence of a message, without its period: what a reason says of an error that has no words of its own.
+    $first = @("$Text" -split '\r?\n')[0].Trim()
+    if ($first -match '^(.+?)[.!?](?:\s|$)') { $first = $Matches[1] }
+    $first.TrimEnd('.')
+}
+
+function Get-DhcpModuleFailure($Failure) {
+    # Whether a failure is about the module: 'Missing' when it isn't there (the command isn't found, or Import-Module found
+    # no such module, told by its error's id, Modules_ModuleNotFound, and not by its text, in Windows' language), 'Load' when
+    # it is there and won't load (Import-DhcpModule's mark on the error), '' for any other failure. An error that
+    # Import-Module raised under -ErrorAction Stop may come wrapped, with its record inside.
+    $exception = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure.Exception } else { $Failure }
+    if ($exception -is [System.Management.Automation.ActionPreferenceStopException] -and $exception.ErrorRecord) { $Failure = $exception.ErrorRecord; $exception = $Failure.Exception }
+    $record = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure } elseif ($exception -is [System.Management.Automation.IContainsErrorRecord]) { $exception.ErrorRecord }
+    if ($exception -is [System.Management.Automation.CommandNotFoundException] -or $exception -is [System.IO.FileNotFoundException] -or ($record -and "$($record.FullyQualifiedErrorId)" -like 'Modules_ModuleNotFound*')) { return 'Missing' }
+    if ($exception.Data.Contains('DhcpModuleLoad')) { return 'Load' }
+    ''
+}
+
+function Test-DhcpNotFound($Failure) {
+    # Whether a failed call only says there's nothing to find: no failover relationship on a server that has none, no lease
+    # at an address. The DhcpServer cmdlets word those as errors, with a code Repère doesn't know (Get-ErrorKind) and text in
+    # Windows' language, so it's the others that are known: an error with a code Repère knows (access denied, a server that
+    # doesn't answer…), a missing module, or a read that was stopped, is a failure, and anything else is nothing found.
+    $exception = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure.Exception } else { $Failure }
+    if ($exception -is [System.Management.Automation.PipelineStoppedException] -or (Get-DhcpModuleFailure $Failure)) { return $false }
+    -not @(Get-ErrorKind $Failure).Count
+}
+
+function ConvertTo-DhcpMacKey([string]$Text) {
+    # A MAC address, or part of one, as it's compared: lower case, without its separators (- : . and spaces). « 00-15-5D-0A »
+    # and « 0015.5d0a » are both « 00155d0a ».
+    ("$Text" -replace '[\s:.\-]', '').ToLowerInvariant()
+}
+
+function Format-DhcpMac([string]$ClientId) {
+    # A client's ID as the grid shows a MAC address: « 00-15-5D-0A-12-01 », upper case, pairs of digits joined by dashes
+    # whatever the separators it came with. An ID that isn't hex digits in pairs (a text) is kept as it is, upper case.
+    $key = ConvertTo-DhcpMacKey $ClientId
+    if ($key.Length -ge 2 -and $key -match '^(?:[0-9a-f]{2})+$') { return ([regex]::Matches($key.ToUpperInvariant(), '..').Value) -join '-' }
+    "$ClientId".Trim().ToUpperInvariant()
+}
+
+function ConvertTo-DhcpAddressKey([string]$Address) {
+    # An IPv4 address as a text that sorts in address order (010.000.001.000), the address itself for anything else.
+    try { ([System.Net.IPAddress]::Parse($Address).GetAddressBytes() | ForEach-Object { '{0:D3}' -f $_ }) -join '.' }
+    catch { $Address }
+}
+
+function Get-DhcpShortName([string]$Name) {
+    # A server's name as the page says it: its first label, upper case (« DHCP-01 »); an address as it is.
+    if ($Name -match '^\d{1,3}(?:\.\d{1,3}){3}$') { return $Name }
+    ("$Name" -split '\.')[0].ToUpperInvariant()
+}
+
+function Get-DhcpLookupName([string]$Name) {
+    # The name of a lease or a reservation as AD is asked for it, or '' when there's none to ask for: a computer name (letters,
+    # digits, - and _, as a computer's name has) with or without the domain it's in. Anything else (no name, a name with a
+    # space, BAD_ADDRESS's kind of text) isn't looked up, which also keeps the query's text safe from what DHCP clients send.
+    $text = "$Name".Trim().TrimEnd('.')
+    if ($text -match '^[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_.-]+)?$') { $text } else { '' }
+}
+
+function Get-DhcpStateText([string]$State) {
+    # What the grid says of an address state (plans\DHCP-PLAN.md §2). InactiveReservation is not a lease: it shows only under
+    # Réservations, as « Libre ». A state this version doesn't know is said as the server gives it.
+    switch ($State) {
+        'Active' { Tr 'Actif' }
+        'ActiveReservation' { Tr 'Réservé' }
+        'Expired' { Tr 'Expiré' }
+        'Declined' { Tr 'Refusé' }
+        'Offered' { Tr 'Offert' }
+        'InactiveReservation' { Tr 'Libre' }
+        default { $State }
+    }
+}
+
+function Format-DhcpExpiry($Date, [datetime]$Now = [datetime]::Now) {
+    # When a lease expires, the way the grid says it: « dans 14 h », « dans 6 jours », « il y a 3 mois », and « jamais » for
+    # none (a reservation's lease has no end). A day or more apart is counted in calendar days, as Format-Age says the last
+    # logons (ComputerPage.ps1: hier, il y a 3 jours…, il y a 1 an), whose words it uses; less, in hours and minutes. « mois »
+    # is the same for one or more in French, not in English, so one has its own text.
+    if ($null -eq $Date) { return Tr 'jamais' }
+    $when = [datetime]$Date
+    $later = $when -ge $Now
+    $apart = if ($later) { $when - $Now } else { $Now - $when }
+    if ($apart.TotalHours -lt 1) {
+        $minutes = [Math]::Max(1, [int][Math]::Floor($apart.TotalMinutes))
+        return $(if ($later) { (Tr 'dans {0} min') -f $minutes } else { (Tr 'il y a {0} min') -f $minutes })
+    }
+    if ($apart.TotalHours -lt 24) {
+        $hours = [int][Math]::Floor($apart.TotalHours)
+        return $(if ($later) { (Tr 'dans {0} h') -f $hours } else { (Tr 'il y a {0} h') -f $hours })
+    }
+    $days = [Math]::Max(1, [Math]::Abs([int]($when.Date - $Now.Date).TotalDays))
+    if ($later) {
+        if ($days -eq 1) { return Tr 'demain' }
+        if ($days -lt 30) { return (Tr 'dans {0} jours') -f $days }
+        if ($days -lt 60) { return Tr 'dans 1 mois' }
+        if ($days -lt 365) { return (Tr 'dans {0} mois') -f [int][Math]::Floor($days / 30) }
+        if ($days -lt 730) { return Tr 'dans 1 an' }
+        return (Tr 'dans {0} ans') -f [int][Math]::Floor($days / 365)
+    }
+    if ($days -eq 1) { return Tr 'hier' }
+    if ($days -lt 30) { return (Tr 'il y a {0} jours') -f $days }
+    if ($days -lt 60) { return Tr 'il y a 1 mois' }
+    if ($days -lt 365) { return (Tr 'il y a {0} mois') -f [int][Math]::Floor($days / 30) }
+    if ($days -lt 730) { return Tr 'il y a 1 an' }
+    (Tr 'il y a {0} ans') -f [int][Math]::Floor($days / 365)
+}
+
+function Format-DhcpDuration([timespan]$Duration) {
+    # A scope's lease duration: in the largest unit that holds it whole (« 8 jours », « 4 heures », « 90 minutes »). A scope
+    # whose leases never end has a duration of ten thousand years or so, the largest a time span holds: « illimitée ».
+    if ($Duration -ge [timespan]::FromDays(3650)) { return Tr 'illimitée' }
+    if ($Duration.Ticks % [timespan]::TicksPerDay -eq 0 -and $Duration.Ticks -gt 0) {
+        $days = [int]$Duration.TotalDays
+        return $(if ($days -eq 1) { Tr '1 jour' } else { (Tr '{0} jours') -f $days })
+    }
+    if ($Duration.Ticks % [timespan]::TicksPerHour -eq 0 -and $Duration.Ticks -gt 0) {
+        $hours = [int]$Duration.TotalHours
+        return $(if ($hours -eq 1) { Tr '1 heure' } else { (Tr '{0} heures') -f $hours })
+    }
+    $minutes = [Math]::Max(1, [int][Math]::Round($Duration.TotalMinutes))
+    if ($minutes -eq 1) { Tr '1 minute' } else { (Tr '{0} minutes') -f $minutes }
+}
+
+function ConvertTo-DhcpServer {
+    # The servers Get-DhcpServerInDC lists, as the page takes them: Name (the DNS name, lower case), Short (« DHCP-01 »),
+    # Address; each server once (AD registers one that has several addresses once for each), the one without a name left
+    # out, in name order.
+    param([object[]]$Found)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $servers = foreach ($each in $Found) {
+        $name = "$($each.DnsName)".Trim().TrimEnd('.').ToLowerInvariant()
+        if (-not $name -or -not $seen.Add($name)) { continue }
+        [pscustomobject]@{ Name = $name; Short = Get-DhcpShortName $name; Address = "$($each.IPAddress)" }
+    }
+    @($servers | Sort-Object Name)
+}
+
+function Get-DhcpServerList {
+    # The DHCP servers authorized in AD (Get-DhcpServerInDC), read once per session: Servers (ConvertTo-DhcpServer's), Problem
+    # ('' or why they couldn't be read) and ReadAt. On a DHCP runspace.
+    $result = [pscustomobject]@{ Servers = @(); Problem = ''; ReadAt = [datetime]::Now }
+    try {
+        Import-DhcpModule
+        $result.Servers = @(ConvertTo-DhcpServer @(Get-DhcpServerInDC -ErrorAction Stop))
+    }
+    catch {
+        if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+        $result.Problem = Get-DhcpFailureReason $_
+    }
+    $result
+}
+
+function New-DhcpServerRead([string]$Server, [string]$Problem = '') {
+    # A server read as Read-DhcpServer gives it: nothing read yet, and why if it's a failure. The page makes one too for a
+    # read that ran out of time (Get-DhcpTimeoutReason).
+    [pscustomobject]@{ Server = $Server; Scopes = @(); Failover = @(); Problem = $Problem; ReadAt = [datetime]::Now }
+}
+
+function New-DhcpScopeRead([string]$Server, [string]$ScopeId, [string]$Problem = '') {
+    # A scope read as Read-DhcpScope gives it: nothing read yet, and why if it's a failure.
+    [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Leases = @(); Reservations = @(); Problem = $Problem; ReadAt = [datetime]::Now }
+}
+
+function Get-DhcpStatisticValue($Statistics, [string]$Name, [string]$BaseName) {
+    # One figure of a scope's statistics, $null when it has none. The CIM object's own properties are AddressesFree,
+    # AddressesInUse, ReservedAddress and PendingOffers; Free, InUse, Reserved and Pending are the names the module's types
+    # file adds, which are read when they're there and the CIM ones when they aren't (the module may not load its types in
+    # every PowerShell). Through PSObject.Properties, which says there's none where strict mode would fail.
+    foreach ($each in $Name, $BaseName) {
+        $property = $Statistics.PSObject.Properties[$each]
+        if ($property -and $null -ne $property.Value) { return $property.Value }
+    }
+}
+
+function ConvertTo-DhcpScopeRow {
+    # A scope as the page lists it: the scope Get-DhcpServerv4Scope gives and its statistics (Get-DhcpServerv4ScopeStatistics,
+    # $null for one the server gave none: nothing used, nothing free), on $Server, with the server it's in failover with
+    # ($Partner, '' when it isn't). Percent is the server's own figure (PercentageInUse, which leaves out what's reserved),
+    # rounded; worked out from InUse and Free when the server gave none. A scope without a name is called by its ScopeId.
+    param($Scope, $Statistics, [string]$Server, [string]$Partner = '')
+    $scopeId = "$($Scope.ScopeId)"
+    $bits = 0
+    foreach ($byte in [System.Net.IPAddress]::Parse("$($Scope.SubnetMask)").GetAddressBytes()) { $bits += [Convert]::ToString($byte, 2).Replace('0', '').Length }
+    $inUse = if ($Statistics) { [int](Get-DhcpStatisticValue $Statistics 'InUse' 'AddressesInUse') } else { 0 }
+    $free = if ($Statistics) { [int](Get-DhcpStatisticValue $Statistics 'Free' 'AddressesFree') } else { 0 }
+    $reserved = if ($Statistics) { [int](Get-DhcpStatisticValue $Statistics 'Reserved' 'ReservedAddress') } else { 0 }
+    $given = if ($Statistics) { Get-DhcpStatisticValue $Statistics 'PercentageInUse' 'PercentageInUse' }
+    $percent = if ($null -ne $given) { [double]$given }
+               elseif ($inUse + $free -gt 0) { 100.0 * $inUse / ($inUse + $free) }
+               else { 0 }
+    $duration = [timespan]$Scope.LeaseDuration
+    [pscustomobject]@{
+        Server        = $Server
+        Partner       = $Partner
+        ScopeId       = $scopeId
+        Name          = $(if ("$($Scope.Name)".Trim()) { "$($Scope.Name)".Trim() } else { $scopeId })
+        Mask          = "$($Scope.SubnetMask)"
+        Prefix        = "$scopeId/$bits"
+        StartRange    = "$($Scope.StartRange)"
+        EndRange      = "$($Scope.EndRange)"
+        Range         = "$($Scope.StartRange) – $($Scope.EndRange)"
+        LeaseDuration = $duration
+        DurationText  = Format-DhcpDuration $duration
+        Active        = "$($Scope.State)" -eq 'Active'
+        InUse         = $inUse
+        Free          = $free
+        Reserved      = $reserved
+        Percent       = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round($percent)))
+        Description   = "$($Scope.Description)"
+    }
+}
+
+function ConvertTo-DhcpLeaseRow {
+    # A lease as the grid lists it, from what Get-DhcpServerv4Lease gives, on $Server, in the scope called $ScopeName.
+    # Name is the host name's first label in upper case, as the Ordinateurs grid says computers; '' without a host name. Its
+    # AD fields are for Read-DhcpADMatch's answer to fill: ADKind is '' (not looked up yet), or 'None' at once when there's
+    # no name to look up. AddressKey is what the Adresse IP column sorts by (SortMemberPath), so that 10.0.1.9 comes before\n    # 10.0.1.10. The expiry's text is as of $Now, the time of the read.
+    param($Lease, [string]$Server, [string]$ScopeName = '', [datetime]$Now = [datetime]::Now)
+    $hostName = "$($Lease.HostName)".Trim()
+    $name = ($hostName -split '\.')[0].ToUpperInvariant()
+    $address = "$($Lease.IPAddress)"
+    $expires = if ($null -ne $Lease.LeaseExpiryTime) { [datetime]$Lease.LeaseExpiryTime }
+    $state = "$($Lease.AddressState)"
+    $mac = Format-DhcpMac "$($Lease.ClientId)"
+    [pscustomobject]@{
+        Server       = $Server
+        ScopeId      = "$($Lease.ScopeId)"
+        ScopeName    = $ScopeName
+        IPAddress    = $address
+        AddressKey   = ConvertTo-DhcpAddressKey $address
+        MAC          = $mac
+        MacKey       = ConvertTo-DhcpMacKey $mac
+        HostName     = $hostName
+        Name         = $name
+        State        = $state
+        StateText    = Get-DhcpStateText $state
+        Expires      = $expires
+        ExpiresText  = Format-DhcpExpiry $expires $Now
+        Description  = "$($Lease.Description)"
+        SearchText   = "$name $hostName $address".ToLowerInvariant()
+        ADText       = ''
+        ADKind       = $(if (Get-DhcpLookupName $hostName) { '' } else { 'None' })
+        ADComputer   = $null
+    }
+}
+
+function ConvertTo-DhcpReservationRow {
+    # A reservation as the grid lists it, from what Get-DhcpServerv4Reservation gives, on $Server, in the scope called
+    # $ScopeName. $InUse: whether its address has an active lease (the reservation's own, ActiveReservation), said
+    # « Utilisée », or « Libre » when it hasn't. Name is the reservation's name as DHCP has it, which the AD fields are
+    # looked up by when it's a computer's name (as ConvertTo-DhcpLeaseRow's).
+    param($Reservation, [string]$Server, [string]$ScopeName = '', [bool]$InUse = $false)
+    $name = "$($Reservation.Name)".Trim()
+    $address = "$($Reservation.IPAddress)"
+    $mac = Format-DhcpMac "$($Reservation.ClientId)"
+    [pscustomobject]@{
+        Server      = $Server
+        ScopeId     = "$($Reservation.ScopeId)"
+        ScopeName   = $ScopeName
+        IPAddress   = $address
+        AddressKey  = ConvertTo-DhcpAddressKey $address
+        MAC         = $mac
+        MacKey      = ConvertTo-DhcpMacKey $mac
+        Name        = $name
+        Description = "$($Reservation.Description)"
+        InUse       = $InUse
+        StateText   = $(if ($InUse) { Tr 'Utilisée' } else { Tr 'Libre' })
+        SearchText  = "$name $address".ToLowerInvariant()
+        ADText      = ''
+        ADKind      = $(if (Get-DhcpLookupName $name) { '' } else { 'None' })
+        ADComputer  = $null
+    }
+}
+
+function Get-DhcpRowName($Row) {
+    # The name an AD lookup of a lease or reservation row goes by: a lease's host name (what the computer says it's called),
+    # a reservation's name. '' when it has none to look up (Get-DhcpLookupName).
+    Get-DhcpLookupName $(if ($Row.PSObject.Properties['HostName']) { $Row.HostName } else { $Row.Name })
+}
+
+function Test-DhcpMatch {
+    # Whether a lease or reservation row is one the search box asks for: the text, in any case, is in its name, host name or
+    # IP address (a part of an address does), or it's part of its MAC address once both lose their separators (- : . and
+    # spaces: « 00:15:5D », « 0015.5d » and « 00155d » are the same), when what's left is two hex digits or more: a single
+    # one would match nearly every MAC. Digits and dots with at least one dot, no part over three digits (« 10.0.1 »,
+    # « 10.0. »), are an IP address, never a MAC: stripped of its dots, « 10.0.1 » would be « 1001 », found in MACs of
+    # computers that aren't in 10.0.1 at all. A Cisco-style MAC (« 0015.5d0a », parts of four) or any with a-f isn't one.
+    # No text matches every row.
+    param($Row, [string]$Text)
+    $needle = "$Text".Trim().ToLowerInvariant()
+    if (-not $needle) { return $true }
+    if ($Row.SearchText.Contains($needle)) { return $true }
+    if ($needle -match '^\d{1,3}(?:\.\d{0,3})+$') { return $false }
+    $key = ConvertTo-DhcpMacKey $needle
+    $key.Length -ge 2 -and $key -match '^[0-9a-f]+$' -and $Row.MacKey.Contains($key)
+}
+
+function Test-DhcpInScope($Scope, [string]$Address) {
+    # Whether an IPv4 address is in a scope's subnet (its ScopeId and Mask): which servers can have a lease for it.
+    $ip = $null
+    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $false }
+    $net = [System.Net.IPAddress]::Parse($Scope.ScopeId).GetAddressBytes()
+    $mask = [System.Net.IPAddress]::Parse($Scope.Mask).GetAddressBytes()
+    $bytes = $ip.GetAddressBytes()
+    for ($i = 0; $i -lt 4; $i++) { if (($bytes[$i] -band $mask[$i]) -ne ($net[$i] -band $mask[$i])) { return $false } }
+    $true
+}
+
+function Merge-DhcpServerScope {
+    # What the page lists, from the servers read ($Read: Read-DhcpServer's) and the servers authorized in AD ($Server:
+    # Get-DhcpServerList's, to know a failover partner given by its address or its short name): one group for a server, or
+    # for the servers that are in failover with each other, each with the scopes it has. A failover pair has the same
+    # scopes on both: each is taken from one, the first by name that answered (Scope.Server, the one to read its leases
+    # from), with its partner's name in Partner (a copy of the row, its partner as a server known by name, as the failover may give it by address) so that the other is asked only if it fails. A server that failed says
+    # so (Problem) when it's alone or all its partners failed, and in Failed (« DHCP-02 : accès refusé ») when another
+    # one answered. A partner that wasn't read (unchecked, or not in AD) is still in the group's Servers and Label: the
+    # relationship is there. Sub is what the group's line says under its Label: « basculement » for a pair, the server's
+    # domain otherwise, the problem for a group that couldn't be read. Groups are in the order of their first server's
+    # name, scopes in address order.
+    param([object[]]$Read = @(), [object[]]$Server = @())
+    $names = [System.Collections.Generic.List[string]]::new()
+    $reads = @{}
+    foreach ($each in $Read) { $key = "$($each.Server)".ToLowerInvariant(); if ($key -and -not $reads.ContainsKey($key)) { $reads[$key] = $each; $names.Add($key) } }
+    foreach ($each in $Server) { $key = "$($each.Name)".ToLowerInvariant(); if ($key -and -not $names.Contains($key)) { $names.Add($key) } }
+    # A partner as the failover gives it (a DNS name, a short name or an address) is one of the servers known, or itself.
+    $resolve = {
+        param([string]$Partner)
+        $given = $Partner.Trim().TrimEnd('.').ToLowerInvariant()
+        foreach ($known in $names) { if ($known -eq $given) { return $known } }
+        foreach ($each in $Server) { if ("$($each.Address)" -and "$($each.Address)" -eq $given) { return "$($each.Name)".ToLowerInvariant() } }
+        $short = ($given -split '\.')[0]
+        $matching = @($names | Where-Object { ($_ -split '\.')[0] -eq $short })
+        if ($matching.Count -eq 1) { return $matching[0] }
+        $given
+    }
+    # The servers joined by a failover relationship are one group: each points at its group's first name.
+    $parent = @{}
+    $root = {
+        param([string]$Name)
+        while ($parent[$Name] -ne $Name) { $Name = $parent[$Name] }
+        $Name
+    }
+    foreach ($key in $reads.Keys) { $parent[$key] = $key }
+    foreach ($key in @($reads.Keys)) {
+        foreach ($relation in @($reads[$key].Failover)) {
+            $partner = & $resolve "$($relation.Partner)"
+            if (-not $partner) { continue }
+            if (-not $parent.ContainsKey($partner)) { $parent[$partner] = $partner }
+            $one, $other = (& $root $key), (& $root $partner)
+            if ($one -ne $other) { $parent[$other] = $one }
+        }
+    }
+    $members = @{}
+    foreach ($key in $parent.Keys) { $top = & $root $key; if (-not $members.ContainsKey($top)) { $members[$top] = [System.Collections.Generic.List[string]]::new() }; $members[$top].Add($key) }
+    $groups = foreach ($top in $members.Keys) {
+        $servers = @($members[$top] | Sort-Object)
+        $answered = @($servers | Where-Object { $reads.ContainsKey($_) -and -not $reads[$_].Problem })
+        $failed = @($servers | Where-Object { $reads.ContainsKey($_) -and $reads[$_].Problem })
+        $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $scopes = foreach ($key in $answered) {
+            foreach ($scope in @($reads[$key].Scopes)) {
+                # A scope in failover is on each partner: the first one's is kept.
+                $unique = if ($scope.Partner) { "failover|$($scope.ScopeId)" } else { "$key|$($scope.ScopeId)" }
+                if (-not $seen.Add($unique)) { continue }
+                # A copy with its partner as a server's name that reads work with: the failover gave it as it is on the
+                # server (an address, a short name), and the page asks it for the scope's leases when the first fails.
+                if ($scope.Partner) { $copy = $scope.PSObject.Copy(); $copy.Partner = & $resolve "$($scope.Partner)"; $copy } else { $scope }
+            }
+        }
+        $problem = ''
+        if (-not $answered.Count -and $failed.Count) {
+            $reasons = @($failed | ForEach-Object { $reads[$_].Problem } | Select-Object -Unique)
+            $problem = if ($reasons.Count -eq 1) { $reasons[0] } else { (@($failed | ForEach-Object { (Tr '{0} : {1}') -f (Get-DhcpShortName $_), $reads[$_].Problem }) -join ' ; ') }
+        }
+        $sub = if ($problem) { $problem } elseif ($servers.Count -gt 1) { Tr 'basculement' } elseif ($servers[0].Contains('.')) { ($servers[0] -split '\.', 2)[1] } else { '' }
+        [pscustomobject]@{
+            Id      = $servers -join '+'
+            Servers = $servers
+            Label   = @($servers | ForEach-Object { Get-DhcpShortName $_ }) -join ' ⇄ '
+            Sub     = $sub
+            Problem = $problem
+            Failed  = @(if ($answered.Count) { $failed | ForEach-Object { (Tr '{0} : {1}') -f (Get-DhcpShortName $_), $reads[$_].Problem } })
+            Scopes  = @($scopes | Sort-Object { ConvertTo-DhcpAddressKey $_.ScopeId })
+        }
+    }
+    @($groups | Sort-Object { $_.Servers[0] })
+}
+
+function Read-DhcpServer {
+    # One server's scopes, their statistics and its failover, in one go (three calls): the scope rows (ConvertTo-DhcpScopeRow,
+    # in address order, each with its failover partner's name), Failover (Name, Partner, ScopeIds, Mode, State of each
+    # relationship, none for a server that has none) and Problem ('' or why: a part that fails fails the whole, as a
+    # scope without its statistics would look empty). A server without failover answers with an error and not an empty
+    # list, which counts as none (Test-DhcpNotFound). On a DHCP runspace, with $Server its DNS name.
+    param([Parameter(Mandatory)] [string]$Server)
+    $read = New-DhcpServerRead $Server
+    try {
+        Import-DhcpModule
+        $scopes = @(Get-DhcpServerv4Scope -ComputerName $Server -ErrorAction Stop)
+        $statistics = @(Get-DhcpServerv4ScopeStatistics -ComputerName $Server -ErrorAction Stop)
+        $relations = try { @(Get-DhcpServerv4Failover -ComputerName $Server -ErrorAction Stop) }
+        catch { if (Test-DhcpNotFound $_) { @() } else { throw } }
+    }
+    catch {
+        if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+        $read.Problem = Get-DhcpFailureReason $_
+        return $read
+    }
+    $byScope = @{}
+    foreach ($each in $statistics) { $byScope["$($each.ScopeId)"] = $each }
+    $partnerOf = @{}
+    $failover = foreach ($relation in $relations) {
+        $partner = "$($relation.PartnerServer)".Trim().TrimEnd('.').ToLowerInvariant()
+        $ids = @($relation.ScopeId | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
+        foreach ($id in $ids) { $partnerOf[$id] = $partner }
+        [pscustomobject]@{ Name = "$($relation.Name)"; Partner = $partner; ScopeIds = $ids; Mode = "$($relation.Mode)"; State = "$($relation.State)" }
+    }
+    $read.Scopes = @($scopes | ForEach-Object {
+            $id = "$($_.ScopeId)"
+            ConvertTo-DhcpScopeRow $_ $byScope[$id] $Server $(if ($partnerOf.ContainsKey($id)) { $partnerOf[$id] } else { '' })
+        } | Sort-Object { ConvertTo-DhcpAddressKey $_.ScopeId })
+    $read.Failover = @($failover)
+    $read.ReadAt = [datetime]::Now
+    $read
+}
+
+function Read-DhcpScope {
+    # One scope's leases (all of them, -AllLeases: expired ones too) and reservations: Leases and Reservations as rows, in the
+    # order the server gives them, Problem ('' or why). An InactiveReservation entry isn't a lease, so it's no row of
+    # Leases: it only shows, as « Libre », under its reservation; a reservation is « Utilisée » when its address has an
+    # ActiveReservation lease. $ScopeName only goes into the rows (ScopeName). On a DHCP runspace, with $Server its DNS name.
+    param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$ScopeId, [string]$ScopeName = '')
+    $read = New-DhcpScopeRead $Server $ScopeId
+    try {
+        Import-DhcpModule
+        $leases = @(Get-DhcpServerv4Lease -ComputerName $Server -ScopeId $ScopeId -AllLeases -ErrorAction Stop)
+        $reservations = @(Get-DhcpServerv4Reservation -ComputerName $Server -ScopeId $ScopeId -ErrorAction Stop)
+    }
+    catch {
+        if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+        $read.Problem = Get-DhcpFailureReason $_
+        return $read
+    }
+    $now = [datetime]::Now
+    $used = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($lease in $leases) { if ("$($lease.AddressState)" -eq 'ActiveReservation') { $null = $used.Add("$($lease.IPAddress)") } }
+    $read.Leases = @($leases | Where-Object { "$($_.AddressState)" -ne 'InactiveReservation' } | ForEach-Object { ConvertTo-DhcpLeaseRow $_ $Server $ScopeName $now })
+    $read.Reservations = @($reservations | ForEach-Object { ConvertTo-DhcpReservationRow $_ $Server $ScopeName $used.Contains("$($_.IPAddress)") })
+    $read.ReadAt = $now
+    $read
+}
+
+function Find-DhcpLease {
+    # The lease of one address on one server (Propriétés' Réseau card, from the address the computer's DNS name gives): Lease
+    # is its row (ConvertTo-DhcpLeaseRow, whose ScopeName is empty) or $null when the server has none, and Problem says why
+    # it couldn't be asked ('' otherwise). Asked of each server that can have it (Test-DhcpInScope tells which, once
+    # the scopes are known); a failover partner has the same lease. A reservation without a lease isn't a lease. On a DHCP
+    # runspace.
+    param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$Address)
+    $result = [pscustomobject]@{ Server = $Server; Address = $Address; Lease = $null; Problem = ''; ReadAt = [datetime]::Now }
+    $ip = $null
+    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $result }
+    try {
+        Import-DhcpModule
+        $lease = @(Get-DhcpServerv4Lease -ComputerName $Server -IPAddress $Address -ErrorAction Stop) | Where-Object { "$($_.AddressState)" -ne 'InactiveReservation' } | Select-Object -First 1
+        if ($lease) { $result.Lease = ConvertTo-DhcpLeaseRow $lease $Server }
+    }
+    catch {
+        if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+        if (-not (Test-DhcpNotFound $_)) { $result.Problem = Get-DhcpFailureReason $_ }
+    }
+    $result.ReadAt = [datetime]::Now
+    $result
+}
+
+function Get-DhcpCacheEntry([string]$Server, [switch]$Create) {
+    # A server's place in the cache: Server (its read) and Scopes (its scope reads by ScopeId), made when asked for with
+    # -Create, $null without it when there's none.
+    $key = $Server.ToLowerInvariant()
+    if (-not $script:DhcpCache.ContainsKey($key)) {
+        if (-not $Create) { return $null }
+        $script:DhcpCache[$key] = @{ Server = $null; Scopes = @{} }
+    }
+    $script:DhcpCache[$key]
+}
+
+function Set-DhcpServerCache($Read) {
+    # Keeps a server read (Read-DhcpServer's, failed or not) for the page to come back to.
+    (Get-DhcpCacheEntry $Read.Server -Create).Server = $Read
+}
+
+function Get-DhcpServerCache([string]$Server) {
+    # A server's read as it was kept, or $null when it wasn't read.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry) { $entry.Server }
+}
+
+function Set-DhcpScopeCache($Read) {
+    # Keeps a scope read (Read-DhcpScope's, failed or not).
+    (Get-DhcpCacheEntry $Read.Server -Create).Scopes[[string]$Read.ScopeId] = $Read
+}
+
+function Get-DhcpScopeCache([string]$Server, [string]$ScopeId) {
+    # A scope's read as it was kept, or $null when it wasn't read.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry -and $entry.Scopes.ContainsKey($ScopeId)) { $entry.Scopes[$ScopeId] }
+}
+
+function Get-DhcpCachedScopeId([string]$Server) {
+    # The scopes of a server whose leases were read, in address order: what Actualiser reads again after the scopes.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry) { @($entry.Scopes.Keys | Sort-Object { ConvertTo-DhcpAddressKey $_ }) } else { @() }
+}
+
+function Clear-DhcpCache([string]$Server) {
+    # Actualiser: what was kept of a server (its read and its scopes'), or of every server without one named, and then the
+    # list of servers too, which Actualiser reads again from AD. One server's refresh leaves the list as it is.
+    if ($Server) { $script:DhcpCache.Remove($Server.ToLowerInvariant()) } else { $script:DhcpCache.Clear(); $script:DhcpServerList = $null }
+}
+
+function Set-DhcpServerListCache($List) {
+    # Keeps what Get-DhcpServerList gave (the object as read: Servers, Problem, ReadAt), for the other page to find.
+    $script:DhcpServerList = $List
+}
+
+function Get-DhcpServerListCache {
+    # The list of servers kept, or $null when none has been read (or Actualiser cleared it).
+    $script:DhcpServerList
+}
+
+function Get-DhcpServerChoice {
+    # The servers the user unchecked, as parametres.json keeps them (DhcpUnchecked: DNS names, lower case), shared by the
+    # DHCP tab and Propriétés' Réseau card. What's kept is the servers unchecked and not those checked, so that a server
+    # AD authorizes after this was saved shows up checked, as a new one should: nobody has said no to it. Empty when the file
+    # has none, can't be read (Read-JsonSetting says so in the console) or has something else than a list of names.
+    $saved = Read-JsonSetting $script:SettingsPath DhcpUnchecked
+    if (-not $saved) { return @() }
+    $value = $saved.DhcpUnchecked
+    if ($value -isnot [array] -or @($value | Where-Object { $_ -isnot [string] }).Count) { return @() }
+    @($value | ForEach-Object { $_.Trim().TrimEnd('.').ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Save-DhcpServerChoice {
+    # Keeps the servers unchecked (Get-DhcpServerChoice), in parametres.json, whose other settings stay as they are
+    # (-Merge). A list of names, so an array's depth is the default's: no more is needed. Returns whether it was saved.
+    param([string[]]$Unchecked = @())
+    $names = @($Unchecked | ForEach-Object { "$_".Trim().TrimEnd('.').ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
+    Save-JsonSetting $script:SettingsPath ([ordered]@{ DhcpUnchecked = $names }) -Merge -PassThru
+}
+
+function Test-DhcpServerChecked([string]$ServerName, [string[]]$Unchecked = @()) {
+    # Whether a server is checked: it isn't among those unchecked (a DNS name, in any case).
+    $name = "$ServerName".Trim().TrimEnd('.')
+    -not ($Unchecked | Where-Object { "$_".Trim().TrimEnd('.') -eq $name })
+}
+
+function Get-DhcpCheckedServer {
+    # The servers (Get-DhcpServerList's rows) that are checked: the ones to read, in the tab and on the card.
+    param([object[]]$Servers = @(), [string[]]$Unchecked = @())
+    @($Servers | Where-Object { Test-DhcpServerChecked $_.Name $Unchecked })
+}
+
+function Read-DhcpADMatch {
+    # The leases' and reservations' names, looked up in AD: $Name are names as DHCP has them (a host name, with its domain or
+    # without), asked of AD together, grouped by domain (the name's DNS suffix when it's one of $Domains, the forest's;
+    # a name without one is in $DefaultDomain, this computer's, and so is one with a suffix that isn't a domain of the
+    # forest, which then counts only if the computer's DNS name is that very name), one query per domain for each
+    # batch of DhcpADBatchSize names. A computer is looked up by its name (its CN), which is what DHCP
+    # clients register their host name as: one renamed in ADUC without being renamed on the PC isn't found. By Name, not
+    # SamAccountName, which the fake AD's filters don't know. On the search runspaces, which have the AD module.
+    # Matches has one entry for each name asked, whatever its case: Name as given, ADKind (Found, Disabled, Absent, or None
+    # when there's no name to look up: Get-DhcpLookupName), ADText (what the AD column says: the computer's location as the
+    # Ordinateurs grid's Emplacement says it, « Postes › Communs », and « · Désactivé » after it when it's off; « Absent
+    # d'AD » for one AD doesn't have) and ADComputer: the row of the Ordinateurs grid for that computer, built with the
+    # same row builder (New-ResultRow), which is what Show-ComputerDetail takes, so that Ouvrir l'ordinateur opens its
+    # Propriétés. A domain that doesn't answer leaves its names out of Matches and says why in Problems (« demo.local : …
+    # »): they're not absent. $Today dates the ages in the rows; $SpecsPath is PCSpecs.ps1, whose Windows releases the
+    # rows' Système needs, loaded when the runspace doesn't have them yet.
+    param([string[]]$Name = @(), [string[]]$Domains = @(), [string]$DefaultDomain = '', [datetime]$Today = [datetime]::Today, [string]$SpecsPath = '')
+    $result = [pscustomobject]@{ Matches = @(); Problems = @(); ReadAt = [datetime]::Now }
+    if ($SpecsPath -and -not (Get-Command Get-WindowsRelease -ErrorAction Ignore)) { . $SpecsPath }
+    $domainOf = @{}
+    foreach ($each in $Domains) { $domainOf[$each.ToLowerInvariant()] = $each }
+    $found = [System.Collections.Generic.List[object]]::new()
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $byDomain = [ordered]@{}
+    $order = @{}
+    $given = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($each in $Name) {
+        if (-not $given.Add("$each")) { continue }
+        $order["$each".ToLowerInvariant()] = $order.Count
+        $lookup = Get-DhcpLookupName $each
+        if (-not $lookup) { $found.Add([pscustomobject]@{ Name = $each; ADKind = 'None'; ADText = ''; ADComputer = $null }); continue }
+        $label, $suffix = ($lookup -split '\.', 2)[0], $(if ($lookup.Contains('.')) { ($lookup -split '\.', 2)[1] } else { '' })
+        $strict = $false
+        $domain = $DefaultDomain
+        if ($suffix -and $domainOf.ContainsKey($suffix.ToLowerInvariant())) { $domain = $domainOf[$suffix.ToLowerInvariant()] }
+        elseif ($suffix) { $strict = $true }
+        if (-not $byDomain.Contains($domain)) { $byDomain[$domain] = [System.Collections.Generic.List[object]]::new() }
+        $byDomain[$domain].Add([pscustomobject]@{ Name = $each; Label = $label; Full = $lookup; Strict = $strict })
+    }
+    $properties = 'Description', 'DistinguishedName', 'LastLogonDate', 'OperatingSystem', 'OperatingSystemVersion', 'DNSHostName'
+    $cache = @{}
+    foreach ($domain in @($byDomain.Keys)) {
+        $items = @($byDomain[$domain])
+        $server = if ($domain) { @{ Server = $domain } } else { @{} }
+        $answers = [System.Collections.Generic.List[object]]::new()
+        try {
+            for ($i = 0; $i -lt $items.Count; $i += $script:DhcpADBatchSize) {
+                $batch = @($items | Select-Object -Skip $i -First $script:DhcpADBatchSize)
+                $filter = (@($batch | ForEach-Object { 'Name -eq ''{0}''' -f $_.Label }) -join ' -or ')
+                $computers = @(Get-ADComputer -Filter $filter -Properties $properties @server -ErrorAction Stop)
+                $byName = @{}
+                foreach ($computer in $computers) { $byName["$($computer.Name)".ToLowerInvariant()] = $computer }
+                foreach ($item in $batch) {
+                    $computer = $byName[$item.Label.ToLowerInvariant()]
+                    # A name with a domain that isn't the forest's is that computer only if its DNS name says so.
+                    if ($computer -and $item.Strict -and "$($computer.DNSHostName)" -ne $item.Full) { $computer = $null }
+                    if (-not $computer) { $answers.Add([pscustomobject]@{ Name = $item.Name; ADKind = 'Absent'; ADText = Tr 'Absent d''AD'; ADComputer = $null }); continue }
+                    $row = New-ResultRow $computer $domain $Today @() $cache
+                    $text = if ($row.OUPath) { $row.OUPath } else { $domain }
+                    $enabled = [bool]$computer.Enabled
+                    $off = Tr 'Désactivé'
+                    $answers.Add([pscustomobject]@{
+                            Name = $item.Name; ADKind = $(if ($enabled) { 'Found' } else { 'Disabled' })
+                            ADText = $(if ($enabled) { $text } else { "$text · $off" }); ADComputer = $row
+                        })
+                }
+            }
+            foreach ($answer in $answers) { $found.Add($answer) }
+        }
+        catch {
+            if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+            $problems.Add(((Tr '{0} : {1}') -f $domain, (ConvertTo-FrenchError $_.Exception.Message)))
+        }
+    }
+    $result.Matches = @($found | Sort-Object { $order[$_.Name.ToLowerInvariant()] })
+    $result.Problems = $problems.ToArray()
+    $result.ReadAt = [datetime]::Now
+    $result
+}

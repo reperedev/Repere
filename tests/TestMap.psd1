@@ -41,6 +41,10 @@
         # What asks SCCM: Prochain nom…, Caractéristiques' inventory, Paramètres › SCCM › Tester.
         'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
+        # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), and the fake module that stands in for theirs.
+        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp'; UI = @() }
+        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp'; UI = @() }
+
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
         'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'ComputerDetail' }

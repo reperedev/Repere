@@ -209,6 +209,7 @@ Initialize-Theme
 . "$PSScriptRoot\OuTree.ps1"
 # What asks SCCM (Prochain nom…, Paramètres › SCCM).
 . "$PSScriptRoot\Sccm.ps1"
+. "$PSScriptRoot\Dhcp.ps1"
 # The results grids' column filters (each page's).
 . "$PSScriptRoot\ColumnFilter.ps1"
 # Selecting a cell's text in the results grids.
