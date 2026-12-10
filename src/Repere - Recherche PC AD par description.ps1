@@ -216,13 +216,15 @@ Initialize-Theme
 . "$PSScriptRoot\GridText.ps1"
 # Recherche avancée: the Ordinateurs search's criteria, wired by ComputerPage.ps1.
 . "$PSScriptRoot\AdvancedSearch.ps1"
-# The Utilisateurs and Groupes pages: what they share, then each.
+# The Utilisateurs and Groupes pages: what they share, then each (then DHCP's, which uses its helpers).
 . "$PSScriptRoot\SearchPage.ps1"
 . "$PSScriptRoot\UserPage.ps1"
 . "$PSScriptRoot\UserDetails.ps1"
 # Supprimer de l'AD… for users, from the Utilisateurs page and a user's Propriétés.
 . "$PSScriptRoot\UserRemoval.ps1"
 . "$PSScriptRoot\GroupPage.ps1"
+# DHCP: the fourth page, the servers' scopes, leases and reservations (reads in Dhcp.ps1).
+. "$PSScriptRoot\DhcpPage.ps1"
 . "$PSScriptRoot\GroupDetails.ps1"
 # Propriétés… of a computer (the Ordinateurs page), in the same window.
 . "$PSScriptRoot\ComputerDetails.ps1"
@@ -500,7 +502,7 @@ $windowXaml = @'
           <TextBlock Text="Repère" FontSize="17" FontWeight="{DynamicResource R.FontWeightTitle}" VerticalAlignment="Center" Margin="10,0,0,0"/>
           <!-- Makes it obvious that the results don't come from the real AD. -->
           <Border x:Name="fake_ad_badge" Style="{StaticResource Pill.Warn}" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed"><TextBlock Text="AD fictif"/></Border>
-          <!-- The pages: computers, users (UserPage.ps1) or groups (GroupPage.ps1). Ctrl+1, Ctrl+2 and Ctrl+3 too. -->
+          <!-- The pages: computers, users (UserPage.ps1), groups (GroupPage.ps1) or DHCP (DhcpPage.ps1). Ctrl+1 to Ctrl+4 too. -->
           <StackPanel Orientation="Horizontal" Margin="24,0,0,0" VerticalAlignment="Center">
             <ToggleButton x:Name="tab_computers" Style="{StaticResource Toggle.Tab}" IsChecked="True" ToolTip="Ordinateurs (Ctrl+1)" AutomationProperties.Name="Ordinateurs">
               <StackPanel Orientation="Horizontal">{{icon:monitor:15}}<TextBlock Text="Ordinateurs" Margin="7,0,0,0"/></StackPanel>
@@ -510,6 +512,9 @@ $windowXaml = @'
             </ToggleButton>
             <ToggleButton x:Name="tab_groups" Style="{StaticResource Toggle.Tab}" Margin="4,0,0,0" ToolTip="Groupes (Ctrl+3)" AutomationProperties.Name="Groupes">
               <StackPanel Orientation="Horizontal">{{icon:users:15}}<TextBlock Text="Groupes" Margin="7,0,0,0"/></StackPanel>
+            </ToggleButton>
+            <ToggleButton x:Name="tab_dhcp" Style="{StaticResource Toggle.Tab}" Margin="4,0,0,0" ToolTip="DHCP (Ctrl+4)" AutomationProperties.Name="DHCP">
+              <StackPanel Orientation="Horizontal">{{icon:network:15}}<TextBlock Text="DHCP" Margin="7,0,0,0"/></StackPanel>
             </ToggleButton>
           </StackPanel>
         </StackPanel>
@@ -543,8 +548,8 @@ $windowXaml = @'
       </Grid>
     </Border>
 
-    <!-- The page shown: the computers' (below), the users' or the groups' (users_page, groups_page, filled by UserPage.ps1
-         and GroupPage.ps1 when first shown). -->
+    <!-- The page shown: the computers' (below), the users', the groups' or DHCP's (users_page, groups_page, dhcp_page, filled by
+         UserPage.ps1, GroupPage.ps1 and DhcpPage.ps1 when first shown). -->
     <Grid>
     <DockPanel x:Name="computers_page">
 
@@ -1049,6 +1054,7 @@ $windowXaml = @'
     </DockPanel>
     <ContentControl x:Name="users_page" Visibility="Collapsed" Focusable="False"/>
     <ContentControl x:Name="groups_page" Visibility="Collapsed" Focusable="False"/>
+    <ContentControl x:Name="dhcp_page" Visibility="Collapsed" Focusable="False"/>
     </Grid>
   </DockPanel>
 
@@ -1107,28 +1113,37 @@ $root.FindName('logo').Source = $script:logoImage
 Set-WindowChrome $win -TitleBar $root.FindName('title_bar') -ButtonHost $root.FindName('caption_buttons')
 
 function Show-Page([string]$Name) {
-    # Ordinateurs, Utilisateurs or Groupes (the last two built the first time they're shown). Entrée searches on the
-    # page shown: the computers' Rechercher is the window's default button only on theirs.
+    # Ordinateurs, Utilisateurs, Groupes or DHCP (the last three built the first time they're shown). Entrée searches on
+    # the page shown: the computers' Rechercher is the window's default button only on theirs.
     $users = $Name -eq 'users'
     $groups = $Name -eq 'groups'
+    $dhcp = $Name -eq 'dhcp'
     if ($users -and -not $script:UserPage.Root) { Initialize-UserPage $script:root.FindName('users_page') }
     if ($groups -and -not $script:GroupPage.Root) { Initialize-GroupPage $script:root.FindName('groups_page') }
+    if ($dhcp -and -not $script:DhcpPage.Root) { Initialize-DhcpPage $script:root.FindName('dhcp_page') }
     $script:UserPage.Shown = $users
     $script:GroupPage.Shown = $groups
-    $computers = -not $users -and -not $groups
+    $script:DhcpPage.Shown = $dhcp
+    $computers = -not $users -and -not $groups -and -not $dhcp
     $script:root.FindName('computers_page').Visibility = ConvertTo-Visibility $computers
     $script:root.FindName('users_page').Visibility = ConvertTo-Visibility $users
     $script:root.FindName('groups_page').Visibility = ConvertTo-Visibility $groups
+    $script:root.FindName('dhcp_page').Visibility = ConvertTo-Visibility $dhcp
     $script:root.FindName('tab_computers').IsChecked = $computers
     $script:root.FindName('tab_users').IsChecked = $users
     $script:root.FindName('tab_groups').IsChecked = $groups
+    $script:root.FindName('tab_dhcp').IsChecked = $dhcp
     $script:searchButton.IsDefault = $computers
-    $focus = if ($users) { $script:UserPage.Root.FindName('user_query') } elseif ($groups) { $script:GroupPage.Root.FindName('group_query') } else { $script:textBoxPrefix }
+    $focus = if ($users) { $script:UserPage.Root.FindName('user_query') } elseif ($groups) { $script:GroupPage.Root.FindName('group_query') }
+             elseif ($dhcp) { $script:DhcpPage.Root.FindName('dhcp_query') } else { $script:textBoxPrefix }
+    # The DHCP tab reads its servers the first time it shows (and asks what it still lacks after that).
+    if ($dhcp) { Enter-DhcpPage }
     $null = $focus.Focus()
 }
 $root.FindName('tab_computers').Add_Click({ Show-Page 'computers' })
 $root.FindName('tab_users').Add_Click({ Show-Page 'users' })
 $root.FindName('tab_groups').Add_Click({ Show-Page 'groups' })
+$root.FindName('tab_dhcp').Add_Click({ Show-Page 'dhcp' })
 Register-ThemeFollow $win
 
 # An error in an event handler is said in a toast and in the console, instead of closing the window.
@@ -1173,8 +1188,8 @@ function Open-ButtonMenu($Button) {
 # unless something else used it (an open list or menu closes first).
 $win.Add_KeyDown({
     $e = $args[1]
-    # Ctrl+1, Ctrl+2 and Ctrl+3: the pages. On the users' or the groups' page, its own keys.
-    $pages = @{ D1 = 'computers'; NumPad1 = 'computers'; D2 = 'users'; NumPad2 = 'users'; D3 = 'groups'; NumPad3 = 'groups' }
+    # Ctrl+1 to Ctrl+4: the pages. On the users', the groups' or DHCP's page, its own keys.
+    $pages = @{ D1 = 'computers'; NumPad1 = 'computers'; D2 = 'users'; NumPad2 = 'users'; D3 = 'groups'; NumPad3 = 'groups'; D4 = 'dhcp'; NumPad4 = 'dhcp' }
     if ([System.Windows.Input.Keyboard]::Modifiers -eq [System.Windows.Input.ModifierKeys]::Control -and $pages.ContainsKey([string]$e.Key)) {
         Show-Page $pages[[string]$e.Key]
         $e.Handled = $true
@@ -1186,6 +1201,10 @@ $win.Add_KeyDown({
     }
     if ($script:GroupPage.Shown) {
         Invoke-PageKey $script:GroupPage $e
+        return
+    }
+    if ($script:DhcpPage.Shown) {
+        Invoke-DhcpKey $e
         return
     }
     # Échap closes Avancée's popup first (its keyboard can be back in the window, after the OU tree).
@@ -1656,6 +1675,7 @@ function Show-ActionNotice([string]$Title, [string]$Text, [string]$Details, [swi
     # once the grid has its new height, so the rows the action was on stay readable.
     $grid = if ($script:UserPage.Shown) { $script:UserPage.Root.FindName('user_grid') }
             elseif ($script:GroupPage.Shown) { $script:GroupPage.Root.FindName('group_grid') }
+            elseif ($script:DhcpPage.Shown) { $script:DhcpPage.Root.FindName("$((Get-DhcpPageActive).Prefix)_grid") }
             else { $script:dataGrid }
     $keep = Get-LastShownSelection $grid
     # It slides up a little as it fades in.
@@ -1855,7 +1875,7 @@ function Save-WindowSetting {
     $setting = [ordered]@{}
     if (-not $bounds.IsEmpty) { $setting.Width = [Math]::Round($bounds.Width); $setting.Height = [Math]::Round($bounds.Height) }
     $setting.Maximized = if ($script:win.WindowState -eq 'Minimized') { $script:windowMaximized } else { $script:win.WindowState -eq 'Maximized' }
-    $setting.Page = if ($script:UserPage.Shown) { 'users' } elseif ($script:GroupPage.Shown) { 'groups' } else { 'computers' }
+    $setting.Page = if ($script:UserPage.Shown) { 'users' } elseif ($script:GroupPage.Shown) { 'groups' } elseif ($script:DhcpPage.Shown) { 'dhcp' } else { 'computers' }
     Save-JsonSetting $script:windowSettingPath $setting
 }
 
@@ -1904,7 +1924,7 @@ if ($script:UnreadableSettings.Count) {
 Start-Changelog
 
 # The page shown when Repère closed comes back (Ordinateurs otherwise), once the window is there.
-if ($windowSetting -and $windowSetting.Page -in 'users', 'groups') {
+if ($windowSetting -and $windowSetting.Page -in 'users', 'groups', 'dhcp') {
     $win.Add_Loaded({ Show-Page $script:windowSetting.Page })
 }
 

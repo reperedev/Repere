@@ -603,6 +603,20 @@ Describe 'Why a server can''t be read' {
         $script:Scans | Should -Be 2
     }
 
+    It 'Reset-DhcpModuleCheck makes the next call look again at once, within the minute' {
+        $script:Scans = 0
+        $script:Installed = $false
+        Mock Get-Module { $script:Scans++; if ($script:Installed) { [pscustomobject]@{ Name = 'DhcpServer' } } } -ParameterFilter { $ListAvailable }
+        $text = 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+        $start = [datetime]'2026-12-10 12:00:00'
+        Get-DhcpModuleProblem $start | Should -BeExactly $text
+        $script:Installed = $true
+        Get-DhcpModuleProblem $start.AddSeconds(5) | Should -BeExactly $text -Because 'kept for a minute'
+        Reset-DhcpModuleCheck
+        Get-DhcpModuleProblem $start.AddSeconds(6) | Should -BeExactly ''
+        $script:Scans | Should -Be 2
+    }
+
     It 'The fake AD''s module is never looked for with a scan' {
         $script:Scans = 0
         Mock Get-Module { $script:Scans++ } -ParameterFilter { $ListAvailable }

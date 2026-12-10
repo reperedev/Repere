@@ -41,9 +41,10 @@
         # What asks SCCM: Prochain nom…, Caractéristiques' inventory, Paramètres › SCCM › Tester.
         'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
-        # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), and the fake module that stands in for theirs.
-        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'ComputerDhcp'; UI = @() }
-        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp'; UI = @() }
+        # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), the tab, and the fake module that stands in for theirs.
+        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/DhcpPage.ps1'                                 = @{ Unit = 'DhcpPage', 'Dhcp'; UI = 'DhcpPage' }
 
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
@@ -53,8 +54,8 @@
         'src/GroupPage.ps1'                                = @{ Unit = 'Groups'; UI = 'GroupPage' }
         'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
 
-        # What the three pages share.
-        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters', 'UserRemoval'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage' }
+        # What the pages share (the DHCP tab uses its columns, filters, export and copies).
+        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters', 'UserRemoval', 'DhcpPage'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage', 'DhcpPage' }
         'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter'; UI = 'Column' }
         'src/GridText.ps1'                                 = @{ Unit = @(); UI = 'Copy' }
 

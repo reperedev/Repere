@@ -26,6 +26,7 @@
         @{ Name = 'UserRemoval'; Seconds = 40 }
         @{ Name = 'ComputerDetail'; Seconds = 40 }
         @{ Name = 'GroupPage'; Seconds = 185 }
+        @{ Name = 'DhcpPage'; Seconds = 60 }
         # Prendre la main… and Utilisateurs connectés…: Actions runs them.
         @{ Name = 'Shadow'; Seconds = 40; Within = 'Actions' }
         # The remote actions, which Actions runs too, then the prompts to turn WinRM on at larger text sizes, which only

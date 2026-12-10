@@ -104,6 +104,12 @@ function Get-DhcpModuleProblem {
     if ($script:DhcpModuleFound) { '' } else { $text }
 }
 
+function Reset-DhcpModuleCheck {
+    # Forgets when the module was last looked for, so that the next Get-DhcpModuleProblem looks at once: Actualiser on the
+    # DHCP tab, for whoever just installed the DHCP tools (a script variable is set in the one file that owns it).
+    $script:DhcpModuleCheckedAt = [datetime]::MinValue
+}
+
 function Get-DhcpReadPool {
     # The runspaces the DHCP reads run on (Start-BackgroundRead -Pool), opened at the first: one can wait most of a minute
     # for a server, and on the search runspaces it would hold one that searches and Propriétés reads wait for. Up to four

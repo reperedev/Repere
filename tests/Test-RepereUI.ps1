@@ -7342,6 +7342,204 @@ function Test-GroupListUnanswered {
     }
 }
 
+function Show-DhcpPage {
+    # The DHCP tab, until its page shows: Ctrl+4, the first time (the other keys go to a page's own search box).
+    for ($i = 0; $i -lt 3 -and -not (Find-ShownControl 'dhcp_query'); $i++) {
+        if ($i -eq 0) { Send-CtrlKey 0x34 } else { Invoke-Element (Find-Control 'tab_dhcp') }
+        $null = Wait-Until { Find-ShownControl 'dhcp_query' } 2 200
+    }
+}
+
+function Find-DhcpRailItem([string]$Name, [string]$Type) {
+    # A box (CheckBox) or a scope (Button) of the DHCP page's rail by the name it reads, or $null: the groups and the scopes
+    # carry ids made of their keys, which a test shouldn't spell.
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$Type))
+    $window.FindFirst($Descendants, $condition)
+}
+
+function Wait-DhcpRail {
+    # Until the rail has its servers' boxes (the list and the servers are read in the background), then until nothing more
+    # is being read (the footer says « Lu à hh:mm »).
+    $null = Wait-Until { Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'CheckBox' } 15 200
+    $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu à *' } 20 200
+}
+
+function Select-DhcpScopeButton([string]$Name) {
+    # Clicks a scope of the rail and waits for its title.
+    $button = Wait-Until { Find-DhcpRailItem $Name 'Button' } 5 200
+    if (-not $button) { throw "No '$Name' scope in the rail." }
+    Invoke-Element $button
+    $null = Wait-Until { (Find-Control 'dhcp_title').Current.Name -eq $Name } 5 200
+}
+
+function Select-DhcpRow([string]$Name) {
+    # Selects the row of the DHCP page's grid whose Nom is $Name.
+    $isRow = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
+    $isCell = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock')
+    $row = @((Find-Control 'dhcp_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
+    if (-not $row) { throw "No '$Name' row." }
+    $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Start-Sleep -Milliseconds 200
+}
+
+function Search-Dhcp([string]$Text) {
+    # Types in the search box and presses Entrée (the search starts at once), then waits until every scope was read.
+    Set-Text 'dhcp_query' $Text
+    (Find-Control 'dhcp_query').SetFocus()
+    Send-Key 0x0D
+    $null = Wait-Until { $count = (Find-Control 'dhcp_count').Current.Name; $count -match 'étendues lues : (\d+) sur (\d+)$' -and $Matches[1] -eq $Matches[2] } 30 250
+}
+
+function Test-DhcpPage {
+    # The fake DHCP servers: DHCP-01 and DHCP-02 (a failover pair: Postes, Wi-Fi invités, Imprimantes, Téléphonie IP),
+    # DHCP-03 (which refuses: not a member of Utilisateurs DHCP) and DHCP-NORD (nord.demo.local: Nord – Postes, and one
+    # scope that is off). ORD-01 has a lease on 10.0.1.11 and a computer in the fake AD; ord-08 is a reservation.
+    Invoke-Check 'DHCP: Ctrl+4 opens the tab, and its rail lists the pair as one box, the server that refuses in its place, and the first scope' {
+        param($problems)
+        Show-DhcpPage
+        if (-not (Find-ShownControl 'dhcp_query')) { throw 'The DHCP page did not show.' }
+        if (Find-ShownControl 'prefix') { $problems.Add("the computers' search box is still shown") }
+        Wait-DhcpRail
+        $boxes = @('DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD' | Where-Object { -not (Find-DhcpRailItem $_ 'CheckBox') })
+        if ($boxes.Count) { $problems.Add("no box for: $($boxes -join ', ')") }
+        if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add("the scope Wi-Fi invités isn't in the rail") }
+        if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add("the scope Nord – Postes isn't in the rail") }
+        $refused = $window.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'accès refusé (Utilisateurs DHCP)'))
+        if (-not $refused) { $problems.Add("DHCP-03's refusal isn't said in its place in the rail") }
+        $title = (Find-Control 'dhcp_title').Current.Name
+        if ($title -ne 'Postes') { $problems.Add("the first scope isn't chosen: the title says '$title'") }
+        $subtitle = (Find-Control 'dhcp_subtitle').Current.Name
+        if ($subtitle -notlike '10.0.1.0/24 · *DHCP-01 ⇄ DHCP-02') { $problems.Add("the subtitle says '$subtitle'") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp' }
+    }
+
+    Invoke-Check 'DHCP: the scope Postes lists its leases and the counts, with the computer AD has for each' {
+        param($problems)
+        $rows = @(Get-DialogRow (Find-Control 'dhcp_grid'))
+        if ($rows.Count -ne 17) { $problems.Add("$($rows.Count) rows: $($rows[0..2] -join ' // ')") }
+        $ord = @($rows | Where-Object { $_ -match '\| ORD-01 \|' })[0]
+        if (-not $ord -or $ord -notmatch '10\.0\.1\.11' -or $ord -notmatch '00-15-5D-0A-12-01') { $problems.Add("ORD-01's row: $ord") }
+        if ($ord -and $ord -notmatch 'Postes') { $problems.Add("ORD-01's AD location isn't there: $ord") }
+        $count = (Find-Control 'dhcp_count').Current.Name
+        if ($count -notmatch '^17 baux · Postes · lu à \d\d:\d\d sur DHCP-01$') { $problems.Add("the count says '$count'") }
+        $leases = (Find-Control 'dhcp_mode_leases').Current.Name
+        $reservations = (Find-Control 'dhcp_mode_reservations').Current.Name
+        if ($leases -ne 'Baux (17)' -or $reservations -ne 'Réservations (1)') { $problems.Add("the toggle says '$leases' and '$reservations'") }
+        $open = Find-Control 'dhcp_open'
+        if ($open.Current.IsEnabled) { $problems.Add('Ouvrir l''ordinateur is on with no row selected') }
+    }
+
+    Invoke-Check 'DHCP: Réservations shows the reservations of the scope, and Baux comes back' {
+        param($problems)
+        $item = (Find-Control 'dhcp_mode_reservations').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $item.Select()
+        $null = Wait-Until { Find-ShownControl 'dhcpr_grid' } 3 150
+        $rows = @(Get-DialogRow (Find-Control 'dhcpr_grid'))
+        if ($rows.Count -ne 1 -or $rows[0] -notmatch 'ord-08') { $problems.Add("reservations: $($rows -join ' // ')") }
+        (Find-Control 'dhcp_mode_leases').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        $null = Wait-Until { Find-ShownControl 'dhcp_grid' } 3 150
+        if (-not (Find-ShownControl 'dhcp_grid')) { $problems.Add('Baux does not bring the leases back') }
+    }
+
+    Invoke-Check 'DHCP: Propriétés opens from a lease AD has a computer for, and not from one it has none for' {
+        param($problems)
+        Select-DhcpRow 'ORD-01'
+        $null = Wait-Until { (Find-Control 'dhcp_open').Current.IsEnabled } 3 150
+        if (-not (Find-Control 'dhcp_open').Current.IsEnabled) { $problems.Add('Ouvrir l''ordinateur is off for ORD-01') }
+        Invoke-Element (Find-Control 'dhcp_open')
+        $details = Wait-Dialog 'Propriétés de ORD-01'
+        Wait-DetailRead $details
+        Close-UserDetail $details
+    }
+
+    Invoke-Check 'DHCP: Wi-Fi invités has about 980 leases, shown at once and still quick to filter' {
+        param($problems)
+        Select-DhcpScopeButton 'Wi-Fi invités'
+        $count = $null
+        $null = Wait-Until { $count = (Find-Control 'dhcp_count').Current.Name; $count -match '^[\d  ]+ baux · Wi-Fi invités' } 10 200
+        $number = [int](($count -split ' baux')[0] -replace '\D', '')
+        if ($number -lt 900 -or $number -gt 1100) { $problems.Add("the count says '$count'") }
+        Set-Text 'dhcp_filter' '10.0.4.17'
+        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -match '^\d+ bails? sur ' } 3 150
+        $filtered = (Find-Control 'dhcp_count').Current.Name
+        if ($filtered -notmatch '^\d+ bails? sur [\d  ]+ · Wi-Fi invités') { $problems.Add("filtered, the count says '$filtered'") }
+        Set-Text 'dhcp_filter' ''
+    }
+
+    Invoke-Check 'DHCP: a search finds an address, and a part of a MAC, in every scope of the servers checked' {
+        param($problems)
+        Search-Dhcp '10.0.1.11'
+        $title = (Find-Control 'dhcp_title').Current.Name
+        if ($title -ne 'Résultats pour « 10.0.1.11 »') { $problems.Add("the title says '$title'") }
+        $rows = @(Get-DialogRow (Find-Control 'dhcp_grid'))
+        if ($rows.Count -ne 1 -or $rows[0] -notmatch 'ORD-01' -or $rows[0] -notmatch 'DHCP-01' -or $rows[0] -notmatch 'Postes') { $problems.Add("the address's rows: $($rows -join ' // ')") }
+        $count = (Find-Control 'dhcp_count').Current.Name
+        if ($count -notmatch '^1 bail · étendues lues : (\d+) sur \1$') { $problems.Add("the count says '$count'") }
+        Search-Dhcp '0a:12:01'
+        $rows = @(Get-DialogRow (Find-Control 'dhcp_grid'))
+        if (-not @($rows | Where-Object { $_ -match '00-15-5D-0A-12-01' }).Count) { $problems.Add("the MAC's rows: $($rows -join ' // ')") }
+        # Exporter: the rows of the search, with Serveur and Étendue, which a search always shows.
+        Remove-Item $exportFile -ErrorAction SilentlyContinue
+        Invoke-Element (Find-Control 'dhcp_export')
+        for ($i = 0; $i -lt 20 -and -not (Test-Path $exportFile); $i++) { Start-Sleep -Milliseconds 150 }
+        $lines = @(Import-Csv -LiteralPath $exportFile -Delimiter (Get-Culture).TextInfo.ListSeparator -Encoding utf8)
+        if (-not $lines.Count -or -not $lines[0].PSObject.Properties['Serveur'] -or -not $lines[0].PSObject.Properties['Étendue'] -or -not $lines[0].PSObject.Properties['Adresse IP']) {
+            $problems.Add("the export's columns: $(@($lines[0].PSObject.Properties.Name) -join ', ')")
+        }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-recherche' }
+    }
+
+    Invoke-Check 'DHCP: Échap in the search box ends the search and brings back the scope' {
+        param($problems)
+        (Find-Control 'dhcp_query').SetFocus()
+        Send-Key 0x1B
+        $null = Wait-Until { (Find-Control 'dhcp_title').Current.Name -eq 'Wi-Fi invités' } 3 150
+        $title = (Find-Control 'dhcp_title').Current.Name
+        if ($title -ne 'Wi-Fi invités') { $problems.Add("the title says '$title'") }
+        $query = (Find-Control 'dhcp_query').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($query) { $problems.Add("the search box still holds '$query'") }
+    }
+
+    Invoke-Check 'DHCP: unticking a pair hides its scopes at once and is kept; ticking it brings them back' {
+        param($problems)
+        $box = Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'CheckBox'
+        Invoke-Element $box
+        $null = Wait-Until { -not (Find-DhcpRailItem 'Wi-Fi invités' 'Button') } 3 150
+        if (Find-DhcpRailItem 'Wi-Fi invités' 'Button') { $problems.Add('the pair''s scopes are still in the rail') }
+        if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add('Nord – Postes went with the pair') }
+        $saved = Read-SavedSetting 'parametres.json'
+        $unchecked = @($saved.DhcpUnchecked | Sort-Object) -join ', '
+        if ($unchecked -ne 'dhcp-01.demo.local, dhcp-02.demo.local') { $problems.Add("kept as unchecked: '$unchecked'") }
+        Invoke-Element (Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'CheckBox')
+        $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
+        if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add('ticking the pair does not bring its scopes back') }
+        $saved = Read-SavedSetting 'parametres.json'
+        if (@($saved.DhcpUnchecked).Count) { $problems.Add("still kept as unchecked: $(@($saved.DhcpUnchecked) -join ', ')") }
+    }
+
+    Invoke-Check 'DHCP: Actualiser reads the servers again, and the scope on show comes back' {
+        param($problems)
+        Invoke-Element (Find-Control 'dhcp_refresh')
+        $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lecture *' } 3 100
+        $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu à *' } 30 200
+        $footer = (Find-Control 'dhcp_rail_footer').Current.Name
+        if ($footer -notmatch '^Lu à \d\d:\d\d$') { $problems.Add("the footer says '$footer'") }
+        $title = (Find-Control 'dhcp_title').Current.Name
+        if ($title -ne 'Wi-Fi invités') { $problems.Add("after Actualiser the title says '$title'") }
+    }
+
+    Invoke-Check 'DHCP: the tab is the page Repère opens on once it was the one shown at closing' {
+        param($problems)
+        Invoke-Element (Find-Control 'tab_computers')
+        $null = Wait-Until { Find-ShownControl 'prefix' } 3 150
+        if (-not (Find-ShownControl 'prefix')) { $problems.Add("Ordinateurs doesn't come back") }
+        Show-DhcpPage
+        if (-not (Find-ShownControl 'dhcp_query')) { $problems.Add('the DHCP tab does not show again') }
+    }
+}
+
 function Read-SavedSetting([string]$File) {
     try { Get-Content (Join-Path $env:APPDATA "Repere\$File") -Raw -Encoding utf8 -ErrorAction Stop | ConvertFrom-Json } catch { $null }
 }
@@ -10588,6 +10786,14 @@ try {
         Test-GroupListUnanswered
         Stop-App
         $env:REPERE_FAKEAD_UNREACHABLE = $previousUnreachable
+    }
+
+    $sessionRun['DhcpPage'] = {
+        # DHCP: the tab, its rail of servers and scopes, a scope's leases and reservations, a search, the boxes, Actualiser and
+        # Propriétés of a lease's computer, from the fake DHCP servers and the fake AD as they start.
+        Start-App
+        Test-DhcpPage
+        Stop-App
     }
 
     $sessionRun['Shadow'] = {
