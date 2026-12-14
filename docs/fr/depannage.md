@@ -73,7 +73,7 @@ Le site SCCM n'est pas configuré, la console Configuration Manager manque sur c
 
 ## DHCP
 
-Ce que disent la page **DHCP** et la carte **Réseau (DHCP)** des Propriétés. Les droits et les outils : voir [Administration](administration.md#dhcp). `tools\Test-DhcpRead.ps1` montre la même chose, serveur par serveur.
+Ce que disent la page **DHCP** et la carte **Réseau (DHCP)** des Propriétés. Les droits et les outils : voir [Administration](administration.md#dhcp). Un échec se relit après correction avec **Actualiser** sur la page, ou F5 dans les Propriétés pour la carte ; sans cela, Repère relit de lui-même après 5 minutes (liste des serveurs illisible, ou serveur qui a échoué pour la carte). `tools\Test-DhcpRead.ps1` montre, serveur par serveur, ce que chacun répond : les sortes d'erreur et leurs codes.
 
 **« Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP. »**
 La page DHCP le dit à la place des serveurs, et la carte Réseau (DHCP) n'apparaît pas. Installez les outils RSAT du serveur DHCP (`Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`), puis cliquez **Actualiser**.
@@ -82,7 +82,7 @@ La page DHCP le dit à la place des serveurs, et la carte Réseau (DHCP) n'appar
 Les outils sont là, mais PowerShell n'a pas pu charger le module ; la raison suit. Réinstallez les outils RSAT du serveur DHCP, et essayez `Import-Module DhcpServer` dans PowerShell 7 pour voir l'erreur entière.
 
 **« accès refusé (Utilisateurs DHCP) »**
-Le serveur refuse la lecture à votre compte. Demandez à être membre du groupe *Utilisateurs DHCP* de ce serveur, puis rouvrez votre session Windows : un groupe ajouté ne compte qu'à la session suivante. La page le dit sous le nom du serveur, la carte sous la forme *DHCP-03 : accès refusé*.
+Le serveur refuse la lecture à votre compte. Demandez à être membre du groupe *Utilisateurs DHCP* de ce serveur, puis rouvrez votre session Windows : un groupe ajouté ne compte qu'à la session suivante. Si vous en êtes déjà membre, voir [Administration](administration.md#dhcp). La page le dit sous le nom du serveur, la carte sous la forme *DHCP-03 : accès refusé*.
 
 **« WinRM refusé ou injoignable »**
 Repère n'a pas pu joindre le serveur par WinRM : il est éteint ou hors du réseau, un pare-feu bloque WinRM, ou WinRM refuse votre compte. Vérifiez-le avec `Test-WSMan NOM-DU-SERVEUR` depuis votre poste, puis cliquez **Actualiser**.
@@ -94,7 +94,7 @@ Le serveur a été atteint, mais l'appel DHCP n'a pas abouti : le service *Serve
 Pour un serveur DHCP, l'enregistrement DNS de son nom pointe vers un autre ordinateur. Corrigez-le dans le DNS : voir [En agissant sur un ordinateur](#en-agissant-sur-un-ordinateur).
 
 **« pas de réponse en 30 secondes » (ou 60, ou 120)**
-Un serveur est trop lent : Repère a laissé la lecture de côté (30 secondes pour la liste des serveurs et pour une adresse, 60 pour un serveur, 120 pour une étendue). Les autres lectures continuent. Réessayez avec **Actualiser** ; `tools\Test-DhcpRead.ps1` mesure les durées sur votre site.
+Un serveur est trop lent : Repère a laissé la lecture de côté (30 secondes pour la liste des serveurs, 60 pour un serveur, 120 pour une étendue ; pour la carte, 10 secondes de DNS plus 30 par serveur coché, d'où *Non lu : pas de réponse en 70 secondes*). Les autres lectures continuent. Réessayez avec **Actualiser** ; `tools\Test-DhcpRead.ps1` mesure les durées sur votre site.
 
 **« Aucun serveur DHCP n'est autorisé dans l'AD. »**
 La page ne trouve aucun serveur à lire : la liste vient de l'AD, qui n'en autorise aucun. Autorisez le serveur dans la console DHCP. Tant que c'est ainsi, la carte Réseau (DHCP) n'apparaît pas.
@@ -102,8 +102,20 @@ La page ne trouve aucun serveur à lire : la liste vient de l'AD, qui n'en autor
 **« Aucun serveur coché : cochez-en un à gauche. »**
 Tous les serveurs sont décochés, et un serveur décoché n'est jamais interrogé. Cochez-en un ; la carte Réseau (DHCP) lit elle aussi les seuls serveurs cochés.
 
+**« Liste des serveurs illisible : … »**
+L'AD n'a pas donné la liste des serveurs DHCP ; la raison suit. Corrigez-la, puis cliquez **Actualiser** : sinon Repère relit après 5 minutes.
+
+**« AD : … » sous la grille**
+Repère n'a pas pu lire l'AD de ce domaine : l'Emplacement AD des baux reste vide. **Actualiser** réessaie.
+
 **« Étendue illisible : … »**
 La lecture de cette étendue a échoué ; la raison suit, l'une de celles de cette page.
+
+**La carte Réseau (DHCP) : « Aucun serveur DHCP coché : cochez-en un dans DHCP »**
+Tous les serveurs sont décochés sur la page DHCP. Cochez-en un, puis F5 dans les Propriétés.
+
+**La carte Réseau (DHCP) : « Aucune étendue des serveurs cochés ne contient … »**
+L'adresse n'est dans aucune étendue des serveurs cochés, donc personne n'a été interrogé : adresse fixe, VPN, ou serveur décoché ou non autorisé dans l'AD.
 
 **La carte Réseau (DHCP) : « Aucun bail pour … sur les serveurs DHCP cochés »**
 Aucun serveur coché n'a de bail pour l'adresse que le DNS donne à l'ordinateur : le bail est expiré et effacé, l'adresse est fixe, le serveur qui l'a donnée est décoché, ou l'adresse du DNS est périmée. Sous la ligne, les serveurs qui n'ont pas pu répondre, avec leur raison : un bail peut s'y trouver.

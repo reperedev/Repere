@@ -195,21 +195,21 @@ The **DHCP** page (Ctrl+4) says which computer has an IP address, and how full a
 
 **On the left**, the DHCP servers authorized in AD, each with a box: a server that's unchecked is never asked. Two servers in failover share one box (**DHCP-01 ⇄ DHCP-02**). Under each server, its scopes, with the percentage of addresses in use (the bar turns red from 90%) and **inactive** for a scope that's turned off. A server that doesn't answer says why under its name. Your boxes are kept from one session to the next.
 
-**On the right**, the chosen scope: its range, its lease duration, and its leases, reservations and free addresses. **Leases** and **Reservations** switch the list. A lease has a **Status** (**Active**, **Reserved**, **Expired**, **Declined** or **Offered**), a **Name**, an **IP address**, a **MAC address**, an **Expires** and an **AD location**: the OU of the computer of that name in AD, with **· Disabled** if it is, or **Not in AD**. Repère looks the computer up by the lease's host name: a computer renamed in AD only isn't found. **Columns** hides the **AD location**, which shows by default, and adds **Host name** and **Description**. A reservation is **In use** or **Free**.
+**On the right**, the chosen scope: its range, its lease duration, and its leases, reservations and free addresses. **Leases** and **Reservations** switch the list. A lease has a **Status** (**Active**, **Reserved**, **Expired**, **Declined** or **Offered**), a **Name**, an **IP address**, a **MAC address**, an **Expires** and an **AD location**: the OU of the computer of that name in AD, with **· Disabled** if it is, or **Not in AD**. Repère looks the computer up by the lease's host name: a computer renamed in AD only isn't found. The location stays empty for a lease with no usable name (none, or a declined address's **BAD_ADDRESS**), and when AD doesn't answer: the bar under the grid says so (**AD: …**). **Columns** hides the **AD location**, which shows by default, and adds **Host name**, **Description**, **Server** and **Scope**. A reservation is **In use** or **Free**.
 
-**Searching**: type an IP address, a MAC address (with or without separators) or a name in the box at the top left (Ctrl+F), then Enter, or wait a moment (at least 2 characters). Repère searches the servers that are checked. A full IP address reads only the scopes that can hold it; any other text, such as the start of an address, is searched in every scope, read as the search goes. The results add the **Server** and the **Scope**. Esc clears the search.
+**Searching**: type an IP address, a MAC address (with or without separators) or a name in the box at the top left (Ctrl+F), then Enter, or wait a moment (at least 2 characters). Repère searches the servers that are checked. A full IP address finds that address only, and reads only the scopes that can hold it; any other text, such as the start of an address, is searched in every scope, read as the search goes. The results add the **Server** and the **Scope**. Esc clears the search.
 
-On a row, **Open computer** (or a double-click) opens the computer's **Properties**, when AD knows it. Right-click also offers **Copy**: the IP address (Ctrl+C), the MAC address, the name or the rows (Ctrl+Shift+C). **Export** saves the rows shown as CSV, **Filter results** keeps those that contain a text, and **Filters** filters a column.
+On a row, **Open computer** (or a double-click) opens the computer's **Properties**, when AD knows it. Right-click also offers **Copy**: the IP address (Ctrl+C), the MAC address, the name or the rows (Ctrl+Shift+C). **Export** saves the rows shown as CSV, **Filter results** keeps those that contain a text, and **Filters** filters a column. An export lists each device's MAC address and name: keep it where only your team can read it.
 
-Nothing is read in the background or at regular intervals. Repère reads the checked servers when the page opens, and a scope's leases when you choose it; it keeps what it read until **Refresh** (or F5), which reads the checked servers again. The tools and rights it needs: see [Administration](administration.md#dhcp).
+Nothing is read in the background or at regular intervals. Repère reads the checked servers when the page opens, and a scope's leases when you choose it; it keeps what it read until **Refresh** (or F5), which reads again the list of servers, the checked servers and the scopes already read. The tools and rights it needs: see [Administration](administration.md#dhcp).
 
 ### The Network (DHCP) card
 
-A computer's **Properties** have a **Network (DHCP)** card, after **Connection**: that computer's lease. Repère takes the IPv4 address DNS gives for the computer's DNS name, looks for it in the servers that are checked (first those with a scope that can hold it) and stops at the first lease found. The card shows the **IP address** (`10.0.1.14 · active lease`), the **MAC address**, the **Server**, the **Scope**, the **Lease** (`expires in 6 days`) and the **Reservation**.
+A computer's **Properties** have a **Network (DHCP)** card, after **Connection**: that computer's lease. Repère takes the IPv4 address DNS gives for the computer's DNS name (the first, if there are several), looks for it in the servers that are checked (not asking those whose known scopes can't hold it) and stops at the first lease found. The card shows the **IP address** (`10.0.1.14 · active lease`), the **MAC address**, the **Server**, the **Scope**, the **Lease** (`expires in 6 days`) and the **Reservation**.
 
 If the lease's host name isn't the computer's, the card adds **Name in DHCP** with *DNS gives … for …: an old record?*: the address in DNS probably belongs to another computer now. **See in DHCP** opens the DHCP page and searches that address.
 
-The card is read when the **Properties** open and when you read them again (F5). It isn't there when the RSAT DHCP Server tools are missing, or when AD authorizes no DHCP server or can't give the list: without DHCP, no window shows a failure. The card's messages: see [Troubleshooting](troubleshooting.md#dhcp).
+The card is read when the **Properties** open and when you read them again (F5). It isn't there when the RSAT DHCP Server tools are missing, or when AD authorizes no DHCP server or can't give the list: without DHCP, no window shows a failure. A list of servers that couldn't be read is read again after 5 minutes, and a server that failed isn't asked again by the next Properties for 5 minutes, unless by F5 or by **Refresh** on the DHCP page. The card's messages: see [Troubleshooting](troubleshooting.md#dhcp).
 
 ## Settings
 
@@ -255,6 +255,7 @@ Under the version number, **What's new** shows what the version brought. That wi
 | | Esc | Stop reading, then close the window |
 | Users | Del | Delete from AD… (with confirmation) |
 | DHCP | Ctrl+F | Go to the search box |
+| | Ctrl+C | Copy the selected IP addresses |
 | | F5 | Refresh |
 | | Esc | Clear the search, then the filter |
 | Properties | F5 | Read again |

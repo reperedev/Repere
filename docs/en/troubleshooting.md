@@ -73,7 +73,7 @@ The SCCM site isn't set, the Configuration Manager console is missing on this co
 
 ## DHCP
 
-What the **DHCP** page and the **Network (DHCP)** card in Properties say. The rights and the tools: see [Administration](administration.md#dhcp). `tools\Test-DhcpRead.ps1` shows the same, server by server.
+What the **DHCP** page and the **Network (DHCP)** card in Properties say. The rights and the tools: see [Administration](administration.md#dhcp). After a fix, read again with **Refresh** on the page, or F5 in Properties for the card; otherwise Repère reads again by itself after 5 minutes (a list of servers that couldn't be read, or a server that failed the card). `tools\Test-DhcpRead.ps1` shows, server by server, what each answers: the error kinds and their codes.
 
 **"DhcpServer module not found: install the RSAT DHCP Server tools."**
 The DHCP page says it in place of the servers, and the Network (DHCP) card doesn't show. Install the RSAT DHCP Server tools (`Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`), then click **Refresh**.
@@ -82,7 +82,7 @@ The DHCP page says it in place of the servers, and the Network (DHCP) card doesn
 The tools are there, but PowerShell couldn't load the module; the reason follows. Reinstall the RSAT DHCP Server tools, and try `Import-Module DhcpServer` in PowerShell 7 to see the whole error.
 
 **"access denied (DHCP Users)"**
-The server refuses your account the read. Ask to be a member of that server's *DHCP Users* group, then sign in to Windows again: a group you were added to counts only from the next session. The page says it under the server's name, the card as *DHCP-03: access denied*.
+The server refuses your account the read. Ask to be a member of that server's *DHCP Users* group, then sign in to Windows again: a group you were added to counts only from the next session. If you're already a member, see [Administration](administration.md#dhcp). The page says it under the server's name, the card as *DHCP-03: access denied*.
 
 **"WinRM refused or unreachable"**
 Repère couldn't reach the server over WinRM: it's off or off the network, a firewall blocks WinRM, or WinRM refuses your account. Check with `Test-WSMan SERVER-NAME` from your computer, then click **Refresh**.
@@ -90,11 +90,11 @@ Repère couldn't reach the server over WinRM: it's off or off the network, a fir
 **"the server isn't answering"**
 The server was reached, but the DHCP call didn't go through: the *DHCP Server* service is stopped, or the server is busy. Try again with **Refresh**; the other servers show anyway.
 
-**"another computer answered to this name: its address in DNS is probably out of date"**
+**"another computer answered to this name: its address in DNS is probably stale"**
 For a DHCP server, the DNS record of its name points to another computer. Fix it in DNS: see [Acting on a computer](#acting-on-a-computer).
 
 **"no answer within 30 seconds" (or 60, or 120)**
-A server is too slow: Repère set that read aside (30 seconds for the list of servers and for an address, 60 for a server, 120 for a scope). The other reads go on. Try again with **Refresh**; `tools\Test-DhcpRead.ps1` measures the times on your site.
+A server is too slow: Repère set that read aside (30 seconds for the list of servers, 60 for a server, 120 for a scope; for the card, 10 seconds of DNS plus 30 per checked server, hence *Not read: no answer within 70 seconds*). The other reads go on. Try again with **Refresh**; `tools\Test-DhcpRead.ps1` measures the times on your site.
 
 **"No DHCP server is authorized in AD."**
 The page finds no server to read: the list comes from AD, which authorizes none. Authorize the server in the DHCP console. As long as that's so, the Network (DHCP) card doesn't show.
@@ -102,8 +102,20 @@ The page finds no server to read: the list comes from AD, which authorizes none.
 **"No server checked: check one on the left."**
 Every server is unchecked, and a server that's unchecked is never asked. Check one; the Network (DHCP) card also reads only the servers that are checked.
 
+**"Server list can't be read: …"**
+AD didn't give the list of DHCP servers; the reason follows. Fix it, then click **Refresh**: otherwise Repère reads again after 5 minutes.
+
+**"AD: …" under the grid**
+Repère couldn't read that domain's AD: the leases' AD location stays empty. **Refresh** tries again.
+
 **"Scope can't be read: …"**
 Reading this scope failed; the reason follows, one of those on this page.
+
+**The Network (DHCP) card: "No DHCP server checked: check one in DHCP"**
+Every server is unchecked on the DHCP page. Check one, then F5 in Properties.
+
+**The Network (DHCP) card: "No scope on the checked servers holds …"**
+The address is in no scope of the checked servers, so nobody was asked: a static address, a VPN, or a server that's unchecked or not authorized in AD.
 
 **The Network (DHCP) card: "No lease for … on the checked DHCP servers"**
 No checked server has a lease for the address DNS gives the computer: the lease expired and was removed, the address is fixed, the server that gave it is unchecked, or the address in DNS is out of date. Under the line, the servers that couldn't answer, with their reason: a lease may be there.

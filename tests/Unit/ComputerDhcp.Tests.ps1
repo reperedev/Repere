@@ -160,6 +160,12 @@ Describe 'The DNS name the card asks for' {
     It 'a grid row with no HostName property is the row''s name and domain' {
         Get-ComputerDhcpName ([pscustomobject]@{ Name = 'ORD-02'; Domain = 'demo.local'; Computer = [pscustomobject]@{ ComputerName = 'ORD-02' } }) | Should -BeExactly 'ORD-02.demo.local'
     }
+
+    It 'the address is asked of the DNS only, never of the local network (LLMNR, NetBIOS), where any machine can answer' {
+        Mock Resolve-DnsName { [pscustomobject]@{ Name = $Name; Type = 'A'; IPAddress = '10.0.1.11' } }
+        (Resolve-ComputerDhcpAddress 'ord-01.demo.local').Address | Should -BeExactly '10.0.1.11'
+        Should -Invoke Resolve-DnsName -Times 1 -Exactly -ParameterFilter { $DnsOnly -and $Name -eq 'ord-01.demo.local' }
+    }
 }
 
 Describe 'Which servers are asked' {
@@ -241,6 +247,18 @@ Describe 'The leases asked for, one server after the other' {
         $answers.Server | Should -Be 'dhcp-02.demo.local', 'dhcp-03.demo.local'
         Get-AskedServer | Should -Be 'DHCP-02', 'DHCP-03'
         $answers[0].Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
+    }
+
+    It 'a server that failed a moment ago isn''t asked again: its failure is its answer, marked Kept' {
+        $servers = New-TestServer 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        $answers = @(Get-ComputerDhcpAnswer $servers '10.0.1.11' @() @{ 'dhcp-01.demo.local' = 'WinRM refusé ou injoignable' })
+        Get-AskedServer | Should -Be 'DHCP-02'
+        $answers.Count | Should -Be 2
+        $answers[0].Server | Should -BeExactly 'dhcp-01.demo.local'
+        $answers[0].Problem | Should -BeExactly 'WinRM refusé ou injoignable'
+        $answers[0].Kept | Should -BeTrue
+        $answers[1].Lease.Name | Should -BeExactly 'ORD-01'
+        $answers[1].PSObject.Properties['Kept'] | Should -BeNullOrEmpty
     }
 
     It 'a server with no lease for the address says so without a problem' {
@@ -352,8 +370,22 @@ Describe 'What the card shows' {
         $card.Address | Should -BeExactly '10.0.1.11'
     }
 
-    It 'no lease, and no server to ask because none holds the address: the same line' {
-        (Get-TestCard (New-TestResult @())).Line | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP cochés'
+    It 'no lease, and no server to ask because no scope holds the address: a line that says so' {
+        $card = Get-TestCard (New-TestResult @())
+        $card.Line | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 10.0.1.11'
+        $card.Tone | Should -BeNullOrEmpty
+        $card.Address | Should -BeExactly '10.0.1.11'
+    }
+
+    It 'a name that is the computer''s in AD or in the DNS asked is not a stale record: <Case>' -ForEach @(
+        @{ Case = 'the AD name differs, the DNS name is the PC''s'; HostName = 'vieux-pc.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $false }
+        @{ Case = 'the AD name is the PC''s'; HostName = 'ord-01.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $false }
+        @{ Case = 'neither is the lease''s'; HostName = 'tablette-reunion.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $true }
+    ) {
+        $lease = New-TestLeaseRow -HostName $HostName
+        $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' $lease)) -Name $Name) 'ORD-01'
+        [bool](Get-CardRow $card 'name') | Should -Be $Warned
+        [bool]$card.Warn | Should -Be $Warned
     }
 
     It 'every server asked failed: the reasons, each once, with the servers that gave it, in amber' {
@@ -390,7 +422,7 @@ Describe 'What the card shows' {
 
     It 'no server checked in the DHCP tab: one line that points at it' {
         $card = Get-TestCard (New-TestResult -CheckedCount 0)
-        $card.Line | Should -BeExactly 'Aucun serveur DHCP coché : voir l''onglet DHCP'
+        $card.Line | Should -BeExactly 'Aucun serveur DHCP coché : cochez-en un dans DHCP'
         $card.Address | Should -BeExactly '10.0.1.11'
     }
 
@@ -728,6 +760,25 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         (Get-CardRow $card 'scope')[1] | Should -BeExactly 'Postes · 10.0.1.0/24'
     }
 
+    It 'the DHCP tab''s reads kept say no scope holds the address: no server asked and the line says why; Actualiser asks them anyway' {
+        $null = Save-DhcpServerRead
+        # The scopes the tab kept are all elsewhere (they have changed since, say): none holds 10.0.1.11.
+        foreach ($name in 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local') { Set-DhcpServerCache (New-TestServerRead $name @('10.9.9.0')) }
+        Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG
+        $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        Get-AskedServer | Should -BeNullOrEmpty
+        $card = Get-ComputerDhcpCardOf $state
+        $card.Line | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 10.0.1.11'
+        $card.Rows.Count | Should -Be 0
+        # Actualiser (F5): every checked server may be asked, in name order, up to the first lease.
+        $state.Refresh = $true
+        Start-ComputerDhcpRead $state
+        $state.Refresh = $false
+        Wait-ComputerDhcp $state
+        Get-AskedServer | Should -Be 'DHCP-01'
+        (Get-CardRow (Get-ComputerDhcpCardOf $state) 'ip')[1] | Should -BeExactly '10.0.1.11 · bail actif'
+    }
+
     It 'ORD-12: the DNS address is another computer''s lease, in amber, with its sentence' {
         $state = Invoke-ComputerDhcpRead 'ORD-12' 'ord-12.demo.local'
         $card = Get-ComputerDhcpCardOf $state
@@ -776,7 +827,7 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
     It 'no server checked in the DHCP tab: none asked' {
         Mock Get-DhcpServerChoice { 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local' }
         $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
-        (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly 'Aucun serveur DHCP coché : voir l''onglet DHCP'
+        (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly 'Aucun serveur DHCP coché : cochez-en un dans DHCP'
         Get-AskedServer | Should -BeNullOrEmpty
     }
 
@@ -808,7 +859,8 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
     }
 
     It 'no server in AD, or a list that couldn''t be read, when the list is kept: left out without a read' {
-        foreach ($list in ([pscustomobject]@{ Servers = @(); Problem = ''; ReadAt = $script:Now }), ([pscustomobject]@{ Servers = @(); Problem = 'accès refusé'; ReadAt = $script:Now })) {
+        # Read a moment ago: one that couldn't be read is read again only after a while (the next test).
+        foreach ($list in ([pscustomobject]@{ Servers = @(); Problem = ''; ReadAt = [datetime]::Now }), ([pscustomobject]@{ Servers = @(); Problem = 'accès refusé'; ReadAt = [datetime]::Now })) {
             Set-DhcpServerListCache $list
             $state = New-TestState
             Start-ComputerDhcpRead $state
@@ -816,6 +868,16 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
             Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
         }
         Get-DhcpCall | Should -BeNullOrEmpty
+    }
+
+    It 'a list kept that couldn''t be read is read again once a while has passed, and the new one is kept' {
+        Set-DhcpServerListCache ([pscustomobject]@{ Servers = @(); Problem = 'accès refusé'; ReadAt = [datetime]::Now.AddSeconds(-$script:DhcpRetrySeconds - 1) })
+        $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        @(Get-DhcpCall | Where-Object { $_ -like 'Get-DhcpServerInDC*' }).Count | Should -Be 1
+        (Get-DhcpServerListCache).Problem | Should -BeNullOrEmpty
+        @((Get-DhcpServerListCache).Servers).Count | Should -Be 4
+        $state.Dhcp.Result.Address | Should -BeExactly '10.0.1.11'
+        (Get-ComputerDhcpCardOf $state) | Should -Not -BeNullOrEmpty
     }
 
     It 'a read that runs out of time says so on the card' {
@@ -826,6 +888,48 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         Wait-ComputerDhcp $state
         (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly 'Non lu : pas de réponse en 1 secondes'
         (Get-ComputerDhcpCardOf $state).Tone | Should -BeExactly 'warn'
+    }
+
+    It 'a server that failed isn''t asked by the next Propriétés for a while: Actualiser asks it, so does the one after the wait' {
+        $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+        $first = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        Get-AskedServer | Should -Be 'DHCP-01', 'DHCP-02'
+        Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG
+        $second = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        Get-AskedServer | Should -Be 'DHCP-02'
+        $second.Dhcp.Result.Answers[0].Kept | Should -BeTrue
+        $second.Dhcp.Result.Answers[0].Problem | Should -BeExactly $first.Dhcp.Result.Answers[0].Problem
+        (Get-CardRow (Get-ComputerDhcpCardOf $second) 'server')[1] | Should -BeExactly 'DHCP-02'
+        # Actualiser (F5) asks again, whatever failed.
+        Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG
+        $second.Refresh = $true
+        Start-ComputerDhcpRead $second
+        $second.Refresh = $false
+        Wait-ComputerDhcp $second
+        Get-AskedServer | Should -Be 'DHCP-01', 'DHCP-02'
+        # Once the wait is over, the next window asks it too.
+        Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG
+        $script:DhcpFindFailure['dhcp-01.demo.local'].At = [datetime]::Now.AddSeconds(-$script:DhcpRetrySeconds)
+        $null = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        Get-AskedServer | Should -Be 'DHCP-01', 'DHCP-02'
+    }
+
+    It 'Actualiser asked during a read asks the failed servers in the read that follows' {
+        $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+        $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG
+        $env:REPERE_FAKEAD_DHCP_DELAY = '1'
+        # A read of the window (not Actualiser), then Actualiser while it runs: the read that follows it is Actualiser's.
+        Start-ComputerDhcpRead $state
+        $state.Refresh = $true
+        Start-ComputerDhcpRead $state
+        $state.Refresh = $false
+        $state.DhcpAgain | Should -BeTrue
+        $env:REPERE_FAKEAD_DHCP_DELAY = $null
+        # Wait-ComputerDhcp waits for both: the second starts as the first ends.
+        Wait-ComputerDhcp $state
+        Get-AskedServer | Should -Be 'DHCP-02', 'DHCP-01', 'DHCP-02'
+        @($state.Dhcp.Result.Answers | Where-Object { $_.PSObject.Properties['Kept'] }).Count | Should -Be 0
     }
 
     It 'a read asked while another runs follows it once, and Actualiser needs no new list' {

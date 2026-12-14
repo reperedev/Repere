@@ -118,16 +118,24 @@ function Get-FailureMessage($Failure) {
 function Get-FailureKind($Failure) {
     # What Dhcp.ps1 makes of an error (Errors.ps1's Get-ErrorKind, and Get-DhcpFailureReason's order): 'module' (a command
     # that isn't there), 'stale DNS', 'access denied', 'WinRM', 'RPC', 'namespace' (a code it knows, that has no words of its
-    # own), or '' for an error with no code it knows. By the codes and types in it, never by its message, which is in
-    # Windows' language. Dhcp.ps1 takes an error of the last kind, on a call that may find nothing (a server without
-    # failover, an address without a lease), for nothing found, and any other for a failure.
+    # own), 'not found' (none of those, and the DHCP server's own answer that there's nothing: ERROR_NOT_FOUND, 1168 or
+    # 0x80070490, or one of its codes from 20000 to 20999, as Test-DhcpNotFound), or '' for an error with no code it knows.
+    # By the codes and types in it, never by its message, which is in Windows' language: a code is a number in an exception
+    # or a CIM error, or in an id (0x80070490, 'DHCP 20013,Get-DhcpServerv4Lease', 'WIN32 1168,...'). Dhcp.ps1 takes 'not found', on a
+    # call that may find nothing (a server without failover, an address without a lease), for nothing found, and any
+    # other for a failure.
     $codes = @{ 5L = 'access denied'; 1722L = 'RPC'; 0x80041003L = 'access denied'; 0x80338012L = 'WinRM'; 0x8004100EL = 'namespace'; 0x80090322L = 'stale DNS' }
     $kinds = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[int64]]::new()
     $pending = [System.Collections.Generic.Queue[object]]::new()
     $seen = [System.Collections.Generic.HashSet[object]]::new()
     $pending.Enqueue($Failure)
-    $addHex = { param($text) if ("$text" -match '^(?:HRESULT )?0x([0-9a-f]{8})\b') { $found.Add([Convert]::ToInt64($Matches[1], 16)) } }
+    $addHex = {
+        param($text)
+        if ("$text" -match '^(?:HRESULT )?0x([0-9a-f]{8})\b') { $found.Add([Convert]::ToInt64($Matches[1], 16)) }
+        # The ids of an error the DHCP cmdlets give: 'DHCP 20013,Get-DhcpServerv4Lease', 'WIN32 1168,...' and 'Windows System Error 1168,...'.
+        elseif ("$text" -match '^(?:DHCP|WIN32|Windows System Error)\s+(\d{1,10})\b') { $found.Add([int64]$Matches[1]) }
+    }
     while ($pending.Count -and $seen.Count -lt 50) {
         $item = $pending.Dequeue()
         if ($null -eq $item -or $item -is [string] -or -not $seen.Add($item)) { continue }
@@ -170,8 +178,9 @@ function Get-FailureKind($Failure) {
         # An HRESULT of FACILITY_WIN32 holds a Win32 code: 0x800706BA is 1722.
         if (($value -band 0xFFFF0000L) -eq 0x80070000L) { $value = $value -band 0xFFFF }
         if ($codes.ContainsKey($value)) { $kinds.Add($codes[$value]) }
+        if ($value -eq 1168 -or ($value -ge 20000 -and $value -le 20999)) { $kinds.Add('not found') }
     }
-    foreach ($kind in 'module', 'stale DNS', 'access denied', 'WinRM', 'RPC', 'namespace') { if ($kind -in $kinds) { return $kind } }
+    foreach ($kind in 'module', 'stale DNS', 'access denied', 'WinRM', 'RPC', 'namespace', 'not found') { if ($kind -in $kinds) { return $kind } }
     ''
 }
 
@@ -321,6 +330,8 @@ function Get-Why($Step) {
     # Why a step failed, in the kinds Dhcp.ps1 words its failures by: access denied, WinRM, RPC, a stale DNS record, the
     # module; any other is « other » with the error's type.
     if ($Step.TimedOut) { return 'no answer in time' }
+    # A step marked « NOT RUN », after the runspace was abandoned, has no error.
+    if (-not $Step.Failure) { return 'not run' }
     $kind = Get-FailureKind $Step.Failure
     if ($kind) { return $kind }
     "other ($((Get-FailureException $Step.Failure).GetType().Name))"
@@ -333,13 +344,14 @@ function Write-Step([string]$Label, $Step, [string]$Found, [switch]$MayFindNothi
     $text = if ($Step.Ok) { $Found } else { $Step.Text }
     if (-not $Step.Ok -and $Step.Failure) {
         $kind = Get-FailureKind $Step.Failure
-        $text += if ($MayFindNothing -and -not $kind) { '  -> Dhcp.ps1 reads it as: nothing found' }
-                 elseif ($MayFindNothing) { "  -> Dhcp.ps1 reads it as a FAILURE: $kind" }
+        $text += if ($MayFindNothing -and $kind -eq 'not found') { '  -> Dhcp.ps1 reads it as: nothing found' }
+                 elseif ($MayFindNothing) { "  -> Dhcp.ps1 reads it as a FAILURE: $(Get-Why $Step)" }
                  else { "  -> $(Get-Why $Step)" }
     }
     if ($Step.Warnings) { $text += " ($($Step.Warnings) warning(s))" }
     Write-Line ('  {0,-44} {1,7} ms  {2}' -f $Label, $Step.Ms, $text)
-    if ($Detail -and $Step.Failure) { Write-Output "      (don't paste) $(Get-FailureMessage $Step.Failure)" }
+    # To the screen only, never in the pipeline: the message names servers, and `| clip` or `> file` would keep it.
+    if ($Detail -and $Step.Failure) { Write-Host "      (don't paste) $(Get-FailureMessage $Step.Failure)" }
     if ($script:Stuck) { Restore-Probe }
 }
 
@@ -549,7 +561,7 @@ function Show-Server($Entry) {
         Write-Line "      the partner is written as: $($failover.Partner -join ', ')"
     }
     if ($step.Ok) { $Entry.Failover = if ($failover.Count) { "$($failover.Count) relationship(s)" } else { 'no failover (the call returns nothing)' } }
-    elseif (Get-FailureKind $step.Failure) { $Entry.Failover = "the failover read FAILS ($(Get-Why $step))"; $Entry.Why = Get-Why $step; return }
+    elseif ((Get-FailureKind $step.Failure) -ne 'not found') { $Entry.Failover = "the failover read FAILS ($(Get-Why $step))"; $Entry.Why = Get-Why $step; return }
     else { $Entry.Failover = 'no failover (the call throws, read as none)' }
     $Entry.Readable = $true
     Add-Read 'server' @($steps) @($step)
@@ -616,6 +628,9 @@ function Show-Scope {
         }
         $global:ProbeFree = $free
         $global:ProbeActive = $active
+        # A reservation with no lease (InactiveReservation), which the lookup of an address by Propriétés' card drops.
+        $idle = @($rows | Where-Object { "$($_.AddressState)" -eq 'InactiveReservation' } | Select-Object -First 1)
+        $global:ProbeIdle = if ($idle.Count) { "$($idle[0].IPAddress)" } else { $null }
         [pscustomobject]@{
             Count = $rows.Count; States = @($states); WithDomain = $withDomain; WithoutDomain = $withoutDomain; NoName = $noName; Dashed = $dashed; NoExpiry = $noExpiry
             Converts = $converts
@@ -652,23 +667,46 @@ function Show-Scope {
     if ($steps | Where-Object { $_.Ok }) { }
     Add-Read 'scope' @($steps)
 
-    # One address, as Propriétés' card asks it: one with a lease, and one without, which says whether the call throws.
-    foreach ($case in @(@{ Label = 'Get-DhcpServerv4Lease -IPAddress, leased'; Variable = 'ProbeLeased'; Nothing = $false }, @{ Label = 'Get-DhcpServerv4Lease -IPAddress, no lease'; Variable = 'ProbeFree'; Nothing = $true })) {
-        $step = Invoke-Step -With @{ Name = $entry.Name; Variable = $case.Variable } -Script {
-            param([string]$Name, [string]$Variable)
-            $address = Get-Variable -Name $Variable -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+    # An address in none of this server's scopes, which is what Propriétés' card asks a server that the DHCP tab hasn't read:
+    # the first address of a scope of another server that none of this one's scopes holds, else 192.0.2.1 (TEST-NET-1), the
+    # same way. None when each is in one of this server's scopes.
+    $own = @($entry.Scopes | Where-Object { $null -ne $_.Start -and $null -ne $_.End })
+    $outside = $null
+    $candidates = @(foreach ($other in $script:State.Servers) { if ($other.N -ne $entry.N) { foreach ($scope in $other.Scopes) { if ($null -ne $scope.Start) { [int64]$scope.Start } } } }) + 3221225985L
+    foreach ($number in $candidates) {
+        if (-not @($own | Where-Object { $number -ge $_.Start -and $number -le $_.End }).Count) {
+            $bytes = [BitConverter]::GetBytes([uint32]$number)
+            [array]::Reverse($bytes)
+            $outside = [System.Net.IPAddress]::new($bytes).ToString()
+            break
+        }
+    }
+
+    # One address, as Propriétés' card asks it: one with a lease, one without (which says whether the call throws), one in
+    # none of the scopes, and one of a reservation with no lease, which Dhcp.ps1 drops from the rows it reads.
+    $cases = @(
+        @{ Label = 'Get-DhcpServerv4Lease -IPAddress, leased'; Variable = 'ProbeLeased'; Nothing = $false; Skip = 'no such address to look up' }
+        @{ Label = 'Get-DhcpServerv4Lease -IPAddress, no lease'; Variable = 'ProbeFree'; Nothing = $true; Skip = 'no such address to look up' }
+        @{ Label = 'Get-DhcpServerv4Lease -IPAddress, outside its scopes'; Fixed = $outside; Nothing = $true; Skip = 'no such address to look up' }
+        @{ Label = 'Get-DhcpServerv4Lease -IPAddress, unused reservation'; Variable = 'ProbeIdle'; Nothing = $true; Idle = $true; Skip = 'no reservation without a lease to look up' }
+    )
+    foreach ($case in $cases) {
+        $step = Invoke-Step -With @{ Name = $entry.Name; Variable = "$($case['Variable'])"; Fixed = "$($case['Fixed'])" } -Script {
+            param([string]$Name, [string]$Variable, [string]$Fixed)
+            $address = if ($Fixed) { $Fixed } elseif ($Variable) { Get-Variable -Name $Variable -Scope Global -ValueOnly -ErrorAction SilentlyContinue }
             if (-not $address) { return [pscustomobject]@{ Skipped = $true; Count = 0; States = @() } }
             $rows = @(Get-DhcpServerv4Lease -ComputerName $Name -IPAddress $address -ErrorAction Stop)
             [pscustomobject]@{ Skipped = $false; Count = $rows.Count; States = @($rows | ForEach-Object { "$($_.AddressState)" } | Sort-Object -Unique) }
         }
         $result = $step.Value
         if ($step.Ok -and $result.Skipped) {
-            Write-Line ('  {0,-44} {1,7}     {2}' -f $case.Label, '', 'no such address to look up')
+            Write-Line ('  {0,-44} {1,7}     {2}' -f $case.Label, '', $case.Skip)
             continue
         }
-        Write-Step $case.Label $step $(if ($result) { "$($result.Count) lease(s)$(if ($result.Count) { ", state $(Hide-Name ($result.States -join '/'))" } else { ': returns nothing' })" }) -MayFindNothing:$case.Nothing
+        $idleNote = if ($case.ContainsKey('Idle') -and $result -and $result.Count) { '; Dhcp.ps1 drops the InactiveReservation rows' }
+        Write-Step $case.Label $step $(if ($result) { "$($result.Count) lease(s)$(if ($result.Count) { ", state $(Hide-Name ($result.States -join '/'))$idleNote" } else { ': returns nothing' })" }) -MayFindNothing:$case.Nothing
         # Counted when it answered, or when Dhcp.ps1 would read its error as nothing found.
-        if ($step.Ok -or $step.TimedOut -or ($case.Nothing -and -not (Get-FailureKind $step.Failure))) { Add-Measure 'find' $step.Ms $step.TimedOut }
+        if ($step.Ok -or $step.TimedOut -or ($case.Nothing -and (Get-FailureKind $step.Failure) -eq 'not found')) { Add-Measure 'find' $step.Ms $step.TimedOut }
     }
 }
 

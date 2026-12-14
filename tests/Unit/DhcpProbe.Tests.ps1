@@ -13,7 +13,7 @@ BeforeAll {
     $fake = (Join-Path $script:RepereSource 'FakeAD\FakeDhcp.psm1').Replace("'", "''")
     "@{ ModuleVersion = '99.0'; NestedModules = @('$fake'); FunctionsToExport = '*'; CmdletsToExport = @(); AliasesToExport = @() }" | Set-Content (Join-Path $module 'DhcpServer.psd1')
 
-    function Invoke-ProbeRun([hashtable]$Environment = @{}, [string[]]$Arguments = @()) {
+    function Invoke-ProbeRun([hashtable]$Environment = @{}, [string[]]$Arguments = @(), [switch]$PipelineOnly) {
         # The probe's output, as one text, with every stream in it, its file (File), and what it asked the servers (Calls).
         $log = Join-Path $script:Folder 'calls.txt'
         Set-Content -LiteralPath $log -Value $null
@@ -26,7 +26,12 @@ BeforeAll {
         $saved = @{}
         # A variable not set is a null string: PowerShell would pass $null as an empty text, which is a variable set to nothing, as REPERE_FAKEAD_DHCP_DENIED = '' means.
         foreach ($name in $all.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $(if ($null -eq $all[$name]) { [NullString]::Value } else { $all[$name] })) }
-        try { $text = (& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $script:Probe @Arguments *>&1 | Out-String) }
+        # PipelineOnly: what `probe | clip` would keep, the pipeline's output without the host's (Write-Host's), as a PowerShell
+        # that runs the probe itself would see it.
+        try {
+            $text = if ($PipelineOnly) { (& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command "& '$($script:Probe)' $($Arguments -join ' ') 6>`$null" 2>&1 | Out-String) }
+                    else { (& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $script:Probe @Arguments *>&1 | Out-String) }
+        }
         finally { foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $(if ($null -eq $saved[$name]) { [NullString]::Value } else { $saved[$name] })) } }
         $file = Join-Path $temp 'DhcpProbe.txt'
         [pscustomobject]@{
@@ -121,6 +126,21 @@ Describe 'The DHCP probe' {
             $script:Run.Text | Should -Match 'IPAddress, no lease +\d+ ms +ERROR .*error_Code=0x80070490 +-> Dhcp\.ps1 reads it as: nothing found'
         }
 
+        It 'Looks up an address in none of the server''s scopes, and says how Dhcp.ps1 reads the answer' {
+            $script:Run.Text | Should -Match 'IPAddress, outside its scopes +\d+ ms +ERROR .*error_Code=0x80070490 +-> Dhcp\.ps1 reads it as: nothing found'
+            # That address is another server's, in none of the scopes of the server asked: asked of it, it has no lease there.
+            @($script:Run.Calls | Where-Object { $_ -match 'Get-DhcpServerv4Lease .*-IPAddress' }).Count | Should -Be 3
+            @($script:Run.Calls | Where-Object { $_ -match 'Get-DhcpServerv4Lease .*-IPAddress 10\.0\.2\.10' }).Count | Should -Be 1
+        }
+
+        It 'Has no reservation without a lease to look up in a scope that has none' {
+            $script:Run.Text | Should -Match 'IPAddress, unused reservation +no reservation without a lease to look up'
+        }
+
+        It 'Counts the lookups of an address that find nothing among the reads of an address' {
+            $script:Run.Text | Should -Match 'an address +30 \(today 30\)'
+        }
+
         It 'Sums up each server, and suggests no time limit under today''s' {
             $script:Run.Text | Should -Match 'Server 1 +readable; 1 relationship\(s\)'
             $script:Run.Text | Should -Match 'Leases read from: Server 1, scope 2'
@@ -146,6 +166,14 @@ Describe 'The DHCP probe' {
         }
     }
 
+    It 'Reads « nothing found » by the same codes as Dhcp.ps1''s Test-DhcpNotFound' {
+        $dhcp = Get-Content -LiteralPath (Join-Path $script:RepereSource 'Dhcp.ps1') -Raw
+        $probe = Get-Content -LiteralPath $script:Probe -Raw
+        $rule = [regex]::Escape('-eq 1168 -or ($') + '\w+' + [regex]::Escape(' -ge 20000 -and $') + '\w+' + [regex]::Escape(' -le 20999)')
+        $dhcp | Should -Match $rule
+        $probe | Should -Match $rule
+    }
+
     It 'Suggests three times what it measured, up to 10 seconds, never under today''s: <Ms> ms against <Current> is <Expected>' -ForEach @(
         @{ Ms = 0; Current = 30; Expected = 30 }
         @{ Ms = 400; Current = 30; Expected = 30 }
@@ -166,6 +194,12 @@ Describe 'The DHCP probe' {
         @{ Case = 'a code inside another error'; Failure = [System.InvalidOperationException]::new('x', [System.ComponentModel.Win32Exception]::new(5)); Expected = 'access denied' }
         @{ Case = 'a command that is not there'; Failure = [System.Management.Automation.CommandNotFoundException]::new('x'); Expected = 'module' }
         @{ Case = 'an error with no code it knows'; Failure = [System.InvalidOperationException]::new('x'); Expected = '' }
+        @{ Case = 'the DHCP server''s own « not found » (1168), the only one read as nothing found'; Failure = [System.ComponentModel.Win32Exception]::new(1168); Expected = 'not found' }
+        @{ Case = 'one of the DHCP server''s codes (20000 to 20999)'; Failure = [System.ComponentModel.Win32Exception]::new(20013); Expected = 'not found' }
+        @{ Case = 'access denied around a « not found »'; Failure = [System.UnauthorizedAccessException]::new('x', [System.ComponentModel.Win32Exception]::new(1168)); Expected = 'access denied' }
+        @{ Case = 'a DHCP code in an error''s id'; Failure = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('x'), 'DHCP 20013,Get-DhcpServerv4Lease', 'NotSpecified', $null); Expected = 'not found' }
+        @{ Case = 'a Windows system error in an error''s id'; Failure = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('x'), 'Windows System Error 1168,Get-DhcpServerv4Failover', 'NotSpecified', $null); Expected = 'not found' }
+        @{ Case = 'a WIN32 5 in an error''s id, not a « not found »'; Failure = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('x'), 'WIN32 5,Get-DhcpServerv4Scope', 'NotSpecified', $null); Expected = 'access denied' }
     ) {
         . ([scriptblock]::Create((Get-ProbeFunction 'Get-FailureKind')))
         Get-FailureKind $Failure | Should -BeExactly $Expected
@@ -219,6 +253,14 @@ Describe 'The DHCP probe' {
         $run.Text | Should -Not -Match $script:Leak
     }
 
+    It 'Looks up the address of a reservation with no lease, and says what came back, which Dhcp.ps1 drops' {
+        $run = Invoke-ProbeRun -Arguments '-ScopeId', '10.0.8.0'
+        $run.Text | Should -Match 'IPAddress, unused reservation +\d+ ms +1 lease\(s\), state InactiveReservation; Dhcp\.ps1 drops the InactiveReservation rows'
+        $run.Text | Should -Match 'IPAddress, outside its scopes +\d+ ms +ERROR .*-> Dhcp\.ps1 reads it as: nothing found'
+        $run.Text | Should -Not -Match $script:Leak
+        $run.File | Should -Not -Match $script:Leak
+    }
+
     It '-ScopeId of a scope no server has says so, without repeating it' {
         $run = Invoke-ProbeRun -Arguments '-ScopeId', '10.99.99.0'
         $run.Text | Should -Match 'on none of the servers read'
@@ -246,6 +288,37 @@ Describe 'The DHCP probe' {
         $run.Text | Should -Match '\(don''t paste\) Access is denied'
         $run.File | Should -Not -Match 'Access is denied'
         $run.File | Should -Not -Match '\(don''t paste\)'
+    }
+
+    It '-Detail''s messages go to the screen only: not in what a pipe or a redirection keeps' {
+        $run = Invoke-ProbeRun -Arguments '-Detail' -PipelineOnly
+        $run.Text | Should -Match 'NOT readable: access denied'
+        $run.Text | Should -Not -Match 'don''t paste'
+        $run.Text | Should -Not -Match 'Access is denied'
+    }
+
+    It 'Says « not run » for a step that never ran, and not an error of its own' {
+        . ([scriptblock]::Create((Get-ProbeFunction 'Get-FailureKind')))
+        . ([scriptblock]::Create((Get-ProbeFunction 'Get-FailureException')))
+        . ([scriptblock]::Create((Get-ProbeFunction 'Get-Why')))
+        Get-Why ([pscustomobject]@{ TimedOut = $false; Failure = $null }) | Should -BeExactly 'not run'
+        Get-Why ([pscustomobject]@{ TimedOut = $true; Failure = $null }) | Should -BeExactly 'no answer in time'
+    }
+
+    It 'Takes the code in an error''s id for what Dhcp.ps1 would: <Id>' -ForEach @(
+        @{ Id = 'DHCP 20013,Get-DhcpServerv4Lease'; Expected = 'not found' }
+        @{ Id = 'Windows System Error 1168,Get-DhcpServerv4Failover'; Expected = 'not found' }
+        @{ Id = 'WIN32 1168,Get-DhcpServerv4Failover'; Expected = 'not found' }
+        @{ Id = 'WIN32 5,Get-DhcpServerv4Scope'; Expected = 'access denied' }
+        @{ Id = 'WIN32 1722,Get-DhcpServerv4Scope'; Expected = 'RPC' }
+        @{ Id = 'DHCP 21000,Get-DhcpServerv4Lease'; Expected = '' }
+        @{ Id = 'WIN32 11680,Get-DhcpServerv4Lease'; Expected = '' }
+    ) {
+        . ([scriptblock]::Create((Get-ProbeFunction 'Get-FailureKind')))
+        $record = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('x'), $Id, [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        Get-FailureKind $record | Should -BeExactly $Expected
+        # Inside another error, as the module's cmdlets raise them.
+        Get-FailureKind ([System.Management.Automation.RuntimeException]::new('x', $null, $record)) | Should -BeExactly $Expected
     }
 
     It 'Without the module, says so and stops' {

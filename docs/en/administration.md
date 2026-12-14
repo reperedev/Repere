@@ -74,13 +74,13 @@ On the domain controller, each delete leaves event 4726 (*A user account was del
 The **DHCP** page and the **Network (DHCP)** card in Properties read the servers with the *DhcpServer* PowerShell module. Repère changes nothing on the servers.
 
 - **Tools**: on the technician's computer, the RSAT DHCP Server tools, which provide the module: `Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`. Nothing to install on the servers.
-- **Rights**: reading is enough. The technician's account must be a member of the *DHCP Users* group on each server to read. Whether that's enough for a read over WinRM depends on the site: see below.
+- **Rights**: reading is enough. The technician's account must be a member of the *DHCP Users* group on each server to read. Whether that's enough for a read over WinRM depends on the site: see the probe, below.
 - **Network**: the module reads the servers remotely, over WinRM (CIM). The firewall must allow it, from the computer to each server.
 - **Servers**: those AD authorizes as DHCP servers. A server that isn't there doesn't show.
-- **Load**: on demand only, nothing in the background or at intervals. One read at a time per server, the servers side by side (four at most), and what was read is kept until **Refresh**. Two servers in failover are read through one: the first by name that answers, the other only if it fails.
+- **Load**: on demand only, nothing in the background or at intervals. One read at a time per server, the servers side by side (four at most), and what was read is kept until **Refresh** (or F5 in Properties, for the card). A list of servers that couldn't be read is read again after 5 minutes, and a server that failed the card isn't asked again for 5 minutes. Each server of a failover pair gives its scopes (three small calls each); only a scope's leases and reservations are read through one of the two: the first by name that answers, the other only if it fails. Lease names are looked up in AD, 50 a query and per domain.
 - **Choice**: the servers that are unchecked are kept in `parametres.json`, under `DhcpUnchecked`; a server new in AD shows checked.
 
-Check the read on site before you rely on it. `tools\Test-DhcpRead.ps1` is a single file, to copy to the computer and run as the technician: `pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1`. It only reads. It says how the module loads, what each authorized server answers (or its refusal), how long each read takes and which time limits would suit. It prints no server, address or name: numbers, durations and error codes, which can be pasted in a ticket. Read it first. `-Server` reads one server only.
+Check the read on site before you rely on it. `tools\Test-DhcpRead.ps1` is a single file, to copy to the computer and run as the technician: `pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1`. It only reads. It says how the module loads, what each authorized server answers (or its refusal), how long each read takes and which time limits would suit. It prints no server, address or name: numbers, durations and error codes, which can be pasted in a ticket. Read the output before you paste it. `-Server` reads one server only.
 
 ## Where Repère keeps its settings
 

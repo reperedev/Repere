@@ -16,11 +16,11 @@
         'src/Settings.ps1'                                 = @{ Unit = '*'; UI = 'Settings', 'SettingsSave', 'SearchMemory', 'Appearance' }
         'src/Language.ps1'                                 = @{ Unit = '*'; UI = 'Changelog', 'Search' }
         'src/FakeAD/FakeAD.psm1'                           = @{ Unit = '*'; UI = '*' }
-        'src/Errors.ps1'                                   = @{ Unit = 'Errors', 'RemoteAccess', 'NextName', 'Laps'; UI = 'Actions', 'Remote', 'UserPage' }
+        'src/Errors.ps1'                                   = @{ Unit = 'Errors', 'RemoteAccess', 'NextName', 'Laps', 'Dhcp', 'DhcpPage', 'ComputerDhcp'; UI = 'Actions', 'Remote', 'UserPage' }
         'src/Language.en.psd1'                             = @{ Unit = 'Language'; UI = @() }
 
         # Ordinateurs: the page, its search, its actions and their windows.
-        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters', 'PCSpecs', 'ComputerDetails'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain', 'ComputerDetail' }
+        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters', 'PCSpecs', 'ComputerDetails', 'Dhcp'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain', 'ComputerDetail' }
         'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers', 'SecurityFilters'; UI = 'Advanced', 'Search' }
         'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity', 'Notices'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay', 'Specs', 'SpecsSccm', 'ComputerDetail' }
         # Accès rapide, at the top of the right-click menu: Actions tests it with the rest of the menu.
@@ -56,11 +56,11 @@
 
         # What the pages share (the DHCP tab uses its columns, filters, export and copies).
         'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters', 'UserRemoval', 'DhcpPage'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage', 'DhcpPage' }
-        'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter'; UI = 'Column' }
-        'src/GridText.ps1'                                 = @{ Unit = @(); UI = 'Copy' }
+        'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter', 'DhcpPage'; UI = 'Column' }
+        'src/GridText.ps1'                                 = @{ Unit = 'DhcpPage'; UI = 'Copy' }
 
         # The window, its look and Paramètres.
-        'src/Theme.ps1'                                    = @{ Unit = 'Theme', 'Helpers', 'Settings', 'SecuritySecrets'; UI = 'Appearance', 'Density' }
+        'src/Theme.ps1'                                    = @{ Unit = 'Theme', 'Helpers', 'Settings', 'SecuritySecrets', 'DhcpPage', 'ComputerDhcp'; UI = 'Appearance', 'Density' }
         'src/SettingsWindow.ps1'                           = @{ Unit = 'Settings', 'SecurityLauncher', 'SecuritySecrets'; UI = 'Settings', 'SettingsSave', 'Appearance' }
         'src/Changelog.ps1'                                = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'src/Splash.ps1'                                   = @{ Unit = 'Startup'; UI = 'Search' }
