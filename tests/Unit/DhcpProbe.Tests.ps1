@@ -20,7 +20,7 @@ BeforeAll {
         $temp = Join-Path $script:Folder 'temp'
         $all = @{
             PSModulePath = Join-Path $script:Folder 'modules'; TEMP = $temp; TMP = $temp; REPERE_FAKEAD_DHCP_LOG = $log
-            REPERE_FAKEAD_DHCP_DENIED = $null; REPERE_FAKEAD_DHCP_UNREACHABLE = $null; REPERE_FAKEAD_DHCP_NOMODULE = $null; REPERE_FAKEAD_DHCP_DELAY = $null
+            REPERE_FAKEAD_DHCP_DENIED = $null; REPERE_FAKEAD_DHCP_UNREACHABLE = $null; REPERE_FAKEAD_DHCP_STOPPED = $null; REPERE_FAKEAD_DHCP_NOMODULE = $null; REPERE_FAKEAD_DHCP_DELAY = $null
         }
         foreach ($name in $Environment.Keys) { $all[$name] = $Environment[$name] }
         $saved = @{}
@@ -85,8 +85,8 @@ Describe 'The DHCP probe' {
             $script:Run.Text | Should -Match 'Get-DhcpServerv4Scope +\d+ ms +4 scope\(s\), 4 active, 0 inactive'
             $script:Run.Text | Should -Match 'LeaseDuration TimeSpan'
             $script:Run.Text | Should -Match 'Get-DhcpServerv4ScopeStatistics +\d+ ms +4 entry\(ies\), for 4 scope\(s\)'
-            $script:Run.Text | Should -Match 'property names: Free, InUse, Pending, PercentageInUse, Reserved, ScopeId'
-            $script:Run.Text | Should -Match 'figures Dhcp\.ps1 reads: InUse via InUse; Free via Free; Reserved via Reserved; PercentageInUse via PercentageInUse'
+            $script:Run.Text | Should -Match 'property names: AddressesFree, AddressesInUse, PendingOffers, PercentageInUse, ReservedAddress, ScopeId'
+            $script:Run.Text | Should -Match 'figures Dhcp\.ps1 reads: InUse via AddressesInUse; Free via AddressesFree; Reserved via ReservedAddress; PercentageInUse via PercentageInUse'
             $script:Run.Text | Should -Match 'as Dhcp\.ps1 converts them .*: works'
         }
 
@@ -96,15 +96,31 @@ Describe 'The DHCP probe' {
         }
 
         It 'Says a refused server is, by what Dhcp.ps1 would call it' {
-            $script:Run.Text | Should -Match '(?s)== Server 3\s+Get-DhcpServerv4Scope .* ERROR .*CimException 0x\w+ .*error_Code=0x80070005 +-> access denied'
+            $script:Run.Text | Should -Match '(?s)== Server 3\s+Get-DhcpServerv4Scope .* ERROR .*CimException 0x\w+ .*error_Code=0x00000005 \(5\) \[WIN32 5,Get-DhcpServerv4Scope\] +-> access denied'
             $script:Run.Text | Should -Match 'Server 3 +NOT readable: access denied'
             # The rest of that server isn't asked: Dhcp.ps1's read stops at the first call that fails.
             @($script:Run.Calls | Where-Object { $_ -match 'dhcp-03' }).Count | Should -Be 1
         }
 
-        It 'Says whether a server without failover throws, and how Dhcp.ps1 reads it' {
-            $script:Run.Text | Should -Match '(?s)== Server 4.*Get-DhcpServerv4Failover .* ERROR .*error_Code=0x80070490 +-> Dhcp\.ps1 reads it as: nothing found'
-            $script:Run.Text | Should -Match 'Server 4 +readable; no failover \(the call throws, read as none\)'
+        It 'Says a server without failover answers nothing (Windows Server 2022), and how Dhcp.ps1 reads that' {
+            $script:Run.Text | Should -Match '(?s)== Server 4.*Get-DhcpServerv4Failover +\d+ ms +nothing returned: no failover'
+            $script:Run.Text | Should -Match 'Server 4 +readable; no failover \(the call returns nothing\)'
+        }
+
+        It 'Counts the scopes whose free and in-use addresses fall short of their range, and the reservations of up to 20 scopes' {
+            $script:Run.Text | Should -Match 'scopes where free \+ in use < range size \(exclusions not counted as free\): 0 of 4; in a superscope: 0'
+            $script:Run.Text | Should -Match 'Get-DhcpServerv4Reservation, up to 20 scopes +\d+ ms +4 answered, 2 with none; threw: none'
+        }
+
+        It 'Says how the module loads in a runspace of its own, and what the compatibility session would cost' {
+            $script:Run.Text | Should -Match 'local WMI provider: (True|False); powershell\.exe children: \d+, \d+ MB'
+            $script:Run.Text | Should -Match 'DhcpServer with -SkipEditionCheck +loads natively in \d+ ms, ModuleType Manifest, 4 entry\(ies\), DnsName type String'
+        }
+
+        It 'Counts the AD entries Dhcp.ps1 reads none of, and the odd values of the leases' {
+            $script:Run.Text | Should -Match 'entries: 0 without a name, 0 named by an address, 0 by a short name \(Dhcp\.ps1 reads none of them\); 0 server\(s\) listed more than once'
+            $script:Run.Text | Should -Match 'expiry Kind Local; Active already past: 0; Expired still ahead: 0; year <1980 or >9000: 0; latest active in \d+(\.\d)? h \(scope duration 4 h; UTC offset here -?\d+(\.\d+)? h\)'
+            $script:Run.Text | Should -Match 'client ID lengths: 6B 980; BAD_ADDRESS: 0'
         }
 
         It 'Reads the leases of the largest active scope only, of the first server that has it' {
@@ -123,11 +139,11 @@ Describe 'The DHCP probe' {
 
         It 'Looks an address up, one with a lease and one without, and says whether the second throws' {
             $script:Run.Text | Should -Match 'IPAddress, leased +\d+ ms +1 lease\(s\), state Active'
-            $script:Run.Text | Should -Match 'IPAddress, no lease +\d+ ms +ERROR .*error_Code=0x80070490 +-> Dhcp\.ps1 reads it as: nothing found'
+            $script:Run.Text | Should -Match 'IPAddress, no lease +\d+ ms +ERROR .*error_Code=0x00004E30 \(20016\) \[DHCP 20016,Get-DhcpServerv4Lease\] +-> Dhcp\.ps1 reads it as: nothing found'
         }
 
         It 'Looks up an address in none of the server''s scopes, and says how Dhcp.ps1 reads the answer' {
-            $script:Run.Text | Should -Match 'IPAddress, outside its scopes +\d+ ms +ERROR .*error_Code=0x80070490 +-> Dhcp\.ps1 reads it as: nothing found'
+            $script:Run.Text | Should -Match 'IPAddress, outside its scopes +\d+ ms +ERROR .*error_Code=0x00004E30 \(20016\) \[DHCP 20016,Get-DhcpServerv4Lease\] +-> Dhcp\.ps1 reads it as: nothing found'
             # That address is another server's, in none of the scopes of the server asked: asked of it, it has no lease there.
             @($script:Run.Calls | Where-Object { $_ -match 'Get-DhcpServerv4Lease .*-IPAddress' }).Count | Should -Be 3
             @($script:Run.Calls | Where-Object { $_ -match 'Get-DhcpServerv4Lease .*-IPAddress 10\.0\.2\.10' }).Count | Should -Be 1
@@ -169,9 +185,14 @@ Describe 'The DHCP probe' {
     It 'Reads « nothing found » by the same codes as Dhcp.ps1''s Test-DhcpNotFound' {
         $dhcp = Get-Content -LiteralPath (Join-Path $script:RepereSource 'Dhcp.ps1') -Raw
         $probe = Get-Content -LiteralPath $script:Probe -Raw
-        $rule = [regex]::Escape('-eq 1168 -or ($') + '\w+' + [regex]::Escape(' -ge 20000 -and $') + '\w+' + [regex]::Escape(' -le 20999)')
-        $dhcp | Should -Match $rule
-        $probe | Should -Match $rule
+        # The codes of each call: an address's lease, and the failover's. No range: 20000 to 20999 holds the DHCP server's every
+        # code, a missing scope (20005) and a stopped service among them.
+        foreach ($codes in '1168, 20013, 20016', '1168, 259, 20114, 20115, 1717, 1745') {
+            $dhcp | Should -Match ([regex]::Escape("{ $codes }"))
+            $probe | Should -Match ([regex]::Escape("{ $codes }"))
+        }
+        $dhcp | Should -Not -Match '20999'
+        $probe | Should -Not -Match '20999'
     }
 
     It 'Suggests three times what it measured, up to 10 seconds, never under today''s: <Ms> ms against <Current> is <Expected>' -ForEach @(
@@ -195,7 +216,11 @@ Describe 'The DHCP probe' {
         @{ Case = 'a command that is not there'; Failure = [System.Management.Automation.CommandNotFoundException]::new('x'); Expected = 'module' }
         @{ Case = 'an error with no code it knows'; Failure = [System.InvalidOperationException]::new('x'); Expected = '' }
         @{ Case = 'the DHCP server''s own « not found » (1168), the only one read as nothing found'; Failure = [System.ComponentModel.Win32Exception]::new(1168); Expected = 'not found' }
-        @{ Case = 'one of the DHCP server''s codes (20000 to 20999)'; Failure = [System.ComponentModel.Win32Exception]::new(20013); Expected = 'not found' }
+        @{ Case = 'one of the DHCP server''s codes for an address with no lease'; Failure = [System.ComponentModel.Win32Exception]::new(20013); Expected = 'not found' }
+        @{ Case = 'the code the real server gives for it (20016)'; Failure = [System.ComponentModel.Win32Exception]::new(20016); Expected = 'not found' }
+        @{ Case = 'a missing scope (20005) isn''t an address with no lease'; Failure = [System.ComponentModel.Win32Exception]::new(20005); Expected = '' }
+        @{ Case = 'the last of the range it was'; Failure = [System.ComponentModel.Win32Exception]::new(20999); Expected = '' }
+        @{ Case = 'the DHCP Server service stopped (1753)'; Failure = [System.ComponentModel.Win32Exception]::new(1753); Expected = 'service stopped' }
         @{ Case = 'access denied around a « not found »'; Failure = [System.UnauthorizedAccessException]::new('x', [System.ComponentModel.Win32Exception]::new(1168)); Expected = 'access denied' }
         @{ Case = 'a DHCP code in an error''s id'; Failure = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('x'), 'DHCP 20013,Get-DhcpServerv4Lease', 'NotSpecified', $null); Expected = 'not found' }
         @{ Case = 'a Windows system error in an error''s id'; Failure = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('x'), 'Windows System Error 1168,Get-DhcpServerv4Failover', 'NotSpecified', $null); Expected = 'not found' }
@@ -212,9 +237,9 @@ Describe 'The DHCP probe' {
             Should -BeExactly 'on <server> at <address>, <mac> and <mac>, version 2.0'
     }
 
-    It 'On a server that doesn''t answer, says WinRM, and reads the largest scope from its partner' {
+    It 'On a server that doesn''t answer, says RPC (the cmdlets never use WinRM), and reads the largest scope from its partner' {
         $run = Invoke-ProbeRun @{ REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01' }
-        $run.Text | Should -Match 'Server 1 +NOT readable: WinRM'
+        $run.Text | Should -Match 'Server 1 +NOT readable: RPC'
         $run.Text | Should -Match 'Server 2 +readable'
         $run.Text | Should -Match 'Leases read from: Server 2, scope 2'
         $run.Text | Should -Not -Match $script:Leak
@@ -240,7 +265,7 @@ Describe 'The DHCP probe' {
     It '-Server with a name AD doesn''t list says so, and reads it as it is' {
         $run = Invoke-ProbeRun -Arguments '-Server', 'server-secret.example.test'
         $run.Text | Should -Match 'AD does not list it'
-        $run.Text | Should -Match 'Server 1 +NOT readable: WinRM'
+        $run.Text | Should -Match 'Server 1 +NOT readable: RPC'
         $run.Text | Should -Not -Match $script:Leak
     }
 
@@ -259,6 +284,30 @@ Describe 'The DHCP probe' {
         $run.Text | Should -Match 'IPAddress, outside its scopes +\d+ ms +ERROR .*-> Dhcp\.ps1 reads it as: nothing found'
         $run.Text | Should -Not -Match $script:Leak
         $run.File | Should -Not -Match $script:Leak
+    }
+
+    It '-Server with an address AD doesn''t list is not read, and not repeated: the credentials would go to whoever holds it' {
+        $run = Invoke-ProbeRun -Arguments '-Server', '10.99.99.99'
+        $run.Text | Should -Match '-Server is an address that AD does not list'
+        $run.Text | Should -Not -Match '10\.99'
+        @($run.Calls | Where-Object { $_ -match '10\.99' }) | Should -BeNullOrEmpty
+        # An address AD lists is read, by its name.
+        $listed = Invoke-ProbeRun -Arguments '-Server', '10.0.0.21'
+        $listed.Text | Should -Not -Match 'does not list'
+        $listed.Text | Should -Match 'Server 1 +readable'
+    }
+
+    It 'Takes the id of an error that has a code and a command, with a space: <Id>' -ForEach @(
+        @{ Id = 'DHCP 20013,Get-DhcpServerv4Lease'; Expected = $true }
+        @{ Id = 'WIN32 5,Get-DhcpServerv4Scope'; Expected = $true }
+        @{ Id = 'Windows System Error 1168,Get-DhcpServerv4Lease'; Expected = $true }
+        @{ Id = 'Modules_ModuleNotFound,Microsoft.PowerShell.Commands.ImportModuleCommand'; Expected = $true }
+        @{ Id = 'a free text, with spaces'; Expected = $false }
+        @{ Id = 'WIN32 5 and more,Get-DhcpServerv4Scope'; Expected = $false }
+    ) {
+        . ([scriptblock]::Create((Get-ProbeFunction 'Get-FailureId')))
+        $record = [System.Management.Automation.ErrorRecord]::new([System.InvalidOperationException]::new('x'), $Id, [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+        if ($Expected) { Get-FailureId $record | Should -BeExactly $Id } else { Get-FailureId $record | Should -BeNullOrEmpty }
     }
 
     It '-ScopeId of a scope no server has says so, without repeating it' {
@@ -283,11 +332,17 @@ Describe 'The DHCP probe' {
         $run.Text | Should -Match 'Stopped: without the list of servers'
     }
 
-    It '-Detail adds the errors'' messages, marked as not to paste, and not in the file' {
+    It '-Detail does nothing when the output is redirected, and says so: the messages name servers and a redirection keeps them' {
         $run = Invoke-ProbeRun -Arguments '-Detail'
-        $run.Text | Should -Match '\(don''t paste\) Access is denied'
+        $run.Text | Should -Match '\(-Detail ignored: the output is redirected or piped'
+        $run.Text | Should -Not -Match 'don''t paste'
+        $run.Text | Should -Not -Match 'Access is denied'
         $run.File | Should -Not -Match 'Access is denied'
         $run.File | Should -Not -Match '\(don''t paste\)'
+    }
+
+    It 'Without -Detail, says nothing of it' {
+        (Invoke-ProbeRun).Text | Should -Not -Match 'Detail ignored'
     }
 
     It '-Detail''s messages go to the screen only: not in what a pipe or a redirection keeps' {
@@ -307,6 +362,8 @@ Describe 'The DHCP probe' {
 
     It 'Takes the code in an error''s id for what Dhcp.ps1 would: <Id>' -ForEach @(
         @{ Id = 'DHCP 20013,Get-DhcpServerv4Lease'; Expected = 'not found' }
+        @{ Id = 'DHCP 20016,Get-DhcpServerv4Lease'; Expected = 'not found' }
+        @{ Id = 'WIN32 1753,Get-DhcpServerv4Scope'; Expected = 'service stopped' }
         @{ Id = 'Windows System Error 1168,Get-DhcpServerv4Failover'; Expected = 'not found' }
         @{ Id = 'WIN32 1168,Get-DhcpServerv4Failover'; Expected = 'not found' }
         @{ Id = 'WIN32 5,Get-DhcpServerv4Scope'; Expected = 'access denied' }

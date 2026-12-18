@@ -52,12 +52,12 @@ BeforeAll {
         ConvertTo-DhcpServer @($Name | ForEach-Object { [pscustomobject]@{ DnsName = $_; IPAddress = '10.0.0.1' } })
     }
 
-    function New-TestLeaseRow([string]$Address = '10.0.1.11', [string]$HostName = 'ord-01.demo.local', [string]$State = 'Active', $Expires = $script:Now.AddDays(6).AddHours(3), [string]$Server = 'dhcp-01.demo.local') {
+    function New-TestLeaseRow([string]$Address = '10.0.1.11', [string]$HostName = 'ord-01.demo.local', [string]$State = 'Active', $Expires = $script:Now.AddDays(6).AddHours(3), [string]$Server = 'dhcp-01.demo.local', [datetime]$Now = $script:Now) {
         # A lease as Find-DhcpLease gives it (its ScopeName empty).
         ConvertTo-DhcpLeaseRow ([pscustomobject]@{
                 IPAddress = [System.Net.IPAddress]::Parse($Address); ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); ClientId = '00-15-5d-0a-12-01'
                 HostName = $HostName; AddressState = $State; LeaseExpiryTime = $Expires; Description = $null
-            }) $Server '' $script:Now
+            }) $Server '' $Now
     }
 
     function New-TestAnswer([string]$Server, $Lease = $null, [string]$Problem = '') {
@@ -140,6 +140,7 @@ AfterAll {
     Reset-ComputerDhcp
     Remove-Item Env:\REPERE_FAKEAD_DHCP_LOG -ErrorAction Ignore
     if ($script:DhcpReadPool) { $script:DhcpReadPool.Dispose(); $script:DhcpReadPool = $null }
+    if ($script:ComputerDhcpReadPool) { $script:ComputerDhcpReadPool.Dispose(); $script:ComputerDhcpReadPool = $null }
     if (Test-Path variable:script:fakeADModule) { Remove-Variable fakeADModule -Scope Script }
     Remove-Module FakeDhcp -Force -ErrorAction Ignore
 }
@@ -251,11 +252,11 @@ Describe 'The leases asked for, one server after the other' {
 
     It 'a server that failed a moment ago isn''t asked again: its failure is its answer, marked Kept' {
         $servers = New-TestServer 'dhcp-01.demo.local', 'dhcp-02.demo.local'
-        $answers = @(Get-ComputerDhcpAnswer $servers '10.0.1.11' @() @{ 'dhcp-01.demo.local' = 'WinRM refusé ou injoignable' })
+        $answers = @(Get-ComputerDhcpAnswer $servers '10.0.1.11' @() @{ 'dhcp-01.demo.local' = 'le serveur ne répond pas' })
         Get-AskedServer | Should -Be 'DHCP-02'
         $answers.Count | Should -Be 2
         $answers[0].Server | Should -BeExactly 'dhcp-01.demo.local'
-        $answers[0].Problem | Should -BeExactly 'WinRM refusé ou injoignable'
+        $answers[0].Problem | Should -BeExactly 'le serveur ne répond pas'
         $answers[0].Kept | Should -BeTrue
         $answers[1].Lease.Name | Should -BeExactly 'ORD-01'
         $answers[1].PSObject.Properties['Kept'] | Should -BeNullOrEmpty
@@ -312,8 +313,28 @@ Describe 'What the card shows' {
         $lease = New-TestLeaseRow -State 'ActiveReservation' -Expires $null
         $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' $lease)))
         (Get-CardRow $card 'reservation')[1] | Should -BeExactly 'oui'
-        (Get-CardRow $card 'lease')[1] | Should -BeExactly 'jamais'
+        (Get-CardRow $card 'lease')[1] | Should -BeExactly 'n''expire pas'
         (Get-CardRow $card 'ip')[1] | Should -BeExactly '10.0.1.11 · réservé'
+    }
+
+    It 'a declined address is an address conflict, not a stale DNS record: no name row, its own warning' {
+        $lease = New-TestLeaseRow -HostName 'BAD_ADDRESS' -State 'Declined'
+        $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' $lease)))
+        (Get-CardRow $card 'ip')[1] | Should -BeExactly '10.0.1.11 · refusé'
+        Get-CardRow $card 'name' | Should -BeNullOrEmpty
+        $card.Warn | Should -BeExactly 'Adresse refusée par un client : conflit d''adresse ?'
+        $card.Warn | Should -Not -Match 'DNS'
+        # Whatever name the server gives it.
+        $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' (New-TestLeaseRow -HostName 'BAD_ADDRESS' -State 'Active'))))
+        $card.Warn | Should -BeExactly 'Adresse refusée par un client : conflit d''adresse ?'
+    }
+
+    It 'an expired lease at the address says its state and when it ended, and still names a computer that isn''t this one' {
+        $lease = New-TestLeaseRow -State 'Expired' -HostName 'tablette-reunion.demo.local' -Expires $script:Now.AddDays(-3)
+        $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' $lease)))
+        (Get-CardRow $card 'ip')[1] | Should -BeExactly '10.0.1.11 · expiré'
+        (Get-CardRow $card 'lease')[1] | Should -BeExactly 'expiré il y a 3 jours'
+        (Get-CardRow $card 'name')[1] | Should -BeExactly 'tablette-reunion.demo.local'
     }
 
     It 'a lease that ended says how long ago, and its state' {
@@ -420,14 +441,10 @@ Describe 'What the card shows' {
         (Get-TestCard (New-TestResult -Name 'ORD-03.demo.local' -Address '')).Line | Should -BeExactly 'Pas d''adresse IPv4 dans le DNS pour ORD-03.demo.local'
     }
 
-    It 'no server checked in the DHCP tab: one line that points at it' {
-        $card = Get-TestCard (New-TestResult -CheckedCount 0)
-        $card.Line | Should -BeExactly 'Aucun serveur DHCP coché : cochez-en un dans DHCP'
-        $card.Address | Should -BeExactly '10.0.1.11'
-    }
 
     It 'left out, with no card and no line: <Case>' -ForEach @(
         @{ Case = 'AD authorizes no server'; Parameters = @{ ServerCount = 0; CheckedCount = 0 } }
+        @{ Case = 'every server is unchecked in the DHCP tab'; Parameters = @{ CheckedCount = 0 } }
         @{ Case = 'the servers couldn''t be listed'; Parameters = @{ ListProblem = 'accès refusé' } }
         @{ Case = 'the module isn''t installed, said by the list''s read'; Parameters = @{ ListProblem = 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP' } }
     ) {
@@ -626,7 +643,11 @@ Describe 'Copier' {
     AfterEach { Reset-ComputerDhcp }
 
     It 'has the card''s lines once it is read, after Connexion' {
-        $state = @{ Row = $script:Detail.Row; Detail = $script:Detail; Dhcp = @{ Result = (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' (New-TestLeaseRow)))); Problem = '' } }
+        # The card tells an expiry from the clock (Get-ComputerDhcpCard's -Now, which Copier can't pass): the lease is built
+        # from today, at noon, so that « dans 6 jours » is true on any day and at any hour the test runs.
+        $today = [datetime]::Today.AddHours(12)
+        $lease = New-TestLeaseRow -Expires $today.AddDays(6).AddHours(3) -Now $today
+        $state = @{ Row = $script:Detail.Row; Detail = $script:Detail; Dhcp = @{ Result = (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' $lease))); Problem = '' } }
         $lines = (Get-ComputerDetailText $state) -split "`r?`n"
         $at = [array]::IndexOf($lines, 'Réseau (DHCP)')
         $at | Should -BeGreaterThan ([array]::IndexOf($lines, 'Connexion'))
@@ -792,7 +813,7 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
     It 'ORD-08: a reservation that never ends' {
         $card = Get-ComputerDhcpCardOf (Invoke-ComputerDhcpRead 'ORD-08' 'ord-08.demo.local')
         (Get-CardRow $card 'reservation')[1] | Should -BeExactly 'oui'
-        (Get-CardRow $card 'lease')[1] | Should -BeExactly 'jamais'
+        (Get-CardRow $card 'lease')[1] | Should -BeExactly 'n''expire pas'
     }
 
     It 'ORD-04: a name DHCP has without its domain is still the computer''s' {
@@ -823,12 +844,79 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         $card.Tone | Should -BeExactly 'warn'
         $card.Rows.Count | Should -Be 0
     }
+    It 'two failed servers of the same first label in two domains are named in full, the others by their first label' {
+        $list = @('dhcp-01.demo.local', 'dhcp-01.nord.demo.local', 'dhcp-02.demo.local' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+        $failed = @((New-TestAnswer 'dhcp-01.demo.local' -Problem 'x'), (New-TestAnswer 'dhcp-01.nord.demo.local' -Problem 'x'), (New-TestAnswer 'dhcp-02.demo.local' -Problem 'x'))
+        Get-ComputerDhcpFailureText $failed $list | Should -BeExactly 'dhcp-01.demo.local, dhcp-01.nord.demo.local, DHCP-02 : x'
+        Get-ComputerDhcpFailureText $failed | Should -BeExactly 'DHCP-01, DHCP-01, DHCP-02 : x' -Because 'without AD''s list there''s nothing to tell apart'
+    }
 
     It 'no server checked in the DHCP tab: none asked' {
         Mock Get-DhcpServerChoice { 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local' }
         $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
-        (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly 'Aucun serveur DHCP coché : cochez-en un dans DHCP'
+        # The card is left out, as with no server in AD, and neither the servers nor the DNS were asked.
+        Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
+        $state.Dhcp.Result.CheckedCount | Should -Be 0
+        $state.Dhcp.Result.Address | Should -BeNullOrEmpty
         Get-AskedServer | Should -BeNullOrEmpty
+    }
+    It 'no server checked, with the list kept: left out at once, without a read nor « Lecture… » first' {
+        $null = Save-DhcpServerRead
+        Mock Get-DhcpServerChoice { 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local' }
+        $state = New-TestState 'ORD-01' 'ord-01.demo.local'
+        Start-ComputerDhcpRead $state
+        $state.Dhcp | Should -BeNullOrEmpty
+        $state.DhcpReading | Should -BeFalse -Because 'no job was started'
+        Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
+    }
+
+    It 'the servers the DHCP tab holds unchecked are the ones left out, whatever parametres.json keeps' {
+        Mock Get-DhcpServerChoice { @() }
+        $page = $script:DhcpPage
+        $saved = @{ ChoiceRead = $page.ChoiceRead; Unchecked = $page.Unchecked }
+        try {
+            $page.ChoiceRead = $false
+            Get-ComputerDhcpUnchecked | Should -BeNullOrEmpty -Because 'the tab hasn''t read its boxes: the file is all there is'
+            $page.ChoiceRead = $true; $page.Unchecked = @('dhcp-01.demo.local', 'dhcp-03.demo.local')
+            Get-ComputerDhcpUnchecked | Should -Be @('dhcp-01.demo.local', 'dhcp-03.demo.local') -Because 'saving it may have failed'
+            $null = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+            Get-AskedServer | Should -Be 'DHCP-02'
+            $page.Unchecked = @()
+            Get-ComputerDhcpUnchecked | Should -BeNullOrEmpty -Because 'every box checked again in the tab'
+        }
+        finally { foreach ($key in $saved.Keys) { $page[$key] = $saved[$key] } }
+    }
+
+    It 'the card''s reads run on runspaces of their own, not the DHCP tab''s, and a pool that broke is replaced' {
+        $pool = Get-ComputerDhcpReadPool
+        $pool | Should -Not -BeNullOrEmpty
+        $pool.GetMaxRunspaces() | Should -Be 2
+        [object]::ReferenceEquals($pool, (Get-DhcpReadPool)) | Should -BeFalse
+        [object]::ReferenceEquals($pool, (Get-ComputerDhcpReadPool)) | Should -BeTrue -Because 'one pool, opened once'
+        $state = New-TestState 'ORD-01' 'ord-01.demo.local'
+        Start-ComputerDhcpRead $state
+        [object]::ReferenceEquals($script:BackgroundReadList[$script:BackgroundReadList.Count - 1].Pool, $pool) | Should -BeTrue
+        Wait-ComputerDhcp $state
+        $pool.Dispose()
+        $again = Get-ComputerDhcpReadPool
+        [object]::ReferenceEquals($again, $pool) | Should -BeFalse
+    }
+
+    It 'a read that began before Actualiser (Clear-DhcpCache) doesn''t write its old list and failures back' {
+        $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+        $env:REPERE_FAKEAD_DHCP_DELAY = '1'
+        $state = New-TestState 'ORD-01' 'ord-01.demo.local'
+        Start-ComputerDhcpRead $state
+        Clear-DhcpCache
+        $env:REPERE_FAKEAD_DHCP_DELAY = $null
+        Wait-ComputerDhcp $state
+        $state.Dhcp.Result.Answers.Count | Should -BeGreaterThan 0 -Because 'its card is shown all the same'
+        Get-DhcpServerListCache | Should -BeNullOrEmpty
+        (Get-DhcpRecentFailure).Count | Should -Be 0
+        # One that began after it keeps both.
+        $null = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        Get-DhcpServerListCache | Should -Not -BeNullOrEmpty
+        (Get-DhcpRecentFailure).Keys | Should -Contain 'dhcp-01.demo.local'
     }
 
     It 'an unchecked server is never asked' {

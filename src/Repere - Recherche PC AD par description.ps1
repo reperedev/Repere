@@ -1854,13 +1854,16 @@ function Watch-DomainLookup {
 if ($script:DomainLookup) { $win.Add_ContentRendered({ if ($script:DomainLookup) { Watch-DomainLookup } }) }
 
 # Paramètres is built the first time it's opened (most launches never do). When Repère closes, it closes with it.
-# WinRM is put back where Repère turned it on and only its windows used it, a few seconds at most (Exit-WinRMLease).
+# WinRM is put back where Repère turned it on and only its windows used it, a few seconds at most (Exit-WinRMLease). The
+# DHCP reads still under way are stopped, so that a server that hangs doesn't keep Repère's process alive
+# (Stop-DhcpBackgroundRead).
 $win.Add_Closing({
     $script:Settings.Exiting = $true
     if ($script:Settings.Window) { $script:Settings.Window.Close() }
     Save-WindowSetting
     Clear-SecretClipboard -Closing
     Exit-WinRMLease
+    Stop-DhcpBackgroundRead
 })
 
 # Whether the window was maximized before it was reduced: closed from the taskbar while reduced, it opens again as it

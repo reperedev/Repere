@@ -26,7 +26,7 @@
         # Accès rapide, at the top of the right-click menu: Actions tests it with the rest of the menu.
         'src/QuickAccess.ps1'                              = @{ Unit = 'QuickAccess'; UI = 'Actions' }
         'src/OuTree.ps1'                                   = @{ Unit = 'OuTree', 'MoveTarget'; UI = 'Actions', 'Settings', 'MoveRootsLong', 'SpecsDelay', 'Advanced', 'Unreachable' }
-        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'ComputerDhcp', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
+        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'ComputerDhcp', 'DhcpReadOnly', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
         'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
         'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
         'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard'; UI = 'Actions', 'ComputerDetail' }
@@ -42,9 +42,9 @@
         'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
         # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), the tab, and the fake module that stands in for theirs.
-        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
-        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'ComputerDhcp', 'DhcpPage', 'DhcpProbe'; UI = 'DhcpPage', 'ComputerDetail' }
-        'src/DhcpPage.ps1'                                 = @{ Unit = 'DhcpPage', 'Dhcp'; UI = 'DhcpPage' }
+        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage', 'DhcpProbe'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/DhcpPage.ps1'                                 = @{ Unit = 'DhcpPage', 'Dhcp', 'DhcpReadOnly'; UI = 'DhcpPage' }
 
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
@@ -71,7 +71,7 @@
         'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'CHANGELOG.en.md'                                  = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'tools/Test-SccmInventory.ps1'                     = @{ Unit = 'SccmProbe'; UI = @() }
-        'tools/Test-DhcpRead.ps1'                          = @{ Unit = 'DhcpProbe'; UI = @() }
+        'tools/Test-DhcpRead.ps1'                          = @{ Unit = 'DhcpProbe', 'DhcpReadOnly'; UI = @() }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }
         'tests/Unit/StaticAnalysis.ps1'                    = @{ Unit = 'StaticChecks', 'Language'; UI = @() }

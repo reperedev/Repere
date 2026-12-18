@@ -601,6 +601,20 @@ Describe 'Get-SettingsWindowXaml: the titles put into Paramètres'' XAML' {
     }
 }
 
+Describe 'SettingsShortcuts: what Paramètres › Raccourcis lists' {
+    It 'Lists Ctrl+4 for the DHCP page next to the other three' {
+        $row = @($script:SettingsShortcuts | Where-Object { $_[1] -like 'Ctrl+1,*' })
+        $row.Count | Should -Be 1
+        $row[0][1] | Should -BeExactly 'Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4'
+        $row[0][2] | Should -Match 'DHCP$'
+    }
+
+    It 'Lists the DHCP page''s own keys: the search box, Ctrl+C, F5 and Échap' {
+        $keys = @($script:SettingsShortcuts | Where-Object { $_[0] -eq 'DHCP' } | ForEach-Object { $_[1] })
+        $keys | Should -Be @('Ctrl+F', 'Ctrl+C', 'F5', (Tr 'Échap'))
+    }
+}
+
 Describe 'Get-TestHook: the UI tests'' environment variables count with the fake AD only' {
     BeforeAll {
         $script:SavedUseFakeAD = Get-Variable -Name useFakeAD -Scope Script -ValueOnly -ErrorAction Ignore

@@ -98,7 +98,7 @@ $script:SettingsSections = [ordered]@{
 # The keyboard shortcuts, as Raccourcis lists them: where, the keys, what they do. Each row behind a comma, so the
 # rows stay apart instead of running into one list.
 $script:SettingsShortcuts = @(
-    ,@((Tr 'Fenêtre principale'), 'Ctrl+1, Ctrl+2, Ctrl+3', (Tr 'Ordinateurs, Utilisateurs, Groupes'))
+    ,@((Tr 'Fenêtre principale'), 'Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4', (Tr 'Ordinateurs, Utilisateurs, Groupes, DHCP'))
     ,@((Tr 'Fenêtre principale'), 'Ctrl+F', (Tr 'Aller au champ de recherche'))
     ,@((Tr 'Fenêtre principale'), (Tr 'Entrée'), (Tr 'Rechercher'))
     ,@((Tr 'Fenêtre principale'), 'F5', (Tr 'Relancer la recherche'))
@@ -120,6 +120,12 @@ $script:SettingsShortcuts = @(
     ,@((Tr 'Ordinateurs'), (Tr 'Alt+Entrée'), (Tr 'Propriétés…'))
     ,@((Tr 'Ordinateurs'), 'Alt+↑, Alt+↓', (Tr "Déplacer une action d'Accès rapide, en haut du clic droit"))
     ,@((Tr 'Utilisateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
+    # The DHCP page's own keys (Invoke-DhcpKey and the grids in DhcpPage.ps1): F5 reads the servers again, and Ctrl+C
+    # copies IP addresses where the other pages copy names.
+    ,@('DHCP', 'Ctrl+F', (Tr 'Aller au champ de recherche'))
+    ,@('DHCP', 'Ctrl+C', (Tr 'Copier les adresses IP sélectionnées'))
+    ,@('DHCP', 'F5', (Tr 'Actualiser'))
+    ,@('DHCP', (Tr 'Échap'), (Tr 'Effacer la recherche, puis le filtre'))
     ,@((Tr 'Caractéristiques'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Caractéristiques'), 'Ctrl+C', (Tr 'Copier le rapport'))
     ,@((Tr 'Caractéristiques'), (Tr 'Échap'), (Tr 'Arrêter la lecture, puis fermer la fenêtre'))

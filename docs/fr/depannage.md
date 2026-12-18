@@ -82,13 +82,19 @@ La page DHCP le dit à la place des serveurs, et la carte Réseau (DHCP) n'appar
 Les outils sont là, mais PowerShell n'a pas pu charger le module ; la raison suit. Réinstallez les outils RSAT du serveur DHCP, et essayez `Import-Module DhcpServer` dans PowerShell 7 pour voir l'erreur entière.
 
 **« accès refusé (Utilisateurs DHCP) »**
-Le serveur refuse la lecture à votre compte. Demandez à être membre du groupe *Utilisateurs DHCP* de ce serveur, puis rouvrez votre session Windows : un groupe ajouté ne compte qu'à la session suivante. Si vous en êtes déjà membre, voir [Administration](administration.md#dhcp). La page le dit sous le nom du serveur, la carte sous la forme *DHCP-03 : accès refusé*.
-
-**« WinRM refusé ou injoignable »**
-Repère n'a pas pu joindre le serveur par WinRM : il est éteint ou hors du réseau, un pare-feu bloque WinRM, ou WinRM refuse votre compte. Vérifiez-le avec `Test-WSMan NOM-DU-SERVEUR` depuis votre poste, puis cliquez **Actualiser**.
+Le serveur refuse la lecture à votre compte. Demandez à être membre du groupe *Utilisateurs DHCP* de ce serveur, puis rouvrez votre session Windows : un groupe ajouté ne compte qu'à la session suivante. Si vous en êtes déjà membre, voir [Administration](administration.md#dhcp). La page le dit sous le nom du serveur, la carte sous la forme *DHCP-03 : accès refusé (Utilisateurs DHCP)*.
 
 **« le serveur ne répond pas »**
-Le serveur a été atteint, mais l'appel DHCP n'a pas abouti : le service *Serveur DHCP* est arrêté, ou le serveur est occupé. Réessayez avec **Actualiser** ; les autres serveurs s'affichent quand même.
+Repère n'a pas pu joindre le serveur : il est éteint ou hors du réseau, son nom n'existe pas dans le DNS, ou un pare-feu bloque le RPC entre votre poste et lui (TCP 135 et les ports RPC dynamiques, comme pour la console DHCP ; Repère n'utilise pas WinRM pour le DHCP). Une adresse qui ne répond pas met une vingtaine de secondes à échouer. Vérifiez avec `Get-DhcpServerv4Scope -ComputerName NOM-DU-SERVEUR` depuis votre poste, puis cliquez **Actualiser** ; les autres serveurs s'affichent quand même.
+
+**« le service Serveur DHCP n'est pas démarré »**
+Le serveur répond, mais son service *Serveur DHCP* est arrêté : démarrez-le sur ce serveur, puis cliquez **Actualiser**.
+
+**« erreur N : … »**
+Une autre erreur, avec son code et la première phrase du serveur. `tools\Test-DhcpRead.ps1` montre l'erreur entière.
+
+**« réponse illisible du serveur »**
+Le serveur a répondu, mais une valeur de sa réponse n'a pas pu être lue (une étendue sans adresse valide, par exemple). `tools\Test-DhcpRead.ps1` montre laquelle.
 
 **« un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée »**
 Pour un serveur DHCP, l'enregistrement DNS de son nom pointe vers un autre ordinateur. Corrigez-le dans le DNS : voir [En agissant sur un ordinateur](#en-agissant-sur-un-ordinateur).
@@ -100,19 +106,31 @@ Un serveur est trop lent : Repère a laissé la lecture de côté (30 secondes p
 La page ne trouve aucun serveur à lire : la liste vient de l'AD, qui n'en autorise aucun. Autorisez le serveur dans la console DHCP. Tant que c'est ainsi, la carte Réseau (DHCP) n'apparaît pas.
 
 **« Aucun serveur coché : cochez-en un à gauche. »**
-Tous les serveurs sont décochés, et un serveur décoché n'est jamais interrogé. Cochez-en un ; la carte Réseau (DHCP) lit elle aussi les seuls serveurs cochés.
+Tous les serveurs sont décochés, et un serveur décoché n'est jamais interrogé. Cochez-en un ; tant qu'aucun ne l'est, la carte Réseau (DHCP) n'apparaît pas dans les Propriétés.
 
 **« Liste des serveurs illisible : … »**
 L'AD n'a pas donné la liste des serveurs DHCP ; la raison suit. Corrigez-la, puis cliquez **Actualiser** : sinon Repère relit après 5 minutes.
 
-**« AD : … » sous la grille**
+**« Emplacement AD non lu : … » sous la grille**
 Repère n'a pas pu lire l'AD de ce domaine : l'Emplacement AD des baux reste vide. **Actualiser** réessaie.
 
 **« Étendue illisible : … »**
 La lecture de cette étendue a échoué ; la raison suit, l'une de celles de cette page.
 
-**La carte Réseau (DHCP) : « Aucun serveur DHCP coché : cochez-en un dans DHCP »**
-Tous les serveurs sont décochés sur la page DHCP. Cochez-en un, puis F5 dans les Propriétés.
+**« Aucune étendue lisible : la raison est à gauche. »**
+Aucune étendue des serveurs cochés n'a pu être lue ; la raison est sous le nom du serveur, dans la liste de gauche, et c'est l'une de celles de cette page.
+
+**« Aucun serveur coché n'a pu être lu : la raison est à gauche. »**
+Une recherche qui n'a pu lire aucun des serveurs cochés : rien n'a été cherché. La raison est sous le nom de chaque serveur, dans la liste de gauche.
+
+**« 1 étendue n'a pas pu être lue. » ou « N étendues n'ont pas pu être lues. »**
+Ajouté à une recherche qui ne trouve rien : le texte cherché peut se trouver dans ces étendues. Dans la liste de gauche, elles portent un **!** ; **Actualiser** les relit.
+
+**« DHCP-03 n'a pas pu être lu. »**
+Ajouté à une recherche qui ne trouve rien : ce serveur coché n'a pas répondu, donc sa liste n'a pas été cherchée. Sa raison est sous son nom, à gauche. Un serveur en basculement dont le partenaire a répondu n'est pas nommé : ses étendues ont été cherchées chez le partenaire.
+
+**Une ligne « DHCP-02 : … » sous deux serveurs en basculement**
+L'un des deux a répondu et ses étendues s'affichent ; la ligne dit pourquoi l'autre n'a pas répondu, avec l'une des raisons de cette page.
 
 **La carte Réseau (DHCP) : « Aucune étendue des serveurs cochés ne contient … »**
 L'adresse n'est dans aucune étendue des serveurs cochés, donc personne n'a été interrogé : adresse fixe, VPN, ou serveur décoché ou non autorisé dans l'AD.
@@ -125,6 +143,9 @@ Le DNS ne donne aucune adresse IPv4 pour le nom de l'ordinateur, ou ne répond p
 
 **La carte Réseau (DHCP) : « Le DNS donne … pour … : un ancien enregistrement ? »**
 Le bail de cette adresse est à un autre nom d'hôte : l'adresse a été réattribuée, et l'enregistrement DNS de l'ordinateur est périmé. Corrigez-le dans le DNS. **Nom dans DHCP** donne le nom du bail.
+
+**La carte Réseau (DHCP) : « Adresse refusée par un client : conflit d'adresse ? »**
+Le bail de cette adresse est *Refusé* : un client a trouvé l'adresse déjà utilisée, souvent cet ordinateur avec une adresse fixe. Cherchez qui d'autre a cette adresse ; le DNS n'y est pour rien.
 
 **La carte Réseau (DHCP) : « Non lu : … »**
 La lecture a échoué ; la raison suit, l'une de celles de cette page.

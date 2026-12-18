@@ -21,6 +21,11 @@ $script:ComputerPasswordStaleDays = 60
 # What the DHCP read may spend on the DNS before it asks any server, in seconds (Get-ComputerDhcpTimeout): Resolve-DnsName
 # waits for a DNS server that doesn't answer for several seconds, which is why it runs there and not on the window's thread.
 $script:ComputerDhcpDnsSeconds = 10
+# The runspaces the card's reads share, at most (Get-ComputerDhcpReadPool): the card's own, so that the cards and the DHCP
+# tab never wait on each other. Two: a window reads one computer, and a second lets a read stuck after its time limit end
+# on its own while the next goes on, as SCCM's pool does.
+$script:ComputerDhcpReadRunspaces = 2
+$script:ComputerDhcpReadPool = $null
 # Réseau (DHCP)'s key for the fold (FoldedSections) and its icon, as the other cards' (UserDetails.ps1's tables, which are
 # keyed by the title in this run's language too): through Tr, so that the title is one text for both.
 $script:DetailSectionKeys[(Tr 'Réseau (DHCP)')] = 'reseau'
@@ -568,6 +573,44 @@ function Get-ComputerAsMember($Row, [string]$Group, [hashtable]$Account) {
     $server, $Account.Computer
 }
 
+function Get-ComputerDhcpReadPool {
+    # The runspaces the Réseau card's reads run on (Start-BackgroundRead -Pool), opened at the first read: not the DHCP
+    # tab's (Get-DhcpReadPool), as five slow cards would then hold its four runspaces and the tab's list would wait for
+    # them, and the reverse. Made as that pool is (no AD module, which no DHCP read uses; the DhcpServer module is loaded by
+    # each read). The rule « one read at a time per server » is the tab's (its queue, DhcpPage.ps1), not the card's: the
+    # card's reads are single light calls, outside that queue, and two cards may ask the same server together. One that
+    # broke is disposed of for a new one.
+    $pool = $script:ComputerDhcpReadPool
+    if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de la carte DHCP : $_" } }
+    $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+    $script:ComputerDhcpReadPool = [runspacefactory]::CreateRunspacePool(1, $script:ComputerDhcpReadRunspaces, $state, $Host)
+    $null = $script:ComputerDhcpReadPool.BeginOpen($null, $null)
+    $script:ComputerDhcpReadPool
+}
+
+function Get-ComputerDhcpUnchecked {
+    # The servers the DHCP tab has unchecked (lower case): what the tab holds in memory once it has read them
+    # (Start-DhcpLoad), which is what it asks and shows even when saving them failed (Save-DhcpServerChoice); else what
+    # parametres.json keeps (Get-DhcpServerChoice), as before the tab was opened.
+    $page = Get-Variable -Name DhcpPage -Scope Script -ValueOnly -ErrorAction Ignore
+    if ($page -and $page['ChoiceRead']) { return @($page['Unchecked']) }
+    @(Get-DhcpServerChoice)
+}
+
+function Get-ComputerDhcpCacheMark {
+    # What tells that the DHCP tab's Actualiser cleared the caches (Clear-DhcpCache) since: how many full clears there
+    # were (DhcpCacheGeneration), compared by value (Test-ComputerDhcpCacheMark).
+    Get-Variable -Name DhcpCacheGeneration -Scope Script -ValueOnly -ErrorAction Ignore
+}
+
+function Test-ComputerDhcpCacheMark($Mark) {
+    # Whether the caches are still the ones that were there when the read started ($Mark: Get-ComputerDhcpCacheMark's; none
+    # taken, nothing to compare with: yes).
+    if ($null -eq $Mark) { return $true }
+    $Mark -eq (Get-ComputerDhcpCacheMark)
+}
+
 function Get-ComputerDhcpName($Row) {
     # The DNS name the Réseau card asks the DNS for, from the window's row: the computer's own, as the grid's row has it
     # (HostName: its dNSHostName, or its bare name when AD has none), made of its name and its domain's when that's all
@@ -673,6 +716,8 @@ function Read-ComputerDhcp {
     if ($result.ListProblem -or -not $servers.Count -or -not $DnsName) { return $result }
     $checked = @(Get-DhcpCheckedServer $servers $Unchecked)
     $result.CheckedCount = $checked.Count
+    # Every server unchecked: the card is left out (Get-ComputerDhcpCard), so the DNS isn't asked either.
+    if (-not $checked.Count) { return $result }
     $dns = Resolve-ComputerDhcpAddress $DnsName
     $result.Address = $dns.Address
     $result.DnsProblem = $dns.Problem
@@ -704,14 +749,14 @@ function Get-ComputerDhcpTimeout($List, [string[]]$Unchecked = @()) {
     $seconds + (Get-DhcpTimeout 'Find') * [Math]::Max(1, $count)
 }
 
-function Get-ComputerDhcpFailureText($Answer) {
+function Get-ComputerDhcpFailureText($Answer, [object[]]$Server = @()) {
     # What the servers that couldn't be asked say, once for each reason: « DHCP-03 : accès refusé », or
     # « DHCP-01, DHCP-02 : le serveur ne répond pas ; DHCP-03 : accès refusé ». $Answer: Find-DhcpLease's answers with a
-    # Problem. '' for none.
+    # Problem; $Server: AD's list, for a name two servers share (Get-DhcpDistinctName). '' for none.
     $failed = @($Answer)
     if (-not $failed.Count) { return '' }
     $parts = foreach ($reason in @($failed | ForEach-Object { $_.Problem } | Select-Object -Unique)) {
-        $names = @($failed | Where-Object { $_.Problem -eq $reason } | ForEach-Object { Get-DhcpShortName $_.Server })
+        $names = @($failed | Where-Object { $_.Problem -eq $reason } | ForEach-Object { Get-DhcpDistinctName $_.Server $Server })
         (Tr '{0} : {1}') -f ($names -join ', '), $reason
     }
     $parts -join (Tr ' ; ')
@@ -724,9 +769,10 @@ function Get-ComputerDhcpCard {
     # is left out: no card, no line. That's when the servers can't be listed (AD's configuration couldn't be read, which is
     # not this card's to say, and the DhcpServer module missing, said by Get-DhcpModuleProblem before any read) and when AD
     # authorizes none, so that someone without DHCP tools, or at a site without a DHCP server, never sees a failure in every
-    # Propriétés. Else a hashtable: Rows (label, value, id, tone, as the other cards'), or Line (one sentence, in Tone
-    # 'warn' or none) when there's no lease to show, Warn and Note (more lines: a name that doesn't fit the address, a
-    # servers that failed when the others had no lease), Address (what Voir dans DHCP searches, '' for none) and Reading.
+    # Propriétés; and when the DHCP tab has every server unchecked (the technician said no to them all: not a line in every
+    # Propriétés to say so). Else a hashtable: Rows (label, value, id, tone, as the other cards'), or Line (one sentence, in
+    # Tone 'warn' or none) when there's no lease to show, Warn and Note (more lines: a name that doesn't fit the address,
+    # the servers that failed when the others had no lease), Address (what Voir dans DHCP searches, '' for none) and Reading.
     param($Dhcp, [string]$ComputerName, [object[]]$Server = @(), [object[]]$Read = @(), [datetime]$Now = [datetime]::Now)
     if ($null -eq $Dhcp) { return $null }
     $card = @{ Reading = $false; Rows = @(); Line = ''; Tone = ''; Warn = ''; Note = ''; Address = '' }
@@ -736,7 +782,7 @@ function Get-ComputerDhcpCard {
         else { $card.Reading = $true; $card.Line = Tr 'Lecture…' }
         return $card
     }
-    if ($result.ListProblem -or -not $result.ServerCount) { return $null }
+    if ($result.ListProblem -or -not $result.ServerCount -or -not $result.CheckedCount) { return $null }
     $card.Address = $result.Address
     if (-not $result.Name) { $card.Line = Tr 'Pas de nom DNS pour cet ordinateur'; return $card }
     if (-not $result.Address) {
@@ -744,9 +790,8 @@ function Get-ComputerDhcpCard {
                      else { (Tr 'Pas d''adresse IPv4 dans le DNS pour {0}') -f $result.Name }
         return $card
     }
-    if (-not $result.CheckedCount) { $card.Line = Tr 'Aucun serveur DHCP coché : cochez-en un dans DHCP'; return $card }
     $answers = @($result.Answers)
-    $failures = Get-ComputerDhcpFailureText @($answers | Where-Object { $_.Problem })
+    $failures = Get-ComputerDhcpFailureText @($answers | Where-Object { $_.Problem }) $Server
     $found = $answers | Where-Object { $_.Lease } | Select-Object -First 1
     if (-not $found) {
         # No server was asked: the scopes known of every checked server exclude the address (Select-ComputerDhcpServer), which
@@ -764,10 +809,10 @@ function Get-ComputerDhcpCard {
     $scope = $null
     $cached = $Read | Where-Object { "$($_.Server)".ToLowerInvariant() -eq $key } | Select-Object -First 1
     if ($cached -and -not $cached.Problem) { $scope = @($cached.Scopes) | Where-Object { $_.ScopeId -eq $lease.ScopeId } | Select-Object -First 1 }
-    $serverText = Get-DhcpShortName $found.Server
+    $serverText = Get-DhcpDistinctName $found.Server $Server
     $pair = @(Merge-DhcpServerScope $Read $Server) | Where-Object { $_.Servers -contains $key } | Select-Object -First 1
     if ($pair -and @($pair.Servers).Count -gt 1) {
-        $partners = @($pair.Servers | Where-Object { $_ -ne $key } | ForEach-Object { Get-DhcpShortName $_ }) -join ' ⇄ '
+        $partners = @($pair.Servers | Where-Object { $_ -ne $key } | ForEach-Object { Get-DhcpDistinctName $_ $Server }) -join ' ⇄ '
         $serverText = (Tr '{0} ⇄ {1}, en basculement') -f $serverText, $partners
     }
     $scopeText = if (-not $scope) { $lease.ScopeId }
@@ -775,7 +820,7 @@ function Get-ComputerDhcpCard {
                  else { $scope.Prefix }
     # A lease that isn't active says its state (expiré, réservé…), as the grid does.
     $stateText = if ($lease.State -eq 'Active') { Tr 'bail actif' } else { "$($lease.StateText)".ToLowerInvariant() }
-    $leaseText = if ($null -eq $lease.Expires) { $lease.ExpiresText }
+    $leaseText = if ($null -eq $lease.Expires) { Tr 'n''expire pas' }
                  elseif ($lease.Expires -ge $Now) { (Tr 'expire {0}') -f $lease.ExpiresText }
                  else { (Tr 'expiré {0}') -f $lease.ExpiresText }
     $rows = [System.Collections.Generic.List[object]]::new()
@@ -790,7 +835,12 @@ function Get-ComputerDhcpCard {
     # in AD or the one the DNS was asked (a computer renamed in AD whose PC still has its old name is in the DNS under that one).
     $dhcpName = "$($lease.HostName)"
     $dhcpLabel = ($dhcpName -split '\.')[0]
-    if ($dhcpName -and $dhcpLabel -ne ($ComputerName -split '\.')[0] -and $dhcpLabel -ne (("$($result.Name)") -split '\.')[0]) {
+    # Not for a declined address: its name is BAD_ADDRESS, and what it says is an address conflict (a client found the
+    # address already in use, often this very computer with a fixed address), not a stale DNS record.
+    if ($lease.State -eq 'Declined' -or $dhcpName -eq 'BAD_ADDRESS') {
+        $card.Warn = Tr 'Adresse refusée par un client : conflit d''adresse ?'
+    }
+    elseif ($dhcpName -and $dhcpLabel -ne ($ComputerName -split '\.')[0] -and $dhcpLabel -ne (("$($result.Name)") -split '\.')[0]) {
         $rows.Add(@((Tr 'Nom dans DHCP'), $dhcpName, 'name', 'warn'))
         $card.Warn = (Tr 'Le DNS donne {0} pour {1} : un ancien enregistrement ?') -f $lease.IPAddress, $ComputerName
     }
@@ -840,7 +890,7 @@ function Get-ComputerDhcpXaml($Card) {
     # the whole card in a panel it can fold away, as left out, once it knows. Its title is Tr's, as it's the card's key
     # ($DetailSectionKeys).
     $title = Tr 'Réseau (DHCP)'
-    $action = '<Button x:Name="computer_detail_dhcp_open" Grid.Column="2" IsEnabled="False" ToolTip="Chercher cette adresse dans DHCP"><StackPanel Orientation="Horizontal">{{icon:search:14}}<TextBlock Text="Voir dans DHCP" Margin="8,0,0,0"/></StackPanel></Button>'
+    $action = '<Button x:Name="computer_detail_dhcp_open" Grid.Column="2" IsEnabled="False" ToolTip="Chercher cette adresse dans DHCP" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:search:14}}<TextBlock Text="Voir dans DHCP" Margin="8,0,0,0"/></StackPanel></Button>'
     $body = "<ContentControl x:Name=`"computer_detail_dhcp_content`" IsTabStop=`"False`">$(Get-ComputerDhcpBodyXaml $Card)</ContentControl>"
     "<StackPanel x:Name=`"computer_detail_dhcp_card`">$(Get-DetailCardXaml $title $body $action -Tone 'readonly')</StackPanel>"
 }
@@ -868,15 +918,16 @@ function Update-ComputerDhcpCard($State) {
 }
 
 function Start-ComputerDhcpRead($State) {
-    # The Réseau card's read, in the background on the DHCP runspaces (Dhcp.ps1), when the window opens and on Actualiser:
-    # a job of its own, started beside the AD read and ended in its own time, so that it never holds the AD cards up. One
-    # at a time: another asked meanwhile follows it. The card is left out (State.Dhcp $null, nothing read) when the
-    # DhcpServer module isn't here, and when the list of servers kept says none is authorized or couldn't be read: no read
-    # then, and not a line that says so, as someone without DHCP tools would see it in every Propriétés. The server list
-    # isn't read again on Actualiser (the DHCP tab's does): the job reads it only when nothing has, or when the one kept
-    # couldn't be read a while ago (Test-DhcpListRetry), and gives it back for the window's thread to keep, as the cache
-    # is its script's. The servers that failed a moment ago aren't asked again (Get-DhcpRecentFailure), unless it's
-    # Actualiser, which also asks every checked server whatever the scopes the DHCP tab kept, as they may have changed.
+    # The Réseau card's read, in the background on the card's own runspaces (Get-ComputerDhcpReadPool), when the window
+    # opens and on Actualiser: a job of its own, started beside the AD read and ended in its own time, so that it never
+    # holds the AD cards up. One at a time: another asked meanwhile follows it. The card is left out (State.Dhcp $null,
+    # nothing read) when the DhcpServer module isn't here, and when the list of servers kept says none is authorized or
+    # couldn't be read: no read then, and not a line that says so, as someone without DHCP tools would see it in every
+    # Propriétés. The server list isn't read again on Actualiser (the DHCP tab's does): the job reads it only when
+    # nothing has, or when the one kept couldn't be read a while ago (Test-DhcpListRetry), and gives it back for the
+    # window's thread to keep, as the cache is its script's. The servers that failed a moment ago aren't asked again
+    # (Get-DhcpRecentFailure), unless it's Actualiser, which also asks every checked server whatever the scopes the DHCP
+    # tab kept, as they may have changed.
     if ($State['DhcpReading']) { $State.DhcpAgain = $true; if ($State['Refresh']) { $State.DhcpFresh = $true }; return }
     $fresh = $State['Refresh'] -or $State['DhcpFresh']
     $State.DhcpStarted = $true
@@ -886,17 +937,20 @@ function Start-ComputerDhcpRead($State) {
     if (Test-DhcpListRetry $list) { $list = $null }
     if (Get-DhcpModuleProblem) { $State.Dhcp = $null }
     elseif ($list -and ($list.Problem -or -not @($list.Servers).Count)) { $State.Dhcp = $null }
+    # Every server unchecked, which the list kept and the boxes already say: left out at once, not « Lecture… » first.
+    elseif ($list -and -not @(Get-DhcpCheckedServer @($list.Servers) @(Get-ComputerDhcpUnchecked)).Count) { $State.Dhcp = $null }
     else {
         $State.Dhcp = @{ Result = $null; Problem = '' }
         try {
-            $unchecked = @(Get-DhcpServerChoice)
+            $unchecked = @(Get-ComputerDhcpUnchecked)
+            $State.DhcpMark = Get-ComputerDhcpCacheMark
             # On Actualiser no server is left out for what its scopes were when the DHCP tab read them: they may have changed since.
             $reads = if ($list -and -not $fresh) { @(@($list.Servers) | ForEach-Object { Get-DhcpServerCache $_.Name } | Where-Object { $_ }) } else { @() }
             $failed = if ($fresh) { @{} } else { Get-DhcpRecentFailure }
             $seconds = Get-ComputerDhcpTimeout $list $unchecked
             $State.DhcpReading = $true
             Start-BackgroundRead -Command 'Read-ComputerDhcp' -Arguments @((Get-ComputerDhcpName $State.Row), $list, $unchecked, $reads, $failed) `
-                -Functions (Get-ComputerDhcpReadFunction) -Variables (Get-ComputerDhcpReadVariable) -Pool (Get-DhcpReadPool) -Timeout $seconds `
+                -Functions (Get-ComputerDhcpReadFunction) -Variables (Get-ComputerDhcpReadVariable) -Pool (Get-ComputerDhcpReadPool) -Timeout $seconds `
                 -Context @{ State = $State; Seconds = $seconds } -OnDone ${function:Complete-ComputerDhcpRead}
         }
         catch {
@@ -916,8 +970,12 @@ function Complete-ComputerDhcpRead {
     if ($state['Closed']) { return }
     $state.DhcpReading = $false
     if ($result -and -not $problem -and -not $timedOut) {
-        if ($result.ServerList) { Set-DhcpServerListCache $result.ServerList }
-        Set-DhcpFindAnswer @($result.Answers)
+        # A read that began before the DHCP tab's Actualiser cleared the caches (Clear-DhcpCache) doesn't write what it
+        # knew back: its card is shown, but the old list and the old failures aren't kept over the new ones.
+        if (Test-ComputerDhcpCacheMark $state['DhcpMark']) {
+            if ($result.ServerList) { Set-DhcpServerListCache $result.ServerList }
+            Set-DhcpFindAnswer @($result.Answers)
+        }
         $state.Dhcp = @{ Result = $result; Problem = '' }
     }
     else {
@@ -982,6 +1040,6 @@ function Show-ComputerDetail($Computer, $Owner, $Icon) {
     }
     # Dhcp: the Réseau (DHCP) card's read (Get-ComputerDhcpCard says what it shows), kept here for the body's rebuilds.
     Show-DetailWindow @{ Row = $row; Detail = $null; Update = 'Update-ComputerDetail'; Read = 'Get-ComputerDetailRead'; CopyText = 'Get-ComputerDetailText'
-                         Dhcp = $null; DhcpStarted = $false; DhcpReading = $false; DhcpAgain = $false; Refresh = $false } `
+                         Dhcp = $null; DhcpStarted = $false; DhcpReading = $false; DhcpAgain = $false; DhcpMark = $null; Refresh = $false } `
         'computer_detail' ((Tr 'Propriétés de {0}') -f $row.Name) $Owner $Icon -Glyph 'monitor'
 }

@@ -5,7 +5,7 @@
 ### DHCP
 - **Une page DHCP (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point une étendue est pleine** : les serveurs DHCP autorisés dans l'AD, leurs étendues avec leur taux d'utilisation, et les baux et les réservations de l'étendue choisie.
   - Chaque serveur a une case : un serveur décoché n'est jamais interrogé. Deux serveurs en basculement n'en ont qu'une. Le choix est gardé dans `parametres.json`.
-  - Les baux et les réservations ont une colonne **Emplacement AD**, affichée par défaut (**Colonnes** la masque) : l'OU de l'ordinateur de ce nom, avec **Désactivé**, ou **Absent d'AD**.
+  - Les baux et les réservations ont une colonne **Emplacement AD**, affichée par défaut (**Colonnes** la masque) : l'OU de l'ordinateur de ce nom (précédée de son domaine quand la forêt en a plusieurs), avec **Désactivé**, ou **Absent d'AD**.
   - **Ouvrir l'ordinateur**, ou un double-clic, ouvre ses **Propriétés**. **Copier**, **Exporter**, **Colonnes**, **Filtres** et **Filtrer les résultats** marchent comme sur les autres pages.
 - **Une recherche trouve une adresse IP, une adresse MAC (avec ou sans séparateurs) ou un nom** dans les serveurs cochés. Une adresse IP complète ne lit que les étendues qui peuvent la contenir.
 - **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. **Voir dans DHCP** cherche cette adresse dans la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.

@@ -14,7 +14,8 @@
 # server, scope, address, MAC address, host name or user. The servers are numbered (Server 1, 2...) in the order AD lists them,
 # and the scopes in the order each server gives them. An error is its types and codes, never its message. Read the output
 # once before you paste it. It's also in %TEMP%\DhcpProbe.txt, line by line, should the window close. -Detail adds the
-# errors' own messages on screen, which name servers: for you, not to paste.
+# errors' own messages on screen, which name servers: for you, not to paste; it does nothing when the output is redirected
+# or piped (`> file`, `| clip`), which would keep them.
 #
 # It ends with a time limit for each of Dhcp.ps1's four reads (the list of servers, a server, a scope, an address): three times
 # what it measured, up to a multiple of 10 seconds, and never under the limit Dhcp.ps1 has today.
@@ -72,10 +73,13 @@ function Get-InnerFailure($Failure) {
 }
 
 function Get-FailureId($Failure) {
-    # An error's id, when it's an identifier and a command's name: the id of an error thrown as a text is that text.
+    # An error's id, when it's an identifier and a command's name: the id of an error thrown as a text is that text. The
+    # DhcpServer cmdlets give « DHCP 20013,Get-DhcpServerv4Lease » (the DHCP server's own code), « WIN32 5,Get-DhcpServerv4Scope »
+    # or « Windows System Error 1168,… » (Windows'): a code and its command, with a space, which says what the error was
+    # even when it came through the compatibility session without its CIM data.
     $record = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure }
               elseif ($Failure -is [System.Management.Automation.IContainsErrorRecord]) { $Failure.ErrorRecord }
-    if ($record -and $record.FullyQualifiedErrorId -match '^\w+,[\w.]+$') { $record.FullyQualifiedErrorId }
+    if ($record -and $record.FullyQualifiedErrorId -match '^(?:(?:DHCP|WIN32|Windows System Error) \d{1,10}|\w+),[\w.-]+$') { $record.FullyQualifiedErrorId }
 }
 
 function Format-Failure($Failure) {
@@ -97,10 +101,17 @@ function Format-Failure($Failure) {
         $data = $item.PSObject.Properties['ErrorData']
         if ($data -and $data.Value -and $data.Value.PSObject.Properties['CimInstanceProperties']) {
             $code = $data.Value.CimInstanceProperties['error_Code']
-            if ($code -and $null -ne $code.Value) { $text += ' error_Code=0x{0:X8}' -f ([int64]$code.Value -band 0xFFFFFFFFL) }
+            if ($code -and $null -ne $code.Value) { $text += ' error_Code=0x{0:X8} ({1})' -f ([int64]$code.Value -band 0xFFFFFFFFL), ([int64]$code.Value -band 0xFFFFFFFFL) }
         }
         $remote = $item.PSObject.Properties['SerializedRemoteException']
-        if ($remote -and $remote.Value) { $text += " remote=$((@($remote.Value.PSObject.TypeNames)[0]) -replace '^Deserialized\.')" }
+        if ($remote -and $remote.Value) {
+            $text += " remote=$((@($remote.Value.PSObject.TypeNames)[0]) -replace '^Deserialized\.')"
+            # Through the compatibility session the CIM error is a copy, a property bag, whose error_Code is still in it.
+            if ($remote.Value.PSObject.Properties['ErrorData'] -and $remote.Value.ErrorData.PSObject.Properties['CimInstanceProperties']) {
+                $remoteCode = $remote.Value.ErrorData.CimInstanceProperties['error_Code']
+                if ($remoteCode -and $null -ne $remoteCode.Value) { $text += ' remote error_Code={0}' -f ([int64]$remoteCode.Value -band 0xFFFFFFFFL) }
+            }
+        }
         $parts.Add($text)
         $id = Get-FailureId $item
         if ($id -and -not $ids.Contains($id)) { $ids.Add($id) }
@@ -115,16 +126,19 @@ function Get-FailureMessage($Failure) {
     $item.Message
 }
 
-function Get-FailureKind($Failure) {
+function Get-FailureKind {
     # What Dhcp.ps1 makes of an error (Errors.ps1's Get-ErrorKind, and Get-DhcpFailureReason's order): 'module' (a command
-    # that isn't there), 'stale DNS', 'access denied', 'WinRM', 'RPC', 'namespace' (a code it knows, that has no words of its
-    # own), 'not found' (none of those, and the DHCP server's own answer that there's nothing: ERROR_NOT_FOUND, 1168 or
-    # 0x80070490, or one of its codes from 20000 to 20999, as Test-DhcpNotFound), or '' for an error with no code it knows.
+    # that isn't there), 'stale DNS', 'access denied', 'RPC' (1722: the server doesn't answer; the cmdlets use RPC, never
+    # WinRM), 'service stopped' (1753: its DHCP Server service isn't running), 'namespace' (a code it knows, that has no words
+    # of its own), 'not found' (none of those, and a code Dhcp.ps1's Test-DhcpNotFound reads as nothing there for the call:
+    # for an address (-For lease, the default) 20016, 20013 and 1168, for the failover (-For failover) 1168, 259, 20114,
+    # 20115, 1717 and 1745), or '' for an error with no code it knows.
     # By the codes and types in it, never by its message, which is in Windows' language: a code is a number in an exception
     # or a CIM error, or in an id (0x80070490, 'DHCP 20013,Get-DhcpServerv4Lease', 'WIN32 1168,...'). Dhcp.ps1 takes 'not found', on a
     # call that may find nothing (a server without failover, an address without a lease), for nothing found, and any
     # other for a failure.
-    $codes = @{ 5L = 'access denied'; 1722L = 'RPC'; 0x80041003L = 'access denied'; 0x80338012L = 'WinRM'; 0x8004100EL = 'namespace'; 0x80090322L = 'stale DNS' }
+    param($Failure, [string]$For = 'lease')
+    $codes = @{ 5L = 'access denied'; 1722L = 'RPC'; 1753L = 'service stopped'; 0x80041003L = 'access denied'; 0x8004100EL = 'namespace'; 0x80090322L = 'stale DNS' }
     $kinds = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[int64]]::new()
     $pending = [System.Collections.Generic.Queue[object]]::new()
@@ -178,9 +192,10 @@ function Get-FailureKind($Failure) {
         # An HRESULT of FACILITY_WIN32 holds a Win32 code: 0x800706BA is 1722.
         if (($value -band 0xFFFF0000L) -eq 0x80070000L) { $value = $value -band 0xFFFF }
         if ($codes.ContainsKey($value)) { $kinds.Add($codes[$value]) }
-        if ($value -eq 1168 -or ($value -ge 20000 -and $value -le 20999)) { $kinds.Add('not found') }
+        $nothing = if ($For -eq 'failover') { 1168, 259, 20114, 20115, 1717, 1745 } else { 1168, 20013, 20016 }
+        if ($value -in $nothing) { $kinds.Add('not found') }
     }
-    foreach ($kind in 'module', 'stale DNS', 'access denied', 'WinRM', 'RPC', 'namespace', 'not found') { if ($kind -in $kinds) { return $kind } }
+    foreach ($kind in 'module', 'stale DNS', 'access denied', 'RPC', 'service stopped', 'namespace', 'not found') { if ($kind -in $kinds) { return $kind } }
     ''
 }
 
@@ -202,6 +217,8 @@ if ($ScopeId -and (-not [System.Net.IPAddress]::TryParse($ScopeId, [ref]$wanted)
     exit 1
 }
 if ($wanted) { $ScopeId = $wanted.ToString() }
+# -Detail only for a person at a console: what a redirection or a pipe keeps is pasted elsewhere.
+$script:ShowDetail = [bool]$Detail -and -not [Console]::IsOutputRedirected
 
 Add-Hidden $Server 'server'
 Add-Hidden ($Server -split '\.')[0] 'server'
@@ -327,8 +344,8 @@ function Invoke-Step([scriptblock]$Script, [hashtable]$With = @{}, [int]$Seconds
 }
 
 function Get-Why($Step) {
-    # Why a step failed, in the kinds Dhcp.ps1 words its failures by: access denied, WinRM, RPC, a stale DNS record, the
-    # module; any other is « other » with the error's type.
+    # Why a step failed, in the kinds Dhcp.ps1 words its failures by: access denied, RPC (the server doesn't answer), the
+    # DHCP Server service stopped, a stale DNS record, the module; any other is « other » with the error's type.
     if ($Step.TimedOut) { return 'no answer in time' }
     # A step marked « NOT RUN », after the runspace was abandoned, has no error.
     if (-not $Step.Failure) { return 'not run' }
@@ -337,21 +354,22 @@ function Get-Why($Step) {
     "other ($((Get-FailureException $Step.Failure).GetType().Name))"
 }
 
-function Write-Step([string]$Label, $Step, [string]$Found, [switch]$MayFindNothing) {
+function Write-Step([string]$Label, $Step, [string]$Found, [switch]$MayFindNothing, [string]$For = 'lease') {
     # A step's line: how long it took, then what it found, or why not and what Dhcp.ps1 makes of it. A call that may find
-    # nothing (-MayFindNothing) and throws says whether Dhcp.ps1 reads its error as nothing or as a failure. After one that
-    # kept the runspace, a new one.
+    # nothing (-MayFindNothing; $For is what it looks for, lease or failover: the codes that say so differ) and throws says
+    # whether Dhcp.ps1 reads its error as nothing or as a failure. After one that kept the runspace, a new one.
     $text = if ($Step.Ok) { $Found } else { $Step.Text }
     if (-not $Step.Ok -and $Step.Failure) {
-        $kind = Get-FailureKind $Step.Failure
+        $kind = Get-FailureKind $Step.Failure $For
         $text += if ($MayFindNothing -and $kind -eq 'not found') { '  -> Dhcp.ps1 reads it as: nothing found' }
                  elseif ($MayFindNothing) { "  -> Dhcp.ps1 reads it as a FAILURE: $(Get-Why $Step)" }
                  else { "  -> $(Get-Why $Step)" }
     }
     if ($Step.Warnings) { $text += " ($($Step.Warnings) warning(s))" }
     Write-Line ('  {0,-44} {1,7} ms  {2}' -f $Label, $Step.Ms, $text)
-    # To the screen only, never in the pipeline: the message names servers, and `| clip` or `> file` would keep it.
-    if ($Detail -and $Step.Failure) { Write-Host "      (don't paste) $(Get-FailureMessage $Step.Failure)" }
+    # To the screen only, never in the pipeline: the message names servers. Not when the output is redirected: under
+    # `pwsh -File`, Write-Host goes to the process's output, which `> file` and `| clip` keep (ShowDetail).
+    if ($script:ShowDetail -and $Step.Failure) { Write-Host "      (don't paste) $(Get-FailureMessage $Step.Failure)" }
     if ($script:Stuck) { Restore-Probe }
 }
 
@@ -367,7 +385,12 @@ function Write-Shape($Shape, [string]$Name = 'Dhcp.ps1 reads') {
 # read), and the scope whose leases were read.
 $script:State = @{ Ready = $false; ImportMs = 0; ImportProxy = $false; Servers = [System.Collections.Generic.List[object]]::new(); Largest = $null; Reads = [ordered]@{ list = @(); server = @(); scope = @(); find = @() } }
 
-$script:ImportScript = { Import-Module -Name DhcpServer -Global -ErrorAction Stop }
+# As Dhcp.ps1's Import-DhcpModule loads it: natively first (-SkipEditionCheck: the module's manifest declares no edition, and
+# PowerShell 7 would load it through the Windows PowerShell compatibility session), by name if that fails.
+$script:ImportScript = {
+    try { Import-Module -Name DhcpServer -Global -SkipEditionCheck -ErrorAction Stop }
+    catch { Import-Module -Name DhcpServer -Global -ErrorAction Stop }
+}
 
 function Restore-Probe {
     # A new runspace, with the module loaded, after a call that kept the one before. Three at most.
@@ -419,26 +442,53 @@ function Show-Module {
         })
     if (-not $step.Ok -or -not $module.Count) { Write-Line '  Stopped: no DhcpServer module to read with (RSAT: DHCP Server Tools).'; return }
 
-    # As Dhcp.ps1 loads it, in each of its runspaces: by name, global.
+    # As Dhcp.ps1 loads it, in each of its runspaces: global, natively first, by name if that fails.
     $step = Invoke-Step -Seconds ($Limit * 2) -Script {
-        Import-Module -Name DhcpServer -Global -ErrorAction Stop
+        try { Import-Module -Name DhcpServer -Global -SkipEditionCheck -ErrorAction Stop }
+        catch { Import-Module -Name DhcpServer -Global -ErrorAction Stop }
         $loaded = Get-Module -Name DhcpServer
+        # The powershell.exe children of this process: one for each runspace that loaded the module through the compatibility
+        # session (about 160 MB each).
+        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue | Where-Object Name -eq 'powershell.exe')
         [pscustomobject]@{
             Type = "$($loaded.ModuleType)"; Version = "$($loaded.Version)"
             # Through Windows PowerShell, the module's objects would only be copies of its own.
             Proxy = [bool](Get-PSSession -Name WinPSCompatSession -ErrorAction SilentlyContinue)
             Cmdlet = [bool](Get-Command Get-DhcpServerInDC -ErrorAction SilentlyContinue)
+            # The cmdlets call the DHCP WMI provider on this PC (RSAT's), which asks the server over RPC.
+            LocalProvider = [bool](Get-CimClass -Namespace root/Microsoft/Windows/DHCP -ClassName PS_DhcpServerv4Lease -ErrorAction SilentlyContinue)
+            Children = $children.Count
+            ChildMB = [int](($children | Measure-Object WorkingSetSize -Sum).Sum / 1MB)
         }
     }
     $loaded = $step.Value
     Write-Step 'DhcpServer module loaded' $step $(if ($loaded) {
-            "loads $(if ($loaded.Proxy) { 'through the Windows PowerShell compatibility session' } else { 'natively' }); ModuleType $(Hide-Name $loaded.Type), version $($loaded.Version), Get-DhcpServerInDC: $($loaded.Cmdlet)"
+            "loads $(if ($loaded.Proxy) { 'through the Windows PowerShell compatibility session' } else { 'natively' }); ModuleType $(Hide-Name $loaded.Type), version $($loaded.Version), Get-DhcpServerInDC: $($loaded.Cmdlet); local WMI provider: $($loaded.LocalProvider); powershell.exe children: $($loaded.Children), $($loaded.ChildMB) MB"
         })
     if (-not $step.Ok) { Write-Line '  Stopped: the module is there but does not load.'; return }
     if (-not $loaded.Cmdlet) { Write-Line '  Stopped: the module loaded without Get-DhcpServerInDC.'; return }
     $script:State.ImportMs = $step.Ms
     $script:State.ImportProxy = $loaded.Proxy
     $script:State.Ready = $true
+    # What each of Dhcp.ps1's runspaces pays: the module loaded natively in a runspace of its own, with a call to prove it.
+    $runspace = [runspacefactory]::CreateRunspace()
+    $runspace.Open()
+    $shell = [powershell]::Create()
+    $shell.Runspace = $runspace
+    $null = $shell.AddScript({
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            Import-Module DhcpServer -SkipEditionCheck -Global -ErrorAction Stop
+            $ms = $watch.ElapsedMilliseconds
+            $entries = @(Get-DhcpServerInDC -ErrorAction Stop)
+            "loads natively in $ms ms, ModuleType $((Get-Module DhcpServer).ModuleType), $($entries.Count) entry(ies), DnsName type $(if ($entries.Count) { $entries[0].DnsName.GetType().Name })"
+        })
+    $handle = $shell.BeginInvoke()
+    Write-Line ('  {0,-44} {1}' -f 'DhcpServer with -SkipEditionCheck', $(if ($handle.AsyncWaitHandle.WaitOne($Limit * 2000)) {
+                try { @($shell.EndInvoke($handle))[-1] } catch { "FAILS $(Hide-Name (Format-Failure $(if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_ })))" }
+            }
+            else { 'no answer' }))
+    $shell.Dispose()
+    $runspace.Dispose()
 }
 
 function Show-List {
@@ -448,11 +498,20 @@ function Show-List {
             $name = "$($each.DnsName)".Trim().TrimEnd('.').ToLowerInvariant()
             if ($name) { [pscustomobject]@{ Name = $name; Address = "$($each.IPAddress)" } }
         }
-        [pscustomobject]@{ Entries = $found.Count; Servers = @($servers | Sort-Object Name -Unique); Shape = $(if ($found.Count) { Get-Shape $found 'DnsName', 'IPAddress' } else { [pscustomobject]@{ Present = @(); Missing = @() } }) }
+        [pscustomobject]@{
+            Entries = $found.Count; Servers = @($servers | Sort-Object Name -Unique); Shape = $(if ($found.Count) { Get-Shape $found 'DnsName', 'IPAddress' } else { [pscustomobject]@{ Present = @(); Missing = @() } })
+            # The entries Dhcp.ps1 doesn't read (ConvertTo-DhcpServer keeps dotted DNS names that aren't addresses), and a
+            # server listed twice.
+            EmptyName = @($found | Where-Object { -not "$($_.DnsName)".Trim() }).Count
+            AddressName = @($found | Where-Object { "$($_.DnsName)" -match '^\d{1,3}(\.\d{1,3}){3}$' }).Count
+            ShortName = @($found | Where-Object { "$($_.DnsName)" -and "$($_.DnsName)" -notmatch '\.' }).Count
+            Multi = @($found | Group-Object { "$($_.DnsName)".Trim().TrimEnd('.').ToLowerInvariant() } | Where-Object Count -gt 1).Count
+        }
     }
     $list = $step.Value
     Write-Step 'Get-DhcpServerInDC' $step $(if ($list) { "$(@($list.Servers).Count) server(s), $($list.Entries) entry(ies)" })
     if ($list) { Write-Shape $list.Shape }
+    if ($list) { Write-Line "      entries: $($list.EmptyName) without a name, $($list.AddressName) named by an address, $($list.ShortName) by a short name (Dhcp.ps1 reads none of them); $($list.Multi) server(s) listed more than once" }
     Add-Read 'list' @($step)
     $known = @(if ($list) { $list.Servers })
     # Every name and address the servers have, never to be printed.
@@ -462,6 +521,11 @@ function Show-List {
         # One server, as asked: the list's, whichever way it's named, else the name as given.
         $given = $Server.Trim().TrimEnd('.').ToLowerInvariant()
         $match = @($known | Where-Object { $_.Name -eq $given -or ($_.Name -split '\.')[0] -eq $given -or $_.Address -eq $given })
+        # An address AD doesn't list isn't read: the credentials of whoever runs this would go to whoever holds it (NTLM).
+        if (-not $match.Count -and [System.Net.IPAddress]::TryParse($given, [ref]$null)) {
+            Write-Line '  -Server is an address that AD does not list: give the server''s name (or an address AD lists).'
+            return
+        }
         $known = if ($match.Count) { @($match[0]) } else { @([pscustomobject]@{ Name = $given; Address = '' }) }
         Write-Line "      only the server asked for with -Server$(if (-not $match.Count) { ' (AD does not list it)' })"
     }
@@ -484,7 +548,10 @@ function Show-Server($Entry) {
         $scopes = foreach ($row in $rows) {
             $start = ConvertTo-AddressNumber "$($row.StartRange)"
             $end = ConvertTo-AddressNumber "$($row.EndRange)"
-            [pscustomobject]@{ Id = "$($row.ScopeId)"; Active = ("$($row.State)" -eq 'Active'); Start = $start; End = $end; Size = $(if ($null -ne $start -and $null -ne $end) { [int64]$end - [int64]$start + 1 } else { 0 }) }
+            [pscustomobject]@{
+                Id = "$($row.ScopeId)"; Active = ("$($row.State)" -eq 'Active'); Start = $start; End = $end; Size = $(if ($null -ne $start -and $null -ne $end) { [int64]$end - [int64]$start + 1 } else { 0 })
+                Hours = $(try { ([timespan]$row.LeaseDuration).TotalHours } catch { 0 })
+            }
         }
         # What Dhcp.ps1 does with them: the addresses read as text, the lease duration as a time span.
         $converts = $true
@@ -512,17 +579,22 @@ function Show-Server($Entry) {
         return
     }
 
-    $step = Invoke-Step -With $with -Script {
-        param([string]$Name)
+    $sizes = @{}
+    foreach ($each in @($scopes.Scopes)) { $sizes["$($each.Id)"] = [int64]$each.Size }
+    $step = Invoke-Step -With @{ Name = $Entry.Name; Sizes = $sizes } -Script {
+        param([string]$Name, [hashtable]$Sizes)
         $rows = @(Get-DhcpServerv4ScopeStatistics -ComputerName $Name -ErrorAction Stop)
         $first = if ($rows.Count) { $rows[0] }
+        # Whether what's free and what's in use fall short of the range: the exclusions are neither (the server's own count).
+        $short = @($rows | Where-Object { $Sizes.ContainsKey("$($_.ScopeId)") -and ([int64]$_.AddressesFree + [int64]$_.AddressesInUse) -lt $Sizes["$($_.ScopeId)"] }).Count
+        $super = @($rows | Where-Object { "$($_.SuperscopeName)" }).Count
         # The figures Dhcp.ps1 reads, by the name each has: the module's (InUse) or the CIM object's (AddressesInUse).
         $figures = foreach ($pair in @('InUse', 'AddressesInUse'), @('Free', 'AddressesFree'), @('Reserved', 'ReservedAddress'), @('PercentageInUse', 'PercentageInUse')) {
             $via = ''
             foreach ($each in $pair) { if (-not $via -and $first -and $first.PSObject.Properties[$each] -and $null -ne $first.$each) { $via = $each } }
             "$($pair[0]) via $(if ($via) { $via } else { 'NOTHING' })"
         }
-        [pscustomobject]@{ Count = $rows.Count; Names = $(if ($first) { Get-PropertyName $first } else { @() }); Figures = @($figures) }
+        [pscustomobject]@{ Count = $rows.Count; Names = $(if ($first) { Get-PropertyName $first } else { @() }); Figures = @($figures); Short = $short; Super = $super }
     }
     $steps.Add($step)
     $stats = $step.Value
@@ -530,12 +602,26 @@ function Show-Server($Entry) {
     if ($stats -and $stats.Count) {
         Write-Line "      property names: $(Hide-Name ($stats.Names -join ', '))"
         Write-Line "      figures Dhcp.ps1 reads: $(Hide-Name ($stats.Figures -join '; '))"
+        Write-Line "      scopes where free + in use < range size (exclusions not counted as free): $($stats.Short) of $($stats.Count); in a superscope: $($stats.Super)"
     }
     if (-not $step.Ok) {
         $Entry.Why = Get-Why $step
         Write-Line '      (the failover not tried: Dhcp.ps1''s read stops at the first call that fails)'
         return
     }
+
+    # Whether a scope with no reservation answers nothing or throws: Dhcp.ps1 reads a scope's reservations with its leases.
+    $step = Invoke-Step -With $with -Script {
+        param([string]$Name)
+        $none = 0; $ok = 0
+        $threw = [System.Collections.Generic.List[string]]::new()
+        foreach ($id in @(Get-DhcpServerv4Scope -ComputerName $Name -ErrorAction Stop | Select-Object -First 20 | ForEach-Object { "$($_.ScopeId)" })) {
+            try { $n = @(Get-DhcpServerv4Reservation -ComputerName $Name -ScopeId $id -ErrorAction Stop).Count; $ok++; if (-not $n) { $none++ } }
+            catch { $threw.Add("$($_.FullyQualifiedErrorId)") }
+        }
+        [pscustomobject]@{ Ok = $ok; None = $none; Threw = @($threw | Sort-Object -Unique) }
+    }
+    Write-Step 'Get-DhcpServerv4Reservation, up to 20 scopes' $step $(if ($step.Value) { "$($step.Value.Ok) answered, $($step.Value.None) with none; threw: $(if ($step.Value.Threw.Count) { Hide-Name ($step.Value.Threw -join '; ') } else { 'none' })" })
 
     $step = Invoke-Step -With $with -Script {
         param([string]$Name)
@@ -555,13 +641,13 @@ function Show-Server($Entry) {
     Write-Step 'Get-DhcpServerv4Failover' $step $(if ($failover) {
             if ($failover.Count) { "$($failover.Count) relationship(s), mode $(Hide-Name ($failover.Modes -join '/')), state $(Hide-Name ($failover.States -join '/')), $($failover.ScopeCounts -join '+') scope(s)" }
             else { 'nothing returned: no failover' }
-        }) -MayFindNothing
+        }) -MayFindNothing -For failover
     if ($failover -and $failover.Count) {
         Write-Shape $failover.Shape
         Write-Line "      the partner is written as: $($failover.Partner -join ', ')"
     }
     if ($step.Ok) { $Entry.Failover = if ($failover.Count) { "$($failover.Count) relationship(s)" } else { 'no failover (the call returns nothing)' } }
-    elseif ((Get-FailureKind $step.Failure) -ne 'not found') { $Entry.Failover = "the failover read FAILS ($(Get-Why $step))"; $Entry.Why = Get-Why $step; return }
+    elseif ((Get-FailureKind $step.Failure 'failover') -ne 'not found') { $Entry.Failover = "the failover read FAILS ($(Get-Why $step))"; $Entry.Why = Get-Why $step; return }
     else { $Entry.Failover = 'no failover (the call throws, read as none)' }
     $Entry.Readable = $true
     Add-Read 'server' @($steps) @($step)
@@ -601,8 +687,8 @@ function Show-Scope {
     $script:State.Largest = $target
     $steps = [System.Collections.Generic.List[object]]::new()
 
-    $step = Invoke-Step -With @{ Name = $entry.Name; Id = $target.Scope.Id; Start = [uint32]$target.Scope.Start; End = [uint32]$target.Scope.End } -Script {
-        param([string]$Name, [string]$Id, [uint32]$Start, [uint32]$End)
+    $step = Invoke-Step -With @{ Name = $entry.Name; Id = $target.Scope.Id; Start = [uint32]$target.Scope.Start; End = [uint32]$target.Scope.End; Hours = [double]$target.Scope.Hours } -Script {
+        param([string]$Name, [string]$Id, [uint32]$Start, [uint32]$End, [double]$Hours)
         $rows = @(Get-DhcpServerv4Lease -ComputerName $Name -ScopeId $Id -AllLeases -ErrorAction Stop)
         $states = foreach ($group in @($rows | Group-Object { "$($_.AddressState)" } | Sort-Object Count -Descending)) { "$($group.Name) $($group.Count)" }
         $taken = [System.Collections.Generic.HashSet[uint32]]::new()
@@ -631,9 +717,22 @@ function Show-Scope {
         # A reservation with no lease (InactiveReservation), which the lookup of an address by Propriétés' card drops.
         $idle = @($rows | Where-Object { "$($_.AddressState)" -eq 'InactiveReservation' } | Select-Object -First 1)
         $global:ProbeIdle = if ($idle.Count) { "$($idle[0].IPAddress)" } else { $null }
+        # The time zone and the odd values: an expiry is UTC on the wire, so an Active lease already past, or an Expired one still
+        # ahead, is a shift; a year before 1980 or after 9000 is what Dhcp.ps1 reads as no expiry.
+        $now = [datetime]::Now
+        $dated = @($rows | Where-Object { $null -ne $_.LeaseExpiryTime })
+        $kinds = @($dated | ForEach-Object { ([datetime]$_.LeaseExpiryTime).Kind } | Sort-Object -Unique) -join '/'
+        $activePast = @($dated | Where-Object { "$($_.AddressState)" -eq 'Active' -and [datetime]$_.LeaseExpiryTime -lt $now }).Count
+        $expiredAhead = @($dated | Where-Object { "$($_.AddressState)" -eq 'Expired' -and [datetime]$_.LeaseExpiryTime -gt $now }).Count
+        $odd = @($dated | Where-Object { ([datetime]$_.LeaseExpiryTime).Year -lt 1980 -or ([datetime]$_.LeaseExpiryTime).Year -gt 9000 }).Count
+        $latest = [Math]::Round([double](@($dated | Where-Object { "$($_.AddressState)" -eq 'Active' } | ForEach-Object { ([datetime]$_.LeaseExpiryTime - $now).TotalHours }) | Measure-Object -Maximum).Maximum, 1)
+        $undated = @($rows | Where-Object { $null -eq $_.LeaseExpiryTime } | Group-Object { "$($_.AddressState)/$($_.ClientType)" } | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '
+        $idLengths = @($rows | Group-Object { @("$($_.ClientId)" -split '-').Count } | Sort-Object Count -Descending | ForEach-Object { "$($_.Name)B $($_.Count)" }) -join ', '
+        $bad = @($rows | Where-Object { "$($_.HostName)" -eq 'BAD_ADDRESS' }).Count
         [pscustomobject]@{
             Count = $rows.Count; States = @($states); WithDomain = $withDomain; WithoutDomain = $withoutDomain; NoName = $noName; Dashed = $dashed; NoExpiry = $noExpiry
             Converts = $converts
+            Time = "expiry Kind $kinds; Active already past: $activePast; Expired still ahead: $expiredAhead; year <1980 or >9000: $odd; latest active in $latest h (scope duration $Hours h; UTC offset here $([TimeZoneInfo]::Local.GetUtcOffset([datetime]::Now).TotalHours) h); no expiry, by state/client type: $undated; client ID lengths: $idLengths; BAD_ADDRESS: $bad"
             Shape = $(if ($rows.Count) { Get-Shape $rows 'IPAddress', 'ScopeId', 'ClientId', 'HostName', 'AddressState', 'LeaseExpiryTime', 'Description' })
         }
     }
@@ -645,6 +744,7 @@ function Show-Scope {
         Write-Shape $leases.Shape
         Write-Line "      host names: $($leases.WithDomain) with a domain, $($leases.WithoutDomain) without, $($leases.NoName) with none; ClientId as dashed pairs: $($leases.Dashed)/$($leases.Count); no expiry: $($leases.NoExpiry)"
         Write-Line "      as Dhcp.ps1 converts them (the address as text, the expiry as [datetime]): $(if ($leases.Converts) { 'works' } else { 'FAILS' })"
+        Write-Line "      $($leases.Time)"
     }
 
     $step = Invoke-Step -With @{ Name = $entry.Name; Id = $target.Scope.Id } -Script {
@@ -737,6 +837,7 @@ function Show-Summary {
 
 function Invoke-Probe {
     Write-Line 'DHCP probe 1. Read it once before you paste it: no server, address, MAC address or name should be in it.'
+    if ($Detail -and -not $script:ShowDetail) { Write-Line '(-Detail ignored: the output is redirected or piped, and the errors'' messages name servers.)' }
     Write-Line
     Write-Line '== PowerShell and the DhcpServer module'
     try { Show-Module } catch { Write-Line "  PROBE ERROR, line $($_.InvocationInfo.ScriptLineNumber): $(Hide-Name (Format-Failure $_))" }

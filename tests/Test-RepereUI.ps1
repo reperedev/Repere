@@ -7352,11 +7352,10 @@ function Show-DhcpPage {
 
 function Find-DhcpRailItem([string]$Name, [string]$Type) {
     # A box (CheckBox) or a scope (Button) of the DHCP page's rail by the name it reads, or $null: the groups and the scopes
-    # carry ids made of their keys, which a test shouldn't spell.
-    $condition = [System.Windows.Automation.AndCondition]::new(
-        [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Name),
-        [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$Type))
-    $window.FindFirst($Descendants, $condition)
+    # carry ids made of their keys, which a test shouldn't spell. What a screen reader hears starts with that name and goes
+    # on after a comma (« DHCP-01 ⇄ DHCP-02, basculement », « Wi-Fi invités, 10.0.4.0/22, remplie à 40 % »).
+    $condition = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$Type)
+    @($window.FindAll($Descendants, $condition) | Where-Object { $_.Current.Name -ceq $Name -or $_.Current.Name.StartsWith("$Name, ", [System.StringComparison]::Ordinal) })[0]
 }
 
 function Wait-DhcpRail {
@@ -7389,7 +7388,7 @@ function Search-Dhcp([string]$Text) {
     Set-Text 'dhcp_query' $Text
     (Find-Control 'dhcp_query').SetFocus()
     Send-Key 0x0D
-    $null = Wait-Until { $count = (Find-Control 'dhcp_count').Current.Name; $count -match 'étendues lues : (\d+) sur (\d+)$' -and $Matches[1] -eq $Matches[2] } 30 250
+    $null = Wait-Until { $count = (Find-Control 'dhcp_count').Current.Name; $count -match 'étendues lues : (\d+) sur (\d+)(?:, dont \d+ illisibles?)?(?: · lu à \d\d:\d\d)?$' -and $Matches[1] -eq $Matches[2] } 30 250
 }
 
 function Test-DhcpPage {
@@ -7476,7 +7475,7 @@ function Test-DhcpPage {
         $rows = @(Get-DialogRow (Find-Control 'dhcp_grid'))
         if ($rows.Count -ne 1 -or $rows[0] -notmatch 'ORD-01' -or $rows[0] -notmatch 'DHCP-01' -or $rows[0] -notmatch 'Postes') { $problems.Add("the address's rows: $($rows -join ' // ')") }
         $count = (Find-Control 'dhcp_count').Current.Name
-        if ($count -notmatch '^1 bail · étendues lues : (\d+) sur \1$') { $problems.Add("the count says '$count'") }
+        if ($count -notmatch '^1 bail · étendues lues : (\d+) sur \1 · lu à \d\d:\d\d$') { $problems.Add("the count says '$count'") }
         Search-Dhcp '0a:12:01'
         $rows = @(Get-DialogRow (Find-Control 'dhcp_grid'))
         if (-not @($rows | Where-Object { $_ -match '00-15-5D-0A-12-01' }).Count) { $problems.Add("the MAC's rows: $($rows -join ' // ')") }
