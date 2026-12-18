@@ -1063,7 +1063,7 @@ Describe 'The page end to end, on the fake servers' {
         $rows = @($script:DhcpPage.Leases.Rows)
         $ord = @($rows | Where-Object { $_.Name -eq 'ORD-01' })[0]
         $ord.ADKind | Should -Be 'Found'
-        $ord.ADText | Should -BeExactly 'Postes'
+        $ord.ADText | Should -BeExactly 'demo.local/Postes'
         $ord.ADComputer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
         @($rows | Where-Object { $_.ADKind -eq '' }).Count | Should -Be 0 -Because 'AD has answered for every name'
     }

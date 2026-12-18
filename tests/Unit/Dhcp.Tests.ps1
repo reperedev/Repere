@@ -1483,19 +1483,24 @@ Describe 'The names looked up in AD' {
         $read.Problems.Count | Should -Be 0
         $one = Get-Match $read 'ord-01.demo.local'
         $one.ADKind | Should -BeExactly 'Found'
-        $one.ADText | Should -BeExactly 'Postes'
-        (Get-Match $read 'ORD-04').ADText | Should -BeExactly 'Kiosques › Communs-Kiosques'
-        (Get-Match $read 'ord-11.demo.local').ADText | Should -BeExactly 'Postes › Communs › Communs-Entree'
+        $one.ADText | Should -BeExactly 'demo.local/Postes'
+        (Get-Match $read 'ORD-04').ADText | Should -BeExactly 'demo.local/Kiosques/Communs-Kiosques'
+        (Get-Match $read 'ord-11.demo.local').ADText | Should -BeExactly 'demo.local/Postes/Communs/Communs-Entree'
         $read.Matches.Count | Should -Be 3
         $read.PSObject.Properties.Name | Should -Be 'Matches', 'Problems', 'ReadAt'
         $one.PSObject.Properties.Name | Should -Be 'Name', 'ADKind', 'ADText', 'ADComputer'
     }
 
+    It 'With one domain in the forest, the place alone; with several, its domain too, so that two of the same name in two domains differ' {
+        (Get-Match (Read-DhcpADMatch 'ord-11.demo.local' @('demo.local') 'demo.local' $script:Now.Date $script:SpecsPath) 'ord-11.demo.local').ADText | Should -BeExactly 'Postes › Communs › Communs-Entree'
+        (Get-Match (Read-Match 'ord-01.nord.demo.local') 'ord-01.nord.demo.local').ADText | Should -BeExactly 'nord.demo.local/Postes'
+        (Get-Match (Read-Match 'ord-01.demo.local') 'ord-01.demo.local').ADText | Should -BeExactly 'demo.local/Postes'
+    }
     It 'A computer that is off in AD says so, and is still found' {
         $read = Read-Match 'ord-05.demo.local'
         $match = Get-Match $read 'ord-05.demo.local'
         $match.ADKind | Should -BeExactly 'Disabled'
-        $match.ADText | Should -BeExactly 'Postes › Communs · Désactivé'
+        $match.ADText | Should -BeExactly 'demo.local/Postes/Communs · Désactivé'
         $match.ADComputer.IsOn | Should -BeFalse
     }
 
@@ -1542,7 +1547,7 @@ Describe 'The names looked up in AD' {
         }
         $read = Read-Match 'poste-comptabilite-01.demo.local', 'POSTE-COMPTABILITE-02'
         (Get-Match $read 'poste-comptabilite-01.demo.local').ADKind | Should -BeExactly 'Found'
-        (Get-Match $read 'poste-comptabilite-01.demo.local').ADText | Should -BeExactly 'Postes'
+        (Get-Match $read 'poste-comptabilite-01.demo.local').ADText | Should -BeExactly 'demo.local/Postes'
         (Get-Match $read 'POSTE-COMPTABILITE-02').ADKind | Should -BeExactly 'Absent'
         Should -Invoke Get-ADComputer -Times 1 -Exactly -ParameterFilter { $Filter -like '*SamAccountName -eq ''poste-comptabil$''*' -and $Filter -like '*Name -eq ''poste-comptabilite-01''*' }
     }
@@ -1557,9 +1562,9 @@ Describe 'The names looked up in AD' {
             }
         }
         $script:Twins = @(@{ OU = 'Postes'; Account = 'PCD-1$'; Dns = 'pc-double.demo.local' }, @{ OU = 'Anciens'; Account = 'PCD-2$'; Dns = 'autre.demo.local' })
-        (Get-Match (Read-Match 'pc-double.demo.local') 'pc-double.demo.local').ADText | Should -BeExactly 'Postes'
+        (Get-Match (Read-Match 'pc-double.demo.local') 'pc-double.demo.local').ADText | Should -BeExactly 'demo.local/Postes'
         $script:Twins = @(@{ OU = 'Anciens'; Account = 'PCD-2$'; Dns = $null }, @{ OU = 'Postes'; Account = 'PCD-1$'; Dns = $null })
-        (Get-Match (Read-Match 'pc-double.demo.local') 'pc-double.demo.local').ADText | Should -BeExactly 'Anciens'
+        (Get-Match (Read-Match 'pc-double.demo.local') 'pc-double.demo.local').ADText | Should -BeExactly 'demo.local/Anciens'
     }
 
     It 'The name case doesn''t matter, and a name given twice answers once' {

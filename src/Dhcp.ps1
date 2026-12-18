@@ -925,7 +925,8 @@ function Read-DhcpADMatch {
     # module.
     # Matches has one entry for each name asked, whatever its case: Name as given, ADKind (Found, Disabled, Absent, or None
     # when there's no name to look up: Get-DhcpLookupName), ADText (what the AD column says: the computer's location as the
-    # Ordinateurs grid's Emplacement says it, « Postes › Communs », and « · Désactivé » after it when it's off; « Absent
+    # Ordinateurs grid's Emplacement says it, « Postes › Communs », or with its domain when the forest has several,
+    # « nord.demo.local/Postes/Communs », and « · Désactivé » after it when it's off; « Absent
     # d'AD » for one AD doesn't have) and ADComputer: the row of the Ordinateurs grid for that computer, built with the
     # same row builder (New-ResultRow), which is what Show-ComputerDetail takes, so that Ouvrir l'ordinateur opens its
     # Propriétés. A domain that doesn't answer leaves its names out of Matches and says why in Problems (« demo.local : …
@@ -988,7 +989,9 @@ function Read-DhcpADMatch {
                     if ($computer -and $item.Strict -and "$($computer.DNSHostName)" -ne $item.Full) { $computer = $null }
                     if (-not $computer) { $answers.Add([pscustomobject]@{ Name = $item.Name; ADKind = 'Absent'; ADText = Tr 'Absent d''AD'; ADComputer = $null }); continue }
                     $row = New-ResultRow $computer $domain $Today @() $cache
-                    $text = if ($row.OUPath) { $row.OUPath } else { $domain }
+                    # With several domains in the forest, the domain too (« nord.demo.local/Postes », as the messages and
+                    # exports say a computer's place): two computers of the same name in two domains don't look the same.
+                    $text = if (@($Domains).Count -gt 1 -and $row.ShortPath) { $row.ShortPath } elseif ($row.OUPath) { $row.OUPath } else { $domain }
                     $enabled = [bool]$computer.Enabled
                     $off = Tr 'Désactivé'
                     $answers.Add([pscustomobject]@{
