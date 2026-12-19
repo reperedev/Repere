@@ -60,7 +60,7 @@ BeforeAll {
         $page.ADCache = @{}; $page.ADPending.Clear(); $page.ADProblems = @(); $page.ADBusy = $false; $page.ADWanted = $false
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailItems = @{}; $page.RailState = @{}; $page.RailFind = ''; $page.RailFocus = $null
         $page.SearchMemo = @{ Query = ''; ByScope = @{} }
-        $page.RowsAt = [datetime]::MinValue
+        $page.RowsAt = [datetime]::MinValue; $page.Timing = $null
         if ($page.RowTimer) { $page.RowTimer.Stop() }
         if ($page.Root) {
             $page.Root.FindName('dhcp_query').Clear()
@@ -1079,6 +1079,110 @@ Describe 'The page built offscreen' {
     }
 }
 
+Describe 'The search time: where it went' {
+    BeforeAll {
+        $script:TimingPostes = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' 'dhcp-02.demo.local'
+        $script:TimingPrinters = New-TestScopeRow 'dhcp-01.demo.local' '10.0.2.0' 'Imprimantes' 'dhcp-02.demo.local'
+        $script:TimingNord = New-TestScopeRow 'dhcp-nord.nord.demo.local' '10.1.1.0' 'Nord – Postes'
+        $script:TimingGroups = @(
+            (New-TestGroup @('dhcp-01.demo.local', 'dhcp-02.demo.local') @($script:TimingPostes, $script:TimingPrinters))
+            (New-TestGroup @('dhcp-03.demo.local') @() 'accès refusé (Utilisateurs DHCP)')
+            (New-TestGroup @('dhcp-nord.nord.demo.local') @($script:TimingNord))
+        )
+        $script:PostesKey = Get-DhcpScopeKey $script:TimingPostes
+        $script:PrintersKey = Get-DhcpScopeKey $script:TimingPrinters
+        $script:NordKey = Get-DhcpScopeKey $script:TimingNord
+    }
+
+    It 'Get-DhcpTimingServer: a whole address, only the groups it looked in, each with when its last read came in' {
+        $result = [pscustomobject]@{ Hits = @{ Leases = @{ $script:PostesKey = 1 }; Reservations = @{ $script:PostesKey = 0 } }; Failed = @() }
+        $arrived = @{ "scope|$($script:PostesKey)" = 120; 'server|dhcp-01.demo.local' = 30; 'server|dhcp-03.demo.local' = 40; "scope|$($script:NordKey)" = 900 }
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups @() ([pscustomobject]@{ Result = $result }) '10.0.1.11' '' $arrived)
+        $lines.Count | Should -Be 2 -Because 'no scope of Nord can hold 10.0.1.11: it wasn''t looked in'
+        $lines[0].Name | Should -Be 'DHCP-01 ⇄ DHCP-02'
+        $lines[0].At | Should -Be 120 -Because 'the last of its reads the search waited for, not Nord''s'
+        $lines[0].Scopes | Should -Be 1
+        $lines[0].Leases | Should -Be 1
+        $lines[0].Failed | Should -BeFalse
+        $lines[1].Name | Should -Be 'DHCP-03'
+        $lines[1].Failed | Should -BeTrue
+        $lines[1].Scopes | Should -Be 0
+    }
+
+    It 'Get-DhcpTimingServer: any other text looks in every scope; nothing read meanwhile is in memory, all scopes failed is unreadable' {
+        $result = [pscustomobject]@{
+            Hits = @{ Leases = @{ $script:PostesKey = 3; $script:PrintersKey = 2 }; Reservations = @{ $script:PostesKey = 1; $script:PrintersKey = 0 } }
+            Failed = @($script:NordKey)
+        }
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups @() ([pscustomobject]@{ Result = $result }) 'ord' '' @{})
+        $lines.Count | Should -Be 3
+        $null -eq $lines[0].At | Should -BeTrue -Because 'its scopes were all read before the search'
+        $lines[0].Scopes | Should -Be 2
+        $lines[0].Leases | Should -Be 5
+        $lines[0].Reservations | Should -Be 1
+        $lines[2].Name | Should -Be 'DHCP-NORD'
+        $lines[2].Failed | Should -BeTrue -Because 'its one scope searched couldn''t be read'
+        # Unchecked: not in the lines.
+        @(Get-DhcpTimingServer $script:TimingGroups @('dhcp-nord.nord.demo.local') ([pscustomobject]@{ Result = $result }) 'ord' '' @{}).Count | Should -Be 2
+    }
+
+    It 'Get-DhcpTimingServer: a scope shown is its group''s line, with its read''s rows' {
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @(1, 2) @(3)
+        $model = [pscustomobject]@{ Result = $null; Read = $read }
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups @() $model '' $script:PostesKey @{ "scope|$($script:PostesKey)" = 75 })
+        $lines.Count | Should -Be 1
+        $lines[0].Name | Should -Be 'DHCP-01 ⇄ DHCP-02'
+        $lines[0].At | Should -Be 75
+        $lines[0].Scopes | Should -Be 1
+        $lines[0].Leases | Should -Be 2
+        $lines[0].Reservations | Should -Be 1
+        $failed = [pscustomobject]@{ Result = $null; Read = (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'hors service') }
+        @(Get-DhcpTimingServer $script:TimingGroups @() $failed '' $script:PostesKey @{})[0].Failed | Should -BeTrue
+    }
+
+    It 'Get-DhcpTimingTable: the other pages'' table, with DHCP, Étendues and the rows of the grid shown, and AD once it''s done' {
+        $timing = @{
+            Grid = 85; AD = 56; ADCount = 1
+            Servers = @(
+                [pscustomobject]@{ Name = 'DHCP-01 ⇄ DHCP-02'; At = 120; Scopes = 4; Leases = 12; Reservations = 1; Failed = $false }
+                [pscustomobject]@{ Name = 'DHCP-03'; At = $null; Scopes = 0; Leases = 0; Reservations = 0; Failed = $true }
+                [pscustomobject]@{ Name = 'DHCP-NORD'; At = $null; Scopes = 2; Leases = 3; Reservations = 0; Failed = $false }
+            )
+        }
+        $table = Get-DhcpTimingTable $timing 'Leases' $true
+        $table.Columns | Should -Be 'DHCP', 'Étendues', 'Baux'
+        $table.Domains[0].Cells | Should -Be '120 ms', '4', '12'
+        $table.Domains[1].Cells | Should -Be 'illisible', '0', '0'
+        $table.Domains[2].Cells | Should -Be 'en mémoire', '2', '3'
+        $table.Grid | Should -Be '85 ms'
+        $table.Extra[0].Name | Should -Be 'Emplacement AD'
+        $table.Extra[0].Text | Should -Be '56 ms'
+        $table.Lines | Should -Be @(
+            'DHCP-01 ⇄ DHCP-02 : DHCP 120 ms, étendues : 4, baux : 12'
+            'DHCP-03 : DHCP illisible, étendues : 0, baux : 0'
+            'DHCP-NORD : DHCP en mémoire, étendues : 2, baux : 3'
+            'Grille : 85 ms'
+            'Emplacement AD : 56 ms'
+        )
+        $reservations = Get-DhcpTimingTable $timing 'Reservations' $false
+        $reservations.Columns[2] | Should -Be 'Réservations'
+        $reservations.Domains[0].Cells[2] | Should -Be '1'
+        @($reservations.Extra).Count | Should -Be 0 -Because 'AD''s lookup is still under way'
+        $reservations.Lines[-1] | Should -Be 'Grille : 85 ms'
+        $reservations.Lines[0] | Should -Be 'DHCP-01 ⇄ DHCP-02 : DHCP 120 ms, étendues : 4, réservations : 1'
+        $timing.ADCount = 0
+        @((Get-DhcpTimingTable $timing 'Leases' $true).Extra).Count | Should -Be 0 -Because 'AD wasn''t asked'
+    }
+
+    It 'New-SearchTimingTip draws the extra lines under the grid''s' {
+        $table = Get-DhcpTimingTable @{ Grid = 85; AD = 56; ADCount = 1; Servers = @([pscustomobject]@{ Name = 'DHCP-03'; At = 10; Scopes = 1; Leases = 1; Reservations = 0; Failed = $false }) } 'Leases' $true
+        $grid = (New-SearchTimingTip $table).Content
+        $texts = @($grid.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] } | ForEach-Object Text)
+        $texts[-2..-1] | Should -Be 'Emplacement AD', '56 ms'
+        $grid.RowDefinitions.Count | Should -Be 5 -Because 'the header, the line, the rule, the grid and AD'
+    }
+}
+
 Describe 'The page end to end, on the fake servers' {
     BeforeAll {
         $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
@@ -1246,6 +1350,50 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_count').Text | Should -Match 'étendues lues : (\d+) sur \1(, dont \d+ illisibles?)? · lu à \d\d:\d\d$'
         $badges = @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { foreach ($child in $_.Children) { if ($child -is [System.Windows.Controls.Button]) { $child.FindName('scope_hits_text').Text } } })
         $badges | Should -Contain '1'
+    }
+
+    It 'Times the scope shown and each search as the other pages do: « · en N ms », with where the time went in its tooltip' {
+        $ms = '[\d\u202F\u00A0 ]+ ms'
+        $time = $script:Root.FindName('dhcp_time')
+        $help = { param($Target) @([System.Windows.Automation.AutomationProperties]::GetHelpText($Target) -split "`n") }
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $time.Text | Should -Match "^· en $ms$"
+        $time.ToolTip | Should -BeOfType [System.Windows.Controls.ToolTip]
+        $lines = & $help $time
+        $lines[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 1, baux : 17$" -Because 'the scope chosen, read after its servers'
+        $lines[-2] | Should -Match "^Grille : $ms$"
+        $lines[-1] | Should -Match "^Emplacement AD : $ms$" -Because 'AD answered for the leases'' names'
+        # A whole address: the scope that can hold it was read already, the refused server is said, Nord isn't looked in.
+        $script:Root.FindName('dhcp_query').Text = '10.0.1.11'
+        Start-DhcpSearch
+        Wait-DhcpPage
+        $time.Text | Should -Match "^· en $ms$"
+        $lines = & $help $time
+        $lines[0..1] | Should -Be 'DHCP-01 ⇄ DHCP-02 : DHCP en mémoire, étendues : 1, baux : 1', 'DHCP-03 : DHCP illisible, étendues : 0, baux : 0'
+        $lines.Count | Should -Be 3 -Because 'the name found was already known to AD: no lookup, no AD line'
+        # Any other text: every scope, those not read yet are read for it.
+        $script:Root.FindName('dhcp_query').Text = 'ord'
+        Start-DhcpSearch
+        Wait-DhcpPage
+        $lines = & $help $time
+        $lines[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 4, baux : \d+$"
+        $lines | Should -Contain 'DHCP-03 : DHCP illisible, étendues : 0, baux : 0'
+        @($lines -match "^DHCP-NORD : DHCP $ms, étendues : 2, baux : \d+$").Count | Should -Be 1
+        # Réservations: the same search's time, under its grid, with its rows.
+        Set-DhcpMode 'Reservations'
+        $reservationsTime = $script:Root.FindName('dhcpr_time')
+        $reservationsTime.Text | Should -Match "^· en $ms$"
+        $time.Text | Should -Be ''
+        (& $help $reservationsTime)[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 4, réservations : \d+$"
+        # Actualiser times it all again, from the servers' reads.
+        $before = $script:DhcpPage.Timing
+        Invoke-DhcpRefresh
+        $reservationsTime.Text | Should -Be ''
+        [object]::ReferenceEquals($before, $script:DhcpPage.Timing) | Should -BeFalse
+        Wait-DhcpPage
+        $reservationsTime.Text | Should -Match "^· en $ms$"
+        (& $help $reservationsTime)[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 4, réservations : \d+$" -Because 'everything was read again'
     }
 
     It 'Finds a MAC fragment, and Baux and Réservations count the hits of each' {
@@ -1496,12 +1644,14 @@ Describe 'The page end to end, on the fake servers' {
         Wait-DhcpPage
         Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
         Wait-DhcpPage
-        $before = (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.4.0')
+        # The read of the scope chosen, from whichever partner listed it first: after Actualiser, DHCP-02's list may come
+        # first on a busy machine, and the scope is then read from DHCP-02 and kept under it.
+        $before = Get-DhcpScopeRead (Get-DhcpSelectedScope)
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'refresh.log'
         Invoke-DhcpRefresh
         $script:Root.FindName('dhcp_rail_footer').Text | Should -Match '^Lecture '
         Wait-DhcpPage
-        $after = Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.4.0'
+        $after = Get-DhcpScopeRead (Get-DhcpSelectedScope)
         $after | Should -Not -BeNullOrEmpty
         $after.ReadAt | Should -BeGreaterThan $before.ReadAt
         $script:DhcpPage.Selected | Should -Be 'dhcp-01.demo.local|10.0.4.0' -Because 'what was on show comes back'
@@ -1907,9 +2057,10 @@ Describe 'The page end to end, on the fake servers' {
         $time.Text | Should -Be '· 17 lignes exportées' -Because 'the same rows are drawn again'
         Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
         Wait-DhcpPage
-        $time.Text | Should -Be ''
+        # The scope's time in its place (Show-DhcpTiming).
+        $time.Text | Should -Match '^· en [\d\u202F\u00A0 ]+ ms$'
         $reservationsTime.Text | Should -Be ''
-        $time.ToolTip | Should -BeNullOrEmpty
+        $reservationsTime.ToolTip | Should -BeNullOrEmpty
         & $mark
         Set-DhcpMode 'Reservations'
         $time.Text | Should -Be '' -Because 'Réservations'

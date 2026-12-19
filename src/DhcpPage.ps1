@@ -83,6 +83,7 @@ $script:DhcpReservationPage = @{
 #   SearchTimer, FilterTimer         the pause before a search starts; the one before a long list is filtered.
 #   RowsAt, RowTimer       when the grid's rows were last replaced, and the one-shot timer that brings the rows a search found
 #                          meanwhile (Test-DhcpRowRedraw).
+#   Timing                 how long the search or the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
 #   InQueue, QueueAgain, ViewAgain   Invoke-DhcpQueue is running (a start that fails is handled inside it, which asks for the
 #                          queue again: that only says another round is wanted), and a redraw asked meanwhile, made once it's done.
 #   Leases, Reservations   the two grids' pages; each also has NameRows, the rows it shows by the name AD is asked for
@@ -94,7 +95,7 @@ $script:DhcpPage = @{
     Queue = $null; Epoch = 0; Plan = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false
     ADCache = @{}; ADPending = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); ADProblems = @(); ADBusy = $false; ADWanted = $false
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailItems = @{}; RailState = @{}; RailFind = ''; RailFocus = $null; ScopeWords = $null
-    SearchMemo = @{ Query = ''; ByScope = @{} }; SearchTimer = $null; FilterTimer = $null; RowsAt = [datetime]::MinValue; RowTimer = $null
+    SearchMemo = @{ Query = ''; ByScope = @{} }; SearchTimer = $null; FilterTimer = $null; RowsAt = [datetime]::MinValue; RowTimer = $null; Timing = $null
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
 
@@ -1101,6 +1102,9 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
                 Set-DhcpScopeCache $read
             }
         }
+        # When the read came in, for the timing's tooltip (Get-DhcpTimingServer): by the read's key, so that a scope Actualiser
+        # reads again in the background isn't one the search waited for. A scope handed to the failover partner isn't in yet.
+        if ($page.Timing -and -not $page.Timing.Done -and -not $keepWanted) { $page.Timing.Arrived[$Item.Key] = Get-DhcpTimingElapsed $page.Timing }
         $handled = $true
     }
     finally {
@@ -1133,12 +1137,14 @@ function Start-DhcpADLookup([object[]]$Rows) {
     $queries = [Math]::Ceiling($names.Count / [double][Math]::Max(1, $script:DhcpADBatchSize)) + @($script:domainList).Count
     $seconds = Get-DhcpTimeout Match -Count $queries
     $arguments = @($names, $script:domainList, $script:defaultDomain, (Get-Date).Date, $script:SpecsCollectorPath)
+    # Timing and At: the timing the lookup is made for and when it started, for the time's tooltip (Show-DhcpTiming).
+    $context = @{ Epoch = $page.Epoch; Names = $names; Seconds = $seconds; Timing = $page.Timing; At = [System.Diagnostics.Stopwatch]::GetTimestamp() }
     try {
         Start-BackgroundRead -Command 'Read-DhcpADMatch' -Arguments $arguments -Functions (Get-DhcpReadFunction) -Variables (Get-DhcpReadVariable) `
-            -Timeout $seconds -Context @{ Epoch = $page.Epoch; Names = $names; Seconds = $seconds } `
+            -Timeout $seconds -Context $context `
             -OnDone { param($context, $result, $problem, $timedOut) Complete-DhcpADLookup $context $result $problem $timedOut }
     }
-    catch { Complete-DhcpADLookup @{ Epoch = $page.Epoch; Names = $names; Seconds = $seconds } $null $_.Exception.Message $false }
+    catch { Complete-DhcpADLookup $context $null $_.Exception.Message $false }
 }
 
 function Complete-DhcpADLookup($Context, $Result, $Problem, [bool]$TimedOut) {
@@ -1149,6 +1155,11 @@ function Complete-DhcpADLookup($Context, $Result, $Problem, [bool]$TimedOut) {
     # are the new lookup's if they're there.
     $page = $script:DhcpPage
     if ($Context.Epoch -ne $page.Epoch) { return }
+    # The lookup's time, if it was made for the timing under way: one runs at a time, so their times add up.
+    if ($Context['Timing'] -and [object]::ReferenceEquals($Context.Timing, $page.Timing)) {
+        $page.Timing.AD += [long][System.Diagnostics.Stopwatch]::GetElapsedTime([long]$Context.At).TotalMilliseconds
+        $page.Timing.ADCount++
+    }
     $page.ADBusy = $false
     $wanted = $page.ADWanted
     $page.ADWanted = $false
@@ -1177,6 +1188,8 @@ function Complete-DhcpADLookup($Context, $Result, $Problem, [bool]$TimedOut) {
     Update-DhcpADNote
     Update-DhcpAction
     if ($wanted) { Start-DhcpADLookup @($active.Rows) }
+    # The last lookup is done: its time joins the tooltip.
+    if (-not $page.ADBusy) { Show-DhcpTiming -TipOnly }
 }
 
 # ---- What's shown. ----
@@ -1267,6 +1280,8 @@ function Update-DhcpView {
     $root.FindName('dhcp_message').Visibility = ConvertTo-Visibility ([bool]$message)
     $root.FindName('dhcp_main').Visibility = ConvertTo-Visibility (-not $message)
     if ($message) { $root.FindName('dhcp_message_text').Text = $message; return }
+    # Before the rail: it's where a search's matches are worked out first, and that's part of the time.
+    Start-DhcpTiming
     Update-DhcpRail
     Update-DhcpGrid
     Update-DhcpFooter
@@ -1601,13 +1616,20 @@ function Update-DhcpGrid {
     $pending = $searching -and $model.Result.Read -lt $model.Result.Total
     if (Test-DhcpRowRedraw $page.RowsAt $now $pending) {
         $page.RowTimer.Stop()
-        if (-not (Test-DhcpSameRow $model.Rows (Get-DhcpPageActive).Rows)) { Set-DhcpRow $model.Rows; $page.RowsAt = [datetime]::Now }
+        if (-not (Test-DhcpSameRow $model.Rows (Get-DhcpPageActive).Rows)) {
+            $drawn = [System.Diagnostics.Stopwatch]::StartNew()
+            Set-DhcpRow $model.Rows
+            $page.RowsAt = [datetime]::Now
+            # The tooltip's Grille: the last redraw before the timing is done.
+            if ($page.Timing -and -not $page.Timing.Done) { $page.Timing.Grid = $drawn.ElapsedMilliseconds }
+        }
     }
     elseif (-not $page.RowTimer.IsEnabled) {
         $page.RowTimer.Interval = [timespan]::FromMilliseconds([Math]::Max(50, 1000 - ($now - $page.RowsAt).TotalMilliseconds))
         $page.RowTimer.Start()
     }
     Update-DhcpCount (Get-DhcpPageActive)
+    Complete-DhcpTiming $model
 }
 
 function Test-DhcpRowRedraw {
@@ -1634,6 +1656,142 @@ function Clear-DhcpTime {
         $time.Text = ''
         Set-SearchTimingTip $time $null
     }
+}
+
+# ---- How long a search took. ----
+# As on the other pages, « en 1 234 ms » after the count, with where the time went in its tooltip. What's timed is a search
+# (from its start to when every scope it looks in has been read and its rows are shown) or a scope chosen (until its leases
+# are shown). The servers' reads queue one behind another, so each server's line says when its last read came in, counted
+# from the start, rather than how long its reads took: what the user waited for. AD's lookup of the rows' names comes after
+# the rows show, so it isn't in the time; its own is added to the tooltip when it's done.
+
+function New-DhcpTiming([string]$Key) {
+    # Key: what's timed, « search|text » or « scope|key » (Start-DhcpTiming), '' when it's not known yet. Arrived: when each
+    # read came in, by its queue key, in ms from the start. Total and Grid: the time, and the last redraw's. AD, ADCount:
+    # AD's lookups' time and number. Servers: the tooltip's lines once it's done (Get-DhcpTimingServer).
+    @{
+        Key = $Key; Start = [System.Diagnostics.Stopwatch]::GetTimestamp(); Arrived = @{}; Done = $false
+        Total = [long]0; Grid = [long]0; AD = [long]0; ADCount = 0; Servers = @()
+    }
+}
+
+function Get-DhcpTimingElapsed($Timing) {
+    # The ms since the timing started.
+    [long][System.Diagnostics.Stopwatch]::GetElapsedTime([long]$Timing.Start).TotalMilliseconds
+}
+
+function Start-DhcpTiming {
+    # A new timing when what's shown changes (another search, another scope), or when the work starts again (-Again:
+    # Actualiser, a box ticked). One whose Key isn't known yet (the servers aren't read, no scope is chosen) takes the first
+    # it's given: the time a scope takes to show after the tab opens counts the servers' reads.
+    param([switch]$Again)
+    $page = $script:DhcpPage
+    $key = if ($page.Query) { "search|$($page.Query)" } elseif ($page.Selected) { "scope|$($page.Selected)" } else { '' }
+    $timing = $page.Timing
+    if ($Again -or -not $timing -or ($timing.Key -and $timing.Key -cne $key)) { $page.Timing = New-DhcpTiming $key }
+    elseif (-not $timing.Key) { $timing.Key = $key }
+}
+
+function Complete-DhcpTiming($Model) {
+    # The timing ends once the rows it waited for are shown: a search's when every scope it looks in has been read (failed
+    # ones too) and no server checked is still to come, a scope's when its read is in. Update-DhcpGrid calls it last, after
+    # the redraw.
+    $page = $script:DhcpPage
+    $timing = $page.Timing
+    if (-not $timing -or $timing.Done -or -not $timing.Key) { return }
+    if ($page.Query) {
+        $reading = $page.ListReading -or [bool]@(Get-DhcpCheckedServer $page.Servers $page.Unchecked | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
+        if ($reading -or -not $Model.Result -or $Model.Result.Read -lt $Model.Result.Total) { return }
+    }
+    elseif (-not $Model.Read) { return }
+    $timing.Done = $true
+    $timing.Total = Get-DhcpTimingElapsed $timing
+    $timing.Servers = @(Get-DhcpTimingServer $page.Groups $page.Unchecked $Model $page.Query $page.Selected $timing.Arrived)
+    Show-DhcpTiming
+}
+
+function Get-DhcpTimingServer {
+    # The tooltip's lines: one for each group of servers checked that the search looked in (or the group of the scope shown),
+    # by its rail label. At: when the last of its reads the timing waited for came in (its scopes', its servers'), in ms from
+    # the start; nothing when everything was already read (« en mémoire »). Scopes: how many were searched. Leases and
+    # Reservations: the rows found. Failed: its server couldn't be read, or none of its scopes searched could.
+    param([object[]]$Groups = @(), [string[]]$Unchecked = @(), $Model, [string]$Query = '', [string]$Selected = '', [hashtable]$Arrived = @{})
+    # Test-DhcpSearchScope's rule, with the text looked at once.
+    $address = if ($Query -and (Test-DhcpWholeAddress $Query)) { "$Query".Trim() } else { '' }
+    foreach ($group in Get-DhcpCheckedGroup $Groups $Unchecked) {
+        $keys = @(foreach ($scope in $group.Scopes) {
+                $key = Get-DhcpScopeKey $scope
+                if ($Query) { if (-not $address -or (Test-DhcpInScope $scope $address)) { $key } }
+                elseif ($key -eq $Selected) { $key }
+            })
+        if (-not $keys.Count -and -not ($Query -and $group.Problem)) { continue }
+        $leases = 0
+        $reservations = 0
+        $failed = 0
+        if ($Query) {
+            foreach ($key in $keys) {
+                if (@($Model.Result.Failed) -contains $key) { $failed++ }
+                $leases += [int]$Model.Result.Hits.Leases[$key]
+                $reservations += [int]$Model.Result.Hits.Reservations[$key]
+            }
+        }
+        elseif ($Model.Read.Problem) { $failed = 1 }
+        else { $leases = @($Model.Read.Leases).Count; $reservations = @($Model.Read.Reservations).Count }
+        $reads = @($keys | ForEach-Object { "scope|$_" }) + @($group.Servers | ForEach-Object { "server|$("$_".ToLowerInvariant())" })
+        $times = @(foreach ($read in $reads) { if ($Arrived.ContainsKey($read)) { [long]$Arrived[$read] } })
+        [pscustomobject]@{
+            Name = $group.Label; At = $(if ($times.Count) { [long]($times | Measure-Object -Maximum).Maximum } else { $null })
+            Scopes = $keys.Count; Leases = $leases; Reservations = $reservations
+            Failed = [bool]$group.Problem -or ($keys.Count -gt 0 -and $failed -eq $keys.Count)
+        }
+    }
+}
+
+function Get-DhcpTimingTable($Timing, [string]$Mode, [bool]$WithAD) {
+    # The tooltip's table, as Get-SearchTimingTable makes the other pages' (New-SearchTimingTip draws both): each group's
+    # time, scopes and rows (Baux or Réservations, the grid shown's), the grid's time, then AD's lookup when it's done
+    # ($WithAD) and there was one. Lines: the same as sentences, for screen readers.
+    $culture = Get-TextCulture
+    $leases = $Mode -eq 'Leases'
+    $format = if ($leases) { Tr '{0} : DHCP {1}, étendues : {2}, baux : {3}' } else { Tr '{0} : DHCP {1}, étendues : {2}, réservations : {3}' }
+    $domains = [System.Collections.Generic.List[object]]::new()
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($server in @($Timing.Servers)) {
+        $time = if ($server.Failed) { Tr 'illisible' } elseif ($null -eq $server.At) { Tr 'en mémoire' } else { "$(([long]$server.At).ToString('N0', $culture)) ms" }
+        $scopes = ([int]$server.Scopes).ToString('N0', $culture)
+        $rows = ([int]$(if ($leases) { $server.Leases } else { $server.Reservations })).ToString('N0', $culture)
+        $domains.Add([pscustomobject]@{ Name = $server.Name; Cells = @($time, $scopes, $rows) })
+        $lines.Add(($format -f $server.Name, $time, $scopes, $rows))
+    }
+    $grid = ([long]$Timing.Grid).ToString('N0', $culture)
+    $lines.Add(((Tr 'Grille : {0} ms') -f $grid))
+    $extra = @()
+    if ($WithAD -and $Timing.ADCount) {
+        $ad = ([long]$Timing.AD).ToString('N0', $culture)
+        $extra = @([pscustomobject]@{ Name = Tr 'Emplacement AD'; Text = "$ad ms" })
+        $lines.Add(((Tr 'Emplacement AD : {0} ms') -f $ad))
+    }
+    $rowsName = if ($leases) { Tr 'Baux' } else { Tr 'Réservations' }
+    [pscustomobject]@{ Columns = @('DHCP', (Tr 'Étendues'), $rowsName); Domains = $domains.ToArray(); Grid = "$grid ms"; Extra = $extra; Lines = $lines.ToArray() }
+}
+
+function Get-DhcpTimingText($Timing) {
+    # What follows the count: « · en 1 234 ms », as an export's « · 17 lignes exportées » does.
+    '· ' + ((Tr 'en {0} ms') -f ([long]$Timing.Total).ToString('N0', (Get-TextCulture)))
+}
+
+function Show-DhcpTiming {
+    # The time after the count of the grid shown, with its table in the tooltip, once the timing is done. -TipOnly, when AD's
+    # lookup ends: the tooltip again, with its time, if the time is still what's there (an export's line replaces it).
+    param([switch]$TipOnly)
+    $page = $script:DhcpPage
+    $timing = $page.Timing
+    if (-not $page.Root -or -not $timing -or -not $timing.Done) { return }
+    $time = $page.Root.FindName("$((Get-DhcpPageActive).Prefix)_time")
+    $text = Get-DhcpTimingText $timing
+    if ($TipOnly -and $time.Text -cne $text) { return }
+    $time.Text = $text
+    Set-SearchTimingTip $time (Get-DhcpTimingTable $timing $page.Mode (-not $page.ADBusy))
 }
 
 function Update-DhcpRowLate {
@@ -1811,6 +1969,7 @@ function Select-DhcpScope([string]$Key) {
     $page.Selected = $Key
     Request-DhcpRowRedraw
     if ($page.Query) { Clear-DhcpSearch }
+    Start-DhcpTiming
     $filter = $page.Root.FindName('dhcp_filter')
     if ($filter.Text) { $filter.Clear() }
     $page.ReadVersion++
@@ -1828,6 +1987,8 @@ function Set-DhcpGroupChecked([string]$GroupId, [bool]$Checked) {
     $page.Unchecked = @(Get-DhcpUncheckedAfter $page.Unchecked $group.Servers $Checked)
     $null = Save-DhcpServerChoice $page.Unchecked
     Request-DhcpRowRedraw
+    # The search or the scope is timed again: what it waits for changed.
+    Start-DhcpTiming -Again
     Update-DhcpGroup
     Update-DhcpWork
     Update-DhcpView
@@ -1856,6 +2017,8 @@ function Set-DhcpMode([string]$Mode) {
     Start-DhcpADLookup @((Get-DhcpPageActive).Rows)
     # The filter box set both pages' Filter, but only the one that was shown was refreshed: this one is now.
     Update-PageFilter (Get-DhcpPageActive)
+    # The same search's time, with this grid's rows in its tooltip.
+    Show-DhcpTiming
 }
 
 function Start-DhcpSearch {
@@ -1882,6 +2045,7 @@ function Start-DhcpSearch {
     # Serveur and Étendue show for a search's results, and go again with it.
     Update-PageColumn $page.Leases
     Update-PageColumn $page.Reservations
+    Start-DhcpTiming
     Update-DhcpWork
     Update-DhcpView
 }
@@ -1946,6 +2110,7 @@ function Invoke-DhcpRefresh {
     $page.ModelKey = ''
     Request-DhcpRowRedraw
     Clear-DhcpTime
+    Start-DhcpTiming -Again
     # Whoever just installed the DHCP tools can press Actualiser: the module is looked for again, not after the minute.
     Reset-DhcpModuleCheck
     if ($page.Root) { Update-DhcpADNote }
