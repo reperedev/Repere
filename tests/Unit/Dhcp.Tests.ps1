@@ -22,7 +22,7 @@ BeforeAll {
 
     function Reset-Dhcp {
         # As Repère starts: the fake server as it is by default, nothing kept, no module path (a test sets its own).
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG', 'LEASES') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         $env:REPERE_FAKEAD_LOG = $null
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
@@ -871,6 +871,25 @@ Describe 'The fake DhcpServer module' {
         (Get-Command Get-DhcpServerv4ScopeStatistics).Parameters.Keys | Should -Contain 'ComputerName'
     }
 
+    It 'REPERE_FAKEAD_DHCP_LEASES gives dhcp-nord a large scope with that many leases, and its statistics, without building them' {
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local).Name | Should -Not -Contain 'Grand site' -Because 'not set'
+        $env:REPERE_FAKEAD_DHCP_LEASES = '1000'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local).Name | Should -Contain 'Grand site'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local).Name | Should -Not -Contain 'Grand site'
+        $leases = @(Get-DhcpServerv4Lease -ComputerName dhcp-nord.nord.demo.local -ScopeId 172.21.0.0 -AllLeases)
+        $leases.Count | Should -Be 1000
+        @($leases.IPAddress | ForEach-Object { "$_" } | Sort-Object -Unique).Count | Should -Be 1000
+        $leases[0].IPAddress | Should -BeOfType ([System.Net.IPAddress])
+        "$($leases[0].IPAddress) $($leases[0].HostName)" | Should -Be '172.21.0.1 POSTE-00001'
+        $stat = Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-nord.nord.demo.local -ScopeId 172.21.0.0
+        $stat.AddressesInUse | Should -Be @($leases | Where-Object { $_.AddressState -in 'Active', 'Declined', 'Expired' }).Count
+        $stat.AddressesFree | Should -Be (65534 - 1000)
+        (Get-DhcpServerv4Lease -ComputerName dhcp-nord.nord.demo.local -IPAddress 172.21.3.232).HostName | Should -Be 'POSTE-01000' -Because 'the 1,000th address from 172.21.0.1'
+        $env:REPERE_FAKEAD_DHCP_LEASES = '999999'
+        (Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-nord.nord.demo.local -ScopeId 172.21.0.0).AddressesFree | Should -Be 0 -Because 'no more leases than the range'
+        $env:REPERE_FAKEAD_DHCP_LEASES = 'beaucoup'
+        @(Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local).Name | Should -Not -Contain 'Grand site'
+    }
     It 'Lists the servers authorized in AD, with the real property names and types' {
         $servers = @(Get-DhcpServerInDC)
         @($servers.DnsName) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'

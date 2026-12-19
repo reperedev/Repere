@@ -42,7 +42,7 @@ BeforeAll {
     function Reset-DhcpPage {
         # As the tab is before its first read: the fake servers as they are by default, nothing kept (in the cache, in the
         # page, in parametres.json, which is a file of the test's own).
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         Remove-Item Env:\REPERE_FAKEAD_LOG -ErrorAction Ignore
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
@@ -125,7 +125,7 @@ AfterAll {
     # its own state: it runs here, where the page is.
     [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
     foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer) { if ($timer) { $timer.Stop() } }
-    foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+    foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
     Clear-DhcpCache
     Remove-Module FakeDhcp -Force -ErrorAction Ignore
     if ($script:DhcpReadPool) { $script:DhcpReadPool.Dispose(); $script:DhcpReadPool = $null }

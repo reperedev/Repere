@@ -28,7 +28,7 @@ BeforeAll {
 
     function Reset-ComputerDhcp {
         # As Repère starts with the fake AD: the fake servers as they are by default, nothing kept, their module the one asked for.
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LEASES') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         if (Test-Path -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG) { Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG }
         Clear-DhcpCache
         $script:DhcpModuleFound = $false

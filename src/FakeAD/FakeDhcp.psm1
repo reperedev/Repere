@@ -38,6 +38,9 @@
 # - $env:REPERE_FAKEAD_DHCP_DELAY: seconds (a decimal number does); each call takes that long.
 # - $env:REPERE_FAKEAD_DHCP_LOG: a file that gets each call, as « Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local
 #   -AllLeases -ScopeId 10.0.4.0 », one line each.
+# - $env:REPERE_FAKEAD_DHCP_LEASES: a number of leases, up to 65,534; dhcp-nord then also has Grand site 172.21.0.0/16 with
+#   that many, to see how Repère copes with a large site without a server (DC01's test scope had 65,000). Their names,
+#   POSTE-00001 and on, aren't in the fake AD; one in 33 is expired, one in 9 has no name.
 
 # The servers authorized in AD (Get-DhcpServerInDC), and which scopes each has.
 $script:Servers = @(
@@ -55,6 +58,38 @@ $script:Scopes = @(
     @{ Id = '10.0.2.0'; Mask = '255.255.255.0'; Name = 'Nord – Postes'; Start = '10.0.2.10'; End = '10.0.2.200'; Hours = 192; Active = $true; Description = 'Ordinateurs de Nord'; Servers = , 'dhcp-nord.nord.demo.local' }
     @{ Id = '10.0.22.0'; Mask = '255.255.255.0'; Name = 'Nord – Wi-Fi'; Start = '10.0.22.10'; End = '10.0.22.250'; Hours = 4; Active = $false; Description = 'Pas encore ouvert'; Servers = , 'dhcp-nord.nord.demo.local' }
 )
+
+function Get-FakeLargeCount {
+    # The leases REPERE_FAKEAD_DHCP_LEASES asks for in Grand site: 0 when it isn't set or isn't a number, at most the range.
+    $count = 0
+    if (-not [int]::TryParse("$env:REPERE_FAKEAD_DHCP_LEASES", [ref]$count)) { return 0 }
+    [Math]::Max(0, [Math]::Min(65534, $count))
+}
+
+function Get-FakeScopeList {
+    # The scopes, with Grand site when REPERE_FAKEAD_DHCP_LEASES asks for it: read at each call, as the other settings.
+    $script:Scopes
+    $count = Get-FakeLargeCount
+    if ($count) {
+        @{ Id = '172.21.0.0'; Mask = '255.255.0.0'; Name = 'Grand site'; Start = '172.21.0.1'; End = '172.21.255.254'; Hours = 192; Active = $true; Description = "$count baux (REPERE_FAKEAD_DHCP_LEASES)"; Servers = , 'dhcp-nord.nord.demo.local'; Large = $count }
+    }
+}
+
+function Get-FakeLargeLeaseList([string]$ScopeId, [int]$Count) {
+    # Grand site's leases, built in one loop: a function call per lease would take seconds more for 65,000. The address
+    # is the lease's position from 172.21.0.1; one in 33 is expired, one in 9 has no name.
+    $now = [datetime]::Now
+    $scope = [System.Net.IPAddress]::Parse($ScopeId)
+    for ($i = 1; $i -le $Count; $i++) {
+        $expired = $i % 33 -eq 5
+        [pscustomobject]@{
+            IPAddress = [System.Net.IPAddress]::Parse("172.21.$($i -shr 8).$($i -band 255)"); ScopeId = $scope
+            ClientId = '02-21-{0:x2}-{1:x2}-{2:x2}-{3:x2}' -f (($i * 7) % 256), (($i * 13 + 5) % 256), ($i -shr 8), ($i -band 255)
+            HostName = $(if ($i % 9 -eq 4) { $null } else { 'POSTE-{0:D5}' -f $i }); AddressState = $(if ($expired) { 'Expired' } else { 'Active' })
+            LeaseExpiryTime = $(if ($expired) { $now.AddHours(-1 - $i % 48) } else { $now.AddHours(1 + $i % 190) }); Description = $null; ClientType = 'Dhcp'
+        }
+    }
+}
 
 function New-FakeCimError([string]$Message, [int64]$Code, [string]$Prefix = 'WIN32') {
     # A CimException as the DhcpServer cmdlets give one: its message, and its code in its error data, as error_Code (a number
@@ -155,6 +190,15 @@ function Add-FakeAddress([string]$Address, [int]$Offset) {
     [System.Net.IPAddress]::new($next)
 }
 
+function Test-FakeInScope($Scope, [System.Net.IPAddress]$Address) {
+    # Whether an address is in a scope's subnet.
+    $net = [System.Net.IPAddress]::Parse($Scope.Id).GetAddressBytes()
+    $mask = [System.Net.IPAddress]::Parse($Scope.Mask).GetAddressBytes()
+    $bytes = $Address.GetAddressBytes()
+    for ($i = 0; $i -lt 4; $i++) { if (($bytes[$i] -band $mask[$i]) -ne ($net[$i] -band $mask[$i])) { return $false } }
+    $true
+}
+
 function Get-FakeAddressCount($Scope) {
     # How many addresses a scope's range has.
     $bytes = { param($Address) $b = [System.Net.IPAddress]::Parse($Address).GetAddressBytes(); [array]::Reverse($b); [BitConverter]::ToUInt32($b, 0) }
@@ -194,6 +238,7 @@ function Get-FakeLeaseList([string]$ScopeId) {
     # (InactiveReservation). Their expiries are from now, so a lease says « dans 6 jours » whenever it's read.
     $now = [datetime]::Now
     switch ($ScopeId) {
+        '172.21.0.0' { Get-FakeLargeLeaseList $ScopeId (Get-FakeLargeCount) }
         '10.0.1.0' {
             # The computers of the fake AD, at the address the fake DNS gives them (Resolve-DnsName). ORD-03 never logged on:
             # no name in the DNS, no lease. The lease at 10.0.1.22 is ORD-12's address in the DNS, but a tablet's.
@@ -261,9 +306,11 @@ function Get-FakeStatistic($Scope) {
     # lease; AddressesFree is the range less what's in use; PercentageInUse is InUse / (InUse + Free); an inactive scope has
     # nothing in any of them. The properties are the CIM object's own, not the aliases (InUse, Free…) the module's types file
     # adds.
-    $leases = @(Get-FakeLeaseList $Scope.Id)
+    # Grand site's are worked out from its count (every lease Active or Expired, none offered), not by building 65,000
+    # leases at each server read.
+    $leases = if ($Scope['Large']) { @() } else { @(Get-FakeLeaseList $Scope.Id) }
     $reserved = @(Get-FakeReservationList $Scope.Id).Count
-    $counted = @($leases | Where-Object { $_.AddressState -in 'Active', 'Declined', 'Expired' }).Count
+    $counted = if ($Scope['Large']) { [int]$Scope.Large } else { @($leases | Where-Object { $_.AddressState -in 'Active', 'Declined', 'Expired' }).Count }
     $inUse = if ($Scope.Active) { $counted + $reserved } else { 0 }
     $free = if ($Scope.Active) { [Math]::Max(0, (Get-FakeAddressCount $Scope) - $inUse) } else { 0 }
     [pscustomobject]@{
@@ -277,7 +324,7 @@ function Get-FakeStatistic($Scope) {
 function Get-FakeScopeOf($Server, [System.Net.IPAddress[]]$ScopeId, $Cmdlet = $null) {
     # The scopes a server has: those asked for, or all of them. One it doesn't have is an error, DHCP 20005 (the specified
     # scope does not exist), as the module's.
-    $mine = @($script:Scopes | Where-Object { $_.Servers -contains $Server.Name })
+    $mine = @(Get-FakeScopeList | Where-Object { $_.Servers -contains $Server.Name })
     if (-not $ScopeId) { return $mine }
     foreach ($id in $ScopeId) {
         $scope = $mine | Where-Object { $_.Id -eq $id.ToString() }
@@ -329,7 +376,7 @@ function Get-DhcpServerv4Failover {
     $relation = [pscustomobject]@{
         Name = $script:Pair -join '-'; PartnerServer = $partner; Mode = 'LoadBalance'; State = 'Normal'; LoadBalancePercent = [uint32]50
         ServerRole = $null; ReservePercent = $null; MaxClientLeadTime = [timespan]::FromHours(1); AutoStateTransition = $true
-        ScopeId = [System.Net.IPAddress[]]@($script:Scopes | Where-Object { $_.Servers -contains $server.Name } | ForEach-Object { [System.Net.IPAddress]::Parse($_.Id) })
+        ScopeId = [System.Net.IPAddress[]]@(Get-FakeScopeList | Where-Object { $_.Servers -contains $server.Name } | ForEach-Object { [System.Net.IPAddress]::Parse($_.Id) })
     }
     if (-not $Name -or $Name -eq $relation.Name) { $relation }
 }
@@ -349,7 +396,11 @@ function Get-DhcpServerv4Lease {
     if ($server -is [bool]) { return }
     if ($PSCmdlet.ParameterSetName -eq 'IPAddress') {
         foreach ($address in $IPAddress) {
-            $lease = foreach ($scope in Get-FakeScopeOf $server) { Get-FakeLeaseList $scope.Id | Where-Object { $_.IPAddress.Equals($address) } }
+            # Only the scopes whose subnet holds it: Grand site's 65,000 leases aren't built for an address elsewhere.
+            $lease = foreach ($scope in Get-FakeScopeOf $server) {
+                if (-not (Test-FakeInScope $scope $address)) { continue }
+                Get-FakeLeaseList $scope.Id | Where-Object { $_.IPAddress.Equals($address) }
+            }
             if (-not $lease) {
                 Write-FakeError $PSCmdlet 'DHCP' 20016 "Failed to get lease information for IP address $address on DHCP server $($server.Name)" InvalidType $address.ToString()
                 continue
