@@ -105,6 +105,9 @@ A server is too slow: Repère set that read aside (30 seconds for the list of se
 **"No DHCP server is authorized in AD."**
 The page finds no server to read: the list comes from AD, which authorizes none. Authorize the server in the DHCP console. As long as that's so, the Network (DHCP) card doesn't show.
 
+**"no FQDN in AD" under a name, with no box, below the servers**
+AD authorizes this server under an IP address or a short name (*dhcpold*) rather than its full DNS name: `netsh dhcp add server` and `Add-DhcpServerInDC` accept either. Repère never queries it, for the page or the card: querying it would send your credentials to whoever holds the address, or to the machine that answers to the short name on the network. Its addresses follow the short name. Authorize the server under its FQDN in the DHCP console (or `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`), remove the old entry (`Remove-DhcpServerInDC`), then click **Refresh**. When no entry has a FQDN, the page says so instead of the servers: **"No DHCP server has a FQDN in AD: …"**.
+
 **"No server checked: check one on the left."**
 Every server is unchecked, and a server that's unchecked is never asked. Check one; until one is, the Network (DHCP) card doesn't appear in Properties.
 

@@ -200,10 +200,10 @@ function Import-DhcpModule {
 function Get-DhcpReadFunction {
     # The functions a read needs on its runspace, as Start-BackgroundRead's -Functions: the reads themselves (the command
     # given is shipped with them) and what they call. Read-DhcpADMatch runs on the search runspaces, with the same list.
-    'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'Read-DhcpADMatch', 'New-DhcpServerRead', 'New-DhcpScopeRead',
+    'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Test-DhcpDnsName', 'ConvertTo-DhcpNoFqdnEntry', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'Read-DhcpADMatch', 'New-DhcpServerRead', 'New-DhcpScopeRead',
     'ConvertTo-DhcpScopeRow', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
     'ConvertTo-DhcpMacKey', 'ConvertTo-DhcpAddressKey', 'Get-DhcpStateText', 'Get-DhcpShortName', 'Get-DhcpLookupName', 'ConvertTo-DhcpShownName', 'Get-DhcpFailureReason',
-    'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
+    'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'New-DhcpSearchIndex', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
     'ConvertTo-DhcpLeaseRowList', 'Get-DhcpHostDomain'
 }
 
@@ -330,8 +330,12 @@ function Test-DhcpNotFound {
     # Whether a failed call only says there's nothing to find, by the codes of that call and no others: the DhcpServer
     # cmdlets give those as errors from the DHCP server itself, worded in Windows' language, so they're told by their code.
     # - Lease (the default): no lease at an address: ERROR_DHCP_INVALID_DHCP_CLIENT (20016, what a free, excluded or
-    #   out-of-scope address gives on a Windows Server 2022), ERROR_DHCP_JET_ERROR (20013, which MS-DHCPM gives for a
-    #   client that isn't in the database, and which is a database error too) and ERROR_NOT_FOUND (1168, 0x80070490).
+    #   out-of-scope address gives on a Windows Server 2022), ERROR_NOT_FOUND (1168, 0x80070490), and ERROR_DHCP_JET_ERROR
+    #   (20013). Microsoft documents 20013 as « an error occurred while accessing the DHCP JET database » (the server's
+    #   event log says which); it's kept as « no lease » for a lookup of one address, which an older server may end in when
+    #   its database has no record of it (not seen on a server yet: a Windows Server 2022 gives 20016). The cost: a database
+    #   that fails on that one lookup reads as no lease there (Find-DhcpLease); the tab's reads of a scope (Read-DhcpScope)
+    #   don't ask this, and still say it failed.
     # - Failover: a server with none gives nothing (Windows Server 2022), not an error; an older one may say its failover
     #   isn't there (ERROR_DHCP_FO_RELATIONSHIP_DOES_NOT_EXIST, 20115, or 20114 in MS-DHCPM), end the list (ERROR_NO_MORE_ITEMS,
     #   259), or not know the call at all (a Windows Server 2008: RPC_S_UNKNOWN_IF, 1717, or RPC_S_PROCNUM_OUT_OF_RANGE,
@@ -497,8 +501,7 @@ function ConvertTo-DhcpServer {
     $byName = @{}
     $servers = foreach ($each in $Found) {
         $name = "$($each.DnsName)".Trim().TrimEnd('.').ToLowerInvariant()
-        $ip = $null
-        if ($name.Length -gt 255 -or $name -notmatch '^[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_-]{1,63})+\z' -or [System.Net.IPAddress]::TryParse($name, [ref]$ip)) { continue }
+        if (-not (Test-DhcpDnsName $name)) { continue }
         $address = ConvertTo-DhcpShownName "$($each.IPAddress)" 45
         if ($byName.ContainsKey($name)) {
             if ($address -and $byName[$name].Addresses -notcontains $address) { $byName[$name].Addresses += $address }
@@ -511,13 +514,45 @@ function ConvertTo-DhcpServer {
     @($servers | Sort-Object Name)
 }
 
+function Test-DhcpDnsName([string]$Name) {
+    # Whether an entry of AD's list of authorized servers is named by a DNS name (ConvertTo-DhcpServer says why only those are
+    # servers): dotted labels of letters, digits, - and _, 63 characters at most each, 255 in all, that aren't an IP address.
+    $ip = $null
+    $Name.Length -le 255 -and $Name -match '^[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_-]{1,63})+\z' -and -not [System.Net.IPAddress]::TryParse($Name, [ref]$ip)
+}
+
+function ConvertTo-DhcpNoFqdnEntry {
+    # The entries of Get-DhcpServerInDC's list that ConvertTo-DhcpServer leaves out, as the rail shows them: an IP address, a
+    # single label (« DHCPOLD »: netsh dhcp add server and Add-DhcpServerInDC both take one) or anything else that isn't a
+    # DNS name. Never asked: the rail only says they're there, so that a server missing from the page has its reason. Name
+    # (as AD has it, made safe to show, or its address when it has none) and Addresses, each once by name, in name order;
+    # one is shown even when a server listed by its DNS name has the same address.
+    param([object[]]$Found)
+    $byName = [ordered]@{}
+    foreach ($each in $Found) {
+        $raw = "$($each.DnsName)".Trim().TrimEnd('.')
+        if (Test-DhcpDnsName $raw.ToLowerInvariant()) { continue }
+        $address = ConvertTo-DhcpShownName "$($each.IPAddress)" 45
+        $name = ConvertTo-DhcpShownName $raw 63
+        if (-not $name) { $name = $address }
+        if (-not $name) { continue }
+        $key = $name.ToLowerInvariant()
+        if (-not $byName.Contains($key)) { $byName[$key] = [pscustomobject]@{ Name = $name; Addresses = @() } }
+        if ($address -and $byName[$key].Addresses -notcontains $address) { $byName[$key].Addresses += $address }
+    }
+    @($byName.Values | Sort-Object Name)
+}
+
 function Get-DhcpServerList {
-    # The DHCP servers authorized in AD (Get-DhcpServerInDC), read once per session: Servers (ConvertTo-DhcpServer's), Problem
-    # ('' or why they couldn't be read) and ReadAt. On a DHCP runspace.
-    $result = [pscustomobject]@{ Servers = @(); Problem = ''; ReadAt = [datetime]::Now }
+    # The DHCP servers authorized in AD (Get-DhcpServerInDC), read once per session: Servers (ConvertTo-DhcpServer's), NoFqdn
+    # (the entries that aren't named by a DNS name: ConvertTo-DhcpNoFqdnEntry's, never asked), Problem ('' or why they
+    # couldn't be read) and ReadAt. On a DHCP runspace.
+    $result = [pscustomobject]@{ Servers = @(); NoFqdn = @(); Problem = ''; ReadAt = [datetime]::Now }
     try {
         Import-DhcpModule
-        $result.Servers = @(ConvertTo-DhcpServer @(Get-DhcpServerInDC -ErrorAction Stop))
+        $found = @(Get-DhcpServerInDC -ErrorAction Stop)
+        $result.Servers = @(ConvertTo-DhcpServer $found)
+        $result.NoFqdn = @(ConvertTo-DhcpNoFqdnEntry $found)
     }
     catch {
         if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
@@ -534,7 +569,7 @@ function New-DhcpServerRead([string]$Server, [string]$Problem = '') {
 
 function New-DhcpScopeRead([string]$Server, [string]$ScopeId, [string]$Problem = '') {
     # A scope read as Read-DhcpScope gives it: nothing read yet, and why if it's a failure.
-    [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Leases = @(); Reservations = @(); Problem = $Problem; ReadAt = [datetime]::Now }
+    [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Leases = @(); Reservations = @(); Index = $null; Problem = $Problem; ReadAt = [datetime]::Now }
 }
 
 function Get-DhcpStatisticValue($Statistics, [string]$Name, [string]$BaseName) {
@@ -801,6 +836,30 @@ function Test-DhcpMatch {
     $key.Length -ge 2 -and $key -match '^[0-9a-f]+$' -and $Row.MacKey.Contains($key)
 }
 
+function New-DhcpSearchIndex([object[]]$Rows) {
+    # What a search of a scope's rows looks in, made once on the read's runspace: for the rows' SearchText, MacKey and
+    # IPAddress, their values joined by line breaks (one before the first and after the last), with where each row's value
+    # starts. A new search text is then one String.IndexOf over each instead of a PowerShell loop over every row: 2 to 3
+    # times faster for a text matched against 100,000 leases on the window's thread (DhcpPage.ps1's Select-DhcpMatch). A line
+    # break inside a value (none should be: ConvertTo-DhcpShownName marks control characters) is made a space, so that a
+    # value can't be taken for two.
+    $count = @($Rows).Count
+    $index = @{}
+    foreach ($kind in 'SearchText', 'MacKey', 'IPAddress') {
+        $values = [string[]]::new($count)
+        $starts = [int[]]::new($count)
+        $at = 1
+        for ($i = 0; $i -lt $count; $i++) {
+            $value = "$($Rows[$i].$kind)".Replace("`n", ' ')
+            $values[$i] = $value
+            $starts[$i] = $at
+            $at += $value.Length + 1
+        }
+        $index[$kind] = @{ Joined = "`n" + [string]::Join("`n", $values) + "`n"; Starts = $starts }
+    }
+    $index
+}
+
 function Test-DhcpInScope($Scope, [string]$Address) {
     # Whether an IPv4 address is in a scope's subnet (its ScopeId and Mask): which servers can have a lease for it.
     $ip = $null
@@ -983,6 +1042,8 @@ function Read-DhcpScope {
     }
     $read.Leases = $leaseRows
     $read.Reservations = $reservationRows
+    # What a search looks in (New-DhcpSearchIndex), made here rather than on the window's thread.
+    $read.Index = @{ Leases = (New-DhcpSearchIndex $leaseRows); Reservations = (New-DhcpSearchIndex $reservationRows) }
     $read.ReadAt = $now
     $read
 }

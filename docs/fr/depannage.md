@@ -105,6 +105,9 @@ Un serveur est trop lent : Repère a laissé la lecture de côté (30 secondes p
 **« Aucun serveur DHCP n'est autorisé dans l'AD. »**
 La page ne trouve aucun serveur à lire : la liste vient de l'AD, qui n'en autorise aucun. Autorisez le serveur dans la console DHCP. Tant que c'est ainsi, la carte Réseau (DHCP) n'apparaît pas.
 
+**« pas de FQDN dans l'AD » sous un nom, sans case, au bas des serveurs**
+L'AD autorise ce serveur sous une adresse IP ou un nom court (*dhcpold*) plutôt que son nom DNS complet : `netsh dhcp add server` et `Add-DhcpServerInDC` acceptent l'un et l'autre. Repère ne l'interroge jamais, ni pour la page ni pour la carte : l'interroger enverrait vos identifiants à qui détient l'adresse, ou au poste qui répond au nom court sur le réseau. Ses adresses suivent le nom court. Autorisez le serveur sous son FQDN dans la console DHCP (ou `Add-DhcpServerInDC -DnsName dhcp-01.domaine.local -IPAddress …`), retirez l'ancienne entrée (`Remove-DhcpServerInDC`), puis cliquez **Actualiser**. Quand aucune entrée n'a de FQDN, la page le dit à la place des serveurs : **« Aucun serveur DHCP n'a de FQDN dans l'AD : … »**.
+
 **« Aucun serveur coché : cochez-en un à gauche. »**
 Tous les serveurs sont décochés, et un serveur décoché n'est jamais interrogé. Cochez-en un ; tant qu'aucun ne l'est, la carte Réseau (DHCP) n'apparaît pas dans les Propriétés.
 

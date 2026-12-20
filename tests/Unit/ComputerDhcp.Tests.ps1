@@ -382,6 +382,21 @@ Describe 'What the card shows' {
         $card.Address | Should -BeExactly '10.0.1.22'
     }
 
+    It 'the name of the computer''s DNS name in AD, not its own: shown, with no warning (renamed in AD, or pointed elsewhere)' {
+        # SRV-PAIE's lease, found by a dNSHostName that names it: a computer renamed in AD, or one whose dNSHostName someone
+        # set to another machine's. Not a stale DNS record, but the card says whose lease it is.
+        $lease = New-TestLeaseRow -Address '10.0.1.40' -HostName 'srv-paie.demo.local'
+        $result = New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' $lease)) -Name 'srv-paie.demo.local' -Address '10.0.1.40'
+        $card = Get-TestCard $result 'EVIL-PC'
+        $name = Get-CardRow $card 'name'
+        $name[0] | Should -BeExactly 'Nom dans DHCP'
+        $name[1] | Should -BeExactly 'srv-paie.demo.local'
+        $name.Count | Should -Be 3 -Because 'no amber tone'
+        $card.Warn | Should -BeNullOrEmpty
+        # Its own name: nothing more to say.
+        (Get-CardRow (Get-TestCard $result 'SRV-PAIE') 'name') | Should -BeNullOrEmpty
+    }
+
     It 'no lease on the servers asked: one line, and the address to look for' {
         $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-nord.nord.demo.local')))
         $card.Line | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP cochés'
@@ -399,13 +414,14 @@ Describe 'What the card shows' {
     }
 
     It 'a name that is the computer''s in AD or in the DNS asked is not a stale record: <Case>' -ForEach @(
-        @{ Case = 'the AD name differs, the DNS name is the PC''s'; HostName = 'vieux-pc.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $false }
-        @{ Case = 'the AD name is the PC''s'; HostName = 'ord-01.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $false }
-        @{ Case = 'neither is the lease''s'; HostName = 'tablette-reunion.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $true }
+        # The DNS name differs from the computer's own: its Nom dans DHCP row is shown, without the warning (R2-12).
+        @{ Case = 'the AD name differs, the DNS name is the PC''s'; HostName = 'vieux-pc.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $false; Row = $true }
+        @{ Case = 'the AD name is the PC''s'; HostName = 'ord-01.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $false; Row = $false }
+        @{ Case = 'neither is the lease''s'; HostName = 'tablette-reunion.demo.local'; Name = 'vieux-pc.demo.local'; Warned = $true; Row = $true }
     ) {
         $lease = New-TestLeaseRow -HostName $HostName
         $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-01.demo.local' $lease)) -Name $Name) 'ORD-01'
-        [bool](Get-CardRow $card 'name') | Should -Be $Warned
+        [bool](Get-CardRow $card 'name') | Should -Be $Row
         [bool]$card.Warn | Should -Be $Warned
     }
 

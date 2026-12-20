@@ -7,6 +7,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ### DHCP
 - **A DHCP page (Ctrl+4) says which computer has an IP address, and how full a scope is**: the DHCP servers authorized in AD, their scopes with how much of each is used, and the leases and reservations of the chosen scope.
   - Each server has a box: a server that's unchecked is never asked. Two servers in failover share one. The choice is kept in `parametres.json`.
+  - A server AD authorizes under an IP address or a short name is at the bottom of the list, with no box, saying "no FQDN in AD": Repère never asks it. Troubleshooting says how to authorize it under its FQDN.
   - Leases and reservations have an **AD location** column, shown by default (**Columns** hides it): the OU of the computer of that name (after its domain when the forest has several), with **Disabled**, or **Not in AD**.
   - **Open computer**, or a double-click, opens its **Properties**. **Copy**, **Export**, **Columns**, **Filters** and **Filter results** work as on the other pages.
 - **A search finds an IP address, a MAC address (with or without separators) or a name** in the servers that are checked. A full IP address reads only the scopes that can hold it. Its time follows the count of results, as on the other pages; its tooltip says when each server answered.

@@ -42,7 +42,7 @@ BeforeAll {
     function Reset-DhcpPage {
         # As the tab is before its first read: the fake servers as they are by default, nothing kept (in the cache, in the
         # page, in parametres.json, which is a file of the test's own).
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         Remove-Item Env:\REPERE_FAKEAD_LOG -ErrorAction Ignore
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
@@ -53,12 +53,12 @@ BeforeAll {
         $script:Opened.Clear()
         $page = $script:DhcpPage
         $page.Shown = $true; $page.Started = $false; $page.Mode = 'Leases'
-        $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.Unchecked = @(); $page.ChoiceRead = $false
+        $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Unchecked = @(); $page.ChoiceRead = $false
         $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.Typed = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false
         $page.Leases.NameRows = $null; $page.Reservations.NameRows = $null
         $page.ADCache = @{}; $page.ADPending.Clear(); $page.ADProblems = @(); $page.ADBusy = $false; $page.ADWanted = $false
-        $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailItems = @{}; $page.RailState = @{}; $page.RailFind = ''; $page.RailFocus = $null
+        $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFind = ''; $page.RailFocus = $null
         $page.SearchMemo = @{ Query = ''; ByScope = @{} }
         $page.RowsAt = [datetime]::MinValue; $page.Timing = $null
         if ($page.RowTimer) { $page.RowTimer.Stop() }
@@ -125,7 +125,7 @@ AfterAll {
     # its own state: it runs here, where the page is.
     [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
     foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer) { if ($timer) { $timer.Stop() } }
-    foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+    foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
     Clear-DhcpCache
     Remove-Module FakeDhcp -Force -ErrorAction Ignore
     if ($script:DhcpReadPool) { $script:DhcpReadPool.Dispose(); $script:DhcpReadPool = $null }
@@ -1079,6 +1079,56 @@ Describe 'The page built offscreen' {
     }
 }
 
+Describe 'Select-DhcpMatch with a read''s index' {
+    It 'Finds the same rows, in the same order, as the loop does, whatever the text' {
+        $rows = @(
+            New-TestLeaseRow '10.0.1.11' 'ord-01.demo.local' '00-15-5d-0a-12-01'
+            New-TestLeaseRow '10.0.1.110' 'PC-COMPTA-04' 'a4-bb-6d-31-0c-62'
+            New-TestLeaseRow '10.0.1.111' '' '00-15-5d-0a-12-0b'
+            New-TestLeaseRow '10.0.2.11' 'ord-11' '3c-52-82-77-e1-61' 'Expired'
+            New-TestLeaseRow '10.0.1.12' 'tablette-reunion' '5c-86-4a-1d-90-22'
+            New-TestLeaseRow '10.0.1.13' 'ord-0a' '00-15-5d-0a-0a-0a'
+        )
+        $index = New-DhcpSearchIndex $rows
+        $texts = '10.0.1.11', '10.0.1.1', '10.0.1', '10.0.', 'ord', 'ORD-1', '00:15:5D', '0015.5d0a', '5d0a12', '0a', 'a',
+                 'compta', 'expir', 'zzzz', '12-0b', '1', 'reunion', ' 10.0.2.11 '
+        foreach ($text in $texts) {
+            # As Get-DhcpSearchResult takes them: the array the function returns whole.
+            $loop = Select-DhcpMatch $rows $text
+            $indexed = Select-DhcpMatch $rows $text $index
+            $indexed.Count | Should -Be $loop.Count -Because "« $text »"
+            for ($i = 0; $i -lt $loop.Count; $i++) { [object]::ReferenceEquals($indexed[$i], $loop[$i]) | Should -BeTrue -Because "« $text », row $i" }
+        }
+        (Select-DhcpMatch $rows '10.0.1.11' $index).Count | Should -Be 1 -Because 'a whole address is that one, not 10.0.1.110 or .111'
+        (Select-DhcpMatch $rows 'ord' $index).Count | Should -BeGreaterThan 1
+        # A text in most rows (past a quarter, 16 at least): the index gives up and the loop finds them, the same.
+        $many = @(for ($i = 1; $i -le 80; $i++) { New-TestLeaseRow "10.0.9.$i" ('ord-{0:d2}' -f $i) ('00-15-5d-00-00-{0:x2}' -f $i) })
+        $manyIndex = New-DhcpSearchIndex $many
+        foreach ($text in 'ord', 'ord-1', '15-5d', '10.0.9.') {
+            $loop = Select-DhcpMatch $many $text
+            $indexed = Select-DhcpMatch $many $text $manyIndex
+            ($indexed | ForEach-Object IPAddress) -join ',' | Should -BeExactly (($loop | ForEach-Object IPAddress) -join ',') -Because "« $text »"
+        }
+        (Select-DhcpMatch $many 'ord' $manyIndex).Count | Should -Be 80
+        # The give-ups are counted for the text ($Hint), in rows: past 200, and four times the rows searched to the end, the
+        # next scopes go to the loop at once, with the same rows; rows the index searched to the end count the other way.
+        $hint = @{}
+        for ($i = 0; $i -lt 8; $i++) { $null = Select-DhcpMatch $many 'ord' $manyIndex $hint }
+        "$($hint.Gave) $([int]$hint['Kept'])" | Should -Be '240 0' -Because 'three scopes of 80 gave up, then the loop'
+        (Select-DhcpMatch $rows 'compta' $index $hint).Name | Should -Be 'PC-COMPTA-04'
+        "$($hint.Gave) $([int]$hint['Kept'])" | Should -Be '240 0' -Because 'the loop did it: nothing counted'
+        $narrow = @{}
+        $null = Select-DhcpMatch $many 'ord-42' $manyIndex $narrow
+        "$([int]$narrow['Gave']) $($narrow.Kept)" | Should -Be '0 80' -Because 'one row: the index found it'
+        # An index made for other rows isn't used: the loop is.
+        (Select-DhcpMatch $rows[0..2] 'ord' $index).Count | Should -Be (Select-DhcpMatch $rows[0..2] 'ord').Count
+        # A line break in a value can't make a row match across two.
+        $odd = @((New-TestLeaseRow '10.0.3.1' 'abc' '00-00-00-00-00-01'), (New-TestLeaseRow '10.0.3.2' 'def' '00-00-00-00-00-02'))
+        $odd[0].SearchText = "abc`nde"
+        (Select-DhcpMatch $odd "c`nd" (New-DhcpSearchIndex $odd)).Count | Should -Be 0
+    }
+}
+
 Describe 'The search time: where it went' {
     BeforeAll {
         $script:TimingPostes = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' 'dhcp-02.demo.local'
@@ -1496,6 +1546,27 @@ Describe 'The page end to end, on the fake servers' {
         $calls | Should -Match 'dhcp-nord'
     }
 
+    It 'Builds again only the block of the group that changed: the others keep theirs, buttons and all' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $panel = $script:Root.FindName('dhcp_rail')
+        $before = @($panel.Children)
+        $before.Count | Should -Be 3
+        $button = $script:DhcpPage.RailItems['dhcp-01.demo.local|10.0.1.0']
+        $refused = @($script:DhcpPage.Groups | Where-Object { $_.Label -eq 'DHCP-03' })[0]
+        Set-DhcpGroupChecked $refused.Id $false
+        $after = @($panel.Children)
+        [object]::ReferenceEquals($before[0], $after[0]) | Should -BeTrue -Because 'the pair''s block didn''t change'
+        [object]::ReferenceEquals($before[1], $after[1]) | Should -BeFalse -Because 'DHCP-03 is unchecked now'
+        [object]::ReferenceEquals($before[2], $after[2]) | Should -BeTrue
+        [object]::ReferenceEquals($button, $script:DhcpPage.RailItems['dhcp-01.demo.local|10.0.1.0']) | Should -BeTrue
+        # A full rebuild (RailKey '', as Actualiser does) builds every block anew.
+        $script:DhcpPage.RailKey = ''
+        Update-DhcpRail
+        [object]::ReferenceEquals($after[0], $panel.Children[0]) | Should -BeFalse
+        $script:DhcpPage.RailItems['dhcp-01.demo.local|10.0.1.0'] | Should -Not -BeNullOrEmpty
+    }
+
     It 'F5 empties the rail, and what had the keys there gets them back in the rail that comes next, if they went nowhere else' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -1607,6 +1678,13 @@ Describe 'The page end to end, on the fake servers' {
         (Get-Clipboard) | Should -BeExactly '''=HYPERLINK("http://exemple.test","ORD-01")'
         Copy-DhcpText 'IPAddress'
         (Get-Clipboard) | Should -BeExactly $row.IPAddress
+        # A value with a line break is one line: its second line would be a cell of its own, and a formula.
+        $row.MAC = "AB`r`n=cmd|' /C calc'!A0"
+        Copy-DhcpText 'MAC'
+        @(Get-Clipboard) | Should -BeExactly "AB =cmd|' /C calc'!A0"
+        $row.MAC = "`r`n=1+1"
+        Copy-DhcpText 'MAC'
+        @(Get-Clipboard) | Should -BeExactly ' =1+1' -Because 'a leading space: Excel takes it as text'
     }
 
     It 'Exports what is shown, named after the scope, with the address as shown and the AD location' {
@@ -1861,6 +1939,35 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_message_text').Text | Should -Be 'Aucun serveur DHCP n''est autorisé dans l''AD.'
     }
 
+    It 'Shows AD''s entries without a FQDN at the rail''s end, with no box, and never asks them' {
+        $env:REPERE_FAKEAD_DHCP_NOFQDN = '1'
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $blocks = @($script:Root.FindName('dhcp_rail').Children)
+        $blocks.Count | Should -Be 6 -Because 'the pair, DHCP-03 and DHCP-NORD, then 10.0.0.21, 10.0.0.40 and dhcpold'
+        $entries = @($blocks[3..5])
+        @($entries | ForEach-Object { $_.Children[0].Text }) | Should -Be '10.0.0.21', '10.0.0.40', 'dhcpold'
+        @($entries | ForEach-Object { $_.Children[1].Text }) | Should -Be 'pas de FQDN dans l''AD', 'pas de FQDN dans l''AD', '10.0.0.41, 10.0.0.42 · pas de FQDN dans l''AD'
+        foreach ($entry in $entries) { @($entry.Children | Where-Object { $_ -is [System.Windows.Controls.CheckBox] }).Count | Should -Be 0 }
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId($entries[2]) | Should -BeExactly 'dhcp_nofqdn_dhcpold'
+        # Never asked: no call names them, and the servers are those of AD's list with a DNS name.
+        $calls = Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw
+        $calls | Should -Not -Match '10\.0\.0\.(21|40|41|42)\b|dhcpold'
+        @($script:DhcpPage.Servers).Count | Should -Be 4
+        # A box ticked again builds its own block anew, not theirs.
+        $kept = $entries[2]
+        Set-DhcpGroupChecked @($script:DhcpPage.Groups)[1].Id $false
+        [object]::ReferenceEquals($kept, $script:Root.FindName('dhcp_rail').Children[5]) | Should -BeTrue
+    }
+
+    It 'Says why no server can be read when AD''s entries have no FQDN at all' {
+        Set-DhcpServerListCache ([pscustomobject]@{ Servers = @(); NoFqdn = @([pscustomobject]@{ Name = '10.0.0.40'; Addresses = @('10.0.0.40') }, [pscustomobject]@{ Name = 'dhcpold'; Addresses = @('10.0.0.41') }); Problem = ''; ReadAt = [datetime]::Now })
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $script:Root.FindName('dhcp_message_text').Text | Should -Be 'Aucun serveur DHCP n''a de FQDN dans l''AD : 10.0.0.40, dhcpold.'
+    }
+
     It 'Says nothing is checked when every group is unticked' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -2008,8 +2115,10 @@ Describe 'The page end to end, on the fake servers' {
         Invoke-DhcpRefresh
         @($script:DhcpPage.Plan.Keys | Sort-Object) | Should -Be 'dhcp-01.demo.local|10.0.1.0', 'dhcp-01.demo.local|10.0.4.0' -Because 'the second finds an empty cache'
         Wait-DhcpPage
-        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -Not -BeNullOrEmpty
-        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.4.0' | Should -Not -BeNullOrEmpty
+        # Read from whichever partner the rail names: DHCP-02 when its list came back first.
+        foreach ($id in '10.0.1.0', '10.0.4.0') {
+            Get-DhcpScopeRead ([pscustomobject]@{ Server = 'dhcp-01.demo.local'; Partner = 'dhcp-02.demo.local'; ScopeId = $id }) | Should -Not -BeNullOrEmpty -Because $id
+        }
         $script:DhcpPage.Selected | Should -Be 'dhcp-01.demo.local|10.0.4.0'
     }
 
@@ -2557,6 +2666,14 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         $found | Should -BeOfType ([System.Windows.Controls.CheckBox])
         [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_group_DHCP_01'
         Find-DhcpRailElement $rail $null | Should -BeNullOrEmpty
+        # In its place an entry without a FQDN, which has no box: the box of the nearest block before it.
+        $script:DhcpPage.NoFqdn = @([pscustomobject]@{ Name = 'dhcpold'; Addresses = @('10.0.0.41') })
+        try {
+            Update-DhcpRail
+            $found = Find-DhcpRailElement $rail @{ Id = 'dhcp_scope_parti'; Block = 2 }
+            [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_group_DHCP_03'
+        }
+        finally { $script:DhcpPage.NoFqdn = @() }
     }
 
     It 'Does not take the keys from where they are: nothing is remembered when the rail has none' {

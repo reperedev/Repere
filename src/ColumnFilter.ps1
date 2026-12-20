@@ -263,32 +263,45 @@ function New-RowFilter($State) {
 function Get-ColumnFilterChoice($State, [string]$Key, [string]$Query) {
     # A column's list: each value of the rows the filter box ($Query) and the other columns' filters let through, as
     # Excel does, once whatever its case, with how many rows have it, and ticked when the column's filter keeps it (or
-    # it has none). The empty value first, then in the column's Order, then alphabetical. A plain loop: thousands of
-    # rows.
+    # it has none). The empty value first, then in the column's Order, then alphabetical. Counted in a hashtable ($counts[$v]++):
+    # a Dictionary's TryGetValue with a [ref] cost 0.9 s for 56,000 rows (a DHCP scope), the hashtable 40 ms.
     $spec = $State.Specs[$Key]
     $others = @(foreach ($other in $State.Active.Keys) { if ($other -ne $Key) { $State.Active[$other] } })
     $property = $spec.Property
-    $counts = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($row in $State.Grid.ItemsSource) {
-        if ($Query -and -not $row.Text.Contains($Query)) { continue }
-        $through = $true
-        foreach ($filter in $others) {
-            $value = $row.($filter.Property)
-            if ($filter.Kind -eq 'Age') {
-                if ($null -eq $value -or '' -eq $value) { if (-not $filter.Never) { $through = $false; break } }
-                elseif (([string]::CompareOrdinal($value, $filter.Cutoff) -lt 0) -ne $filter.AtLeast) { $through = $false; break }
-                continue
+    $counts = [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $rows = $State.Grid.ItemsSource
+    $values = $null
+    # Nothing else filters: the column's values all at once (member enumeration), when there's one a row (a value that is
+    # a list would give several: then the loop, which takes it as one).
+    if (-not $Query -and -not $others.Count -and $rows) {
+        $values = @(@($rows).$property)
+        if ($values.Count -ne @($rows).Count) { $values = $null }
+    }
+    if ($null -ne $values) { foreach ($value in $values) { $counts["$value"]++ } }
+    else {
+        foreach ($row in $rows) {
+            if ($Query -and -not $row.Text.Contains($Query)) { continue }
+            $through = $true
+            foreach ($filter in $others) {
+                $value = $row.($filter.Property)
+                if ($filter.Kind -eq 'Age') {
+                    if ($null -eq $value -or '' -eq $value) { if (-not $filter.Never) { $through = $false; break } }
+                    elseif (([string]::CompareOrdinal($value, $filter.Cutoff) -lt 0) -ne $filter.AtLeast) { $through = $false; break }
+                    continue
+                }
+                if ($null -eq $value -or '' -eq $value) { $value = $filter.Empty }
+                if ($filter.Kind -eq 'Contains') { if (([string]$value).IndexOf($filter.Text, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { $through = $false; break } }
+                elseif (-not $filter.Allowed.Contains([string]$value)) { $through = $false; break }
             }
-            if ($null -eq $value -or '' -eq $value) { $value = $filter.Empty }
-            if ($filter.Kind -eq 'Contains') { if (([string]$value).IndexOf($filter.Text, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { $through = $false; break } }
-            elseif (-not $filter.Allowed.Contains([string]$value)) { $through = $false; break }
+            if (-not $through) { continue }
+            $counts["$($row.$property)"]++
         }
-        if (-not $through) { continue }
-        $value = $row.$property
-        $value = if ($null -eq $value -or '' -eq $value) { $spec.Empty } else { [string]$value }
-        $count = 0
-        $null = $counts.TryGetValue($value, [ref]$count)
-        $counts[$value] = $count + 1
+    }
+    # No value (null or '') is the column's Empty label, with the rows that have that label as their value.
+    if ($counts.ContainsKey('')) {
+        $none = $counts['']
+        $counts.Remove('')
+        $counts[$spec.Empty] += $none
     }
     $culture = Get-TextCulture
     $order = @($spec.Order | Where-Object { $_ -and $counts.ContainsKey($_) })

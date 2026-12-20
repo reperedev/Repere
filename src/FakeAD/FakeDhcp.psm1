@@ -41,6 +41,10 @@
 # - $env:REPERE_FAKEAD_DHCP_LEASES: a number of leases, up to 65,534; dhcp-nord then also has Grand site 172.21.0.0/16 with
 #   that many, to see how Repère copes with a large site without a server (DC01's test scope had 65,000). Their names,
 #   POSTE-00001 and on, aren't in the fake AD; one in 33 is expired, one in 9 has no name.
+# - $env:REPERE_FAKEAD_DHCP_NOFQDN: when set, AD's list also has entries that aren't DNS names, as netsh dhcp add server and
+#   Add-DhcpServerInDC take them (tried on a Windows Server 2022): 10.0.0.40 (an address as its name), dhcpold (a single
+#   label, stored in lower case, with two addresses: two entries) and 10.0.0.21, dhcp-01's address. Repère never asks them;
+#   no cmdlet here knows them.
 
 # The servers authorized in AD (Get-DhcpServerInDC), and which scopes each has.
 $script:Servers = @(
@@ -339,6 +343,11 @@ function Get-DhcpServerInDC {
     param()
     $null = Enter-FakeCall 'Get-DhcpServerInDC' @{}
     foreach ($server in $script:Servers) { [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse($server.Address); DnsName = $server.Name } }
+    if ($env:REPERE_FAKEAD_DHCP_NOFQDN) {
+        foreach ($entry in @(@('10.0.0.40', '10.0.0.40'), @('dhcpold', '10.0.0.41'), @('dhcpold', '10.0.0.42'), @('10.0.0.21', '10.0.0.21'))) {
+            [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse($entry[1]); DnsName = $entry[0] }
+        }
+    }
 }
 
 function Get-DhcpServerv4Scope {

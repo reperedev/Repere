@@ -22,7 +22,8 @@
 #   Export        Exporter's Title and FileName; its Fields and Last, what the columns write (Get-ExportField).
 #   Setting, Hidden, Columns   its columns (Initialize-PageColumn).
 #   FilterSpecs   what its columns' filters read (a script block giving Initialize-ColumnFilter's Specs), and
-#                 ColumnFilter, its filters once made (ColumnFilter.ps1).
+#                 ColumnFilter, its filters once made (ColumnFilter.ps1); RowFilter, the view's predicate from them, set
+#                 on the view only while something filters (Set-PageViewFilter).
 # Dot-sourced by the main script, after Theme.ps1 (Expand-Icon, Save-Appearance) and before UserPage.ps1 and
 # GroupPage.ps1; uses the main script's search runspaces ($searchPool), domains and dialogs, and ComputerPage.ps1's row
 # builder.
@@ -1273,7 +1274,8 @@ function Initialize-PageColumn($Page) {
     # The column filters, in the same menu, then the view's filter.
     $Page.ColumnFilter = Initialize-ColumnFilter -Grid $grid -Prefix "$($prefix)_" -Specs (& $Page.FilterSpecs) -Toggle $Page.Root.FindName("$($prefix)_column_filters") `
         -Menu $columns.Menu -Setting $Page.SearchSetting -Holder $Page -QueryKey 'Filter' -OnChange { param($state) Update-PageFilter $state.Holder }
-    $Page.View.Filter = New-RowFilter $Page.ColumnFilter
+    $Page.RowFilter = New-RowFilter $Page.ColumnFilter
+    $null = Set-PageViewFilter $Page
     $button = $Page.Root.FindName("$($prefix)_columns")
     $button.ContextMenu = $columns.Menu
     $button.Add_Click({ param($control) Open-ButtonMenu $control })
@@ -1395,9 +1397,21 @@ function Update-PageColumn($Page) {
     if (Sync-ColumnFilter $Page.ColumnFilter) { Update-PageFilter $Page }
 }
 
+function Set-PageViewFilter($Page) {
+    # The view's predicate (RowFilter, New-RowFilter's) only while the filter box or a column filter narrows the rows: a view
+    # with one runs it on every row at each refresh, 70 ms at 56,000 rows (a DHCP scope) to let them all through. $true
+    # when it changed: the view has filtered its rows again then, and needs no refresh.
+    $state = $Page['ColumnFilter']
+    if (-not $state -or -not $Page['RowFilter']) { return $false }
+    $wanted = if ($state.Holder[$state.QueryKey] -or @($state.List).Count) { $Page.RowFilter }
+    if ([object]::ReferenceEquals($Page.View.Filter, $wanted)) { return $false }
+    $Page.View.Filter = $wanted
+    $true
+}
+
 function Update-PageFilter($Page) {
     # The rows the filter box and the column filters let through, and their count: a page with a Count function (the DHCP
     # page's, whose count says the scope it is in) gives its own.
-    $Page.View.Refresh()
+    if (-not (Set-PageViewFilter $Page)) { $Page.View.Refresh() }
     if ($Page['Count']) { & $Page.Count $Page } else { Update-PageCount $Page }
 }

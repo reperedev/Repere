@@ -840,9 +840,15 @@ function Get-ComputerDhcpCard {
     if ($lease.State -eq 'Declined' -or $dhcpName -eq 'BAD_ADDRESS') {
         $card.Warn = Tr 'Adresse refusée par un client : conflit d''adresse ?'
     }
-    elseif ($dhcpName -and $dhcpLabel -ne ($ComputerName -split '\.')[0] -and $dhcpLabel -ne (("$($result.Name)") -split '\.')[0]) {
-        $rows.Add(@((Tr 'Nom dans DHCP'), $dhcpName, 'name', 'warn'))
-        $card.Warn = (Tr 'Le DNS donne {0} pour {1} : un ancien enregistrement ?') -f $lease.IPAddress, $ComputerName
+    elseif ($dhcpName -and $dhcpLabel -ne ($ComputerName -split '\.')[0]) {
+        if ($dhcpLabel -ne (("$($result.Name)") -split '\.')[0]) {
+            $rows.Add(@((Tr 'Nom dans DHCP'), $dhcpName, 'name', 'warn'))
+            $card.Warn = (Tr 'Le DNS donne {0} pour {1} : un ancien enregistrement ?') -f $lease.IPAddress, $ComputerName
+        }
+        # The lease has the name of the computer's DNS name in AD (dNSHostName), not its own: a computer renamed in AD whose
+        # PC still has its old name, or a dNSHostName set to another machine's by someone who may write it. Not a stale
+        # record, so no warning; but the name is shown, so the second case is seen for what it is.
+        else { $rows.Add(@((Tr 'Nom dans DHCP'), $dhcpName, 'name')) }
     }
     $card.Rows = $rows.ToArray()
     # No note about the servers that failed: the lease is there, and a failure matters only when it may hide one.

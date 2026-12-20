@@ -22,7 +22,7 @@ BeforeAll {
 
     function Reset-Dhcp {
         # As Repère starts: the fake server as it is by default, nothing kept, no module path (a test sets its own).
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG', 'LEASES') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         $env:REPERE_FAKEAD_LOG = $null
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
@@ -1138,6 +1138,31 @@ Describe 'A server and a scope read through the fake module' {
         $servers[1].Address | Should -BeExactly '10.0.0.22'
     }
 
+    It 'The entries that aren''t DNS names: kept apart (NoFqdn), never servers, each once by name with its addresses' {
+        $found = @(
+            [pscustomobject]@{ DnsName = 'dhcpold'; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.42') }
+            [pscustomobject]@{ DnsName = '10.0.0.40'; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.40') }
+            [pscustomobject]@{ DnsName = 'DHCPOLD.'; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.41') }
+            [pscustomobject]@{ DnsName = 'dhcp-01.demo.local'; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.21') }
+            [pscustomobject]@{ DnsName = '10.0.0.21'; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.21') }
+            [pscustomobject]@{ DnsName = ''; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.99') }
+            [pscustomobject]@{ DnsName = "evil`u{202E}moc.local"; IPAddress = [System.Net.IPAddress]::Parse('10.0.0.98') }
+            [pscustomobject]@{ DnsName = 'fe80::1'; IPAddress = $null }
+        )
+        @((ConvertTo-DhcpServer $found).Name) | Should -Be 'dhcp-01.demo.local'
+        $entries = @(ConvertTo-DhcpNoFqdnEntry $found)
+        @($entries | ForEach-Object { "$($_.Name)=$($_.Addresses -join '+')" }) |
+            Should -Be '10.0.0.21=10.0.0.21', '10.0.0.40=10.0.0.40', '10.0.0.99=10.0.0.99', 'dhcpold=10.0.0.42+10.0.0.41', "evil$([char]0xFFFD)moc.local=10.0.0.98", 'fe80::1='
+        # Through the fake AD, with REPERE_FAKEAD_DHCP_NOFQDN: the servers as they are, the others apart.
+        $env:REPERE_FAKEAD_DHCP_NOFQDN = '1'
+        $list = Get-DhcpServerList
+        @($list.Servers.Name) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
+        @($list.NoFqdn.Name) | Should -Be '10.0.0.21', '10.0.0.40', 'dhcpold'
+        @($list.NoFqdn[2].Addresses) | Should -Be '10.0.0.41', '10.0.0.42'
+        Remove-Item Env:\REPERE_FAKEAD_DHCP_NOFQDN
+        @((Get-DhcpServerList).NoFqdn).Count | Should -Be 0
+    }
+
     It 'The list when AD can''t be read, or the module is missing, says why' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
         $list = Get-DhcpServerList
@@ -1214,7 +1239,10 @@ Describe 'A server and a scope read through the fake module' {
         $free.Name | Should -BeExactly 'IMP-ARCHIVE'
         $free.StateText | Should -BeExactly 'Libre'
         ($read.Reservations | Where-Object Name -EQ 'IMP-ACCUEIL').StateText | Should -BeExactly 'Utilisée'
-        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Leases', 'Reservations', 'Problem', 'ReadAt'
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Leases', 'Reservations', 'Index', 'Problem', 'ReadAt'
+        # What a search looks in, made on the read's runspace (New-DhcpSearchIndex): a start for each row.
+        $read.Index.Leases.SearchText.Starts.Count | Should -Be @($read.Leases).Count
+        $read.Index.Reservations.MacKey.Starts.Count | Should -Be @($read.Reservations).Count
     }
 
     It 'Postes: the reserved computer is used, its lease never ends; the expired one says when' {
