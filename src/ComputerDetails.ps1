@@ -589,12 +589,12 @@ function Get-ComputerDhcpReadPool {
     $script:ComputerDhcpReadPool
 }
 
-function Get-ComputerDhcpUnchecked {
-    # The servers the DHCP tab has unchecked (lower case): what the tab holds in memory once it has read them
-    # (Start-DhcpLoad), which is what it asks and shows even when saving them failed (Save-DhcpServerChoice); else what
-    # parametres.json keeps (Get-DhcpServerChoice), as before the tab was opened.
+function Get-ComputerDhcpAdded {
+    # The servers added to the DHCP tab (lower case): what the tab holds in memory once it has read them (Start-DhcpLoad),
+    # which is what it asks and shows even when saving them failed (Save-DhcpServerChoice); else what parametres.json keeps
+    # (Get-DhcpServerChoice), as before the tab was opened.
     $page = Get-Variable -Name DhcpPage -Scope Script -ValueOnly -ErrorAction Ignore
-    if ($page -and $page['ChoiceRead']) { return @($page['Unchecked']) }
+    if ($page -and $page['ChoiceRead']) { return @($page['Saved']) }
     @(Get-DhcpServerChoice)
 }
 
@@ -702,9 +702,9 @@ function Read-ComputerDhcp {
     # computer's address from the DNS, then its lease on the servers to ask. Everything the card shows is in what it
     # gives: Name (the DNS name asked), Address and DnsProblem, ServerList, ListProblem, ServerCount (the servers in AD),
     # CheckedCount, Answers (Find-DhcpLease's) and ReadAt. The list first, as it decides whether the card is there at all:
-    # none of the rest is read when it isn't. $Unchecked: the servers the DHCP tab unchecked, $Read: the servers' reads
+    # none of the rest is read when it isn't. $Added: the servers added to the DHCP tab, $Read: the servers' reads
     # the window kept (their scopes tell which servers to ask), $Failed: the servers not to ask again (Get-ComputerDhcpAnswer).
-    param([string]$DnsName, $ServerList, [string[]]$Unchecked = @(), [object[]]$Read = @(), [hashtable]$Failed = @{})
+    param([string]$DnsName, $ServerList, [string[]]$Added = @(), [object[]]$Read = @(), [hashtable]$Failed = @{})
     $result = [pscustomobject]@{
         Name = $DnsName; Address = ''; DnsProblem = ''; ServerList = $null; ListProblem = ''; ServerCount = 0; CheckedCount = 0; Answers = @(); ReadAt = [datetime]::Now
     }
@@ -714,9 +714,9 @@ function Read-ComputerDhcp {
     $servers = @($list.Servers)
     $result.ServerCount = $servers.Count
     if ($result.ListProblem -or -not $servers.Count -or -not $DnsName) { return $result }
-    $checked = @(Get-DhcpCheckedServer $servers $Unchecked)
+    $checked = @(Get-DhcpAddedServer $servers $Added)
     $result.CheckedCount = $checked.Count
-    # Every server unchecked: the card is left out (Get-ComputerDhcpCard), so the DNS isn't asked either.
+    # No server added: the card is left out (Get-ComputerDhcpCard), so the DNS isn't asked either.
     if (-not $checked.Count) { return $result }
     $dns = Resolve-ComputerDhcpAddress $DnsName
     $result.Address = $dns.Address
@@ -728,7 +728,7 @@ function Read-ComputerDhcp {
 
 function Get-ComputerDhcpReadFunction {
     # What Read-ComputerDhcp needs on its runspace besides the reads of Dhcp.ps1 (Get-DhcpReadFunction).
-    @(Get-DhcpReadFunction) + 'Resolve-ComputerDhcpAddress', 'Get-ComputerDhcpAnswer', 'Select-ComputerDhcpServer', 'Test-DhcpInScope', 'Get-DhcpCheckedServer', 'Test-DhcpServerChecked'
+    @(Get-DhcpReadFunction) + 'Resolve-ComputerDhcpAddress', 'Get-ComputerDhcpAnswer', 'Select-ComputerDhcpServer', 'Test-DhcpInScope', 'Get-DhcpAddedServer', 'Resolve-DhcpAdded', 'Test-DhcpSmallSite', 'Test-DhcpAdded'
 }
 
 function Get-ComputerDhcpReadVariable {
@@ -737,7 +737,7 @@ function Get-ComputerDhcpReadVariable {
     (Get-DhcpReadVariable) + @{ ComputerDhcpDnsModule = $(if ($fake) { [string]$fake } else { '' }) }
 }
 
-function Get-ComputerDhcpTimeout($List, [string[]]$Unchecked = @()) {
+function Get-ComputerDhcpTimeout($List, [string[]]$Added = @()) {
     # How long the read may take, in seconds, counted from when it starts on its runspace: the DNS's, the list's (when it
     # has to be read: $List is $null) and a call's for each server it may ask, one after the other. A server that doesn't
     # answer takes most of a call's limit (21 seconds before Windows gives up), so the limit has to leave room for each of
@@ -745,7 +745,7 @@ function Get-ComputerDhcpTimeout($List, [string[]]$Unchecked = @()) {
     # servers a site usually has (DhcpReadRunspaces).
     $seconds = $script:ComputerDhcpDnsSeconds
     $count = $script:DhcpReadRunspaces
-    if ($List) { $count = @(Get-DhcpCheckedServer @($List.Servers) $Unchecked).Count } else { $seconds += Get-DhcpTimeout 'List' }
+    if ($List) { $count = @(Get-DhcpAddedServer @($List.Servers) $Added).Count } else { $seconds += Get-DhcpTimeout 'List' }
     $seconds + (Get-DhcpTimeout 'Find') * [Math]::Max(1, $count)
 }
 
@@ -769,9 +769,8 @@ function Get-ComputerDhcpCard {
     # is left out: no card, no line. That's when the servers can't be listed (AD's configuration couldn't be read, which is
     # not this card's to say, and the DhcpServer module missing, said by Get-DhcpModuleProblem before any read) and when AD
     # authorizes none, so that someone without DHCP tools, or at a site without a DHCP server, never sees a failure in every
-    # Propriétés; and when the DHCP tab has every server unchecked (the technician said no to them all: not a line in every
-    # Propriétés to say so). Else a hashtable: Rows (label, value, id, tone, as the other cards'), or Line (one sentence, in
-    # Tone 'warn' or none) when there's no lease to show, Warn and Note (more lines: a name that doesn't fit the address,
+    # Propriétés; and when no server was added to the DHCP tab (nothing to ask: not a line in every Propriétés to say so).
+    # Else a hashtable: Rows (label, value, id, tone, as the other cards'), or Line (one sentence, in Tone 'warn' or none) when there's no lease to show, Warn and Note (more lines: a name that doesn't fit the address,
     # the servers that failed when the others had no lease), Address (what Voir dans DHCP searches, '' for none) and Reading.
     param($Dhcp, [string]$ComputerName, [object[]]$Server = @(), [object[]]$Read = @(), [datetime]$Now = [datetime]::Now)
     if ($null -eq $Dhcp) { return $null }
@@ -796,11 +795,11 @@ function Get-ComputerDhcpCard {
     if (-not $found) {
         # No server was asked: the scopes known of every checked server exclude the address (Select-ComputerDhcpServer), which
         # isn't the same as servers that had no lease for it (a VPN or a static address).
-        if (-not $answers.Count) { $card.Line = (Tr 'Aucune étendue des serveurs cochés ne contient {0}') -f $result.Address; return $card }
+        if (-not $answers.Count) { $card.Line = (Tr 'Aucune étendue des serveurs ajoutés ne contient {0}') -f $result.Address; return $card }
         # Every server asked failed: their reasons are the line. Some did and others had no lease: no lease, and the reasons
         # under it, as the others can't have had it.
         if ($answers.Count -and @($answers | Where-Object { $_.Problem }).Count -eq $answers.Count) { $card.Line = $failures; $card.Tone = 'warn' }
-        else { $card.Line = (Tr 'Aucun bail pour {0} sur les serveurs DHCP cochés') -f $result.Address; $card.Note = $failures }
+        else { $card.Line = (Tr 'Aucun bail pour {0} sur les serveurs DHCP ajoutés') -f $result.Address; $card.Note = $failures }
         return $card
     }
     $lease = $found.Lease
@@ -932,7 +931,7 @@ function Start-ComputerDhcpRead($State) {
     # Propriétés. The server list isn't read again on Actualiser (the DHCP tab's does): the job reads it only when
     # nothing has, or when the one kept couldn't be read a while ago (Test-DhcpListRetry), and gives it back for the
     # window's thread to keep, as the cache is its script's. The servers that failed a moment ago aren't asked again
-    # (Get-DhcpRecentFailure), unless it's Actualiser, which also asks every checked server whatever the scopes the DHCP
+    # (Get-DhcpRecentFailure), unless it's Actualiser, which also asks every server added whatever the scopes the DHCP
     # tab kept, as they may have changed.
     if ($State['DhcpReading']) { $State.DhcpAgain = $true; if ($State['Refresh']) { $State.DhcpFresh = $true }; return }
     $fresh = $State['Refresh'] -or $State['DhcpFresh']
@@ -943,19 +942,19 @@ function Start-ComputerDhcpRead($State) {
     if (Test-DhcpListRetry $list) { $list = $null }
     if (Get-DhcpModuleProblem) { $State.Dhcp = $null }
     elseif ($list -and ($list.Problem -or -not @($list.Servers).Count)) { $State.Dhcp = $null }
-    # Every server unchecked, which the list kept and the boxes already say: left out at once, not « Lecture… » first.
-    elseif ($list -and -not @(Get-DhcpCheckedServer @($list.Servers) @(Get-ComputerDhcpUnchecked)).Count) { $State.Dhcp = $null }
+    # No server added, which the list kept and the DHCP tab already says: left out at once, not « Lecture… » first.
+    elseif ($list -and -not @(Get-DhcpAddedServer @($list.Servers) @(Get-ComputerDhcpAdded)).Count) { $State.Dhcp = $null }
     else {
         $State.Dhcp = @{ Result = $null; Problem = '' }
         try {
-            $unchecked = @(Get-ComputerDhcpUnchecked)
+            $added = @(Get-ComputerDhcpAdded)
             $State.DhcpMark = Get-ComputerDhcpCacheMark
             # On Actualiser no server is left out for what its scopes were when the DHCP tab read them: they may have changed since.
             $reads = if ($list -and -not $fresh) { @(@($list.Servers) | ForEach-Object { Get-DhcpServerCache $_.Name } | Where-Object { $_ }) } else { @() }
             $failed = if ($fresh) { @{} } else { Get-DhcpRecentFailure }
-            $seconds = Get-ComputerDhcpTimeout $list $unchecked
+            $seconds = Get-ComputerDhcpTimeout $list $added
             $State.DhcpReading = $true
-            Start-BackgroundRead -Command 'Read-ComputerDhcp' -Arguments @((Get-ComputerDhcpName $State.Row), $list, $unchecked, $reads, $failed) `
+            Start-BackgroundRead -Command 'Read-ComputerDhcp' -Arguments @((Get-ComputerDhcpName $State.Row), $list, $added, $reads, $failed) `
                 -Functions (Get-ComputerDhcpReadFunction) -Variables (Get-ComputerDhcpReadVariable) -Pool (Get-ComputerDhcpReadPool) -Timeout $seconds `
                 -Context @{ State = $State; Seconds = $seconds } -OnDone ${function:Complete-ComputerDhcpRead}
         }

@@ -1159,13 +1159,13 @@ function Get-DhcpServerListCache {
 }
 
 function Get-DhcpServerChoice {
-    # The servers the user unchecked, as parametres.json keeps them (DhcpUnchecked: DNS names, lower case), shared by the
-    # DHCP tab and Propriétés' Réseau card. What's kept is the servers unchecked and not those checked, so that a server
-    # AD authorizes after this was saved shows up checked, as a new one should: nobody has said no to it. Empty when the file
-    # has none, can't be read (Read-JsonSetting says so in the console) or has something else than a list of names.
-    $saved = Read-JsonSetting $script:SettingsPath DhcpUnchecked
+    # The servers the technician added to the DHCP tab, as parametres.json keeps them (DhcpAdded: DNS names, lower case),
+    # shared by the tab and Propriétés' Réseau card. A server AD authorizes later isn't read until it's added: a site with
+    # many servers isn't asked all at once. Empty when the file has none, can't be read (Read-JsonSetting says so in the
+    # console) or has something else than a list of names.
+    $saved = Read-JsonSetting $script:SettingsPath DhcpAdded
     if (-not $saved) { return @() }
-    $value = $saved.DhcpUnchecked
+    $value = $saved.DhcpAdded
     if ($value -isnot [array] -or @($value | Where-Object { $_ -isnot [string] }).Count) { return @() }
     # Each name once, in the order of the file: a set, not Select-Object -Unique, which grows with the square of the names
     # (13 s for 20,000, on the window's thread at each tab load and each Propriétés).
@@ -1178,24 +1178,44 @@ function Get-DhcpServerChoice {
 }
 
 function Save-DhcpServerChoice {
-    # Keeps the servers unchecked (Get-DhcpServerChoice), in parametres.json, whose other settings stay as they are
-    # (-Merge). A list of names, so an array's depth is the default's: no more is needed. Returns whether it was saved.
-    param([string[]]$Unchecked = @())
+    # Keeps the servers added (Get-DhcpServerChoice), in parametres.json, whose other settings stay as they are (-Merge).
+    # A list of names, so an array's depth is the default's: no more is needed. Returns whether it was saved.
+    param([string[]]$Added = @())
     $seen = [System.Collections.Generic.HashSet[string]]::new()
-    $names = @(foreach ($each in $Unchecked) { $name = "$each".Trim().TrimEnd('.').ToLowerInvariant(); if ($name -and $seen.Add($name)) { $name } })
-    Save-JsonSetting $script:SettingsPath ([ordered]@{ DhcpUnchecked = $names }) -Merge -PassThru
+    $names = @(foreach ($each in $Added) { $name = "$each".Trim().TrimEnd('.').ToLowerInvariant(); if ($name -and $seen.Add($name)) { $name } })
+    Save-JsonSetting $script:SettingsPath ([ordered]@{ DhcpAdded = $names }) -Merge -PassThru
 }
 
-function Test-DhcpServerChecked([string]$ServerName, [string[]]$Unchecked = @()) {
-    # Whether a server is checked: it isn't among those unchecked (a DNS name, in any case).
+function Test-DhcpSmallSite([object[]]$Servers = @()) {
+    # AD authorizes one or two servers: they're all read, with nothing to add (two may be a failover pair, which only reading
+    # them can tell, and two reads are no load).
+    @($Servers).Count -le 2
+}
+
+function Resolve-DhcpAdded {
+    # The names of the servers to read (lower case): those added, and on a small site (Test-DhcpSmallSite) every one.
+    param([object[]]$Servers = @(), [string[]]$Added = @())
+    $names = [System.Collections.Generic.List[string]]::new()
+    $all = if (Test-DhcpSmallSite $Servers) { @($Servers | ForEach-Object { $_.Name }) } else { @() }
+    foreach ($each in @($all) + @($Added)) {
+        $name = "$each".Trim().TrimEnd('.').ToLowerInvariant()
+        if ($name -and -not $names.Contains($name)) { $names.Add($name) }
+    }
+    @($names)
+}
+
+function Test-DhcpAdded([string]$ServerName, [string[]]$Added = @()) {
+    # Whether a server is among those to read ($Added: Resolve-DhcpAdded's names, in any case).
     $name = "$ServerName".Trim().TrimEnd('.')
-    -not ($Unchecked | Where-Object { "$_".Trim().TrimEnd('.') -eq $name })
+    [bool]($Added | Where-Object { "$_".Trim().TrimEnd('.') -eq $name })
 }
 
-function Get-DhcpCheckedServer {
-    # The servers (Get-DhcpServerList's rows) that are checked: the ones to read, in the tab and on the card.
-    param([object[]]$Servers = @(), [string[]]$Unchecked = @())
-    @($Servers | Where-Object { Test-DhcpServerChecked $_.Name $Unchecked })
+function Get-DhcpAddedServer {
+    # The servers (Get-DhcpServerList's rows) to read, in the tab and on the card: those added ($Added, as saved), or every
+    # one on a small site.
+    param([object[]]$Servers = @(), [string[]]$Added = @())
+    $names = @(Resolve-DhcpAdded $Servers $Added)
+    @($Servers | Where-Object { Test-DhcpAdded $_.Name $names })
 }
 
 function Read-DhcpADMatch {

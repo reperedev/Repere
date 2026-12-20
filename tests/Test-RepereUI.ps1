@@ -449,6 +449,9 @@ function Start-App([string]$Arguments, [switch]$KeepSettings) {
     # unless asked to keep those the last one saved.
     if (-not $KeepSettings) {
         foreach ($file in 'recherche.json', 'parametres.json', 'motdepasse.json', 'fenetre.json', 'prochainnom.json', 'accesrapide.json') { Remove-Item (Join-Path $env:APPDATA "Repere\$file") -ErrorAction SilentlyContinue }
+        # The four fake DHCP servers added to the DHCP tab, as a technician would have them: with four, none is read until
+        # it's added, and the Réseau (DHCP) card of Propriétés asks only those.
+        Set-DhcpAddedSetting
     }
     # In strict mode, Repère's own errors go to a file for each start (Show-StrictError lists them at the end): one
     # inside an event handler only stops its statement, and the window carries on.
@@ -7351,17 +7354,17 @@ function Show-DhcpPage {
 }
 
 function Find-DhcpRailItem([string]$Name, [string]$Type) {
-    # A box (CheckBox) or a scope (Button) of the DHCP page's rail by the name it reads, or $null: the groups and the scopes
-    # carry ids made of their keys, which a test shouldn't spell. What a screen reader hears starts with that name and goes
-    # on after a comma (« DHCP-01 ⇄ DHCP-02, basculement », « Wi-Fi invités, 10.0.4.0/22, remplie à 40 % »).
+    # A server's Retirer (Button, « Retirer DHCP-01 ⇄ DHCP-02 ») or a scope (Button) of the DHCP page's rail by the name it
+    # reads, or $null: the groups and the scopes carry ids made of their keys, which a test shouldn't spell. What a screen
+    # reader hears starts with that name and goes on after a comma (« Wi-Fi invités, 10.0.4.0/22, remplie à 40 % »).
     $condition = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$Type)
     @($window.FindAll($Descendants, $condition) | Where-Object { $_.Current.Name -ceq $Name -or $_.Current.Name.StartsWith("$Name, ", [System.StringComparison]::Ordinal) })[0]
 }
 
 function Wait-DhcpRail {
-    # Until the rail has its servers' boxes (the list and the servers are read in the background), then until nothing more
-    # is being read (the footer says « Lu à hh:mm »).
-    $null = Wait-Until { Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'CheckBox' } 15 200
+    # Until the rail has its servers (the list and the servers are read in the background), then until nothing more is being
+    # read (the footer says « Lu à hh:mm »).
+    $null = Wait-Until { Find-DhcpRailItem 'Retirer DHCP-01 ⇄ DHCP-02' 'Button' } 15 200
     $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu à *' } 20 200
 }
 
@@ -7395,14 +7398,14 @@ function Test-DhcpPage {
     # The fake DHCP servers: DHCP-01 and DHCP-02 (a failover pair: Postes, Wi-Fi invités, Imprimantes, Téléphonie IP),
     # DHCP-03 (which refuses: not a member of Utilisateurs DHCP) and DHCP-NORD (nord.demo.local: Nord – Postes, and one
     # scope that is off). ORD-01 has a lease on 10.0.1.11 and a computer in the fake AD; ord-08 is a reservation.
-    Invoke-Check 'DHCP: Ctrl+4 opens the tab, and its rail lists the pair as one box, the server that refuses in its place, and the first scope' {
+    Invoke-Check 'DHCP: Ctrl+4 opens the tab, and its rail lists the pair as one entry, the server that refuses in its place, and the first scope' {
         param($problems)
         Show-DhcpPage
         if (-not (Find-ShownControl 'dhcp_query')) { throw 'The DHCP page did not show.' }
         if (Find-ShownControl 'prefix') { $problems.Add("the computers' search box is still shown") }
         Wait-DhcpRail
-        $boxes = @('DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD' | Where-Object { -not (Find-DhcpRailItem $_ 'CheckBox') })
-        if ($boxes.Count) { $problems.Add("no box for: $($boxes -join ', ')") }
+        $missing = @('DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD' | Where-Object { -not (Find-DhcpRailItem "Retirer $_" 'Button') })
+        if ($missing.Count) { $problems.Add("no Retirer for: $($missing -join ', ')") }
         if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add("the scope Wi-Fi invités isn't in the rail") }
         if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add("the scope Nord – Postes isn't in the rail") }
         $refused = $window.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'accès refusé (Utilisateurs DHCP)'))
@@ -7501,21 +7504,30 @@ function Test-DhcpPage {
         if ($query) { $problems.Add("the search box still holds '$query'") }
     }
 
-    Invoke-Check 'DHCP: unticking a pair hides its scopes at once and is kept; ticking it brings them back' {
+    Invoke-Check 'DHCP: Retirer takes a pair''s scopes away at once and is kept; Ajouter des serveurs… brings them back' {
         param($problems)
-        $box = Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'CheckBox'
-        Invoke-Element $box
+        Invoke-Element (Find-DhcpRailItem 'Retirer DHCP-01 ⇄ DHCP-02' 'Button')
         $null = Wait-Until { -not (Find-DhcpRailItem 'Wi-Fi invités' 'Button') } 3 150
         if (Find-DhcpRailItem 'Wi-Fi invités' 'Button') { $problems.Add('the pair''s scopes are still in the rail') }
         if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add('Nord – Postes went with the pair') }
         $saved = Read-SavedSetting 'parametres.json'
-        $unchecked = @($saved.DhcpUnchecked | Sort-Object) -join ', '
-        if ($unchecked -ne 'dhcp-01.demo.local, dhcp-02.demo.local') { $problems.Add("kept as unchecked: '$unchecked'") }
-        Invoke-Element (Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'CheckBox')
+        $added = @($saved.DhcpAdded | Sort-Object) -join ', '
+        if ($added -ne 'dhcp-03.demo.local, dhcp-nord.nord.demo.local') { $problems.Add("kept as added: '$added'") }
+        $add = Wait-Until { Find-ShownControl 'dhcp_add' } 3 150
+        if (-not $add) { throw 'Ajouter des serveurs… does not show once a server is removed.' }
+        Invoke-Element $add
+        $dialog = Wait-Dialog 'Ajouter des serveurs DHCP'
+        $isItem = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $items = @((Get-DialogPart $dialog 'dhcp_add_list').FindAll($Descendants, $isItem))
+        $names = @($items | ForEach-Object { $_.Current.Name }) -join ', '
+        if ($names -ne 'DHCP-01 ⇄ DHCP-02') { $problems.Add("the dialog offers '$names'") }
+        if ($items.Count) { $items[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection() }
+        Close-Dialog $dialog 'dialog_ok'
         $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
-        if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add('ticking the pair does not bring its scopes back') }
+        if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add('adding the pair does not bring its scopes back') }
         $saved = Read-SavedSetting 'parametres.json'
-        if (@($saved.DhcpUnchecked).Count) { $problems.Add("still kept as unchecked: $(@($saved.DhcpUnchecked) -join ', ')") }
+        if (@($saved.DhcpAdded).Count -ne 4) { $problems.Add("kept as added: $(@($saved.DhcpAdded) -join ', ')") }
+        if (Find-ShownControl 'dhcp_add') { $problems.Add('Ajouter des serveurs… still shows with every server added') }
     }
 
     Invoke-Check 'DHCP: Actualiser reads the servers again, and the scope on show comes back' {
@@ -8034,10 +8046,19 @@ function Test-SpecsSccmDown {
 }
 
 function Set-SccmSetting([string]$Site, [string]$Server) {
-    # A site in parametres.json, for the next start.
+    # A site in parametres.json, for the next start (with the DHCP servers added, as Start-App leaves them).
     $folder = Join-Path $env:APPDATA 'Repere'
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
-    @{ SccmSite = $Site; SccmServer = $Server } | ConvertTo-Json | Set-Content (Join-Path $folder 'parametres.json') -Encoding utf8
+    @{ SccmSite = $Site; SccmServer = $Server; DhcpAdded = $script:FakeDhcpServers } | ConvertTo-Json | Set-Content (Join-Path $folder 'parametres.json') -Encoding utf8
+}
+
+$script:FakeDhcpServers = @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local')
+
+function Set-DhcpAddedSetting {
+    # The four fake DHCP servers added, in a parametres.json of their own: Start-App's, before Repère starts.
+    $folder = Join-Path $env:APPDATA 'Repere'
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    @{ DhcpAdded = $script:FakeDhcpServers } | ConvertTo-Json | Set-Content (Join-Path $folder 'parametres.json') -Encoding utf8
 }
 
 # A parametres.json an admin wrote by hand, with a typo: a DN with a single \ before its comma, which isn't JSON.

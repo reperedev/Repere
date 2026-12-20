@@ -100,16 +100,16 @@ The server answered, but a value in its answer couldn't be read (a scope without
 For a DHCP server, the DNS record of its name points to another computer. Fix it in DNS: see [Acting on a computer](#acting-on-a-computer).
 
 **"no answer within 30 seconds" (or 60, or 120)**
-A server is too slow: Repère set that read aside (30 seconds for the list of servers, 60 for a server, 120 for a scope; for the card, 10 seconds of DNS plus 30 per checked server, hence *Not read: no answer within 70 seconds*). The other reads go on. Try again with **Refresh**; `tools\Test-DhcpRead.ps1` measures the times on your site.
+A server is too slow: Repère set that read aside (30 seconds for the list of servers, 60 for a server, 120 for a scope; for the card, 10 seconds of DNS plus 30 per server added, hence *Not read: no answer within 70 seconds*). The other reads go on. Try again with **Refresh**; `tools\Test-DhcpRead.ps1` measures the times on your site.
 
 **"No DHCP server is authorized in AD."**
 The page finds no server to read: the list comes from AD, which authorizes none. Authorize the server in the DHCP console. As long as that's so, the Network (DHCP) card doesn't show.
 
-**"no FQDN in AD" under a name, with no box, below the servers**
-AD authorizes this server under an IP address or a short name (*dhcpold*) rather than its full DNS name: `netsh dhcp add server` and `Add-DhcpServerInDC` accept either. Repère never queries it, for the page or the card: querying it would send your credentials to whoever holds the address, or to the machine that answers to the short name on the network. Its addresses follow the short name. Authorize the server under its FQDN in the DHCP console (or `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`), remove the old entry (`Remove-DhcpServerInDC`), then click **Refresh**. When no entry has a FQDN, the page says so instead of the servers: **"No DHCP server has a FQDN in AD: …"**.
+**"… AD entries without a FQDN, never read" below the servers**
+AD authorizes this server under an IP address or a short name (*dhcpold*) rather than its full DNS name: `netsh dhcp add server` and `Add-DhcpServerInDC` accept either. Repère never queries it, for the page or the card: querying it would send your credentials to whoever holds the address, or to the machine that answers to the short name on the network. **Show all** names them, with a short name's addresses in brackets. The same line is under the list in **Add servers…**, where these servers can't be added. Most often it's the entry of a server retired long ago: remove it. Otherwise, authorize the server under its FQDN in the DHCP console (or `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`), remove the old entry (`Remove-DhcpServerInDC`), then click **Refresh**. When no entry has a FQDN, the page says so instead of the servers: **"No DHCP server has a FQDN in AD: …"**.
 
-**"No server checked: check one on the left."**
-Every server is unchecked, and a server that's unchecked is never asked. Check one; until one is, the Network (DHCP) card doesn't appear in Properties.
+**"No server added: add one on the left."**
+Repère asks only the servers added, and there are none. Click **Add servers…**; until one is added, the Network (DHCP) card doesn't appear in Properties.
 
 **"Server list can't be read: …"**
 AD didn't give the list of DHCP servers; the reason follows. Fix it, then click **Refresh**: otherwise Repère reads again after 5 minutes.
@@ -121,25 +121,25 @@ Repère couldn't read that domain's AD: the leases' AD location stays empty. **R
 Reading this scope failed; the reason follows, one of those on this page.
 
 **"No scope can be read: the reason is on the left."**
-No scope of the checked servers could be read; the reason is under the server's name, in the list on the left, and it's one of those on this page.
+No scope of the servers added could be read; the reason is under the server's name, in the list on the left, and it's one of those on this page.
 
-**"No server checked could be read: the reason is on the left."**
-A search that could read none of the checked servers: nothing was searched. The reason is under each server's name, in the list on the left.
+**"No server added could be read: the reason is on the left."**
+A search that could read none of the servers added: nothing was searched. The reason is under each server's name, in the list on the left.
 
 **"1 scope couldn't be read." or "N scopes couldn't be read."**
 Added to a search that finds nothing: the text searched for may be in those scopes. In the list on the left they carry a **!**; **Refresh** reads them again.
 
 **"DHCP-03 couldn't be read."**
-Added to a search that finds nothing: that checked server didn't answer, so its list wasn't searched. Its reason is under its name, on the left. A failover server whose partner answered isn't named: its scopes were searched on the partner.
+Added to a search that finds nothing: that server didn't answer, so its list wasn't searched. Its reason is under its name, on the left. A failover server whose partner answered isn't named: its scopes were searched on the partner.
 
 **A line "DHCP-02: …" under two servers in failover**
 One of the two answered and its scopes show; the line says why the other didn't, with one of the reasons on this page.
 
-**The Network (DHCP) card: "No scope on the checked servers holds …"**
-The address is in no scope of the checked servers, so nobody was asked: a static address, a VPN, or a server that's unchecked or not authorized in AD.
+**The Network (DHCP) card: "No scope on the servers added holds …"**
+The address is in no scope of the servers added, so nobody was asked: a static address, a VPN, or a server not added or not authorized in AD.
 
-**The Network (DHCP) card: "No lease for … on the checked DHCP servers"**
-No checked server has a lease for the address DNS gives the computer: the lease expired and was removed, the address is fixed, the server that gave it is unchecked, or the address in DNS is out of date. Under the line, the servers that couldn't answer, with their reason: a lease may be there.
+**The Network (DHCP) card: "No lease for … on the DHCP servers added"**
+No server added has a lease for the address DNS gives the computer: the lease expired and was removed, the address is fixed, the server that gave it isn't added, or the address in DNS is out of date. Under the line, the servers that couldn't answer, with their reason: a lease may be there.
 
 **The Network (DHCP) card: "No IPv4 address in DNS for …"**
 DNS gives no IPv4 address for the computer's name, or doesn't answer: the reason, when there is one, follows the colon. A computer that's been off for a long time may have no record any more. **This computer has no DNS name**: the card has no name to ask DNS.

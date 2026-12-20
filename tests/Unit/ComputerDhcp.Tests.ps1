@@ -35,6 +35,9 @@ BeforeAll {
         $script:DhcpModuleCheckedAt = [datetime]::MinValue
         $script:fakeADModule = $script:FakeADFile
         $script:DhcpModule = $script:FakeDhcpModule
+        # Every fake server added to the DHCP tab, in a parametres.json of the test's own: with four, none is read until added.
+        $script:SettingsPath = Join-Path $TestDrive "$([guid]::NewGuid())\parametres.json"
+        $null = Save-DhcpServerChoice 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
     }
 
     function Get-DhcpCall {
@@ -172,7 +175,7 @@ Describe 'The DNS name the card asks for' {
 Describe 'Which servers are asked' {
     BeforeAll { $script:Servers = New-TestServer }
 
-    It 'every checked server, in name order, when none was read yet' {
+    It 'every server given, in name order, when none was read yet' {
         @(Select-ComputerDhcpServer @($script:Servers[3], $script:Servers[1], $script:Servers[0], $script:Servers[2]) '10.0.1.11' @()).Short | Should -Be 'DHCP-01', 'DHCP-02', 'DHCP-03', 'DHCP-NORD'
     }
 
@@ -221,7 +224,7 @@ Describe 'The leases asked for, one server after the other' {
         $list = Save-DhcpServerRead
         $reads = @($list.Servers | ForEach-Object { Get-DhcpServerCache $_.Name })
         Reset-ComputerDhcp
-        $answers = @(Get-ComputerDhcpAnswer (Get-DhcpCheckedServer $list.Servers @()) '10.0.1.11' $reads)
+        $answers = @(Get-ComputerDhcpAnswer (Get-DhcpAddedServer $list.Servers @($list.Servers.Name)) '10.0.1.11' $reads)
         $answers.Count | Should -Be 1
         $answers[0].Lease.Name | Should -BeExactly 'ORD-01'
         Get-AskedServer | Should -Be 'DHCP-01'
@@ -233,7 +236,7 @@ Describe 'The leases asked for, one server after the other' {
         $reads = @($list.Servers | ForEach-Object { Get-DhcpServerCache $_.Name })
         Reset-ComputerDhcp
         $env:REPERE_FAKEAD_DHCP_DENIED = 'dhcp-01'
-        $answers = @(Get-ComputerDhcpAnswer (Get-DhcpCheckedServer $list.Servers @()) '10.0.1.11' $reads)
+        $answers = @(Get-ComputerDhcpAnswer (Get-DhcpAddedServer $list.Servers @($list.Servers.Name)) '10.0.1.11' $reads)
         Get-AskedServer | Should -Be 'DHCP-01', 'DHCP-02'
         $answers[0].Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
         $answers[1].Lease.Name | Should -BeExactly 'ORD-01'
@@ -399,7 +402,7 @@ Describe 'What the card shows' {
 
     It 'no lease on the servers asked: one line, and the address to look for' {
         $card = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-nord.nord.demo.local')))
-        $card.Line | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP cochés'
+        $card.Line | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP ajoutés'
         $card.Tone | Should -BeNullOrEmpty
         $card.Note | Should -BeNullOrEmpty
         $card.Rows.Count | Should -Be 0
@@ -408,7 +411,7 @@ Describe 'What the card shows' {
 
     It 'no lease, and no server to ask because no scope holds the address: a line that says so' {
         $card = Get-TestCard (New-TestResult @())
-        $card.Line | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 10.0.1.11'
+        $card.Line | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 10.0.1.11'
         $card.Tone | Should -BeNullOrEmpty
         $card.Address | Should -BeExactly '10.0.1.11'
     }
@@ -442,7 +445,7 @@ Describe 'What the card shows' {
 
     It 'one server failed and the others had no lease: no lease, the failure under it' {
         $card = Get-TestCard (New-TestResult @($script:Failed, (New-TestAnswer 'dhcp-nord.nord.demo.local')))
-        $card.Line | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP cochés'
+        $card.Line | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP ajoutés'
         $card.Note | Should -BeExactly 'DHCP-03 : accès refusé (Utilisateurs DHCP)'
     }
 
@@ -513,7 +516,7 @@ Describe 'The card''s XAML' {
         # Without a lease, the failures are the note, under the line.
         $none = Get-TestCard (New-TestResult @((New-TestAnswer 'dhcp-03.demo.local' $null 'accès refusé (Utilisateurs DHCP)'), (New-TestAnswer 'dhcp-nord.nord.demo.local')))
         $noLease = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDhcpBodyXaml $none -Standalone))
-        $noLease.FindName('computer_detail_dhcp_state').Text | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP cochés'
+        $noLease.FindName('computer_detail_dhcp_state').Text | Should -BeExactly 'Aucun bail pour 10.0.1.11 sur les serveurs DHCP ajoutés'
         $noLease.FindName('computer_detail_dhcp_note').Text | Should -BeExactly 'DHCP-03 : accès refusé (Utilisateurs DHCP)'
         # Texts that read like markup or a binding are shown as they are.
         $hostile = Get-ComputerDhcpCard @{ Result = $null; Problem = '<b>{Binding Path=X}</b> & "x"' } 'ORD-01'
@@ -703,9 +706,9 @@ Describe 'How long the read may take' {
     It 'the DNS''s time, the list''s when it has to be read, and a call''s for each server that may be asked' {
         $servers = New-TestServer
         $list = [pscustomobject]@{ Servers = $servers; Problem = ''; ReadAt = $script:Now }
-        Get-ComputerDhcpTimeout $list @() | Should -Be (10 + 30 * 4)
+        Get-ComputerDhcpTimeout $list @($servers.Name) | Should -Be (10 + 30 * 4)
         Get-ComputerDhcpTimeout $list @('dhcp-01.demo.local', 'dhcp-02.demo.local') | Should -Be (10 + 30 * 2)
-        Get-ComputerDhcpTimeout $list @($servers.Name) | Should -Be (10 + 30)
+        Get-ComputerDhcpTimeout $list @() | Should -Be (10 + 30)
         Get-ComputerDhcpTimeout $null @() | Should -Be (10 + 30 + 30 * 4)
     }
 }
@@ -805,7 +808,7 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
         Get-AskedServer | Should -BeNullOrEmpty
         $card = Get-ComputerDhcpCardOf $state
-        $card.Line | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 10.0.1.11'
+        $card.Line | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 10.0.1.11'
         $card.Rows.Count | Should -Be 0
         # Actualiser (F5): every checked server may be asked, in name order, up to the first lease.
         $state.Refresh = $true
@@ -867,8 +870,8 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         Get-ComputerDhcpFailureText $failed | Should -BeExactly 'DHCP-01, DHCP-01, DHCP-02 : x' -Because 'without AD''s list there''s nothing to tell apart'
     }
 
-    It 'no server checked in the DHCP tab: none asked' {
-        Mock Get-DhcpServerChoice { 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local' }
+    It 'no server added in the DHCP tab: none asked' {
+        Mock Get-DhcpServerChoice { @() }
         $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
         # The card is left out, as with no server in AD, and neither the servers nor the DNS were asked.
         Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
@@ -876,9 +879,9 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         $state.Dhcp.Result.Address | Should -BeNullOrEmpty
         Get-AskedServer | Should -BeNullOrEmpty
     }
-    It 'no server checked, with the list kept: left out at once, without a read nor « Lecture… » first' {
+    It 'no server added, with the list kept: left out at once, without a read nor « Lecture… » first' {
         $null = Save-DhcpServerRead
-        Mock Get-DhcpServerChoice { 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local' }
+        Mock Get-DhcpServerChoice { @() }
         $state = New-TestState 'ORD-01' 'ord-01.demo.local'
         Start-ComputerDhcpRead $state
         $state.Dhcp | Should -BeNullOrEmpty
@@ -886,19 +889,19 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
     }
 
-    It 'the servers the DHCP tab holds unchecked are the ones left out, whatever parametres.json keeps' {
+    It 'the servers the DHCP tab holds added are the ones asked, whatever parametres.json keeps' {
         Mock Get-DhcpServerChoice { @() }
         $page = $script:DhcpPage
-        $saved = @{ ChoiceRead = $page.ChoiceRead; Unchecked = $page.Unchecked }
+        $saved = @{ ChoiceRead = $page.ChoiceRead; Saved = $page.Saved }
         try {
             $page.ChoiceRead = $false
-            Get-ComputerDhcpUnchecked | Should -BeNullOrEmpty -Because 'the tab hasn''t read its boxes: the file is all there is'
-            $page.ChoiceRead = $true; $page.Unchecked = @('dhcp-01.demo.local', 'dhcp-03.demo.local')
-            Get-ComputerDhcpUnchecked | Should -Be @('dhcp-01.demo.local', 'dhcp-03.demo.local') -Because 'saving it may have failed'
+            Get-ComputerDhcpAdded | Should -BeNullOrEmpty -Because 'the tab hasn''t read its choice: the file is all there is'
+            $page.ChoiceRead = $true; $page.Saved = @('dhcp-02.demo.local', 'dhcp-nord.nord.demo.local')
+            Get-ComputerDhcpAdded | Should -Be @('dhcp-02.demo.local', 'dhcp-nord.nord.demo.local') -Because 'saving it may have failed'
             $null = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
             Get-AskedServer | Should -Be 'DHCP-02'
-            $page.Unchecked = @()
-            Get-ComputerDhcpUnchecked | Should -BeNullOrEmpty -Because 'every box checked again in the tab'
+            $page.Saved = @()
+            Get-ComputerDhcpAdded | Should -BeNullOrEmpty -Because 'every server removed in the tab'
         }
         finally { foreach ($key in $saved.Keys) { $page[$key] = $saved[$key] } }
     }
@@ -935,8 +938,8 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         (Get-DhcpRecentFailure).Keys | Should -Contain 'dhcp-01.demo.local'
     }
 
-    It 'an unchecked server is never asked' {
-        Mock Get-DhcpServerChoice { 'dhcp-01.demo.local', 'dhcp-03.demo.local' }
+    It 'a server not added is never asked' {
+        Mock Get-DhcpServerChoice { 'dhcp-02.demo.local', 'dhcp-nord.nord.demo.local' }
         $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
         # dhcp-02 answers first, with the lease: dhcp-nord isn't asked.
         Get-AskedServer | Should -Be 'DHCP-02'

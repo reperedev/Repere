@@ -1562,19 +1562,19 @@ Describe 'Which servers are read: the choice kept in parametres.json' {
         Reset-Dhcp
     }
 
-    It 'Keeps the servers unchecked, in lower case, once each, and gives them back' {
+    It 'Keeps the servers added, in lower case, once each, and gives them back' {
         Save-DhcpServerChoice 'DHCP-03.demo.local', 'dhcp-01.demo.local', 'dhcp-03.demo.local' | Should -BeTrue
         @(Get-DhcpServerChoice) | Should -Be 'dhcp-03.demo.local', 'dhcp-01.demo.local'
         Save-DhcpServerChoice 'dhcp-nord.nord.demo.local' | Should -BeTrue
         @(Get-DhcpServerChoice) | Should -Be 'dhcp-nord.nord.demo.local'
-        (Get-Content -LiteralPath $script:SettingsPath -Raw) | Should -Match '"DhcpUnchecked":\s*\[\s*"dhcp-nord.nord.demo.local"\s*\]' -Because 'a single name is still a list'
+        (Get-Content -LiteralPath $script:SettingsPath -Raw) | Should -Match '"DhcpAdded":\s*\[\s*"dhcp-nord.nord.demo.local"\s*\]' -Because 'a single name is still a list'
     }
 
-    It 'Checking every server again leaves none unchecked' {
+    It 'Removing every server leaves none added' {
         Save-DhcpServerChoice 'dhcp-03.demo.local' | Should -BeTrue
         Save-DhcpServerChoice @() | Should -BeTrue
         @(Get-DhcpServerChoice).Count | Should -Be 0
-        (Get-Content -LiteralPath $script:SettingsPath -Raw) | Should -Match '"DhcpUnchecked":\s*\[\s*\]'
+        (Get-Content -LiteralPath $script:SettingsPath -Raw) | Should -Match '"DhcpAdded":\s*\[\s*\]'
     }
 
     It 'Is none without a file, or without the setting' {
@@ -1585,17 +1585,17 @@ Describe 'Which servers are read: the choice kept in parametres.json' {
 
     It 'Is none when the file can''t be read, and the file is left to the one who reads it' {
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
-        Set-Content -LiteralPath $script:SettingsPath -Value '{ "DhcpUnchecked": [' -Encoding utf8
+        Set-Content -LiteralPath $script:SettingsPath -Value '{ "DhcpAdded": [' -Encoding utf8
         Mock Write-Host { }
         @(Get-DhcpServerChoice).Count | Should -Be 0
     }
 
     It 'Is none when what''s there isn''t a list of names: <Text>' -ForEach @(
-        @{ Text = 'a name alone'; Json = '{ "DhcpUnchecked": "dhcp-01.demo.local" }' }
-        @{ Text = 'numbers'; Json = '{ "DhcpUnchecked": [1, 2] }' }
-        @{ Text = 'a name and a number'; Json = '{ "DhcpUnchecked": ["dhcp-01.demo.local", 2] }' }
-        @{ Text = 'an object'; Json = '{ "DhcpUnchecked": { "a": 1 } }' }
-        @{ Text = 'null'; Json = '{ "DhcpUnchecked": null }' }
+        @{ Text = 'a name alone'; Json = '{ "DhcpAdded": "dhcp-01.demo.local" }' }
+        @{ Text = 'numbers'; Json = '{ "DhcpAdded": [1, 2] }' }
+        @{ Text = 'a name and a number'; Json = '{ "DhcpAdded": ["dhcp-01.demo.local", 2] }' }
+        @{ Text = 'an object'; Json = '{ "DhcpAdded": { "a": 1 } }' }
+        @{ Text = 'null'; Json = '{ "DhcpAdded": null }' }
     ) {
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
         Set-Content -LiteralPath $script:SettingsPath -Value $Json -Encoding utf8
@@ -1608,28 +1608,34 @@ Describe 'Which servers are read: the choice kept in parametres.json' {
         $saved = Read-JsonSetting $script:SettingsPath
         "$($saved.Language) $($saved.SccmSite)" | Should -BeExactly 'en DEM'
         @($saved.MoveRoots) | Should -Be 'OU=Postes,DC=demo,DC=local'
-        @($saved.DhcpUnchecked) | Should -Be 'dhcp-03.demo.local'
+        @($saved.DhcpAdded) | Should -Be 'dhcp-03.demo.local'
         # And what the others save leaves the choice.
         Save-JsonSetting $script:SettingsPath ([ordered]@{ Language = 'fr' }) -Merge
         @(Get-DhcpServerChoice) | Should -Be 'dhcp-03.demo.local'
     }
 
-    It 'A server is checked unless it is among those unchecked, whatever the case: a new one is checked' {
-        Test-DhcpServerChecked 'dhcp-01.demo.local' @('dhcp-03.demo.local') | Should -BeTrue
-        Test-DhcpServerChecked 'DHCP-03.demo.local' @('dhcp-03.demo.local') | Should -BeFalse
-        Test-DhcpServerChecked 'dhcp-03.demo.local.' @('dhcp-03.demo.local') | Should -BeFalse
-        Test-DhcpServerChecked 'dhcp-neuf.demo.local' @('dhcp-03.demo.local') | Should -BeTrue
-        Test-DhcpServerChecked 'dhcp-03.demo.local' @() | Should -BeTrue
-        Test-DhcpServerChecked 'dhcp-03.demo.local' | Should -BeTrue
+    It 'A server is read only once added, whatever the case: a new one isn''t' {
+        Test-DhcpAdded 'dhcp-01.demo.local' @('dhcp-03.demo.local') | Should -BeFalse
+        Test-DhcpAdded 'DHCP-03.demo.local' @('dhcp-03.demo.local') | Should -BeTrue
+        Test-DhcpAdded 'dhcp-03.demo.local.' @('dhcp-03.demo.local') | Should -BeTrue
+        Test-DhcpAdded 'dhcp-neuf.demo.local' @('dhcp-03.demo.local') | Should -BeFalse
+        Test-DhcpAdded 'dhcp-03.demo.local' @() | Should -BeFalse
+        Test-DhcpAdded 'dhcp-03.demo.local' | Should -BeFalse
     }
 
-    It 'The servers to read are the checked ones, in their order' {
+    It 'The servers to read are those added, in AD''s order; on a small site, every one' {
         $servers = (Get-DhcpServerList).Servers
-        @((Get-DhcpCheckedServer $servers @('dhcp-03.demo.local', 'DHCP-NORD.nord.demo.local')).Name) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
-        @((Get-DhcpCheckedServer $servers @()).Name).Count | Should -Be 4
-        @((Get-DhcpCheckedServer $servers).Name).Count | Should -Be 4
-        @(Get-DhcpCheckedServer @() @('dhcp-03.demo.local')).Count | Should -Be 0
-        @(Get-DhcpCheckedServer $servers @($servers.Name)).Count | Should -Be 0
+        @((Get-DhcpAddedServer $servers @('dhcp-03.demo.local', 'DHCP-NORD.nord.demo.local')).Name) | Should -Be 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
+        @(Get-DhcpAddedServer $servers @()).Count | Should -Be 0 -Because 'four servers: none is read until it''s added'
+        @(Get-DhcpAddedServer $servers).Count | Should -Be 0
+        @(Get-DhcpAddedServer @() @('dhcp-03.demo.local')).Count | Should -Be 0
+        @((Get-DhcpAddedServer $servers @($servers.Name)).Name).Count | Should -Be 4
+        # One or two servers (two may be a failover pair, which only reading them tells): read with nothing added.
+        @((Get-DhcpAddedServer @($servers[0]) @()).Name) | Should -Be 'dhcp-01.demo.local'
+        @((Get-DhcpAddedServer @($servers[0], $servers[2]) @()).Name) | Should -Be 'dhcp-01.demo.local', 'dhcp-03.demo.local'
+        @(Resolve-DhcpAdded @($servers[0], $servers[2]) @('dhcp-nord.nord.demo.local', 'DHCP-01.demo.local')) | Should -Be 'dhcp-01.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local' -Because 'what''s added stays so, once'
+        @((Get-DhcpAddedServer @($servers[0], $servers[2]) @('dhcp-nord.nord.demo.local')).Name) | Should -Be 'dhcp-01.demo.local', 'dhcp-03.demo.local' -Because 'only AD''s servers are read'
+        @(Resolve-DhcpAdded $servers @('DHCP-03.demo.local.')) | Should -Be 'dhcp-03.demo.local'
     }
 }
 
@@ -2059,7 +2065,7 @@ Describe 'The servers AD lists, and the names a lease has' {
         Test-DhcpInScope ([pscustomobject]@{ ScopeId = '::1'; Mask = 'ffff::' }) '10.0.1.5' | Should -BeFalse
     }
 
-    It 'The unchecked servers: each once, in the order of the file, fast for a long list' {
+    It 'The servers added: each once, in the order of the file, fast for a long list' {
         $script:SavedSettings = $script:SettingsPath
         $script:SettingsPath = Join-Path $TestDrive "$([guid]::NewGuid())\parametres.json"
         try {

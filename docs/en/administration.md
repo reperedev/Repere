@@ -78,7 +78,7 @@ The **DHCP** page and the **Network (DHCP)** card in Properties read the servers
 - **Network**: the module reads the servers remotely over RPC, as the DHCP console does, not over WinRM: it calls the DHCP WMI provider on the technician's own computer (which comes with the RSAT tools), which calls the server. The firewall must let RPC through from the computer to each DHCP server (TCP 135 and the dynamic RPC ports). To check, run `Get-DhcpServerv4Scope -ComputerName SERVER-NAME` from the computer.
 - **Servers**: those AD authorizes as DHCP servers. A server that isn't there doesn't show.
 - **Load**: on demand only, nothing in the background or at intervals. On the page, one read at a time per server (the Properties card reads apart, with reads of its own), the servers side by side (four at most), and what was read is kept until **Refresh** (or F5 in Properties, for the card). A list of servers that couldn't be read is read again after 5 minutes, and a server that failed the card isn't asked again for 5 minutes. Each server of a failover pair gives its scopes (three small calls each); only a scope's leases and reservations are read through one of the two: the first by name that answers, the other only if it fails. Lease names are looked up in AD, 50 a query and per domain.
-- **Choice**: the servers that are unchecked are kept in `parametres.json`, under `DhcpUnchecked`; a server new in AD shows checked.
+- **Choice**: the servers added are kept in `parametres.json`, under `DhcpAdded`; a server new in AD is read only once added. When AD authorizes only one or two, they're all read.
 
 Check the read on site before you rely on it. `tools\Test-DhcpRead.ps1` is a single file, to copy to the computer and run as the technician: `pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1`. It only reads. It says how the module loads, what each authorized server answers (or its refusal), how long each read takes and which time limits would suit. It prints no server, address or name: numbers, durations and error codes, which can be pasted in a ticket. Read the output before you paste it. `-Server` reads one server only.
 
@@ -89,7 +89,7 @@ In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its 
 | File | Holds |
 |---|---|
 | `apparence.json` | the mode, the theme and your themes, the font, the text size, the density |
-| `parametres.json` | **Move to**, the SCCM site, the language, the DHCP servers that are unchecked (`DhcpUnchecked`), and the last version started, to show **What's new** once per update |
+| `parametres.json` | **Move to**, the SCCM site, the language, the DHCP servers added (`DhcpAdded`), and the last version started, to show **What's new** once per update |
 | `recherche.json` | the domain, the search type and the recent searches |
 | `redemarrage.json` | the delay and message of **Restart…** |
 | `motdepasse.json` | the password choice, how many words a generated password has, and the default password, encrypted for your Windows account |

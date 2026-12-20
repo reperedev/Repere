@@ -13,7 +13,7 @@ BeforeAll {
     # Repère's own functions named like the module's (a new one is added here on purpose, after checking the module has
     # no command of that name).
     $script:OwnServerNames = 'ConvertTo-DhcpServer', 'Get-DhcpServerCache', 'Get-DhcpServerChoice', 'Get-DhcpServerList', 'Get-DhcpServerListCache', 'Merge-DhcpServerScope',
-        'New-DhcpServerRead', 'Read-DhcpServer', 'Request-DhcpServer', 'Save-DhcpServerChoice', 'Set-DhcpServerCache', 'Set-DhcpServerListCache', 'Test-DhcpServerChecked'
+        'New-DhcpServerRead', 'Read-DhcpServer', 'Request-DhcpServer', 'Save-DhcpServerChoice', 'Set-DhcpServerCache', 'Set-DhcpServerListCache'
     function Get-TestAst([string]$Path) {
         $errors = $null
         $ast = [Parser]::ParseFile($Path, [ref]$null, [ref]$errors)
@@ -142,7 +142,7 @@ Describe 'DHCP reads go only to the servers AD lists, by name' {
         Set-DhcpServerCache $read
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-02.demo.local')
         $page = $script:DhcpPage
-        $page.Shown = $true; $page.Started = $true; $page.Queue = New-DhcpQueue; $page.Servers = $servers; $page.Unchecked = @(); $page.Epoch = 1
+        $page.Shown = $true; $page.Started = $true; $page.Queue = New-DhcpQueue; $page.Servers = $servers; $page.Saved = @(); $page.Added = @(); $page.Epoch = 1
         Update-DhcpGroup
         $script:Started.Clear()
         $scope = @($page.Groups | ForEach-Object { $_.Scopes })[0]
@@ -160,7 +160,7 @@ Describe 'DHCP reads go only to the servers AD lists, by name' {
         Clear-DhcpCache
         $page = $script:DhcpPage
         $page.Shown = $true; $page.Started = $true; $page.ListReading = $false; $page.ListProblem = ''; $page.ModuleProblem = ''
-        $page.Queue = New-DhcpQueue; $page.Servers = $servers; $page.Unchecked = @(); $page.Groups = @()
+        $page.Queue = New-DhcpQueue; $page.Servers = $servers; $page.Saved = @(); $page.Added = @(); $page.Groups = @()
         $script:Started.Clear()
         Update-DhcpWork
         @($script:Started) | Should -Be @('dhcp-01.demo.local')

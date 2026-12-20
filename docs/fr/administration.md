@@ -78,7 +78,7 @@ La page **DHCP** et la carte **Réseau (DHCP)** des Propriétés lisent les serv
 - **Réseau** : le module lit les serveurs à distance par RPC, comme la console DHCP, et non par WinRM : il appelle le fournisseur WMI DHCP de l'ordinateur du technicien (fourni avec les outils RSAT), qui appelle le serveur. Le pare-feu doit laisser passer le RPC du poste vers chaque serveur DHCP (TCP 135 et les ports RPC dynamiques). Pour vérifier, lancez `Get-DhcpServerv4Scope -ComputerName NOM-DU-SERVEUR` depuis le poste.
 - **Serveurs** : ceux que l'AD autorise comme serveurs DHCP. Un serveur qui n'y est pas n'apparaît pas.
 - **Charge** : à la demande seulement, rien en arrière-plan ni à intervalles. Sur la page, une seule lecture à la fois par serveur (la carte des Propriétés lit à part, avec ses propres lectures), les serveurs côte à côte (quatre au plus), et ce qui est lu est gardé jusqu'à **Actualiser** (ou F5 dans les Propriétés, pour la carte). Une liste de serveurs illisible est relue après 5 minutes, et un serveur qui a échoué pour la carte n'est pas redemandé avant 5 minutes. Chaque serveur d'une paire en basculement donne ses étendues (trois petits appels chacun) ; seuls les baux et les réservations d'une étendue se lisent par un seul des deux : le premier par son nom qui répond, l'autre seulement s'il échoue. Les noms des baux sont cherchés dans l'AD, 50 par requête et par domaine.
-- **Choix** : les serveurs décochés sont gardés dans `parametres.json`, sous `DhcpUnchecked` ; un serveur nouveau dans l'AD apparaît coché.
+- **Choix** : les serveurs ajoutés sont gardés dans `parametres.json`, sous `DhcpAdded` ; un serveur nouveau dans l'AD n'est lu qu'une fois ajouté. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus.
 
 Avant de compter dessus, vérifiez la lecture sur place. `tools\Test-DhcpRead.ps1` est un seul fichier, à copier sur le poste et à lancer avec le compte du technicien : `pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1`. Il ne fait que lire. Il dit comment le module se charge, ce que répond chaque serveur autorisé (ou son refus), la durée de chaque lecture et les limites de temps qui conviendraient. Il n'affiche ni serveur, ni adresse, ni nom : des nombres, des durées et des codes d'erreur, qu'on peut coller dans un ticket. Relisez la sortie avant de la coller. `-Server` ne lit qu'un serveur.
 
@@ -89,7 +89,7 @@ Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fa
 | Fichier | Contient |
 |---|---|
 | `apparence.json` | le mode, le thème et vos thèmes, la police, la taille du texte, la densité |
-| `parametres.json` | **Déplacer vers**, le site SCCM, la langue, les serveurs DHCP décochés (`DhcpUnchecked`), et la dernière version lancée, pour montrer **Nouveautés** une fois par mise à jour |
+| `parametres.json` | **Déplacer vers**, le site SCCM, la langue, les serveurs DHCP ajoutés (`DhcpAdded`), et la dernière version lancée, pour montrer **Nouveautés** une fois par mise à jour |
 | `recherche.json` | le domaine, le type de recherche et les recherches récentes |
 | `redemarrage.json` | le délai et le message de **Redémarrer…** |
 | `motdepasse.json` | le choix de mot de passe, le nombre de mots d'un mot de passe généré, et le mot de passe par défaut, chiffré pour votre compte Windows |

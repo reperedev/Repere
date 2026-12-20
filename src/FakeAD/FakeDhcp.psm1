@@ -44,7 +44,7 @@
 # - $env:REPERE_FAKEAD_DHCP_NOFQDN: when set, AD's list also has entries that aren't DNS names, as netsh dhcp add server and
 #   Add-DhcpServerInDC take them (tried on a Windows Server 2022): 10.0.0.40 (an address as its name), dhcpold (a single
 #   label, stored in lower case, with two addresses: two entries) and 10.0.0.21, dhcp-01's address. Repère never asks them;
-#   no cmdlet here knows them.
+#   no cmdlet here knows them. A number above 1 (40) adds that many more, 10.0.200.1 on, for a long list.
 
 # The servers authorized in AD (Get-DhcpServerInDC), and which scopes each has.
 $script:Servers = @(
@@ -346,6 +346,10 @@ function Get-DhcpServerInDC {
     if ($env:REPERE_FAKEAD_DHCP_NOFQDN) {
         foreach ($entry in @(@('10.0.0.40', '10.0.0.40'), @('dhcpold', '10.0.0.41'), @('dhcpold', '10.0.0.42'), @('10.0.0.21', '10.0.0.21'))) {
             [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse($entry[1]); DnsName = $entry[0] }
+        }
+        $more = 0
+        if ([int]::TryParse($env:REPERE_FAKEAD_DHCP_NOFQDN, [ref]$more) -and $more -gt 1) {
+            foreach ($i in 1..([Math]::Min($more, 250))) { [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse("10.0.200.$i"); DnsName = "10.0.200.$i" } }
         }
     }
 }

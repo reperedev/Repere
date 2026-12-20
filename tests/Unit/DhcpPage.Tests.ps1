@@ -39,6 +39,12 @@ BeforeAll {
     function Show-ComputerDetail($Computer, $Owner, $Icon) { $script:Opened.Add($Computer) }
     function Open-ButtonMenu($Button) {}
 
+    $script:AllServers = @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local')
+    function Get-TestAll([object[]]$Groups) {
+        # The names of the groups' servers: every one of them added.
+        @($Groups | ForEach-Object { $_.Servers })
+    }
+
     function Reset-DhcpPage {
         # As the tab is before its first read: the fake servers as they are by default, nothing kept (in the cache, in the
         # page, in parametres.json, which is a file of the test's own).
@@ -49,11 +55,13 @@ BeforeAll {
         $script:fakeADModule = $script:FakeADFile
         $script:DhcpModule = $script:FakeDhcpModule
         $script:SettingsPath = Join-Path $TestDrive "$([guid]::NewGuid())\parametres.json"
+        # The four fake servers added (with four, none is read until it is), as the tab and parametres.json have them.
+        $null = Save-DhcpServerChoice $script:AllServers
         $script:Notices.Clear()
         $script:Opened.Clear()
         $page = $script:DhcpPage
         $page.Shown = $true; $page.Started = $false; $page.Mode = 'Leases'
-        $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Unchecked = @(); $page.ChoiceRead = $false
+        $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Saved = @($script:AllServers); $page.Added = @($script:AllServers); $page.ChoiceRead = $false
         $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.Typed = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false
         $page.Leases.NameRows = $null; $page.Reservations.NameRows = $null
@@ -170,12 +178,15 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
         @($script:Queue.Servers['a'].Pending | ForEach-Object Key) | Should -Be 'scope|a|3', 'scope|a|9', 'scope|a|2'
     }
 
-    It 'Asks nothing of a server unchecked meanwhile: its reads are dropped, not started' {
+    It 'Asks nothing of a server removed meanwhile: its reads are dropped, not started' {
         $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a.demo.local|1'; Target = 'a.demo.local'; Why = 'Search' }
         $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|b.demo.local|1'; Target = 'b.demo.local'; Why = 'Search' }
-        $started = @(Get-DhcpQueueStart $script:Queue @('a.demo.local'))
+        $started = @(Get-DhcpQueueStart $script:Queue @('b.demo.local'))
         @($started | ForEach-Object Target) | Should -Be 'b.demo.local'
-        $script:Queue.Wanted.Contains('scope|a.demo.local|1') | Should -BeFalse -Because 'it can be asked again once the server is checked'
+        $script:Queue.Wanted.Contains('scope|a.demo.local|1') | Should -BeFalse -Because 'it can be asked again once the server is added'
+        # None added: nothing starts.
+        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|c.demo.local|1'; Target = 'c.demo.local'; Why = 'Search' }
+        @(Get-DhcpQueueStart $script:Queue @()).Count | Should -Be 0
     }
 
     It 'Clear-DhcpQueuePending drops the reads a search asked for and leaves the others and the running one' {
@@ -206,23 +217,23 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
     }
 }
 
-Describe 'The boxes: what is kept when a group is ticked or unticked' {
-    It 'Unticking a pair keeps both servers unchecked, once each, lower case' {
-        @(Get-DhcpUncheckedAfter @() @('DHCP-01.demo.local', 'dhcp-02.demo.local') $false) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+Describe 'The servers added: what is kept when a group is added or removed' {
+    It 'Adding a pair adds both servers, once each, lower case' {
+        @(Get-DhcpAddedAfter @() @('DHCP-01.demo.local', 'dhcp-02.demo.local') $true) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
     }
 
-    It 'Ticking a group takes its servers off the list and leaves the others, even one AD no longer lists' {
-        $kept = @(Get-DhcpUncheckedAfter @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'old.demo.local') @('dhcp-01.demo.local', 'dhcp-02.demo.local') $true)
+    It 'Removing a group takes its servers off the list and leaves the others, even one AD no longer lists' {
+        $kept = @(Get-DhcpAddedAfter @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'old.demo.local') @('dhcp-01.demo.local', 'dhcp-02.demo.local') $false)
         $kept | Should -Be 'old.demo.local'
     }
 
-    It 'Ticking the last one gives an empty list, which is still a list' {
-        $kept = @(Get-DhcpUncheckedAfter @('a.demo.local') @('a.demo.local') $true)
+    It 'Removing the last one gives an empty list, which is still a list' {
+        $kept = @(Get-DhcpAddedAfter @('a.demo.local') @('a.demo.local') $false)
         $kept.Count | Should -Be 0
     }
 
-    It 'Unticking twice adds nothing twice' {
-        @(Get-DhcpUncheckedAfter @('a.demo.local') @('a.demo.local') $false) | Should -Be 'a.demo.local'
+    It 'Adding twice adds nothing twice' {
+        @(Get-DhcpAddedAfter @('a.demo.local') @('a.demo.local') $true) | Should -Be 'a.demo.local'
     }
 }
 
@@ -237,45 +248,38 @@ Describe 'The rail' {
         $script:Groups = @($script:Pair, $script:Refused, $script:Nord)
     }
 
-    It 'Has a box for each group, checked unless its servers are unchecked' {
-        $view = @(Get-DhcpRailView $script:Groups @('dhcp-nord.nord.demo.local'))
-        @($view | ForEach-Object Label) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD'
-        @($view | ForEach-Object Checked) | Should -Be $true, $true, $false
-    }
-
-    It 'Lists the scopes of the groups checked, and none of those unchecked' {
-        $view = @(Get-DhcpRailView $script:Groups @('dhcp-nord.nord.demo.local'))
+    It 'Draws the groups added only, a pair while one of its servers is' {
+        $view = @(Get-DhcpRailView $script:Groups @('dhcp-01.demo.local', 'dhcp-nord.nord.demo.local'))
+        @($view | ForEach-Object Label) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-NORD'
         @($view[0].Scopes | ForEach-Object Name) | Should -Be 'Postes', 'Wi-Fi invités', 'Vieux'
-        @($view[2].Scopes).Count | Should -Be 0
+        @(Get-DhcpRailView $script:Groups @()).Count | Should -Be 0 -Because 'none added: the rail has only Ajouter des serveurs…'
     }
 
-    It 'Says what a group unchecked hides: its scopes, or that it is no longer asked when it could not be read' {
-        $view = @(Get-DhcpRailView $script:Groups @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'))
-        $view[0].Sub | Should -BeExactly 'masqué · 3 étendues'
-        $view[1].Sub | Should -BeExactly 'masqué · plus interrogé'
-        $view[2].Sub | Should -BeExactly 'masqué · 1 étendue'
+    It 'Gives each group its Retirer, but not on a small site' {
+        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) | ForEach-Object Removable) | Should -Be $true, $true, $true
+        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' $false @{} @() '' @{} $false | ForEach-Object Removable) | Should -Be $false, $false, $false
     }
 
     It 'Shows the problem of a group checked in warn, and its Sub as it is otherwise' {
-        $view = @(Get-DhcpRailView $script:Groups)
+        $view = @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups))
         $view[1].Sub | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
         @($view | ForEach-Object Warn) | Should -Be $false, $true, $false
     }
 
     It 'Says the Failed servers of a group, a line each' {
         $group = New-TestGroup @('a.demo.local', 'b.demo.local') @((New-TestScopeRow 'a.demo.local' '10.0.1.0' 'Postes')) -Failed @('B : accès refusé')
-        @((Get-DhcpRailView @($group))[0].Failed) | Should -Be 'B : accès refusé'
+        @((Get-DhcpRailView @($group) @($group.Servers))[0].Failed) | Should -Be 'B : accès refusé'
     }
 
     It 'Marks the scope chosen, but not during a search' {
         $key = Get-DhcpScopeKey $script:Pair.Scopes[1]
         $key | Should -BeExactly 'dhcp-01.demo.local|10.0.4.0'
-        @((Get-DhcpRailView $script:Groups @() $key)[0].Scopes | ForEach-Object Selected) | Should -Be $false, $true, $false
-        @((Get-DhcpRailView $script:Groups @() $key $true)[0].Scopes | ForEach-Object Selected) | Should -Be $false, $false, $false
+        @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) $key)[0].Scopes | ForEach-Object Selected) | Should -Be $false, $true, $false
+        @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) $key $true)[0].Scopes | ForEach-Object Selected) | Should -Be $false, $false, $false
     }
 
     It 'Gives each scope its percent, its prefix and whether it is on, and a full one is known by its percent' {
-        $scopes = @((Get-DhcpRailView $script:Groups)[0].Scopes)
+        $scopes = @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups))[0].Scopes)
         @($scopes | ForEach-Object Percent) | Should -Be 84, 95, 0
         @($scopes | ForEach-Object Prefix) | Should -Be '10.0.1.0/24', '10.0.4.0/24', '10.0.9.0/24'
         @($scopes | ForEach-Object Active) | Should -Be $true, $true, $false
@@ -284,18 +288,19 @@ Describe 'The rail' {
     It 'During a search, counts hits, says which scopes are still to be read or failed, and dims those without a hit' {
         $postes = Get-DhcpScopeKey $script:Pair.Scopes[0]
         $wifi = Get-DhcpScopeKey $script:Pair.Scopes[1]
-        $scopes = @((Get-DhcpRailView $script:Groups @() '' $true @{ $postes = 3; $wifi = 0 } @())[0].Scopes)
+        $scopes = @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' $true @{ $postes = 3; $wifi = 0 } @())[0].Scopes)
         @($scopes | ForEach-Object Badge) | Should -Be 'Hits', 'Hits', 'Waiting'
         @($scopes | ForEach-Object HitCount) | Should -Be 3, 0, 0
         @($scopes | ForEach-Object Dim) | Should -Be $false, $true, $false
-        $failed = @((Get-DhcpRailView $script:Groups @() '' $true @{} @($postes))[0].Scopes)
+        $failed = @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' $true @{} @($postes))[0].Scopes)
         $failed[0].Badge | Should -Be 'Failed'
         $failed[0].Dim | Should -BeFalse -Because 'a scope that could not be read is not a scope with nothing in it: its « ! » is read at full contrast'
     }
 
-    It 'Get-DhcpCheckedGroup: a group is checked while one of its servers is' {
-        @(Get-DhcpCheckedGroup $script:Groups @('dhcp-01.demo.local')).Count | Should -Be 3
-        @(Get-DhcpCheckedGroup $script:Groups @('dhcp-01.demo.local', 'dhcp-02.demo.local')).Count | Should -Be 2
+    It 'Get-DhcpAddedGroup: a group is added while one of its servers is' {
+        @(Get-DhcpAddedGroup $script:Groups @('dhcp-01.demo.local')).Count | Should -Be 1
+        @(Get-DhcpAddedGroup $script:Groups @('dhcp-03.demo.local', 'dhcp-nord.nord.demo.local')).Count | Should -Be 2
+        @(Get-DhcpAddedGroup $script:Groups @()).Count | Should -Be 0
     }
 }
 
@@ -376,30 +381,30 @@ Describe 'What a search finds in the scopes read' {
     }
 
     It 'Finds a name, an address, part of an address and a MAC fragment, in the rail''s order' {
-        $result = Get-DhcpSearchResult $script:SearchGroups @() 'ord-01' $script:GetRead
+        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord-01' $script:GetRead
         @($result.Leases | ForEach-Object IPAddress) | Should -Be '10.0.1.11', '10.0.4.11'
-        @((Get-DhcpSearchResult $script:SearchGroups @() '10.0.1.12' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'ORD-02'
-        @((Get-DhcpSearchResult $script:SearchGroups @() '0a:12:02' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'ORD-02'
-        @((Get-DhcpSearchResult $script:SearchGroups @() 'aabb' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'PHONE-ORD-01'
+        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) '10.0.1.12' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'ORD-02'
+        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) '0a:12:02' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'ORD-02'
+        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'aabb' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'PHONE-ORD-01'
     }
 
     It 'Counts the hits of each scope, for the leases and for the reservations apart' {
-        $result = Get-DhcpSearchResult $script:SearchGroups @() 'ord-01' $script:GetRead
+        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord-01' $script:GetRead
         $result.Hits.Leases['dhcp-01.demo.local|10.0.1.0'] | Should -Be 1
         $result.Hits.Leases['dhcp-01.demo.local|10.0.4.0'] | Should -Be 1
         $result.Hits.Reservations['dhcp-01.demo.local|10.0.1.0'] | Should -Be 0
-        @((Get-DhcpSearchResult $script:SearchGroups @() 'imprimante' $script:GetRead).Reservations).Count | Should -Be 1
+        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'imprimante' $script:GetRead).Reservations).Count | Should -Be 1
     }
 
     It 'Counts the scopes read of those searched, and leaves out the scope not read from the hits' {
-        $result = Get-DhcpSearchResult $script:SearchGroups @() 'ord' $script:GetRead
+        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord' $script:GetRead
         $result.Total | Should -Be 3
         $result.Read | Should -Be 2
         $result.Hits.Leases.ContainsKey('dhcp-nord.nord.demo.local|10.0.2.0') | Should -BeFalse
     }
 
-    It 'Does not search the servers unchecked' {
-        $result = Get-DhcpSearchResult $script:SearchGroups @('dhcp-01.demo.local') 'ord' $script:GetRead
+    It 'Does not search the servers not added' {
+        $result = Get-DhcpSearchResult $script:SearchGroups @(Get-TestAll $script:SearchGroups | Where-Object { $_ -ne 'dhcp-01.demo.local' }) 'ord' $script:GetRead
         $result.Total | Should -Be 1
         $result.Read | Should -Be 0
         @($result.Leases).Count | Should -Be 0
@@ -407,13 +412,13 @@ Describe 'What a search finds in the scopes read' {
 
     It 'Says the scopes that failed, and finds nothing in them' {
         $failing = @{ 'dhcp-01.demo.local|10.0.1.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'délai dépassé' }
-        $result = Get-DhcpSearchResult $script:SearchGroups @() 'ord' { param($scope) $failing[(Get-DhcpScopeKey $scope)] }
+        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord' { param($scope) $failing[(Get-DhcpScopeKey $scope)] }
         $result.Failed | Should -Be 'dhcp-01.demo.local|10.0.1.0'
         $result.Read | Should -Be 1
     }
 
     It 'Finds every row when there is no text' {
-        @((Get-DhcpSearchResult $script:SearchGroups @() '' $script:GetRead).Leases).Count | Should -Be 3
+        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) '' $script:GetRead).Leases).Count | Should -Be 3
     }
 }
 
@@ -434,14 +439,14 @@ Describe 'A search that grows is matched once per scope, and an exact address on
         $script:MatchCalls = 0
         Mock Select-DhcpMatch { $script:MatchCalls += @($Rows).Count; $needle = ([string]$Text).Trim().ToLowerInvariant(); $kept = [object[]]@($Rows | Where-Object { $_.SearchText.Contains($needle) }); , $kept }
         $memo = @{ Query = 'ord'; ByScope = @{} }
-        $first = Get-DhcpSearchResult $script:MemoGroups @() 'ord' $script:MemoGetRead $memo
+        $first = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
         $first.Leases.Count | Should -Be 3
         $afterFirst = $script:MatchCalls
         $afterFirst | Should -Be 3 -Because 'three leases, matched for the leases, and no reservation'
         # One more scope is read: only its rows are matched.
         $script:MemoReads['dhcp-01.demo.local|10.0.8.0'] = New-TestScopeRead 'dhcp-01.demo.local' '10.0.8.0' @((New-TestLeaseRow '10.0.8.5' 'imprimante-1' '00-15-5d-0a-12-99'), (New-TestLeaseRow '10.0.8.6' 'ord-99' '00-15-5d-0a-12-98'))
         try {
-            $second = Get-DhcpSearchResult $script:MemoGroups @() 'ord' $script:MemoGetRead $memo
+            $second = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
             $script:MatchCalls - $afterFirst | Should -Be 2 -Because 'only the new scope''s two rows'
             $second.Leases.Count | Should -Be 4
             @($second.Leases | ForEach-Object IPAddress) | Should -Be '10.0.1.11', '10.0.1.12', '10.0.4.11', '10.0.8.6' -Because 'still in the rail''s order'
@@ -454,17 +459,17 @@ Describe 'A search that grows is matched once per scope, and an exact address on
         $script:MatchCalls = 0
         Mock Select-DhcpMatch { $script:MatchCalls += @($Rows).Count; $needle = ([string]$Text).Trim().ToLowerInvariant(); $kept = [object[]]@($Rows | Where-Object { $_.SearchText.Contains($needle) }); , $kept }
         $memo = @{ Query = 'ord'; ByScope = @{} }
-        $null = Get-DhcpSearchResult $script:MemoGroups @() 'ord' $script:MemoGetRead $memo
+        $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
         $script:MatchCalls = 0
-        $null = Get-DhcpSearchResult $script:MemoGroups @() 'ord' $script:MemoGetRead $memo
+        $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
         $script:MatchCalls | Should -Be 0
         $old = $script:MemoReads['dhcp-01.demo.local|10.0.4.0']
         $script:MemoReads['dhcp-01.demo.local|10.0.4.0'] = New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0' @($old.Leases)
         try {
-            $null = Get-DhcpSearchResult $script:MemoGroups @() 'ord' $script:MemoGetRead $memo
+            $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
             $script:MatchCalls | Should -Be 1
             $script:MatchCalls = 0
-            $null = Get-DhcpSearchResult $script:MemoGroups @() 'ord-0' $script:MemoGetRead $memo
+            $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord-0' $script:MemoGetRead $memo
             $script:MatchCalls | Should -Be 3 -Because 'a memo made for another text is not used'
         }
         finally { $script:MemoReads['dhcp-01.demo.local|10.0.4.0'] = $old }
@@ -478,21 +483,21 @@ Describe 'A search that grows is matched once per scope, and an exact address on
     }
 
     It 'Counts only the scopes that can hold the address, as read and as total' {
-        $result = Get-DhcpSearchResult $script:MemoGroups @() '10.0.4.11' $script:MemoGetRead
+        $result = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) '10.0.4.11' $script:MemoGetRead
         $result.Total | Should -Be 1
         $result.Read | Should -Be 1
         @($result.Leases | ForEach-Object IPAddress) | Should -Be '10.0.4.11'
         $result.Hits.Leases.ContainsKey('dhcp-01.demo.local|10.0.1.0') | Should -BeFalse
-        $none = Get-DhcpSearchResult $script:MemoGroups @() '10.9.9.9' $script:MemoGetRead
+        $none = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) '10.9.9.9' $script:MemoGetRead
         $none.Total | Should -Be 0
     }
 
     It 'Shows the scopes left out dimmed, with their percent, no hits and no « … »' {
-        $view = @(Get-DhcpRailView $script:MemoGroups @() '' $true @{ 'dhcp-01.demo.local|10.0.4.0' = 1 } @() '10.0.4.11')
+        $view = @(Get-DhcpRailView $script:MemoGroups (Get-TestAll $script:MemoGroups) '' $true @{ 'dhcp-01.demo.local|10.0.4.0' = 1 } @() '10.0.4.11')
         $scopes = @($view[0].Scopes)
         @($scopes | ForEach-Object Badge) | Should -Be 'Count', 'Hits', 'Count'
         @($scopes | ForEach-Object Dim) | Should -Be $true, $false, $true
-        $name = @(Get-DhcpRailView $script:MemoGroups @() '' $true @{} @() 'ord')[0].Scopes
+        $name = @(Get-DhcpRailView $script:MemoGroups (Get-TestAll $script:MemoGroups) '' $true @{} @() 'ord')[0].Scopes
         @($name | ForEach-Object Badge) | Should -Be 'Waiting', 'Waiting', 'Waiting'
     }
 }
@@ -546,7 +551,7 @@ Describe 'The rail is built once and updated in place' {
         $page.RailState[(Get-DhcpScopeKey $a)] | Should -Match '^False\|'
     }
 
-    It 'Builds it again when the structure changes: a scope more, a group unticked, a name' {
+    It 'Builds it again when the structure changes: a scope more, a group removed, a name' {
         $page = $script:DhcpPage
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $b = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
@@ -559,7 +564,7 @@ Describe 'The rail is built once and updated in place' {
         $two = @(Get-RailButton)
         $two.Count | Should -Be 2
         [object]::ReferenceEquals($two[0], $one[0]) | Should -BeFalse -Because 'the blocks were built again'
-        $page.Unchecked = @('dhcp-01.demo.local')
+        $page.Added = @()
         Update-DhcpRail
         @(Get-RailButton).Count | Should -Be 0
     }
@@ -904,12 +909,12 @@ Describe 'What Actualiser reads again' {
     BeforeEach { Reset-DhcpPage }
     AfterEach { Reset-DhcpPage }
 
-    It 'Lists the scopes whose leases were read, of the servers checked, before the cache is cleared' {
+    It 'Lists the scopes whose leases were read, of the servers added, before the cache is cleared' {
         $servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local' }, [pscustomobject]@{ Name = 'dhcp-02.demo.local' }, [pscustomobject]@{ Name = 'dhcp-nord.nord.demo.local' })
         Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0')
         Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0')
         Set-DhcpScopeCache (New-TestScopeRead 'dhcp-nord.nord.demo.local' '10.0.2.0')
-        $plan = Get-DhcpRefreshPlan $servers @('dhcp-nord.nord.demo.local')
+        $plan = Get-DhcpRefreshPlan $servers @('dhcp-01.demo.local', 'dhcp-02.demo.local')
         @($plan.Keys | Sort-Object) | Should -Be 'dhcp-01.demo.local|10.0.1.0', 'dhcp-01.demo.local|10.0.4.0'
     }
 
@@ -922,7 +927,7 @@ Describe 'Why the grid is empty' {
     BeforeAll {
         function New-EmptyState([hashtable]$Change) {
             $state = @{
-                Mode = 'Leases'; Searching = $false; Query = ''; Names = @('DHCP-01', 'DHCP-02'); Scope = $null; Read = $null; Filtered = $false; Waiting = $false; Checked = $true
+                Mode = 'Leases'; Searching = $false; Query = ''; Names = @('DHCP-01', 'DHCP-02'); Scope = $null; Read = $null; Filtered = $false; Waiting = $false; Added = $true
                 Reading = $false; Failed = $false
             }
             foreach ($key in $Change.Keys) { $state[$key] = $Change[$key] }
@@ -932,18 +937,18 @@ Describe 'Why the grid is empty' {
     }
 
     It 'Says nothing is checked before anything else' {
-        Get-DhcpEmptyText (New-EmptyState @{ Checked = $false; Filtered = $true }) | Should -BeExactly 'Aucun serveur coché : cochez-en un à gauche.'
+        Get-DhcpEmptyText (New-EmptyState @{ Added = $false; Filtered = $true }) | Should -BeExactly 'Aucun serveur ajouté : ajoutez-en un à gauche.'
     }
 
     It 'Says the servers are being read, not that none is checked, while the list is still to come' {
-        Get-DhcpEmptyText (New-EmptyState @{ Checked = $false; Reading = $true }) | Should -BeExactly 'Lecture des serveurs…'
+        Get-DhcpEmptyText (New-EmptyState @{ Added = $false; Reading = $true }) | Should -BeExactly 'Lecture des serveurs…'
     }
 
     It 'With no scope chosen: the servers are read, or none could be, or none has a scope' {
         Get-DhcpEmptyText (New-EmptyState @{ Reading = $true }) | Should -BeExactly 'Lecture des serveurs…'
         Get-DhcpEmptyText (New-EmptyState @{ Failed = $true }) | Should -BeExactly 'Aucune étendue lisible : la raison est à gauche.'
         Get-DhcpEmptyText (New-EmptyState @{ Reading = $true; Failed = $true }) | Should -BeExactly 'Lecture des serveurs…' -Because 'a server still to read may have scopes'
-        Get-DhcpEmptyText (New-EmptyState @{}) | Should -BeExactly 'Aucune étendue sur les serveurs cochés.'
+        Get-DhcpEmptyText (New-EmptyState @{}) | Should -BeExactly 'Aucune étendue sur les serveurs ajoutés.'
     }
 
     It 'Says the filter hides every row' {
@@ -1147,7 +1152,7 @@ Describe 'The search time: where it went' {
     It 'Get-DhcpTimingServer: a whole address, only the groups it looked in, each with when its last read came in' {
         $result = [pscustomobject]@{ Hits = @{ Leases = @{ $script:PostesKey = 1 }; Reservations = @{ $script:PostesKey = 0 } }; Failed = @() }
         $arrived = @{ "scope|$($script:PostesKey)" = 120; 'server|dhcp-01.demo.local' = 30; 'server|dhcp-03.demo.local' = 40; "scope|$($script:NordKey)" = 900 }
-        $lines = @(Get-DhcpTimingServer $script:TimingGroups @() ([pscustomobject]@{ Result = $result }) '10.0.1.11' '' $arrived)
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) ([pscustomobject]@{ Result = $result }) '10.0.1.11' '' $arrived)
         $lines.Count | Should -Be 2 -Because 'no scope of Nord can hold 10.0.1.11: it wasn''t looked in'
         $lines[0].Name | Should -Be 'DHCP-01 ⇄ DHCP-02'
         $lines[0].At | Should -Be 120 -Because 'the last of its reads the search waited for, not Nord''s'
@@ -1164,7 +1169,7 @@ Describe 'The search time: where it went' {
             Hits = @{ Leases = @{ $script:PostesKey = 3; $script:PrintersKey = 2 }; Reservations = @{ $script:PostesKey = 1; $script:PrintersKey = 0 } }
             Failed = @($script:NordKey)
         }
-        $lines = @(Get-DhcpTimingServer $script:TimingGroups @() ([pscustomobject]@{ Result = $result }) 'ord' '' @{})
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) ([pscustomobject]@{ Result = $result }) 'ord' '' @{})
         $lines.Count | Should -Be 3
         $null -eq $lines[0].At | Should -BeTrue -Because 'its scopes were all read before the search'
         $lines[0].Scopes | Should -Be 2
@@ -1172,14 +1177,14 @@ Describe 'The search time: where it went' {
         $lines[0].Reservations | Should -Be 1
         $lines[2].Name | Should -Be 'DHCP-NORD'
         $lines[2].Failed | Should -BeTrue -Because 'its one scope searched couldn''t be read'
-        # Unchecked: not in the lines.
-        @(Get-DhcpTimingServer $script:TimingGroups @('dhcp-nord.nord.demo.local') ([pscustomobject]@{ Result = $result }) 'ord' '' @{}).Count | Should -Be 2
+        # Not added: not in the lines.
+        @(Get-DhcpTimingServer $script:TimingGroups @(Get-TestAll $script:TimingGroups | Where-Object { $_ -notlike 'dhcp-nord.*' }) ([pscustomobject]@{ Result = $result }) 'ord' '' @{}).Count | Should -Be 2
     }
 
     It 'Get-DhcpTimingServer: a scope shown is its group''s line, with its read''s rows' {
         $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @(1, 2) @(3)
         $model = [pscustomobject]@{ Result = $null; Read = $read }
-        $lines = @(Get-DhcpTimingServer $script:TimingGroups @() $model '' $script:PostesKey @{ "scope|$($script:PostesKey)" = 75 })
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) $model '' $script:PostesKey @{ "scope|$($script:PostesKey)" = 75 })
         $lines.Count | Should -Be 1
         $lines[0].Name | Should -Be 'DHCP-01 ⇄ DHCP-02'
         $lines[0].At | Should -Be 75
@@ -1187,7 +1192,7 @@ Describe 'The search time: where it went' {
         $lines[0].Leases | Should -Be 2
         $lines[0].Reservations | Should -Be 1
         $failed = [pscustomobject]@{ Result = $null; Read = (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'hors service') }
-        @(Get-DhcpTimingServer $script:TimingGroups @() $failed '' $script:PostesKey @{})[0].Failed | Should -BeTrue
+        @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) $failed '' $script:PostesKey @{})[0].Failed | Should -BeTrue
     }
 
     It 'Get-DhcpTimingTable: the other pages'' table, with DHCP, Étendues and the rows of the grid shown, and AD once it''s done' {
@@ -1242,7 +1247,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:PageHost = [System.Windows.Controls.ContentControl]::new()
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:PageHost }
         $script:Root = $script:DhcpPage.Root
-        function Get-RailLabel { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].Content.Children[0].Text }) }
+        function Get-RailLabel { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].Children[0].Children[0].Text }) }
         function Get-RailScope { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { foreach ($child in $_.Children) { if ($child -is [System.Windows.Controls.Button]) { $child.FindName('scope_name').Text } } }) }
         function Invoke-TestExport {
             # Exporter on the page shown, to a file of the test's own, read back as the rows an Excel would show.
@@ -1287,7 +1292,7 @@ Describe 'The page end to end, on the fake servers' {
         $refused = @($script:DhcpPage.Groups | Where-Object { $_.Label -eq 'DHCP-03' })[0]
         $refused.Problem | Should -Be 'accès refusé (Utilisateurs DHCP)'
         $block = $script:Root.FindName('dhcp_rail').Children[1]
-        @($block.Children[0].Content.Children | ForEach-Object Text) | Should -Be 'DHCP-03', 'accès refusé (Utilisateurs DHCP)'
+        @($block.Children[0].Children[0].Children | ForEach-Object Text) | Should -Be 'DHCP-03', 'accès refusé (Utilisateurs DHCP)'
     }
 
     It 'Reads the scope chosen once, and shows its leases with their AD location, the strip and the counts' {
@@ -1526,26 +1531,28 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Rien ne correspond au filtre.'
     }
 
-    It 'Unticking a group removes its scopes at once, keeps the choice, and asks its servers nothing more' {
+    It 'Removing a group takes its scopes at once, keeps the choice, and asks its servers nothing more' {
         Enter-DhcpPage
         Wait-DhcpPage
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'calls.log'
-        Set-DhcpGroupChecked 'dhcp-01.demo.local+dhcp-02.demo.local' $false
+        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Collapsed' -Because 'every server is added'
+        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
         Get-RailScope | Should -Not -Contain 'Wi-Fi invités'
         Get-RailScope | Should -Contain 'Nord – Postes'
-        Get-DhcpServerChoice | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        Get-RailLabel | Should -Be 'DHCP-03', 'DHCP-NORD'
+        Get-DhcpServerChoice | Should -Be 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
         $script:DhcpPage.Selected | Should -Be 'dhcp-nord.nord.demo.local|10.0.2.0' -Because 'the scope chosen went with its group'
-        $view = @($script:Root.FindName('dhcp_rail').Children[0].Children[0].Content.Children | ForEach-Object Text)
-        $view[1] | Should -Match '^masqué · \d+ étendues$'
+        # Ajouter des serveurs… offers it back, the pair as one entry: it was read.
+        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Visible'
+        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-01 ⇄ DHCP-02'
         Wait-DhcpPage
         $script:Root.FindName('dhcp_query').Text = 'ord'
         Start-DhcpSearch
         Wait-DhcpPage
         $calls = if (Test-Path $env:REPERE_FAKEAD_DHCP_LOG) { Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw } else { '' }
-        $calls | Should -Not -Match 'dhcp-0[12]' -Because 'nothing is asked of a server unchecked, not even by a search'
+        $calls | Should -Not -Match 'dhcp-0[12]' -Because 'nothing is asked of a server removed, not even by a search'
         $calls | Should -Match 'dhcp-nord'
     }
-
     It 'Builds again only the block of the group that changed: the others keep theirs, buttons and all' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -1554,11 +1561,11 @@ Describe 'The page end to end, on the fake servers' {
         $before.Count | Should -Be 3
         $button = $script:DhcpPage.RailItems['dhcp-01.demo.local|10.0.1.0']
         $refused = @($script:DhcpPage.Groups | Where-Object { $_.Label -eq 'DHCP-03' })[0]
-        Set-DhcpGroupChecked $refused.Id $false
+        Remove-DhcpGroup $refused.Id
         $after = @($panel.Children)
+        $after.Count | Should -Be 2 -Because 'DHCP-03 is removed'
         [object]::ReferenceEquals($before[0], $after[0]) | Should -BeTrue -Because 'the pair''s block didn''t change'
-        [object]::ReferenceEquals($before[1], $after[1]) | Should -BeFalse -Because 'DHCP-03 is unchecked now'
-        [object]::ReferenceEquals($before[2], $after[2]) | Should -BeTrue
+        [object]::ReferenceEquals($before[2], $after[1]) | Should -BeTrue
         [object]::ReferenceEquals($button, $script:DhcpPage.RailItems['dhcp-01.demo.local|10.0.1.0']) | Should -BeTrue
         # A full rebuild (RailKey '', as Actualiser does) builds every block anew.
         $script:DhcpPage.RailKey = ''
@@ -1592,43 +1599,113 @@ Describe 'The page end to end, on the fake servers' {
         @($script:FocusAsked).Count | Should -Be 0
         $script:DhcpPage.RailFocus | Should -BeNullOrEmpty
     }
-    It 'Actualiser keeps the boxes as the page has them: a server unchecked whose choice couldn''t be saved isn''t asked again' {
+    It 'Actualiser keeps the servers as the page has them: a server removed whose choice couldn''t be saved isn''t asked again' {
         Mock Save-DhcpServerChoice { $false }
         Enter-DhcpPage
         Wait-DhcpPage
-        Set-DhcpGroupChecked 'dhcp-01.demo.local+dhcp-02.demo.local' $false
-        Get-DhcpServerChoice | Should -BeNullOrEmpty -Because 'the save failed: parametres.json still has every box checked'
+        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
+        Get-DhcpServerChoice | Should -Be $script:AllServers -Because 'the save failed: parametres.json still has every server'
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'refresh-calls.log'
         Invoke-DhcpRefresh
         Wait-DhcpPage
-        $script:DhcpPage.Unchecked | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        $script:DhcpPage.Saved | Should -Be 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
         $calls = if (Test-Path $env:REPERE_FAKEAD_DHCP_LOG) { Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw } else { '' }
-        $calls | Should -Not -Match 'dhcp-0[12]' -Because 'an unchecked server is never asked'
+        $calls | Should -Not -Match 'dhcp-0[12]' -Because 'a server removed is never asked'
         $calls | Should -Match 'dhcp-nord'
     }
-    It 'Ticking it again reads it again only if it was not read, and keeps the choice' {
+    It 'Adding it again reads it again only if it was not read, and keeps the choice' {
         Enter-DhcpPage
         Wait-DhcpPage
-        Set-DhcpGroupChecked 'dhcp-01.demo.local+dhcp-02.demo.local' $false
+        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
         Wait-DhcpPage
-        Set-DhcpGroupChecked 'dhcp-01.demo.local+dhcp-02.demo.local' $true
-        Get-DhcpServerChoice | Should -BeNullOrEmpty
+        Add-DhcpChoice @(Get-DhcpPickGroup)
+        Get-DhcpServerChoice | Should -Be 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local', 'dhcp-01.demo.local', 'dhcp-02.demo.local'
         Get-RailScope | Should -Contain 'Wi-Fi invités'
         @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0 -Because 'it is in the cache'
+        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Collapsed' -Because 'there''s none left to add'
     }
 
-    It 'Starts with the boxes as they were kept: a server unchecked is not read at all' {
-        $null = Save-DhcpServerChoice @('dhcp-nord.nord.demo.local')
+    It 'Starts with the servers as they were kept: a server not added is not read at all' {
+        $null = Save-DhcpServerChoice @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local')
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'calls2.log'
         Enter-DhcpPage
         Wait-DhcpPage
         $calls = if (Test-Path $env:REPERE_FAKEAD_DHCP_LOG) { Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw } else { '' }
         $calls | Should -Not -Match 'dhcp-nord'
-        $labels = Get-RailLabel
-        $labels | Should -Contain 'DHCP-NORD'
+        Get-RailLabel | Should -Not -Contain 'DHCP-NORD'
         Get-RailScope | Should -Not -Contain 'Nord – Postes'
+        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-NORD'
     }
 
+    It 'With none added, reads no server: the rail has only Ajouter des serveurs…, which offers each of them' {
+        $null = Save-DhcpServerChoice @()
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $calls = if (Test-Path $env:REPERE_FAKEAD_DHCP_LOG) { Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw } else { '' }
+        $calls | Should -Not -Match 'Get-DhcpServerv4' -Because 'only AD''s list was read'
+        @(Get-RailLabel).Count | Should -Be 0
+        $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Aucun serveur ajouté : ajoutez-en un à gauche.'
+        $script:Root.FindName('dhcp_rail_footer').Text | Should -Be 'Aucun serveur ajouté'
+        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Visible'
+        # A pair never read is two entries: nothing says yet that they're one.
+        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-01', 'DHCP-02', 'DHCP-03', 'DHCP-NORD'
+    }
+
+    It 'Ajouter des serveurs…: what''s ticked stays so while the filter hides it, and Ajouter adds it' {
+        $null = Save-DhcpServerChoice @()
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $pick = New-DhcpAddPick @(Get-DhcpPickGroup)
+        $box = $pick.Content.FindName('dhcp_add_filter')
+        $box.Tag | Should -BeExactly 'Filtrer les serveurs' -Because 'Text.Bare shows the Tag as the placeholder'
+        $box.Text = 'nord'
+        @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-NORD' -Because 'typing filters'
+        $box.Text = ''
+        @($pick.List.Items).Count | Should -Be 4
+        @($pick.List.Items | ForEach-Object Details) | Should -Be 'demo.local', 'demo.local', 'demo.local', 'nord.demo.local'
+        $null = $pick.List.SelectedItems.Add($pick.List.Items[0])
+        Set-DhcpAddFilter $pick 'NORD'
+        @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-NORD'
+        @($pick.Picked | ForEach-Object Name) | Should -Be 'DHCP-01' -Because 'hidden by the filter, it''s still ticked'
+        $null = $pick.List.SelectedItems.Add($pick.List.Items[0])
+        Set-DhcpAddFilter $pick 'dhcp-02.demo'
+        @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-02' -Because 'a server''s DNS name is searched too'
+        Set-DhcpAddFilter $pick ''
+        @($pick.List.SelectedItems | ForEach-Object Name | Sort-Object) | Should -Be 'DHCP-01', 'DHCP-NORD' -Because 'they show ticked again'
+        $null = $pick.List.SelectedItems.Remove($pick.List.Items[0])
+        @($pick.Picked | ForEach-Object Name) | Should -Be 'DHCP-NORD'
+        Add-DhcpChoice @($pick.Picked | ForEach-Object Group)
+        Wait-DhcpPage
+        Get-DhcpServerChoice | Should -Be 'dhcp-nord.nord.demo.local'
+        Get-RailLabel | Should -Be 'DHCP-NORD'
+        Get-RailScope | Should -Contain 'Nord – Postes'
+    }
+
+    It 'A server added brings its failover partner once the pair is known: one entry, read and removed together' {
+        $null = Save-DhcpServerChoice @('dhcp-02.demo.local')
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $script:DhcpPage.Added | Should -Contain 'dhcp-01.demo.local'
+        Get-RailLabel | Should -Be 'DHCP-01 ⇄ DHCP-02'
+        Get-DhcpServerChoice | Should -Be 'dhcp-02.demo.local' -Because 'the partner is read with it, not saved'
+        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-03', 'DHCP-NORD'
+        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
+        @(Get-DhcpServerChoice).Count | Should -Be 0
+        @(Get-RailLabel).Count | Should -Be 0
+    }
+
+    It 'A site with one or two servers reads them all, with nothing to add nor remove' {
+        $null = Save-DhcpServerChoice @()
+        $list = Get-DhcpServerList
+        Set-DhcpServerListCache ([pscustomobject]@{ Servers = @($list.Servers | Where-Object { $_.Name -like 'dhcp-0[12].*' }); NoFqdn = @(); Problem = ''; ReadAt = [datetime]::Now })
+        Enter-DhcpPage
+        Wait-DhcpPage
+        Get-RailLabel | Should -Be 'DHCP-01 ⇄ DHCP-02'
+        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Collapsed'
+        @($script:Root.FindName('dhcp_rail').Children[0].Children[0].Children | Where-Object { $_ -is [System.Windows.Controls.Button] }).Count | Should -Be 0 -Because 'no Retirer'
+        Get-RailScope | Should -Contain 'Wi-Fi invités'
+    }
     It 'Opens the computer behind a row AD has, and only that one' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -1839,23 +1916,6 @@ Describe 'The page end to end, on the fake servers' {
         Wait-DhcpPage
     }
 
-    It 'Does not ask a partner that is unchecked: the scope says why the one checked failed' {
-        # A choice kept from before the two were known as a pair: one of them unchecked.
-        $null = Save-DhcpServerChoice @('dhcp-01.demo.local')
-        Enter-DhcpPage
-        Wait-DhcpPage
-        $scope = @(Get-DhcpCheckedGroup $script:DhcpPage.Groups $script:DhcpPage.Unchecked | ForEach-Object { $_.Scopes } | Where-Object { $_.ScopeId -eq '10.0.8.0' })[0]
-        $scope.Server | Should -Be 'dhcp-02.demo.local'
-        $scope.Partner | Should -Be 'dhcp-01.demo.local'
-        $item = @{ Key = "scope|$(Get-DhcpScopeKey $scope)"; Kind = 'Scope'; Target = $scope.Server; Why = 'Select'; Epoch = $script:DhcpPage.Epoch; Server = $scope.Server; ScopeId = $scope.ScopeId; ScopeName = $scope.Name; Partner = $scope.Partner }
-        $null = Add-DhcpQueueItem $script:DhcpPage.Queue $item
-        $null = Get-DhcpQueueStart $script:DhcpPage.Queue $script:DhcpPage.Unchecked
-        Complete-DhcpRead $item $null 'hors service' $false
-        (Get-DhcpScopeCache $scope.Server $scope.ScopeId).Problem | Should -BeExactly (ConvertTo-FrenchError 'hors service')
-        @(Get-DhcpQueueBusy $script:DhcpPage.Queue) | Should -Not -Contain 'dhcp-01.demo.local'
-        Wait-DhcpPage
-    }
-
     It 'Actualiser keeps a server busy with a read still under way, and frees it when that read ends' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -1939,28 +1999,74 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_message_text').Text | Should -Be 'Aucun serveur DHCP n''est autorisé dans l''AD.'
     }
 
-    It 'Shows AD''s entries without a FQDN at the rail''s end, with no box, and never asks them' {
+    It 'Says AD''s entries without a FQDN in a note under the rail and in Ajouter des serveurs…, and never asks them' {
         $env:REPERE_FAKEAD_DHCP_NOFQDN = '1'
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
         Enter-DhcpPage
         Wait-DhcpPage
-        $blocks = @($script:Root.FindName('dhcp_rail').Children)
-        $blocks.Count | Should -Be 6 -Because 'the pair, DHCP-03 and DHCP-NORD, then 10.0.0.21, 10.0.0.40 and dhcpold'
-        $entries = @($blocks[3..5])
-        @($entries | ForEach-Object { $_.Children[0].Text }) | Should -Be '10.0.0.21', '10.0.0.40', 'dhcpold'
-        @($entries | ForEach-Object { $_.Children[1].Text }) | Should -Be 'pas de FQDN dans l''AD', 'pas de FQDN dans l''AD', '10.0.0.41, 10.0.0.42 · pas de FQDN dans l''AD'
-        foreach ($entry in $entries) { @($entry.Children | Where-Object { $_ -is [System.Windows.Controls.CheckBox] }).Count | Should -Be 0 }
-        [System.Windows.Automation.AutomationProperties]::GetAutomationId($entries[2]) | Should -BeExactly 'dhcp_nofqdn_dhcpold'
+        @($script:Root.FindName('dhcp_rail').Children).Count | Should -Be 3 -Because 'the pair, DHCP-03 and DHCP-NORD: the entries aren''t in the rail'
+        $panel = $script:Root.FindName('dhcp_nofqdn')
+        $panel.Visibility | Should -Be 'Visible'
+        $note = $script:Root.FindName('dhcp_nofqdn_note')
+        # How many, on one line; why in the tooltip, which a screen reader gives as help; Tout afficher names them.
+        $note.Text | Should -BeExactly '3 entrées de l''AD sans FQDN, jamais lues'
+        $note.ToolTip | Should -BeExactly 'Repère n''interroge que les serveurs autorisés sous leur FQDN dans l''AD.'
+        [System.Windows.Automation.AutomationProperties]::GetHelpText($note) | Should -BeExactly $note.ToolTip
+        $script:Root.FindName('dhcp_nofqdn_more').Visibility | Should -Be 'Visible'
         # Never asked: no call names them, and the servers are those of AD's list with a DNS name.
         $calls = Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw
         $calls | Should -Not -Match '10\.0\.0\.(21|40|41|42)\b|dhcpold'
         @($script:DhcpPage.Servers).Count | Should -Be 4
-        # A box ticked again builds its own block anew, not theirs.
-        $kept = $entries[2]
-        Set-DhcpGroupChecked @($script:DhcpPage.Groups)[1].Id $false
-        [object]::ReferenceEquals($kept, $script:Root.FindName('dhcp_rail').Children[5]) | Should -BeTrue
+        # Ajouter des serveurs… says them under its list, where a server that's missing is looked for.
+        Remove-DhcpGroup @($script:DhcpPage.Groups)[1].Id
+        $pick = New-DhcpAddPick @(Get-DhcpPickGroup) $script:DhcpPage.NoFqdn
+        $pick.Content.FindName('dhcp_add_nofqdn').Visibility | Should -Be 'Visible'
+        $pick.Content.FindName('dhcp_add_nofqdn_note').Text | Should -BeExactly $note.Text
+        # And without any, neither note shows.
+        (New-DhcpAddPick @(Get-DhcpPickGroup)).Content.FindName('dhcp_add_nofqdn').Visibility | Should -Be 'Collapsed'
+        $script:DhcpPage.NoFqdn = @()
+        Update-DhcpView
+        $panel.Visibility | Should -Be 'Collapsed'
     }
 
+    It 'Tout afficher names every entry without a FQDN, in a scroll of its own, and Afficher moins says only how many again' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $entries = foreach ($i in 1..12) { [pscustomobject]@{ Name = "10.0.9.$i"; Addresses = @("10.0.9.$i") } }
+        $script:DhcpPage.NoFqdn = @($entries)
+        Update-DhcpView
+        $note = $script:Root.FindName('dhcp_nofqdn_note')
+        $more = $script:Root.FindName('dhcp_nofqdn_more')
+        $click = { param($button) $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent)) }
+        $note.Text | Should -BeExactly '12 entrées de l''AD sans FQDN, jamais lues'
+        $more.Content | Should -Be 'Tout afficher'
+        & $click $more
+        $note.Text | Should -BeLike "12 entrées de l'AD sans FQDN, jamais lues`n10.0.9.1, 10.0.9.2, *, 10.0.9.11, 10.0.9.12"
+        $more.Content | Should -Be 'Afficher moins'
+        $note.Parent.MaxHeight | Should -Be 150 -Because 'fifty would push the rail''s servers away'
+        Update-DhcpView
+        $note.Text | Should -BeLike '*10.0.9.12' -Because 'a redraw keeps them named'
+        & $click $more
+        $note.Text | Should -BeExactly '12 entrées de l''AD sans FQDN, jamais lues'
+        # Ajouter des serveurs… has its own.
+        $pick = New-DhcpAddPick @() $entries
+        $dialogMore = $pick.Content.FindName('dhcp_add_nofqdn_more')
+        $dialogMore.Content | Should -Be 'Tout afficher'
+        & $click $dialogMore
+        $pick.Content.FindName('dhcp_add_nofqdn_note').Text | Should -BeLike '*10.0.9.12'
+        $note.Text | Should -BeExactly '12 entrées de l''AD sans FQDN, jamais lues' -Because 'the rail''s note is left as it was'
+    }
+
+    It 'Says how many entries have no FQDN, or names them all, in address order with a short name''s addresses' {
+        Get-DhcpNoFqdnText @() | Should -BeExactly ''
+        Get-DhcpNoFqdnText @() -All | Should -BeExactly ''
+        $old = [pscustomobject]@{ Name = 'dhcpold'; Addresses = @('10.0.0.41', '10.0.0.42') }
+        Get-DhcpNoFqdnText @($old) | Should -BeExactly '1 entrée de l''AD sans FQDN, jamais lue'
+        Get-DhcpNoFqdnText @($old) -All | Should -BeExactly "1 entrée de l'AD sans FQDN, jamais lue`ndhcpold (10.0.0.41, 10.0.0.42)"
+        $mixed = @($old) + @(foreach ($name in '10.0.200.10', '10.0.200.2') { [pscustomobject]@{ Name = $name; Addresses = @($name) } })
+        Get-DhcpNoFqdnText $mixed | Should -BeExactly '3 entrées de l''AD sans FQDN, jamais lues'
+        Get-DhcpNoFqdnText $mixed -All | Should -BeExactly "3 entrées de l'AD sans FQDN, jamais lues`n10.0.200.2, 10.0.200.10, dhcpold (10.0.0.41, 10.0.0.42)" -Because 'in address order, the short names after'
+    }
     It 'Says why no server can be read when AD''s entries have no FQDN at all' {
         Set-DhcpServerListCache ([pscustomobject]@{ Servers = @(); NoFqdn = @([pscustomobject]@{ Name = '10.0.0.40'; Addresses = @('10.0.0.40') }, [pscustomobject]@{ Name = 'dhcpold'; Addresses = @('10.0.0.41') }); Problem = ''; ReadAt = [datetime]::Now })
         Enter-DhcpPage
@@ -1968,12 +2074,12 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_message_text').Text | Should -Be 'Aucun serveur DHCP n''a de FQDN dans l''AD : 10.0.0.40, dhcpold.'
     }
 
-    It 'Says nothing is checked when every group is unticked' {
+    It 'Says none is added when every group is removed' {
         Enter-DhcpPage
         Wait-DhcpPage
-        foreach ($group in @($script:DhcpPage.Groups)) { Set-DhcpGroupChecked $group.Id $false }
-        $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Aucun serveur coché : cochez-en un à gauche.'
-        $script:Root.FindName('dhcp_rail_footer').Text | Should -Be 'Aucun serveur coché'
+        foreach ($group in @(Get-DhcpAddedGroup $script:DhcpPage.Groups $script:DhcpPage.Added)) { Remove-DhcpGroup $group.Id }
+        $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Aucun serveur ajouté : ajoutez-en un à gauche.'
+        $script:Root.FindName('dhcp_rail_footer').Text | Should -Be 'Aucun serveur ajouté'
         $script:Root.FindName('dhcp_main').Visibility | Should -Be 'Visible'
     }
 
@@ -2077,7 +2183,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_query').Text = 'zzz-introuvable'
         Start-DhcpSearch
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucun serveur coché n''a pu être lu : la raison est à gauche.'
+        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucun serveur ajouté n''a pu être lu : la raison est à gauche.'
         $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^Dans aucune étendue de DHCP-01, DHCP-02, DHCP-03 et DHCP-NORD$'
         $script:Root.FindName('dhcp_count').Text | Should -Match 'étendues lues : 0 sur 0$' -Because 'no time is said: nothing was read'
         $script:Root.FindName('dhcp_rail_footer').Text | Should -BeExactly '' -Because 'a read that failed gave nothing to say « Lu à » of'
@@ -2089,7 +2195,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_query').Text = '192.168.250.7'
         Start-DhcpSearch
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 192.168.250.7. DHCP-03 n''a pas pu être lu.'
+        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.250.7. DHCP-03 n''a pas pu être lu.'
         $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^Dans aucune étendue de '
     }
 
@@ -2326,7 +2432,7 @@ Describe 'Select-DhcpMatch keeps the rows Test-DhcpMatch keeps, in the same orde
 Describe 'A search that found nothing says when scopes could not be read' {
     BeforeAll {
         function New-SearchEmptyState([hashtable]$Change) {
-            $state = @{ Mode = 'Leases'; Searching = $true; Query = 'xyz'; Names = @('DHCP-01', 'DHCP-02'); FailedServers = @(); Searched = 6; Scope = $null; Read = $null; Filtered = $false; Waiting = $false; Checked = $true; Reading = $false; Failed = $false; FailedScopes = 0 }
+            $state = @{ Mode = 'Leases'; Searching = $true; Query = 'xyz'; Names = @('DHCP-01', 'DHCP-02'); FailedServers = @(); Searched = 6; Scope = $null; Read = $null; Filtered = $false; Waiting = $false; Added = $true; Reading = $false; Failed = $false; FailedScopes = 0 }
             foreach ($key in $Change.Keys) { $state[$key] = $Change[$key] }
             [pscustomobject]$state
         }
@@ -2351,14 +2457,14 @@ Describe 'A search that found nothing says when scopes could not be read' {
 
     It 'Says nothing was searched when every server checked failed, and no « Aucun bail »' {
         $text = Get-DhcpEmptyText (New-SearchEmptyState @{ Names = @(); FailedServers = @('DHCP-01', 'DHCP-03'); Searched = 0 })
-        $text | Should -BeExactly 'Aucun serveur coché n''a pu être lu : la raison est à gauche.'
+        $text | Should -BeExactly 'Aucun serveur ajouté n''a pu être lu : la raison est à gauche.'
         $text | Should -Not -Match 'Aucun bail'
     }
 
     It 'A whole address that no scope can hold says so, not that no lease has it' {
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0 }) | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 192.168.50.7.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0; Mode = 'Reservations' }) | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 192.168.50.7.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0; FailedServers = @('DHCP-03') }) | Should -BeExactly 'Aucune étendue des serveurs cochés ne contient 192.168.50.7. DHCP-03 n''a pas pu être lu.'
+        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0 }) | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.50.7.'
+        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0; Mode = 'Reservations' }) | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.50.7.'
+        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0; FailedServers = @('DHCP-03') }) | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.50.7. DHCP-03 n''a pas pu être lu.'
         Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '10.0.1.9'; Searched = 1 }) | Should -BeExactly 'Aucun bail ne contient « 10.0.1.9 » sur DHCP-01 et DHCP-02.' -Because 'a scope held it and had no lease'
         Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '10.0.1'; Searched = 0 }) | Should -Match '^Aucun bail ne contient' -Because 'part of an address is looked for in every scope'
     }
@@ -2376,16 +2482,16 @@ Describe 'A search that found nothing says when scopes could not be read' {
         $reads['10.0.2.0'].ReadAt = [datetime]'2026-12-10 09:02'
         $reads['10.0.3.0'].ReadAt = [datetime]'2026-12-10 08:00'
         $groups = @(New-TestGroup @('dhcp-01.demo.local') @($one, $two, $three))
-        $result = Get-DhcpSearchResult $groups @() 'xyz' { param($scope) $reads["$($scope.ScopeId)"] }
+        $result = Get-DhcpSearchResult $groups (Get-TestAll $groups) 'xyz' { param($scope) $reads["$($scope.ScopeId)"] }
         $result.ReadAt | Should -Be ([datetime]'2026-12-10 09:02') -Because 'the failed read gave no rows, and the oldest of the others is the one the rows are as of'
-        $none = Get-DhcpSearchResult $groups @() 'xyz' { $null }
+        $none = Get-DhcpSearchResult $groups (Get-TestAll $groups) 'xyz' { $null }
         $none.ReadAt | Should -BeNullOrEmpty
     }
 
     It 'Counts a failed scope as read and as failed' {
         $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $unreadable = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'accès refusé'
-        $result = Get-DhcpSearchResult @(New-TestGroup @('dhcp-01.demo.local') @($scope)) @() 'xyz' { param($scope) if ($scope) { $unreadable } }
+        $result = Get-DhcpSearchResult @(New-TestGroup @('dhcp-01.demo.local') @($scope)) @('dhcp-01.demo.local') 'xyz' { param($scope) if ($scope) { $unreadable } }
         $result.Failed | Should -Be 'dhcp-01.demo.local|10.0.1.0'
         $result.Read | Should -Be 1
         $result.Total | Should -Be 1
@@ -2415,6 +2521,7 @@ Describe 'Actualiser, the queue and AD''s lookups, as the page keeps them' {
 
     It 'Invoke-DhcpQueue handles each item''s start failure on its own' {
         $page = $script:DhcpPage
+        $page.Added = @('dhcp-a.demo.local', 'dhcp-b.demo.local', 'dhcp-c.demo.local')
         foreach ($name in 'a', 'b', 'c') { $null = Add-DhcpQueueItem $page.Queue @{ Key = "scope|$name"; Kind = 'Scope'; Target = "dhcp-$name.demo.local"; Why = 'Search'; Epoch = $page.Epoch } }
         $script:Started = [System.Collections.Generic.List[string]]::new()
         Mock Start-DhcpItemRead { $script:Started.Add($Item.Key); if ($Item.Key -ne 'scope|c') { throw 'start' } }
@@ -2478,6 +2585,7 @@ Describe 'Actualiser, the queue and AD''s lookups, as the page keeps them' {
 
     It 'Invoke-DhcpQueue does not nest when starts fail one after the other: hundreds of failures, a flat stack, one redraw' {
         $page = $script:DhcpPage
+        $page.Added = @('dhcp-big.demo.local')
         foreach ($i in 1..400) { $null = Add-DhcpQueueItem $page.Queue @{ Key = "scope|big|$i"; Kind = 'Scope'; Target = 'dhcp-big.demo.local'; Why = 'Search'; Epoch = $page.Epoch } }
         $script:Depth = 0
         $script:Done = 0
@@ -2622,7 +2730,7 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:KeyHost }
         $script:Root = $script:DhcpPage.Root
         function Get-RailButton { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { foreach ($child in $_.Children) { if ($child -is [System.Windows.Controls.Button]) { $child } } }) }
-        function Get-RailBox { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0] }) }
+        function Get-RailRemove { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].Children | Where-Object { $_ -is [System.Windows.Controls.Button] } }) }
         function Get-Speech($Element) { [System.Windows.Automation.AutomationProperties]::GetName($Element) }
         function Set-TestRail([object[]]$Groups, [string]$Query = '') {
             $page = $script:DhcpPage
@@ -2636,13 +2744,13 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
     BeforeEach { Reset-DhcpPage }
     AfterEach { Reset-DhcpPage }
 
-    It 'Is one Tab stop for the whole rail, the arrows going from a box or a scope to the next' {
+    It 'Is one Tab stop for the whole rail, the arrows going from a Retirer or a scope to the next' {
         $rail = $script:Root.FindName('dhcp_rail')
         [System.Windows.Input.KeyboardNavigation]::GetTabNavigation($rail) | Should -Be 'Once'
         [System.Windows.Input.KeyboardNavigation]::GetDirectionalNavigation($rail) | Should -Be 'Contained'
     }
 
-    It 'Finds again, in a rail built anew, the scope or the box that had the keys' {
+    It 'Finds again, in a rail built anew, the scope or the Retirer that had the keys' {
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $b = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
         $c = New-TestScopeRow 'dhcp-03.demo.local' '10.0.7.0' 'Salles'
@@ -2652,28 +2760,25 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         $scope = @(Get-RailButton)[1]
         $focus = @{ Id = [System.Windows.Automation.AutomationProperties]::GetAutomationId($scope); Block = 0 }
         $focus.Id | Should -Match '^dhcp_scope_'
-        # A box ticked: the rail is built anew, and the scope is another button, found by its id.
+        # A server added: the rail is built anew, and the scope is another button, found by its id.
         $script:DhcpPage.RailKey = ''
         Update-DhcpRail
         $found = Find-DhcpRailElement $rail $focus
         $found | Should -BeOfType ([System.Windows.Controls.Button])
         [object]::ReferenceEquals($found, $scope) | Should -BeFalse
         $found.FindName('scope_name').Text | Should -Be 'Wi-Fi invités'
-        # The block's scopes gone (its server unticked): the keys go to the box that took its place.
-        $script:DhcpPage.Unchecked = @('dhcp-01.demo.local')
+        # The block gone (its server removed): the keys go to the first of the block that took its place, its Retirer (three
+        # servers: not a small site).
+        $script:DhcpPage.Servers = @($script:DhcpPage.Servers) + [pscustomobject]@{ Name = 'dhcp-nord.nord.demo.local' }
+        $script:DhcpPage.Added = @('dhcp-03.demo.local')
         Update-DhcpRail
         $found = Find-DhcpRailElement $rail $focus
-        $found | Should -BeOfType ([System.Windows.Controls.CheckBox])
-        [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_group_DHCP_01'
+        $found | Should -BeOfType ([System.Windows.Controls.Button])
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_remove_DHCP_03'
         Find-DhcpRailElement $rail $null | Should -BeNullOrEmpty
-        # In its place an entry without a FQDN, which has no box: the box of the nearest block before it.
-        $script:DhcpPage.NoFqdn = @([pscustomobject]@{ Name = 'dhcpold'; Addresses = @('10.0.0.41') })
-        try {
-            Update-DhcpRail
-            $found = Find-DhcpRailElement $rail @{ Id = 'dhcp_scope_parti'; Block = 2 }
-            [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_group_DHCP_03'
-        }
-        finally { $script:DhcpPage.NoFqdn = @() }
+        # A block past the rail's end now: the first of the last one.
+        $found = Find-DhcpRailElement $rail @{ Id = 'dhcp_scope_parti'; Block = 1 }
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_remove_DHCP_03'
     }
 
     It 'Does not take the keys from where they are: nothing is remembered when the rail has none' {
@@ -2700,13 +2805,13 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         $old = New-TestScopeRow 'dhcp-01.demo.local' '10.0.9.0' 'Vieux'
         $group = New-TestGroup @('dhcp-01.demo.local') @($postes, $wifi, $old)
         $hits = @{ (Get-DhcpScopeKey $postes) = 0; (Get-DhcpScopeKey $wifi) = 0; (Get-DhcpScopeKey $old) = 0 }
-        $byName = @((Get-DhcpRailView @($group) @() '' $true $hits @() 'bât-b').Scopes)
+        $byName = @((Get-DhcpRailView @($group) @($group.Servers) '' $true $hits @() 'bât-b').Scopes)
         @($byName | ForEach-Object Match) | Should -Be $false, $true, $false
         @($byName | ForEach-Object Dim) | Should -Be $true, $false, $true
-        $byPrefix = @((Get-DhcpRailView @($group) @() '' $true $hits @() '10.0.9').Scopes)
+        $byPrefix = @((Get-DhcpRailView @($group) @($group.Servers) '' $true $hits @() '10.0.9').Scopes)
         @($byPrefix | ForEach-Object Dim) | Should -Be $true, $true, $false
-        @((Get-DhcpRailView @($group) @() '' $true $hits @() 'zzz').Scopes | ForEach-Object Dim) | Should -Be $true, $true, $true
-        @((Get-DhcpRailView @($group) @() '' $false $hits @() 'bât-b').Scopes | ForEach-Object Match) | Should -Be $false, $false, $false
+        @((Get-DhcpRailView @($group) @($group.Servers) '' $true $hits @() 'zzz').Scopes | ForEach-Object Dim) | Should -Be $true, $true, $true
+        @((Get-DhcpRailView @($group) @($group.Servers) '' $false $hits @() 'bât-b').Scopes | ForEach-Object Match) | Should -Be $false, $false, $false
     }
 
     It 'Scrolls the rail to the first scope that holds the text once for the search, without a read' {
@@ -2761,15 +2866,18 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         Get-Speech $buttons[0] | Should -Be 'Postes, 10.0.1.0/24, 1 résultat'
     }
 
-    It 'Gives a server''s box what is under it: its domain, « basculement », what went wrong' {
+    It 'Gives a server''s Retirer its name, and as help what is under it: its domain, « basculement », what went wrong' {
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $pair = New-TestGroup @('dhcp-01.demo.local', 'dhcp-02.demo.local') @($a) -Failed @('DHCP-02 : accès refusé')
         $refused = New-TestGroup @('dhcp-03.demo.local') @() 'accès refusé'
         Set-TestRail @($pair, $refused)
         Update-DhcpRail
-        $boxes = @(Get-RailBox)
-        Get-Speech $boxes[0] | Should -Be 'DHCP-01 ⇄ DHCP-02, basculement, DHCP-02 : accès refusé'
-        Get-Speech $boxes[1] | Should -Be 'DHCP-03, accès refusé'
+        $removes = @(Get-RailRemove)
+        Get-Speech $removes[0] | Should -Be 'Retirer DHCP-01 ⇄ DHCP-02'
+        [System.Windows.Automation.AutomationProperties]::GetHelpText($removes[0]) | Should -Be 'basculement, DHCP-02 : accès refusé'
+        Get-Speech $removes[1] | Should -Be 'Retirer DHCP-03'
+        [System.Windows.Automation.AutomationProperties]::GetHelpText($removes[1]) | Should -Be 'accès refusé'
+        $removes[1].ToolTip | Should -Be 'Retirer DHCP-03 : il n''est plus interrogé'
     }
 
     It 'Draws the bars'' track in the control''s color with an outline, which the high-contrast themes keep apart from the fill' {
@@ -2829,18 +2937,18 @@ Describe 'Servers that share a first label, and a hub with several partners' {
     It 'A server down while its failover partner answered is neither named as searched nor as failed: the pair was searched' {
         $page = $script:DhcpPage
         $page.Servers = @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
-        $page.Unchecked = @()
+        $page.Saved = @($page.Servers.Name)
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-01.demo.local' 'le serveur ne répond pas')
         $two = New-DhcpServerRead 'dhcp-02.demo.local'
         $two.Failover = @([pscustomobject]@{ Name = 'pair'; Partner = 'dhcp-01.demo.local'; ScopeIds = @(); Mode = 'LoadBalance'; State = 'Normal' })
         Set-DhcpServerCache $two
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-03.demo.local' 'accès refusé (Utilisateurs DHCP)')
         Update-DhcpGroup
-        @(Get-DhcpCheckedName) | Should -Be 'DHCP-02'
-        @(Get-DhcpCheckedName -Failed) | Should -Be 'DHCP-03' -Because 'DHCP-03 has no partner that answered'
+        @(Get-DhcpAddedName) | Should -Be 'DHCP-02'
+        @(Get-DhcpAddedName -Failed) | Should -Be 'DHCP-03' -Because 'DHCP-03 has no partner that answered'
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-02.demo.local' 'le serveur ne répond pas')
         Update-DhcpGroup
-        @(Get-DhcpCheckedName -Failed) | Should -Be 'DHCP-01', 'DHCP-02', 'DHCP-03' -Because 'a pair whose two servers failed wasn''t searched'
+        @(Get-DhcpAddedName -Failed) | Should -Be 'DHCP-01', 'DHCP-02', 'DHCP-03' -Because 'a pair whose two servers failed wasn''t searched'
     }
     It 'Labels a pair with ⇄ and a hub with its partners with commas' {
         Get-DhcpGroupLabel @('dhcp-01.demo.local', 'dhcp-02.demo.local') | Should -Be 'DHCP-01 ⇄ DHCP-02'
@@ -2855,7 +2963,7 @@ Describe 'Servers that share a first label, and a hub with several partners' {
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-01.nord.demo.local' 'hors service')
         Update-DhcpGroup
         @($page.Groups | ForEach-Object Label) | Should -Be 'dhcp-01.demo.local', 'dhcp-01.nord.demo.local'
-        @(Get-DhcpCheckedName -Failed) | Should -Be 'dhcp-01.demo.local', 'dhcp-01.nord.demo.local'
+        @(Get-DhcpAddedName -Failed) | Should -Be 'dhcp-01.demo.local', 'dhcp-01.nord.demo.local'
         $hub = New-DhcpServerRead 'hub.demo.local'
         $hub.Failover = @([pscustomobject]@{ Name = 'a'; Partner = 'br1.demo.local'; ScopeIds = @(); Mode = 'LoadBalance'; State = 'Normal' }, [pscustomobject]@{ Name = 'b'; Partner = 'br2.demo.local'; ScopeIds = @(); Mode = 'LoadBalance'; State = 'Normal' })
         $page.Servers = @([pscustomobject]@{ Name = 'hub.demo.local' }, [pscustomobject]@{ Name = 'br1.demo.local' }, [pscustomobject]@{ Name = 'br2.demo.local' })
