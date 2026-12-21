@@ -106,10 +106,10 @@ Un serveur est trop lent : Repère a laissé la lecture de côté (30 secondes p
 La page ne trouve aucun serveur à lire : la liste vient de l'AD, qui n'en autorise aucun. Autorisez le serveur dans la console DHCP. Tant que c'est ainsi, la carte Réseau (DHCP) n'apparaît pas.
 
 **« … entrées de l'AD sans FQDN, jamais lues » sous les serveurs**
-L'AD autorise ce serveur sous une adresse IP ou un nom court (*dhcpold*) plutôt que son nom DNS complet : `netsh dhcp add server` et `Add-DhcpServerInDC` acceptent l'un et l'autre. Repère ne l'interroge jamais, ni pour la page ni pour la carte : l'interroger enverrait vos identifiants à qui détient l'adresse, ou au poste qui répond au nom court sur le réseau. **Tout afficher** les nomme, avec entre parenthèses les adresses d'un nom court. La même ligne est sous la liste d'**Ajouter des serveurs…**, où ces serveurs ne peuvent pas être ajoutés. Le plus souvent, c'est l'entrée d'un serveur retiré depuis longtemps : retirez-la. Sinon, autorisez le serveur sous son FQDN dans la console DHCP (ou `Add-DhcpServerInDC -DnsName dhcp-01.domaine.local -IPAddress …`), retirez l'ancienne entrée (`Remove-DhcpServerInDC`), puis cliquez **Actualiser**. Quand aucune entrée n'a de FQDN, la page le dit à la place des serveurs : **« Aucun serveur DHCP n'a de FQDN dans l'AD : … »**.
+L'AD autorise ce serveur sous une adresse IP ou un nom court (*dhcpold*) plutôt que son nom DNS complet : `netsh dhcp add server` et `Add-DhcpServerInDC` acceptent l'un et l'autre. Repère ne l'interroge jamais, ni pour la page ni pour la carte : l'interroger enverrait vos identifiants à qui détient l'adresse, ou au poste qui répond au nom court sur le réseau. **Tout afficher** les nomme, avec entre parenthèses les adresses d'un nom court. La même ligne est sous la liste d'**Ajouter ou retirer des serveurs…**, où ces serveurs ne peuvent pas être ajoutés. Le plus souvent, c'est l'entrée d'un serveur retiré depuis longtemps : retirez-la. Sinon, autorisez le serveur sous son FQDN dans la console DHCP (ou `Add-DhcpServerInDC -DnsName dhcp-01.domaine.local -IPAddress …`), retirez l'ancienne entrée (`Remove-DhcpServerInDC`), puis cliquez **Actualiser**. Quand aucune entrée n'a de FQDN, la page le dit à la place des serveurs : **« Aucun serveur DHCP n'a de FQDN dans l'AD : … »**.
 
 **« Aucun serveur ajouté : ajoutez-en un à gauche. »**
-Repère n'interroge que les serveurs ajoutés, et il n'y en a aucun. Cliquez **Ajouter des serveurs…** ; tant qu'aucun ne l'est, la carte Réseau (DHCP) n'apparaît pas dans les Propriétés.
+Repère n'interroge que les serveurs ajoutés, et il n'y en a aucun. Cliquez **Ajouter ou retirer des serveurs…** ; tant qu'aucun ne l'est, la carte Réseau (DHCP) n'apparaît pas dans les Propriétés.
 
 **« Liste des serveurs illisible : … »**
 L'AD n'a pas donné la liste des serveurs DHCP ; la raison suit. Corrigez-la, puis cliquez **Actualiser** : sinon Repère relit après 5 minutes.
@@ -124,7 +124,7 @@ Aucune étendue des serveurs ajoutés n'a pu être lue ; la raison est sous le n
 La recherche de gauche ne trouve que des étendues et des serveurs. Pour un ordinateur ou une adresse MAC, ouvrez son étendue, puis tapez dans **Filtrer les résultats**, à droite.
 
 **« Aucune étendue des serveurs ajoutés ne contient 10.0.9.20. »**, sous le champ de recherche
-L'adresse n'est dans aucune étendue lue. Si elle devrait l'être, ajoutez le serveur qui a son étendue (**Ajouter des serveurs…**).
+L'adresse n'est dans aucune étendue lue. Si elle devrait l'être, ajoutez le serveur qui a son étendue (**Ajouter ou retirer des serveurs…**).
 
 **« DHCP-03 n'a pas pu être lu. »**
 Dit sous le champ de recherche : ce serveur ajouté n'a pas pu être lu, donc la recherche ne connaît pas ses étendues. Effacez la recherche : la raison est sous son nom, à gauche. Un serveur en basculement dont le partenaire a répondu n'est pas nommé : le partenaire a donné ses étendues.

@@ -145,6 +145,17 @@ Describe 'Read-Appearance: the width of the DHCP page''s list of servers' {
         Save-Appearance
         Get-Content -LiteralPath $script:AppearancePath -Raw | Should -Not -Match 'DhcpRailWidth'
     }
+
+    It 'Keeps the servers folded in it, and writes none once they''re all unfolded' {
+        $script:Appearance.FoldedDhcpServers = @('dhcp-01.demo.local')
+        Save-Appearance
+        $script:Appearance.FoldedDhcpServers = @()
+        Read-Appearance
+        $script:Appearance.FoldedDhcpServers | Should -Be 'dhcp-01.demo.local'
+        $script:Appearance.FoldedDhcpServers = @()
+        Save-Appearance
+        Get-Content -LiteralPath $script:AppearancePath -Raw | Should -Not -Match 'FoldedDhcpServers'
+    }
 }
 
 Describe 'Read-Appearance: the themes of one''s own' {

@@ -7360,7 +7360,7 @@ function Show-DhcpPage {
 }
 
 function Find-DhcpRailItem([string]$Name, [string]$Type) {
-    # A server's Retirer (Button, « Retirer DHCP-01 ⇄ DHCP-02 ») or a scope (Button) of the DHCP page's rail by the name it
+    # A server (Button, « DHCP-01 ⇄ DHCP-02 ») or a scope (Button) of the DHCP page's rail by the name it
     # reads, or $null: the groups and the scopes carry ids made of their keys, which a test shouldn't spell. What a screen
     # reader hears starts with that name and goes on after a comma (« Wi-Fi invités, 10.0.4.0/22, remplie à 40 % »).
     $condition = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::$Type)
@@ -7370,7 +7370,7 @@ function Find-DhcpRailItem([string]$Name, [string]$Type) {
 function Wait-DhcpRail {
     # Until the rail has its servers (the list and the servers are read in the background), then until nothing more is being
     # read (the footer says « Lu à hh:mm »).
-    $null = Wait-Until { Find-DhcpRailItem 'Retirer DHCP-01 ⇄ DHCP-02' 'Button' } 15 200
+    $null = Wait-Until { Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'Button' } 15 200
     $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu à *' } 20 200
 }
 
@@ -7412,8 +7412,8 @@ function Test-DhcpPage {
         if (-not (Find-ShownControl 'dhcp_query')) { throw 'The DHCP page did not show.' }
         if (Find-ShownControl 'prefix') { $problems.Add("the computers' search box is still shown") }
         Wait-DhcpRail
-        $missing = @('DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD' | Where-Object { -not (Find-DhcpRailItem "Retirer $_" 'Button') })
-        if ($missing.Count) { $problems.Add("no Retirer for: $($missing -join ', ')") }
+        $missing = @('DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD' | Where-Object { -not (Find-DhcpRailItem $_ 'Button') })
+        if ($missing.Count) { $problems.Add("not in the rail: $($missing -join ', ')") }
         if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add("the scope Wi-Fi invités isn't in the rail") }
         if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add("the scope Nord – Postes isn't in the rail") }
         $refused = $window.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'accès refusé (Utilisateurs DHCP)'))
@@ -7541,30 +7541,54 @@ function Test-DhcpPage {
         if (Find-ShownControl 'dhcp_find_note') { $problems.Add('the line under the search box is still there') }
     }
 
-    Invoke-Check 'DHCP: Retirer takes a pair''s scopes away at once and is kept; Ajouter des serveurs… brings them back' {
+    Invoke-Check 'DHCP: a server''s header folds its scopes, and stays so in apparence.json' {
         param($problems)
-        Invoke-Element (Find-DhcpRailItem 'Retirer DHCP-01 ⇄ DHCP-02' 'Button')
+        Invoke-Element (Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'Button')
+        $null = Wait-Until { -not (Find-DhcpRailItem 'Wi-Fi invités' 'Button') } 3 150
+        if (Find-DhcpRailItem 'Wi-Fi invités' 'Button') { $problems.Add('the pair''s scopes are still in the rail') }
+        if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add('Nord – Postes went with the pair''s') }
+        $server = Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'Button'
+        if (-not $server) { throw 'The pair went from the rail with its scopes.' }
+        $state = $server.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+        if ($state -ne 'Off') { $problems.Add("folded, the pair's header says '$state'") }
+        $folded = @((Read-SavedSetting 'apparence.json').FoldedDhcpServers | Sort-Object) -join ', '
+        if ($folded -ne 'dhcp-01.demo.local, dhcp-02.demo.local') { $problems.Add("kept as folded: '$folded'") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-serveur-replie' }
+        Invoke-Element $server
+        $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
+        if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add('unfolded, the pair does not show its scopes') }
+    }
+
+    Invoke-Check 'DHCP: Ajouter ou retirer des serveurs… takes a pair''s scopes away at once and is kept, then brings them back' {
+        param($problems)
+        $isItem = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+        $openList = {
+            Invoke-Element (Find-ShownControl 'dhcp_servers')
+            $dialog = Wait-Dialog 'Serveurs DHCP'
+            $items = @((Get-DialogPart $dialog 'dhcp_servers_list').FindAll($Descendants, $isItem))
+            @{ Dialog = $dialog; Items = $items; Names = @($items | ForEach-Object { $_.Current.Name }) -join ', ' }
+        }
+        $list = & $openList
+        if ($list.Names -ne 'DHCP-01 ⇄ DHCP-02, DHCP-03, DHCP-NORD') { $problems.Add("the list has '$($list.Names)'") }
+        $selection = [System.Windows.Automation.SelectionItemPattern]::Pattern
+        if (@($list.Items | Where-Object { -not $_.GetCurrentPattern($selection).Current.IsSelected }).Count) { $problems.Add('a server in the rail isn''t ticked') }
+        $list.Items[0].GetCurrentPattern($selection).RemoveFromSelection()
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-serveurs' $list.Dialog }
+        Close-Dialog $list.Dialog 'dialog_ok'
         $null = Wait-Until { -not (Find-DhcpRailItem 'Wi-Fi invités' 'Button') } 3 150
         if (Find-DhcpRailItem 'Wi-Fi invités' 'Button') { $problems.Add('the pair''s scopes are still in the rail') }
         if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add('Nord – Postes went with the pair') }
         $saved = Read-SavedSetting 'parametres.json'
         $added = @($saved.DhcpAdded | Sort-Object) -join ', '
         if ($added -ne 'dhcp-03.demo.local, dhcp-nord.nord.demo.local') { $problems.Add("kept as added: '$added'") }
-        $add = Wait-Until { Find-ShownControl 'dhcp_add' } 3 150
-        if (-not $add) { throw 'Ajouter des serveurs… does not show once a server is removed.' }
-        Invoke-Element $add
-        $dialog = Wait-Dialog 'Ajouter des serveurs DHCP'
-        $isItem = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
-        $items = @((Get-DialogPart $dialog 'dhcp_add_list').FindAll($Descendants, $isItem))
-        $names = @($items | ForEach-Object { $_.Current.Name }) -join ', '
-        if ($names -ne 'DHCP-01 ⇄ DHCP-02') { $problems.Add("the dialog offers '$names'") }
-        if ($items.Count) { $items[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection() }
-        Close-Dialog $dialog 'dialog_ok'
+        $list = & $openList
+        if ($list.Names -ne 'DHCP-03, DHCP-NORD, DHCP-01 ⇄ DHCP-02') { $problems.Add("once the pair is removed, the list has '$($list.Names)'") }
+        $list.Items[-1].GetCurrentPattern($selection).AddToSelection()
+        Close-Dialog $list.Dialog 'dialog_ok'
         $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
         if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add('adding the pair does not bring its scopes back') }
         $saved = Read-SavedSetting 'parametres.json'
         if (@($saved.DhcpAdded).Count -ne 4) { $problems.Add("kept as added: $(@($saved.DhcpAdded) -join ', ')") }
-        if (Find-ShownControl 'dhcp_add') { $problems.Add('Ajouter des serveurs… still shows with every server added') }
     }
 
     Invoke-Check 'DHCP: Actualiser reads the servers again, and the scope on show comes back' {
@@ -7591,10 +7615,10 @@ function Test-DhcpPage {
 }
 
 function Test-DhcpKeyboard {
-    # The DHCP tab without a mouse: the rail's keys, then Ajouter des serveurs…, with every server added as Start-App does.
+    # The DHCP tab without a mouse: the rail's keys, then Ajouter ou retirer des serveurs…, with every server added as Start-App does.
     Invoke-Check 'DHCP: the rail is one Tab stop, the arrows go through it, and F5 gives the keys back to the scope that had them' {
         param($problems)
-        $isRail = { param($element) $element.Current.AutomationId -match '^dhcp_(scope|remove)_' }
+        $isRail = { param($element) $element.Current.AutomationId -match '^dhcp_(scope|server)_' }
         (Find-DhcpRailItem 'Postes' 'Button').SetFocus()
         Send-Key 0x28
         $focused = $AE::FocusedElement
@@ -7611,26 +7635,35 @@ function Test-DhcpKeyboard {
         if ($focused.Current.Name -notlike 'Wi-Fi invités, *') { $problems.Add("after F5 the keyboard is on '$($focused.Current.Name)' ($($focused.Current.AutomationId))") }
     }
 
-    Invoke-Check 'DHCP: a server is removed, then added again from Ajouter des serveurs…, with the keyboard alone' {
+    Invoke-Check 'DHCP: a server is folded, removed, then added again, with the keyboard alone' {
         param($problems)
-        (Find-DhcpRailItem 'Retirer DHCP-NORD' 'Button').SetFocus()
+        (Find-DhcpRailItem 'DHCP-NORD' 'Button').SetFocus()
         Send-Key 0x20
         $null = Wait-Until { -not (Find-DhcpRailItem 'Nord – Postes' 'Button') } 3 150
-        if (Find-DhcpRailItem 'Nord – Postes' 'Button') { throw 'Espace on Retirer DHCP-NORD does not remove it.' }
+        if (Find-DhcpRailItem 'Nord – Postes' 'Button') { $problems.Add('Espace on DHCP-NORD does not fold it') }
         $focused = $AE::FocusedElement
-        if ($focused.Current.AutomationId -notmatch '^dhcp_(scope|remove)_') { $problems.Add("once DHCP-NORD is removed the keyboard is on '$($focused.Current.Name)' ($($focused.Current.AutomationId))") }
-        (Find-ShownControl 'dhcp_add').SetFocus()
-        Send-Key 0x20 -NoWait
-        $dialog = Wait-Dialog 'Ajouter des serveurs DHCP'
-        Set-DialogText $dialog 'dhcp_add_filter' 'nord'
-        (Get-DialogPart $dialog 'dhcp_add_filter').SetFocus()
-        Send-Key 0x09 $dialog
-        $focused = $AE::FocusedElement
-        if ($focused.Current.Name -ne 'DHCP-NORD') { $problems.Add("Tab from the filter goes to '$($focused.Current.Name)' ($($focused.Current.AutomationId))") }
-        Send-Key 0x20 $dialog
-        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-ajouter' $dialog }
-        Send-Key 0x0D $dialog
-        Wait-DialogsClosed
+        if ($focused.Current.Name -ne 'DHCP-NORD') { $problems.Add("once DHCP-NORD is folded the keyboard is on '$($focused.Current.Name)' ($($focused.Current.AutomationId))") }
+        Send-Key 0x20
+        $null = Wait-Until { Find-DhcpRailItem 'Nord – Postes' 'Button' } 3 150
+        if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { throw 'Espace on DHCP-NORD does not unfold it.' }
+        $switch = {
+            # DHCP-NORD ticked or unticked in the list, from the filter box to Appliquer.
+            (Find-ShownControl 'dhcp_servers').SetFocus()
+            Send-Key 0x20 -NoWait
+            $dialog = Wait-Dialog 'Serveurs DHCP'
+            Set-DialogText $dialog 'dhcp_servers_filter' 'nord'
+            (Get-DialogPart $dialog 'dhcp_servers_filter').SetFocus()
+            Send-Key 0x09 $dialog
+            $focused = $AE::FocusedElement
+            if ($focused.Current.Name -ne 'DHCP-NORD') { $problems.Add("Tab from the filter goes to '$($focused.Current.Name)' ($($focused.Current.AutomationId))") }
+            Send-Key 0x20 $dialog
+            Send-Key 0x0D $dialog
+            Wait-DialogsClosed
+        }
+        & $switch
+        $null = Wait-Until { -not (Find-DhcpRailItem 'Nord – Postes' 'Button') } 5 150
+        if (Find-DhcpRailItem 'DHCP-NORD' 'Button') { throw 'Espace then Entrée in the dialog does not remove DHCP-NORD.' }
+        & $switch
         $null = Wait-Until { Find-DhcpRailItem 'Nord – Postes' 'Button' } 5 150
         if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add('Espace then Entrée in the dialog does not add DHCP-NORD') }
     }
@@ -7687,7 +7720,7 @@ function Test-DhcpNoFqdn {
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-sans-fqdn' }
     }
 
-    Invoke-Check 'DHCP: the server whose scopes are scrolled stays at the top of the rail, and ↑ goes to the scope before, not to its Retirer' {
+    Invoke-Check 'DHCP: the server whose scopes are scrolled stays at the top of the rail, and ↑ goes to the scope before, not to that server' {
         param($problems)
         # With the note open, the rail is too short for its servers: scrolled to its end, the pair's first scopes are out of sight.
         $rail = Find-Control 'dhcp_rail_scroll'
@@ -7695,18 +7728,18 @@ function Test-DhcpNoFqdn {
         $none = [System.Windows.Automation.ScrollPattern]::NoScroll
         $top = $rail.Current.BoundingRectangle.Top
         $place = { param($name) (Find-DhcpRailItem $name 'Button').Current.BoundingRectangle }
-        $pair = 'Retirer DHCP-01 ⇄ DHCP-02'
+        $pair = 'DHCP-01 ⇄ DHCP-02'
         $before = & $place $pair
         $scroll.SetScrollPercent($none, 100)
         $null = Wait-Until { (& $place 'Postes').Top -lt $top } 3 100
         $first = & $place 'Postes'
         if ($first.Bottom -gt $top) { $problems.Add('Postes is still in sight once the rail is scrolled: the check proves nothing') }
         $held = & $place $pair
-        if ($held.Top -lt $top -or $held.Top -gt $before.Top) { $problems.Add("the pair's Retirer is $([Math]::Round($held.Top - $top)) px from the top of the rail once scrolled, $([Math]::Round($before.Top - $top)) before") }
-        $next = & $place 'Retirer DHCP-03'
+        if ($held.Top -lt $top -or $held.Top -gt $before.Top) { $problems.Add("the pair's header is $([Math]::Round($held.Top - $top)) px from the top of the rail once scrolled, $([Math]::Round($before.Top - $top)) before") }
+        $next = & $place 'DHCP-03'
         if ($next.Top -lt $held.Bottom) { $problems.Add("DHCP-03's header is over the pair's") }
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-serveur-en-haut' }
-        # Imprimantes comes just under the header: the scope before it is behind the header, whose Retirer is nearer.
+        # Imprimantes comes just under the header: the scope before it is behind the header, which is nearer.
         (Find-DhcpRailItem 'Imprimantes' 'Button').SetFocus()
         Start-Sleep -Milliseconds 200
         if ((& $place 'Wi-Fi invités').Top -ge $held.Bottom) { $problems.Add('Wi-Fi invités is in sight before ↑: the check proves nothing') }
@@ -7717,7 +7750,7 @@ function Test-DhcpNoFqdn {
         # Back at the top, as the next check has it.
         $scroll.SetScrollPercent($none, 0)
         $null = Wait-Until { (& $place $pair).Top -eq $before.Top } 3 100
-        if ((& $place $pair).Top -ne $before.Top) { $problems.Add("scrolled back, the pair's Retirer isn't where it was") }
+        if ((& $place $pair).Top -ne $before.Top) { $problems.Add("scrolled back, the pair's header isn't where it was") }
     }
 
     Invoke-Check 'DHCP: a search brings a scope out of sight to the top of the rail, with the note open' {

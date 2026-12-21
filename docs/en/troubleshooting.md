@@ -106,10 +106,10 @@ A server is too slow: Repère set that read aside (30 seconds for the list of se
 The page finds no server to read: the list comes from AD, which authorizes none. Authorize the server in the DHCP console. As long as that's so, the Network (DHCP) card doesn't show.
 
 **"… AD entries without a FQDN, never read" below the servers**
-AD authorizes this server under an IP address or a short name (*dhcpold*) rather than its full DNS name: `netsh dhcp add server` and `Add-DhcpServerInDC` accept either. Repère never queries it, for the page or the card: querying it would send your credentials to whoever holds the address, or to the machine that answers to the short name on the network. **Show all** names them, with a short name's addresses in brackets. The same line is under the list in **Add servers…**, where these servers can't be added. Most often it's the entry of a server retired long ago: remove it. Otherwise, authorize the server under its FQDN in the DHCP console (or `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`), remove the old entry (`Remove-DhcpServerInDC`), then click **Refresh**. When no entry has a FQDN, the page says so instead of the servers: **"No DHCP server has a FQDN in AD: …"**.
+AD authorizes this server under an IP address or a short name (*dhcpold*) rather than its full DNS name: `netsh dhcp add server` and `Add-DhcpServerInDC` accept either. Repère never queries it, for the page or the card: querying it would send your credentials to whoever holds the address, or to the machine that answers to the short name on the network. **Show all** names them, with a short name's addresses in brackets. The same line is under the list in **Add or remove servers…**, where these servers can't be added. Most often it's the entry of a server retired long ago: remove it. Otherwise, authorize the server under its FQDN in the DHCP console (or `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`), remove the old entry (`Remove-DhcpServerInDC`), then click **Refresh**. When no entry has a FQDN, the page says so instead of the servers: **"No DHCP server has a FQDN in AD: …"**.
 
 **"No server added: add one on the left."**
-Repère asks only the servers added, and there are none. Click **Add servers…**; until one is added, the Network (DHCP) card doesn't appear in Properties.
+Repère asks only the servers added, and there are none. Click **Add or remove servers…**; until one is added, the Network (DHCP) card doesn't appear in Properties.
 
 **"Server list can't be read: …"**
 AD didn't give the list of DHCP servers; the reason follows. Fix it, then click **Refresh**: otherwise Repère reads again after 5 minutes.
@@ -124,7 +124,7 @@ No scope of the servers added could be read; the reason is under the server's na
 The search on the left finds only scopes and servers. For a computer or a MAC address, open its scope, then type in **Filter results**, on the right.
 
 **"No scope on the servers added holds 10.0.9.20."**, under the search box
-The address is in none of the scopes read. If it should be, add the server that has its scope (**Add servers…**).
+The address is in none of the scopes read. If it should be, add the server that has its scope (**Add or remove servers…**).
 
 **"DHCP-03 couldn't be read."**
 Said under the search box: that server couldn't be read, so the search doesn't know its scopes. Clear the search: the reason is under its name, on the left. A failover server whose partner answered isn't named: the partner gave its scopes.
