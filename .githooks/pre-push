@@ -1,0 +1,26 @@
+#!/bin/sh
+# Before a push, the quick checks of the whole repository (tests/Test-Changed.ps1 -Quick, about 20 s): what they refuse,
+# CI would refuse minutes later. They read the files as they are in the folder, not as they are in the commits pushed.
+# Turned on once in each clone:  git config core.hooksPath .githooks
+# To push without them:          git push --no-verify
+
+# Nothing to check when the push only deletes branches (their new commit is all zeros), or has nothing new.
+sends=
+while read -r _ commit _ _; do
+    case $commit in *[!0]*) sends=1 ;; esac
+done
+[ -n "$sends" ] || exit 0
+
+if ! command -v pwsh >/dev/null 2>&1; then
+    echo 'pre-push: pwsh not found, checks skipped (CI runs them).' >&2
+    exit 0
+fi
+
+# Git tells a hook which repository it runs for in GIT_* variables: the git commands the tests run find it by folder.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+unset $(git rev-parse --local-env-vars)
+
+pwsh -NoProfile -File tests/Test-Changed.ps1 -Quick || {
+    echo 'pre-push: the push was stopped. Fix what failed above, or push with --no-verify.' >&2
+    exit 1
+}

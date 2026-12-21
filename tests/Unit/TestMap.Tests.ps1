@@ -131,6 +131,19 @@ Describe 'Test-Changed.ps1 -List: what it picks' {
         $picked.Unmapped | Should -BeNullOrEmpty
     }
 
+    It 'With -Quick, picks only the ones always run, and none when nothing of Repère changed' {
+        $quick = & $script:Runner -Path 'src/RestartDialog.ps1', 'src/FakeAD/FakeAD.psm1' -Quick -List
+        $quick.Unit | Should -Be @($script:Map.Always | Sort-Object)
+        $quick.UI | Should -BeNullOrEmpty
+        (& $script:Runner -Path 'README.md' -Quick -List).Unit | Should -BeNullOrEmpty
+    }
+
+    It 'Is what the pre-push hook runs, with -Quick; the hook has the LF line endings sh needs' {
+        $hook = [System.IO.File]::ReadAllText((Join-Path $script:RepereRoot '.githooks\pre-push'))
+        $hook | Should -Match 'tests/Test-Changed\.ps1 -Quick'
+        $hook | Should -Not -Match "`r"
+    }
+
     It 'Takes a Windows path, relative or full' {
         (Get-Picked 'src\RestartDialog.ps1').Files | Should -Be @('src/RestartDialog.ps1')
         (Get-Picked (Join-Path $script:RepereSource 'RestartDialog.ps1')).Files | Should -Be @('src/RestartDialog.ps1')

@@ -109,6 +109,12 @@ Describe 'The checks, on samples of the mistakes' {
     ) {
         Find-ButtonTagData (ConvertTo-ParsedScript 'Sample.ps1' $Code) | Should -Be $Expected
     }
+
+    It 'Find-FakeParameterGap: a parameter the fake command doesn''t have' {
+        $fake = ConvertTo-ParsedScript 'Fake.psm1' 'function Get-CimInstance { [CmdletBinding()] param([string]$ClassName) }'
+        $code = ConvertTo-ParsedScript 'Sample.ps1' "Get-CimInstance -ClassName A -ErrorAction Stop`nGet-CimInstance A -Property B`nGet-Other -Property C"
+        Find-FakeParameterGap $fake $code | Should -BeExactly 'Sample.ps1:2: Get-CimInstance -Property, which Fake.psm1''s doesn''t have'
+    }
 }
 
 Describe "The repo's files: encoding" {
@@ -158,5 +164,11 @@ Describe "The repo's files: parameters" {
             if ($line -notmatch '^\s*#' -and $line -match '\$env:REPERE_(?!FAKEAD_|STRICT\b)\w+') { $line.Trim() }
         }
         @($direct) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The fakes of the tests' {
+    It '<Name> takes every parameter Repère gives its commands' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\FakeAD\*.psm1' }) {
+        Find-FakeParameterGap (Get-ParsedScript $Path) $script:SharedScripts | Should -BeNullOrEmpty
     }
 }

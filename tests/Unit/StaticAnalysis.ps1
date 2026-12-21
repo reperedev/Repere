@@ -224,3 +224,24 @@ function Find-ParameterCaseAssignment($File, [string[]]$Allowed = @()) {
         }
     }
 }
+
+function Find-FakeParameterGap($Fake, [object[]]$Script) {
+    # The parameters the scripts give a command that a fake module defines ($Fake) and doesn't have there: the call fails
+    # with the fake loaded, and only then (Get-CimInstance's -Property). Parameters written out, not splatted ones.
+    $common = [System.Management.Automation.PSCmdlet]::CommonParameters + [System.Management.Automation.PSCmdlet]::OptionalCommonParameters
+    $known = @{}
+    foreach ($function in $Fake.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+        $known[$function.Name] = @(@($function.Parameters) + @($function.Body.ParamBlock.Parameters) | Where-Object { $_ } | ForEach-Object { $_.Name.VariablePath.UserPath })
+    }
+    foreach ($file in $Script) {
+        foreach ($call in $file.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+            $name = $call.GetCommandName()
+            if (-not $name -or -not $known.ContainsKey($name)) { continue }
+            foreach ($parameter in $call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] }) {
+                if ($parameter.ParameterName -notin $known[$name] -and $parameter.ParameterName -notin $common) {
+                    "$($file.Name):$($call.Extent.StartLineNumber): $name -$($parameter.ParameterName), which $($Fake.Name)'s doesn't have"
+                }
+            }
+        }
+    }
+}

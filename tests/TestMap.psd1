@@ -75,6 +75,7 @@
         '.github/workflows/lint.yml'                       = @{ Unit = 'TestMap'; UI = '*' }
         'tests/TestMap.psd1'                               = @{ Unit = 'TestMap'; UI = @() }
         'tests/Test-Changed.ps1'                           = @{ Unit = 'TestMap'; UI = @() }
+        '.githooks/pre-push'                               = @{ Unit = 'TestMap'; UI = @() }
         'PSScriptAnalyzerSettings.psd1'                    = @{ Unit = 'StaticChecks'; UI = @() }
     }
 }

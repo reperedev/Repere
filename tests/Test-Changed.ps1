@@ -15,6 +15,8 @@
     What the branch is compared with, without -Path: origin/master by default.
 .PARAMETER UI
     Also runs the UI sessions, after the unit tests.
+.PARAMETER Quick
+    Only TestMap.psd1's Always tests, which check the whole repository in seconds: what .githooks\pre-push runs.
 .PARAMETER List
     Runs nothing: returns what would run (Unit, UI, Files and Unmapped).
 .EXAMPLE
@@ -26,10 +28,12 @@ param(
     [string[]]$Path,
     [string]$Base = 'origin/master',
     [switch]$UI,
+    [switch]$Quick,
     [switch]$List
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Quick -and $UI) { throw '-Quick runs no UI session: give -Quick or -UI.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $map = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'TestMap.psd1')
 # The UI sessions, in the order a run goes through them, and how long each takes.
@@ -99,6 +103,12 @@ if ($allUnit) {
     $unit.Clear()
     foreach ($test in Get-ChildItem $unitFolder -Filter *.Tests.ps1) { $null = $unit.Add($test.Name -replace '\.Tests\.ps1$') }
 }
+if ($Quick) {
+    $unit.Clear()
+    if ($tested) { foreach ($name in $map.Always) { $null = $unit.Add($name) } }
+    $allUI = $false
+    $sessions.Clear()
+}
 # A test file that was deleted has nothing to run.
 $unitNames = @($unit | Where-Object { Test-Path (Join-Path $unitFolder "$_.Tests.ps1") })
 $uiNames = if ($allUI) { @('*') } else { @($sessionTable | ForEach-Object { $_.Name } | Where-Object { $sessions.Contains($_) }) }
@@ -130,7 +140,8 @@ $uiCommand = "& '.\tests\Test-RepereUI.ps1'" + $(if (-not $allUI) { ' -Only ' + 
 $runs = { param($name) $allUI -or $uiNames -contains $name }
 $uiSeconds = ($sessionTable | Where-Object { (& $runs $_.Name) -and -not ($_.Within -and (& $runs $_.Within)) } | ForEach-Object { [double]$_.Seconds } | Measure-Object -Sum).Sum
 $uiSaid = "$(if ($allUI) { 'all' } else { $uiNames -join ', ' }) (about $([Math]::Max(1, [Math]::Round($uiSeconds / 60))) min)"
-if (-not $uiNames.Count) { Write-Host 'UI sessions: none for these files.' }
+if ($Quick) { Write-Host 'Quick checks only: without -Quick, the tests of the files changed too.' }
+elseif (-not $uiNames.Count) { Write-Host 'UI sessions: none for these files.' }
 elseif ($UI) {
     Write-Host "UI sessions: $uiSaid"
     Push-Location $repo

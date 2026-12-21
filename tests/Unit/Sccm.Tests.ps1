@@ -1014,10 +1014,19 @@ Describe 'Paramètres › SCCM › Tester' {
         Format-SccmTest (Get-SccmTest $script:Site 'VIEUX-01' 'demo.local') $script:Site | Should -BeExactly 'Le site DEM répond. Inventaire non vérifié : SCCM n''a de cet ordinateur qu''une fiche obsolète.'
     }
 
-    It 'Takes this computer''s AD domain, or nothing out of one' {
-        $domain = Get-SccmDomain
-        $system = Get-CimInstance Win32_ComputerSystem
-        $domain | Should -BeExactly $(if ($system.PartOfDomain) { $system.Domain } else { '' })
+    It 'Takes this computer''s AD domain: <Case>' -ForEach @(
+        # Each case is given, not this computer's own: a CI runner, out of a domain, would only ever check one.
+        @{ Case = 'in a domain'; System = [pscustomobject]@{ Domain = 'demo.local'; PartOfDomain = $true }; Expected = 'demo.local' }
+        @{ Case = 'nothing out of one, where Domain is the workgroup'; System = [pscustomobject]@{ Domain = 'WORKGROUP'; PartOfDomain = $false }; Expected = '' }
+        @{ Case = 'the user''s, when WMI doesn''t answer'; System = $null; Expected = 'SECOURS.LOCAL' }
+    ) {
+        Mock Get-CimInstance { if ($System) { $System } else { throw 'Boom' } }
+        $before = $env:USERDNSDOMAIN
+        try {
+            $env:USERDNSDOMAIN = 'SECOURS.LOCAL'
+            Get-SccmDomain | Should -BeExactly $Expected
+        }
+        finally { $env:USERDNSDOMAIN = $before }
     }
 
     It 'Reads nothing of a computer SCCM has several records of, nor of one in another domain' {
