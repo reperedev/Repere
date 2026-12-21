@@ -100,7 +100,7 @@ Dans `%APPDATA%\Repere`, un fichier par partie, pour qu'un fichier abîmé ne fa
 
 Supprimer un fichier, Repère fermé, remet sa partie par défaut. Un fichier illisible est gardé tel quel et mis de côté sous `.illisible` au prochain enregistrement.
 
-À côté, le dossier `Suppressions` garde la fiche de chaque utilisateur supprimé de l'AD, un fichier JSON par compte : voir le [guide](guide.md#supprimer-de-lad).
+À côté, le dossier `Suppressions` garde la fiche de chaque utilisateur supprimé de l'AD, un fichier JSON par compte. Elles contiennent des données personnelles : celles de plus d'un an sont effacées à la suppression suivante. Si vous retirez Repère d'un poste, supprimez aussi ce dossier. Voir le [guide](guide.md#supprimer-de-lad).
 
 ## Mises à jour
 

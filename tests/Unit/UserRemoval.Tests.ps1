@@ -459,6 +459,77 @@ Describe 'Invoke-UserRemoval: each account in its domain, one failure not stoppi
         $script:WriteProgress[2].Problem | Should -BeNullOrEmpty
         @(Get-Logged 'Remove-ADUser' | ForEach-Object Server) | Should -Be @('dc1.demo.local', 'dc1.demo.local', 'dc1.nord.demo.local')
     }
+
+    It 'Then removes the records over a year old, and keeps the new one' {
+        $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'fiches-un-an')
+        $old = Join-Path $folder '2020-01-31_120000_ancien_demo.local.json'
+        Set-Content -LiteralPath $old -Value '{}'
+        Invoke-UserRemoval @(Get-TestRow 'lperrin') $folder.FullName
+        $script:WriteProgress[0].Problem | Should -BeNullOrEmpty
+        $script:WriteProgress[0].Record | Should -Exist
+        $old | Should -Not -Exist
+    }
+}
+
+Describe 'Remove-OldUserRemovalRecord: the records are kept a year' {
+    BeforeEach {
+        $script:Records = (New-Item -ItemType Directory -Path (Join-Path $TestDrive ([guid]::NewGuid()))).FullName
+        function New-TestRecord([string]$Name) { Set-Content -LiteralPath (Join-Path $script:Records $Name) -Value '{}' }
+        function Get-TestRecord { @(Get-ChildItem -LiteralPath $script:Records | ForEach-Object Name) }
+        Mock Get-Date { [datetime]::new(2026, 12, 21, 14, 30, 0) }
+    }
+
+    It 'By the date in the name, to the second, not the file''s own' {
+        New-TestRecord '2025-12-21_142959_avant_demo.local.json'
+        New-TestRecord '2025-12-21_143000_juste_demo.local.json'
+        New-TestRecord '2026-12-02_143005_srey_demo.local-2.json'
+        # As a copy or a synced profile leaves them: an old record written today, a recent one that looks old.
+        (Get-Item -LiteralPath (Join-Path $script:Records '2026-12-02_143005_srey_demo.local-2.json')).LastWriteTime = [datetime]::new(2020, 1, 1)
+        Remove-OldUserRemovalRecord $script:Records
+        Get-TestRecord | Should -Be @('2025-12-21_143000_juste_demo.local.json', '2026-12-02_143005_srey_demo.local-2.json')
+    }
+
+    It 'Leaves what isn''t one of its records, whatever its age: <Name>' -ForEach @(
+        @{ Name = 'notes.json' }
+        @{ Name = '2020-01-31_120000_ancien_demo.local.txt' }
+        @{ Name = '2020-01-31_ancien.json' }
+        @{ Name = 'copie de 2020-01-31_120000_ancien_demo.local.json' }
+        # Another calendar's year, which reads as centuries ago: 0.16.1 wrote the date in Windows' region.
+        @{ Name = '1448-07-02_120000_ancien_demo.local.json' }
+    ) {
+        New-TestRecord $Name
+        Remove-OldUserRemovalRecord $script:Records
+        Get-TestRecord | Should -Be @($Name)
+    }
+
+    It 'Leaves a folder named as a record, and what is in it' {
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:Records '2020-01-31_120000_dossier.json')
+        Remove-OldUserRemovalRecord $script:Records
+        Get-TestRecord | Should -Be @('2020-01-31_120000_dossier.json')
+    }
+
+    It 'Without the folder, or with a record another program keeps open, gives no error and goes on' {
+        { Remove-OldUserRemovalRecord (Join-Path $script:Records 'absent') } | Should -Not -Throw
+        New-TestRecord '2020-01-31_120000_a-ouverte_demo.local.json'
+        New-TestRecord '2020-01-31_120001_b-libre_demo.local.json'
+        $open = [System.IO.File]::Open((Join-Path $script:Records '2020-01-31_120000_a-ouverte_demo.local.json'), 'Open', 'Read', 'None')
+        try { { $ErrorActionPreference = 'Stop'; Remove-OldUserRemovalRecord $script:Records } | Should -Not -Throw }
+        finally { $open.Dispose() }
+        Get-TestRecord | Should -Be @('2020-01-31_120000_a-ouverte_demo.local.json')
+    }
+
+    It 'Finds the records Save-UserRemovalRecord writes, in a region with another calendar too' {
+        $culture = [cultureinfo]::CurrentCulture
+        try {
+            [cultureinfo]::CurrentCulture = [cultureinfo]::new('ar-SA')
+            $path = Save-UserRemovalRecord (New-TestUser 'region') 'dc1.demo.local' $script:Records
+        }
+        finally { [cultureinfo]::CurrentCulture = $culture }
+        Split-Path $path -Leaf | Should -BeExactly '2026-12-21_143000_region_demo.local.json'
+        Mock Get-Date { [datetime]::new(2027, 12, 22) }
+        Remove-OldUserRemovalRecord $script:Records
+        $path | Should -Not -Exist
+    }
 }
 
 Describe 'Remove-UserPageRow: a deleted account leaves the page, and a search under way doesn''t bring it back' {

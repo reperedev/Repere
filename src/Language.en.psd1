@@ -1164,7 +1164,7 @@
         @('Repère ne supprime pas ces comptes : {0}.', 'Repère doesn''t delete these accounts: {0}.'),
         @('Laissés de côté ({0}) :', 'Left out ({0}):'),
         @('Supprimer {0} utilisateurs de l''AD ?', 'Delete {0} users from AD?'),
-        @('Avant chaque suppression, Repère enregistre la fiche du compte (SID, groupes, responsable, dossiers) dans {0}.', 'Before each deletion, Repère saves the account''s record (SID, groups, manager, folders) in {0}.'),
+        @('Avant chaque suppression, Repère enregistre la fiche du compte (SID, groupes, responsable, dossiers) dans {0}. Les fiches de plus d''un an sont effacées.', 'Before each deletion, Repère saves the account''s record (SID, groups, manager, folders) in {0}. Records over a year old are deleted.'),
         @('La dernière connexion vient de lastLogonTimestamp, qui peut avoir jusqu''à 14 jours de retard.', 'The last logon comes from lastLogonTimestamp, which can be up to 14 days behind.'),
         @('Ce que ce compte emporte ou laisse derrière lui', 'What this account takes with it or leaves behind'),
         @('Ce que chaque compte emporte ou laisse derrière lui', 'What each account takes with it or leaves behind'),

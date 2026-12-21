@@ -13,6 +13,9 @@
 - **Repère ne fait que lire, et seulement quand vous le demandez** : rien en arrière-plan ni à intervalles réguliers, et ce qui est lu est gardé jusqu'à **Actualiser** (F5).
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
 
+### Utilisateurs
+- **Les fiches des utilisateurs supprimés de l'AD ne sont plus gardées sans limite** : elles contiennent des données personnelles, et Repère efface celles de plus d'un an chaque fois qu'il supprime des utilisateurs.
+
 ## 0.16.1 — 2026-12-07
 
 ### Utilisateurs
