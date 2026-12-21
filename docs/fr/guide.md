@@ -215,6 +215,8 @@ Repère n'interroge que les serveurs ajoutés : un site qui en a beaucoup n'est 
 
 Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Un **!** marque une étendue illisible. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées. Quand la liste défile, le serveur dont vous parcourez les étendues reste affiché en haut.
 
+Glissez le bord droit de la liste pour l'élargir ou la réduire ; un double-clic lui rend sa largeur de départ. Repère garde la largeur choisie.
+
 ### Baux et réservations
 
 L'étendue choisie montre sa plage, la durée de ses baux, et ses baux, réservations et adresses libres. **Baux** et **Réservations** changent de liste.
@@ -323,6 +325,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | Utilisateurs | Suppr | Supprimer de l'AD… (avec confirmation) |
 | DHCP | Ctrl+F | Aller au champ de recherche |
 | | ↓ ↑ (liste des serveurs) | Parcourir les étendues ; Entrée ouvre celle choisie |
+| | ← → (bord de la liste) | Changer la largeur de la liste |
 | | Ctrl+C | Copier les adresses IP sélectionnées |
 | | F5 | Actualiser |
 | | Échap | Effacer la recherche, puis le filtre |

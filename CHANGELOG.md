@@ -5,6 +5,7 @@
 ### DHCP
 - **Une page DHCP (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point une étendue est pleine** : les serveurs DHCP autorisés dans l'AD, leurs étendues avec leur taux d'utilisation, et les baux et les réservations de l'étendue choisie.
   - Vous ajoutez les serveurs à lire (**Ajouter des serveurs…**, **×** pour en retirer) : un site qui en a beaucoup n'est pas lu en entier d'un coup, et un serveur non ajouté n'est jamais interrogé. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus. Deux serveurs en basculement ne font qu'une entrée. Le choix est gardé dans `parametres.json`.
+  - La liste des serveurs s'élargit en glissant son bord droit, et garde sa largeur d'une fois à l'autre.
   - Les serveurs que l'AD autorise sous une adresse IP ou un nom court sont comptés sous la liste des serveurs et sous celle d'**Ajouter des serveurs…** (**Tout afficher** les nomme) : Repère ne les interroge jamais. Le dépannage dit comment les autoriser sous leur FQDN.
   - Quand la liste des serveurs défile, le serveur dont vous parcourez les étendues reste affiché en haut.
   - Les baux et les réservations ont une colonne **Emplacement AD**, affichée par défaut (**Colonnes** la masque) : l'OU de l'ordinateur de ce nom (précédée de son domaine quand la forêt en a plusieurs), avec **Désactivé**, ou **Absent d'AD**.
