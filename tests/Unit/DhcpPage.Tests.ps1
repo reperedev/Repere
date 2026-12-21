@@ -41,6 +41,10 @@ BeforeAll {
     function Open-ButtonMenu($Button) {}
 
     $script:AllServers = @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local')
+    function Remove-TestServer([string]$Label) {
+        # As unticked in Ajouter ou retirer des serveurs…, by its name.
+        Set-DhcpPick @() @(Get-DhcpPickGroup | Where-Object { $_.Added -and $_.Label -eq $Label })
+    }
     function Get-TestAll([object[]]$Groups) {
         # The names of the groups' servers: every one of them added.
         @($Groups | ForEach-Object { $_.Servers })
@@ -56,6 +60,8 @@ BeforeAll {
         $script:fakeADModule = $script:FakeADFile
         $script:DhcpModule = $script:FakeDhcpModule
         $script:SettingsPath = Join-Path $TestDrive "$([guid]::NewGuid())\parametres.json"
+        $script:AppearancePath = Join-Path $TestDrive "$([guid]::NewGuid())\apparence.json"
+        $script:Appearance.FoldedDhcpServers = @()
         # The four fake servers added (with four, none is read until it is), as the tab and parametres.json have them.
         $null = Save-DhcpServerChoice $script:AllServers
         $script:Notices.Clear()
@@ -63,7 +69,7 @@ BeforeAll {
         $page = $script:DhcpPage
         $page.Shown = $true; $page.Started = $false; $page.Mode = 'Leases'
         $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Saved = @($script:AllServers); $page.Added = @($script:AllServers); $page.ChoiceRead = $false
-        $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.FoundFor = ''; $page.LeaseOf = ''; $page.LeaseAt = ''
+        $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.SearchFolded = @(); $page.FoundFor = ''; $page.LeaseOf = ''; $page.LeaseAt = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
@@ -242,12 +248,23 @@ Describe 'The rail' {
         $view = @(Get-DhcpRailView $script:Groups @('dhcp-01.demo.local', 'dhcp-nord.nord.demo.local'))
         @($view | ForEach-Object Label) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-NORD'
         @($view[0].Scopes | ForEach-Object Name) | Should -Be 'Postes', 'Wi-Fi invités', 'Vieux'
-        @(Get-DhcpRailView $script:Groups @()).Count | Should -Be 0 -Because 'none added: the rail has only Ajouter des serveurs…'
+        @(Get-DhcpRailView $script:Groups @()).Count | Should -Be 0 -Because 'none added: the rail has only Ajouter ou retirer des serveurs…'
     }
 
-    It 'Gives each group its Retirer, but not on a small site' {
-        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) | ForEach-Object Removable) | Should -Be $true, $true, $true
-        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' '' $false | ForEach-Object Removable) | Should -Be $false, $false, $false
+    It 'Folded, a server keeps its place and none of its scopes is in sight: a pair is folded by either of its two' {
+        $all = Get-TestAll $script:Groups
+        @(Get-DhcpRailView $script:Groups $all | ForEach-Object Folded) | Should -Be $false, $false, $false
+        foreach ($name in 'dhcp-01.demo.local', 'dhcp-02.demo.local') {
+            $view = @(Get-DhcpRailView $script:Groups $all '' '' @($name))
+            @($view | ForEach-Object Folded) | Should -Be $true, $false, $false -Because $name
+            @($view | ForEach-Object Shown) | Should -Be $true, $true, $true
+            @($view[0].Scopes | Where-Object Shown).Count | Should -Be 0
+            @($view[2].Scopes | Where-Object { -not $_.Shown }).Count | Should -Be 0
+        }
+        # What a search finds in it still brings its header.
+        $view = @(Get-DhcpRailView $script:Groups $all '' 'invités' @('dhcp-01.demo.local'))
+        $view[0].Shown | Should -BeTrue
+        @($view[0].Scopes | Where-Object Shown).Count | Should -Be 0
     }
 
     It 'Shows the problem of a group checked in warn, and its Sub as it is otherwise' {
@@ -1025,12 +1042,12 @@ Describe 'The page end to end, on the fake servers' {
         $script:PageHost = [System.Windows.Controls.ContentControl]::new()
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:PageHost }
         $script:Root = $script:DhcpPage.Root
-        function Get-RailLabel { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].Children[0].Children[0].Text }) }
+        function Get-RailLabel { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].FindName('server_label').Text }) }
         function Get-RailShown {
             # What a search leaves in sight: each server by its label, then its scopes by name.
             foreach ($block in $script:Root.FindName('dhcp_rail').Children) {
                 if ($block.Visibility -ne 'Visible') { continue }
-                $block.Children[0].Children[0].Children[0].Text
+                $block.Children[0].FindName('server_label').Text
                 foreach ($child in $block.Children) { if ($child -is [System.Windows.Controls.Button] -and $child.Visibility -eq 'Visible') { '  ' + $child.FindName('scope_name').Text } }
             }
         }
@@ -1082,7 +1099,7 @@ Describe 'The page end to end, on the fake servers' {
         $refused = @($script:DhcpPage.Groups | Where-Object { $_.Label -eq 'DHCP-03' })[0]
         $refused.Problem | Should -Be 'accès refusé (Utilisateurs DHCP)'
         $block = $script:Root.FindName('dhcp_rail').Children[1]
-        @($block.Children[0].Children[0].Children | ForEach-Object Text) | Should -Be 'DHCP-03', 'accès refusé (Utilisateurs DHCP)'
+        @('server_label', 'server_sub' | ForEach-Object { $block.Children[0].FindName($_).Text }) | Should -Be 'DHCP-03', 'accès refusé (Utilisateurs DHCP)'
     }
 
     It 'Gives no count of a scope still being read, nor of one that couldn''t be: « 0 baux » would say it''s empty' {
@@ -1372,16 +1389,16 @@ Describe 'The page end to end, on the fake servers' {
         Enter-DhcpPage
         Wait-DhcpPage
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'calls.log'
-        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Collapsed' -Because 'every server is added'
-        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
+        $script:Root.FindName('dhcp_servers').Visibility | Should -Be 'Visible' -Because 'every server is added: they can be removed'
+        Remove-TestServer 'DHCP-01 ⇄ DHCP-02'
         Get-RailScope | Should -Not -Contain 'Wi-Fi invités'
         Get-RailScope | Should -Contain 'Nord – Postes'
         Get-RailLabel | Should -Be 'DHCP-03', 'DHCP-NORD'
         Get-DhcpServerChoice | Should -Be 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local'
         $script:DhcpPage.Selected | Should -Be 'dhcp-nord.nord.demo.local|10.0.2.0' -Because 'the scope chosen went with its group'
-        # Ajouter des serveurs… offers it back, the pair as one entry: it was read.
-        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Visible'
-        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-01 ⇄ DHCP-02'
+        # The list offers it back, after those still in the rail, the pair as one entry: it was read.
+        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-03', 'DHCP-NORD', 'DHCP-01 ⇄ DHCP-02'
+        @(Get-DhcpPickGroup | ForEach-Object Added) | Should -Be $true, $true, $false
         Wait-DhcpPage
         Set-TestSearch '10.0.1.11'
         Wait-DhcpPage
@@ -1398,7 +1415,7 @@ Describe 'The page end to end, on the fake servers' {
         $before.Count | Should -Be 3
         $button = $script:DhcpPage.RailItems['dhcp-01.demo.local|10.0.1.0']
         $refused = @($script:DhcpPage.Groups | Where-Object { $_.Label -eq 'DHCP-03' })[0]
-        Remove-DhcpGroup $refused.Id
+        Remove-TestServer 'DHCP-03'
         $after = @($panel.Children)
         $after.Count | Should -Be 2 -Because 'DHCP-03 is removed'
         [object]::ReferenceEquals($before[0], $after[0]) | Should -BeTrue -Because 'the pair''s block didn''t change'
@@ -1438,7 +1455,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:DhcpPage.RailFocus | Should -BeNullOrEmpty
     }
 
-    It 'After F5, the first server back does not get the keys of a scope still to come: its Retirer would be pressed by Espace' {
+    It 'After F5, the first server back does not get the keys of a scope still to come: Espace would fold it' {
         Enter-DhcpPage
         Wait-DhcpPage
         $panel = $script:Root.FindName('dhcp_rail')
@@ -1446,7 +1463,7 @@ Describe 'The page end to end, on the fake servers' {
         $gone = @{ Id = 'dhcp_scope_gone'; Block = 0 }
         Find-DhcpRailElement $panel $gone -Same | Should -BeNullOrEmpty
         [System.Windows.Automation.AutomationProperties]::GetAutomationId((Find-DhcpRailElement $panel @{ Id = $here; Block = 2 } -Same)) | Should -BeExactly $here
-        [System.Windows.Automation.AutomationProperties]::GetAutomationId((Find-DhcpRailElement $panel $gone)) | Should -BeLike 'dhcp_remove_*'
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId((Find-DhcpRailElement $panel $gone)) | Should -BeLike 'dhcp_server_*'
         Mock Test-DhcpFocusFree { $true }
         Mock Test-DhcpReadPending { $true }
         $script:DhcpPage.RailFocus = $gone
@@ -1467,7 +1484,7 @@ Describe 'The page end to end, on the fake servers' {
         Mock Save-DhcpServerChoice { $false }
         Enter-DhcpPage
         Wait-DhcpPage
-        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
+        Remove-TestServer 'DHCP-01 ⇄ DHCP-02'
         Get-DhcpServerChoice | Should -Be $script:AllServers -Because 'the save failed: parametres.json still has every server'
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'refresh-calls.log'
         Invoke-DhcpRefresh
@@ -1480,13 +1497,12 @@ Describe 'The page end to end, on the fake servers' {
     It 'Adding it again reads it again only if it was not read, and keeps the choice' {
         Enter-DhcpPage
         Wait-DhcpPage
-        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
+        Remove-TestServer 'DHCP-01 ⇄ DHCP-02'
         Wait-DhcpPage
-        Add-DhcpChoice @(Get-DhcpPickGroup)
+        Set-DhcpPick @(Get-DhcpPickGroup | Where-Object { -not $_.Added })
         Get-DhcpServerChoice | Should -Be 'dhcp-03.demo.local', 'dhcp-nord.nord.demo.local', 'dhcp-01.demo.local', 'dhcp-02.demo.local'
         Get-RailScope | Should -Contain 'Wi-Fi invités'
         @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0 -Because 'it is in the cache'
-        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Collapsed' -Because 'there''s none left to add'
     }
 
     It 'Starts with the servers as they were kept: a server not added is not read at all' {
@@ -1498,10 +1514,10 @@ Describe 'The page end to end, on the fake servers' {
         $calls | Should -Not -Match 'dhcp-nord'
         Get-RailLabel | Should -Not -Contain 'DHCP-NORD'
         Get-RailScope | Should -Not -Contain 'Nord – Postes'
-        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-NORD'
+        @(Get-DhcpPickGroup | Where-Object { -not $_.Added } | ForEach-Object Label) | Should -Be 'DHCP-NORD'
     }
 
-    It 'With none added, reads no server: the rail has only Ajouter des serveurs…, which offers each of them' {
+    It 'With none added, reads no server: the rail has only Ajouter ou retirer des serveurs…, which offers each of them' {
         $null = Save-DhcpServerChoice @()
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
         Enter-DhcpPage
@@ -1511,17 +1527,17 @@ Describe 'The page end to end, on the fake servers' {
         @(Get-RailLabel).Count | Should -Be 0
         $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Aucun serveur ajouté : ajoutez-en un à gauche.'
         $script:Root.FindName('dhcp_rail_footer').Text | Should -Be 'Aucun serveur ajouté'
-        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Visible'
+        $script:Root.FindName('dhcp_servers').Visibility | Should -Be 'Visible'
         # A pair never read is two entries: nothing says yet that they're one.
         @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-01', 'DHCP-02', 'DHCP-03', 'DHCP-NORD'
     }
 
-    It 'Ajouter des serveurs…: what''s ticked stays so while the filter hides it, and Ajouter adds it' {
+    It 'Ajouter ou retirer des serveurs…: what''s ticked stays so while the filter hides it, and Appliquer adds it' {
         $null = Save-DhcpServerChoice @()
         Enter-DhcpPage
         Wait-DhcpPage
-        $pick = New-DhcpAddPick @(Get-DhcpPickGroup)
-        $box = $pick.Content.FindName('dhcp_add_filter')
+        $pick = New-DhcpPick @(Get-DhcpPickGroup)
+        $box = $pick.Content.FindName('dhcp_servers_filter')
         $box.Tag | Should -BeExactly 'Filtrer les serveurs' -Because 'Text.Bare shows the Tag as the placeholder'
         $box.Text = 'nord'
         @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-NORD' -Because 'typing filters'
@@ -1529,21 +1545,116 @@ Describe 'The page end to end, on the fake servers' {
         @($pick.List.Items).Count | Should -Be 4
         @($pick.List.Items | ForEach-Object Details) | Should -Be 'demo.local', 'demo.local', 'demo.local', 'nord.demo.local'
         $null = $pick.List.SelectedItems.Add($pick.List.Items[0])
-        Set-DhcpAddFilter $pick 'NORD'
+        Set-DhcpPickFilter $pick 'NORD'
         @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-NORD'
         @($pick.Picked | ForEach-Object Name) | Should -Be 'DHCP-01' -Because 'hidden by the filter, it''s still ticked'
         $null = $pick.List.SelectedItems.Add($pick.List.Items[0])
-        Set-DhcpAddFilter $pick 'dhcp-02.demo'
+        Set-DhcpPickFilter $pick 'dhcp-02.demo'
         @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-02' -Because 'a server''s DNS name is searched too'
-        Set-DhcpAddFilter $pick ''
+        Set-DhcpPickFilter $pick ''
         @($pick.List.SelectedItems | ForEach-Object Name | Sort-Object) | Should -Be 'DHCP-01', 'DHCP-NORD' -Because 'they show ticked again'
         $null = $pick.List.SelectedItems.Remove($pick.List.Items[0])
         @($pick.Picked | ForEach-Object Name) | Should -Be 'DHCP-NORD'
-        Add-DhcpChoice @($pick.Picked | ForEach-Object Group)
+        Save-DhcpPick $pick
         Wait-DhcpPage
         Get-DhcpServerChoice | Should -Be 'dhcp-nord.nord.demo.local'
         Get-RailLabel | Should -Be 'DHCP-NORD'
         Get-RailScope | Should -Contain 'Nord – Postes'
+    }
+
+    It 'Ajouter ou retirer des serveurs…: those in the rail come first, ticked; one unticked goes, one ticked comes, and the others stay as they are' {
+        # One kept that AD no longer lists: it isn't in the list, so nothing there removes it.
+        $kept = @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local', 'dhcp-parti.demo.local')
+        $null = Save-DhcpServerChoice $kept
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $pick = New-DhcpPick @(Get-DhcpPickGroup)
+        @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD'
+        @($pick.Picked | ForEach-Object Name) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03'
+        # Nothing changed: nothing is saved nor read again.
+        Mock Set-DhcpChoice {}
+        Save-DhcpPick $pick
+        Should -Invoke Set-DhcpChoice -Times 0 -Exactly
+        # Filtered, those hidden stay ticked: they aren't removed for it.
+        Set-DhcpPickFilter $pick 'nord'
+        $null = $pick.List.SelectedItems.Add($pick.List.Items[0])
+        Set-DhcpPickFilter $pick ''
+        $null = $pick.List.SelectedItems.Remove($pick.List.Items[0])
+        $script:chosen = $null
+        Mock Set-DhcpChoice { $script:chosen = $Saved }
+        Save-DhcpPick $pick
+        Should -Invoke Set-DhcpChoice -Times 1 -Exactly
+        $script:chosen | Should -Be 'dhcp-03.demo.local', 'dhcp-parti.demo.local', 'dhcp-nord.nord.demo.local'
+    }
+
+    It 'Every server can be unticked, and a pair known since the list opened goes whole' {
+        $null = Save-DhcpServerChoice @('dhcp-01.demo.local', 'dhcp-02.demo.local')
+        Enter-DhcpPage
+        Wait-DhcpPage
+        # The entry as it was before the pair was read.
+        Set-DhcpPick @() @([pscustomobject]@{ Label = 'DHCP-02'; Servers = @('dhcp-02.demo.local'); Added = $true })
+        @(Get-DhcpServerChoice).Count | Should -Be 0
+        @(Get-RailLabel).Count | Should -Be 0
+    }
+
+    It 'Folds a server''s scopes by its header, for the next time too, and still reads it' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $block = $script:Root.FindName('dhcp_rail').Children[0]
+        $fold = $block.Children[0].FindName('server_fold')
+        $chosen = $script:DhcpPage.Selected
+        $click = { $fold.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)) }
+        $fold.IsChecked | Should -BeTrue
+        & $click
+        $fold.IsChecked | Should -BeFalse
+        $block.Children[0].FindName('server_chevron').RenderTransform.Angle | Should -Be -90
+        @(Get-RailShown) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD', '  Nord – Postes', '  Nord – Wi-Fi'
+        $script:DhcpPage.Selected | Should -Be $chosen -Because 'the scope shown on the right stays'
+        [object]::ReferenceEquals($script:Root.FindName('dhcp_rail').Children[0], $block) | Should -BeTrue -Because 'nothing is built again'
+        @((Get-Content -LiteralPath $script:AppearancePath -Raw | ConvertFrom-Json).FoldedDhcpServers) | Should -Be 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        # It stays so through Actualiser, which reads it again.
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'folded-calls.log'
+        Invoke-DhcpRefresh
+        Wait-DhcpPage
+        Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw | Should -Match 'dhcp-01'
+        @(Get-RailShown) | Should -Not -Contain '  Wi-Fi invités'
+        # A search opens it, a fold made meanwhile is the search's, and its end brings the others back.
+        Set-TestSearch 'invités'
+        @(Get-RailShown) | Should -Be 'DHCP-01 ⇄ DHCP-02', '  Wi-Fi invités'
+        $group = @($script:DhcpPage.Groups)[0].Id
+        Switch-DhcpFold $group
+        @(Get-RailShown) | Should -Be 'DHCP-01 ⇄ DHCP-02'
+        Set-TestSearch 'wi-fi'
+        @(Get-RailShown) | Should -Contain '  Wi-Fi invités' -Because 'another search opens it again'
+        Clear-DhcpSearch
+        @(Get-RailShown) | Should -Not -Contain '  Wi-Fi invités'
+        Switch-DhcpFold $group
+        @(Get-RailShown) | Should -Contain '  Wi-Fi invités'
+        @($script:Appearance.FoldedDhcpServers).Count | Should -Be 0
+    }
+
+    It 'With a server folded, starts on the first scope of another; with all of them folded, on the first of all' {
+        $script:Appearance.FoldedDhcpServers = @('dhcp-02.demo.local')
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $script:DhcpPage.Selected | Should -Be 'dhcp-nord.nord.demo.local|10.0.2.0'
+        $script:Appearance.FoldedDhcpServers = @('dhcp-02.demo.local', 'dhcp-nord.nord.demo.local')
+        Get-DhcpDefaultScope | Should -Be 'dhcp-01.demo.local|10.0.1.0'
+        # One removed then added again comes back unfolded.
+        Remove-TestServer 'DHCP-NORD'
+        $script:Appearance.FoldedDhcpServers | Should -Be 'dhcp-02.demo.local'
+    }
+
+    It 'A server with no scope has nothing to fold: its header does nothing' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $header = $script:Root.FindName('dhcp_rail').Children[1].Children[0]
+        $header.FindName('server_chevron').Visibility | Should -Be 'Hidden'
+        $fold = $header.FindName('server_fold')
+        $fold.IsChecked = $false
+        Switch-DhcpFold $fold.CommandParameter
+        $fold.IsChecked | Should -BeTrue
+        @($script:Appearance.FoldedDhcpServers).Count | Should -Be 0
     }
 
     It 'A server added brings its failover partner once the pair is known: one entry, read and removed together' {
@@ -1553,8 +1664,8 @@ Describe 'The page end to end, on the fake servers' {
         $script:DhcpPage.Added | Should -Contain 'dhcp-01.demo.local'
         Get-RailLabel | Should -Be 'DHCP-01 ⇄ DHCP-02'
         Get-DhcpServerChoice | Should -Be 'dhcp-02.demo.local' -Because 'the partner is read with it, not saved'
-        @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-03', 'DHCP-NORD'
-        Remove-DhcpGroup 'dhcp-01.demo.local+dhcp-02.demo.local'
+        @(Get-DhcpPickGroup | Where-Object { -not $_.Added } | ForEach-Object Label) | Should -Be 'DHCP-03', 'DHCP-NORD'
+        Remove-TestServer 'DHCP-01 ⇄ DHCP-02'
         @(Get-DhcpServerChoice).Count | Should -Be 0
         @(Get-RailLabel).Count | Should -Be 0
     }
@@ -1566,8 +1677,7 @@ Describe 'The page end to end, on the fake servers' {
         Enter-DhcpPage
         Wait-DhcpPage
         Get-RailLabel | Should -Be 'DHCP-01 ⇄ DHCP-02'
-        $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Collapsed'
-        @($script:Root.FindName('dhcp_rail').Children[0].Children[0].Children | Where-Object { $_ -is [System.Windows.Controls.Button] }).Count | Should -Be 0 -Because 'no Retirer'
+        $script:Root.FindName('dhcp_servers').Visibility | Should -Be 'Collapsed'
         Get-RailScope | Should -Contain 'Wi-Fi invités'
     }
 
@@ -1876,7 +1986,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_message_text').Text | Should -Be 'Aucun serveur DHCP n''est autorisé dans l''AD.'
     }
 
-    It 'Says AD''s entries without a FQDN in a note under the rail and in Ajouter des serveurs…, and never asks them' {
+    It 'Says AD''s entries without a FQDN in a note under the rail and in Ajouter ou retirer des serveurs…, and never asks them' {
         $env:REPERE_FAKEAD_DHCP_NOFQDN = '1'
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
         Enter-DhcpPage
@@ -1894,13 +2004,13 @@ Describe 'The page end to end, on the fake servers' {
         $calls = Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw
         $calls | Should -Not -Match '10\.0\.0\.(21|40|41|42)\b|dhcpold'
         @($script:DhcpPage.Servers).Count | Should -Be 4
-        # Ajouter des serveurs… says them under its list, where a server that's missing is looked for.
-        Remove-DhcpGroup @($script:DhcpPage.Groups)[1].Id
-        $pick = New-DhcpAddPick @(Get-DhcpPickGroup) $script:DhcpPage.NoFqdn
-        $pick.Content.FindName('dhcp_add_nofqdn').Visibility | Should -Be 'Visible'
-        $pick.Content.FindName('dhcp_add_nofqdn_note').Text | Should -BeExactly $note.Text
+        # Ajouter ou retirer des serveurs… says them under its list, where a server that's missing is looked for.
+        Remove-TestServer 'DHCP-03'
+        $pick = New-DhcpPick @(Get-DhcpPickGroup) $script:DhcpPage.NoFqdn
+        $pick.Content.FindName('dhcp_servers_nofqdn').Visibility | Should -Be 'Visible'
+        $pick.Content.FindName('dhcp_servers_nofqdn_note').Text | Should -BeExactly $note.Text
         # And without any, neither note shows.
-        (New-DhcpAddPick @(Get-DhcpPickGroup)).Content.FindName('dhcp_add_nofqdn').Visibility | Should -Be 'Collapsed'
+        (New-DhcpPick @(Get-DhcpPickGroup)).Content.FindName('dhcp_servers_nofqdn').Visibility | Should -Be 'Collapsed'
         $script:DhcpPage.NoFqdn = @()
         Update-DhcpView
         $panel.Visibility | Should -Be 'Collapsed'
@@ -1925,7 +2035,7 @@ Describe 'The page end to end, on the fake servers' {
     }
     It 'Says every button by its text, and every column''s cells by the text they show, to a screen reader' {
         $name = { param($element) [System.Windows.Automation.AutomationProperties]::GetName($element) }
-        & $name $script:Root.FindName('dhcp_add') | Should -BeExactly 'Ajouter des serveurs…'
+        & $name $script:Root.FindName('dhcp_servers') | Should -BeExactly 'Ajouter ou retirer des serveurs…'
         & $name $script:Root.FindName('dhcp_refresh') | Should -BeExactly 'Actualiser'
         & $name $script:Root.FindName('dhcp_export') | Should -BeExactly 'Exporter'
         foreach ($id in 'dhcp_message_refresh', 'dhcp_open', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters') { & $name $script:Root.FindName($id) | Should -Not -BeNullOrEmpty -Because $id }
@@ -1970,12 +2080,12 @@ Describe 'The page end to end, on the fake servers' {
         $note.Text | Should -BeLike '*10.0.9.12' -Because 'a redraw keeps them named'
         & $click $more
         $note.Text | Should -BeExactly '12 entrées de l''AD sans FQDN, jamais lues'
-        # Ajouter des serveurs… has its own.
-        $pick = New-DhcpAddPick @() $entries
-        $dialogMore = $pick.Content.FindName('dhcp_add_nofqdn_more')
+        # Ajouter ou retirer des serveurs… has its own.
+        $pick = New-DhcpPick @() $entries
+        $dialogMore = $pick.Content.FindName('dhcp_servers_nofqdn_more')
         $dialogMore.Content | Should -Be 'Tout afficher'
         & $click $dialogMore
-        $pick.Content.FindName('dhcp_add_nofqdn_note').Text | Should -BeLike '*10.0.9.12'
+        $pick.Content.FindName('dhcp_servers_nofqdn_note').Text | Should -BeLike '*10.0.9.12'
         $note.Text | Should -BeExactly '12 entrées de l''AD sans FQDN, jamais lues' -Because 'the rail''s note is left as it was'
     }
 
@@ -1999,7 +2109,7 @@ Describe 'The page end to end, on the fake servers' {
     It 'Says none is added when every group is removed' {
         Enter-DhcpPage
         Wait-DhcpPage
-        foreach ($group in @(Get-DhcpAddedGroup $script:DhcpPage.Groups $script:DhcpPage.Added)) { Remove-DhcpGroup $group.Id }
+        foreach ($group in @(Get-DhcpAddedGroup $script:DhcpPage.Groups $script:DhcpPage.Added)) { Remove-TestServer $group.Label }
         $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Aucun serveur ajouté : ajoutez-en un à gauche.'
         $script:Root.FindName('dhcp_rail_footer').Text | Should -Be 'Aucun serveur ajouté'
         $script:Root.FindName('dhcp_main').Visibility | Should -Be 'Visible'
@@ -2465,7 +2575,7 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:KeyHost }
         $script:Root = $script:DhcpPage.Root
         function Get-RailButton { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { foreach ($child in $_.Children) { if ($child -is [System.Windows.Controls.Button]) { $child } } }) }
-        function Get-RailRemove { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].Children | Where-Object { $_ -is [System.Windows.Controls.Button] } }) }
+        function Get-RailServer { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].FindName('server_fold') }) }
         function Get-Speech($Element) { [System.Windows.Automation.AutomationProperties]::GetName($Element) }
         function Set-TestRail([object[]]$Groups, [string]$Query = '') {
             $page = $script:DhcpPage
@@ -2478,13 +2588,13 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
     BeforeEach { Reset-DhcpPage }
     AfterEach { Reset-DhcpPage }
 
-    It 'Is one Tab stop for the whole rail, the arrows going from a Retirer or a scope to the next' {
+    It 'Is one Tab stop for the whole rail, the arrows going from a server or a scope to the next' {
         $rail = $script:Root.FindName('dhcp_rail')
         [System.Windows.Input.KeyboardNavigation]::GetTabNavigation($rail) | Should -Be 'Once'
         [System.Windows.Input.KeyboardNavigation]::GetDirectionalNavigation($rail) | Should -Be 'Contained'
     }
 
-    It 'Finds again, in a rail built anew, the scope or the Retirer that had the keys' {
+    It 'Finds again, in a rail built anew, the scope or the server that had the keys' {
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $b = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
         $c = New-TestScopeRow 'dhcp-03.demo.local' '10.0.7.0' 'Salles'
@@ -2501,18 +2611,16 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         $found | Should -BeOfType ([System.Windows.Controls.Button])
         [object]::ReferenceEquals($found, $scope) | Should -BeFalse
         $found.FindName('scope_name').Text | Should -Be 'Wi-Fi invités'
-        # The block gone (its server removed): the keys go to the first of the block that took its place, its Retirer (three
-        # servers: not a small site).
+        # The block gone (its server removed): the keys go to the first of the block that took its place, its server.
         $script:DhcpPage.Servers = @($script:DhcpPage.Servers) + [pscustomobject]@{ Name = 'dhcp-nord.nord.demo.local' }
         $script:DhcpPage.Added = @('dhcp-03.demo.local')
         Update-DhcpRail
         $found = Find-DhcpRailElement $rail $focus
-        $found | Should -BeOfType ([System.Windows.Controls.Button])
-        [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_remove_DHCP_03'
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_server_DHCP_03'
         Find-DhcpRailElement $rail $null | Should -BeNullOrEmpty
         # A block past the rail's end now: the first of the last one.
         $found = Find-DhcpRailElement $rail @{ Id = 'dhcp_scope_parti'; Block = 1 }
-        [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_remove_DHCP_03'
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId($found) | Should -Be 'dhcp_server_DHCP_03'
     }
 
     It 'Does not take the keys from where they are: nothing is remembered when the rail has none' {
@@ -2542,8 +2650,12 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         Update-DhcpRail
         $rail = $script:Root.FindName('dhcp_rail')
         $names = @($rail.Children | ForEach-Object { Get-DhcpBlockElement $_ } | ForEach-Object { Get-Speech $_ })
-        $names | Should -Be 'Retirer DHCP-01', 'Wi-Fi invités, 10.0.4.0/24, remplie à 25 %', 'Retirer DHCP-03', 'Wi-Fi interne, 10.0.6.0/24, remplie à 25 %'
-        Get-Speech (Get-DhcpRailNext $rail $script:DhcpPage.RailItems[(Get-DhcpScopeKey $b)] 1) | Should -Be 'Retirer DHCP-03' -Because 'DHCP-02 is hidden'
+        $names | Should -Be 'DHCP-01', 'Wi-Fi invités, 10.0.4.0/24, remplie à 25 %', 'DHCP-03', 'Wi-Fi interne, 10.0.6.0/24, remplie à 25 %'
+        Get-Speech (Get-DhcpRailNext $rail $script:DhcpPage.RailItems[(Get-DhcpScopeKey $b)] 1) | Should -Be 'DHCP-03' -Because 'DHCP-02 is hidden'
+        # Nor over the scopes of a server folded.
+        $script:DhcpPage.SearchFolded = @('dhcp-01.demo.local')
+        Update-DhcpRail
+        @($rail.Children | ForEach-Object { Get-DhcpBlockElement $_ } | ForEach-Object { Get-Speech $_ }) | Should -Be 'DHCP-01', 'DHCP-03', 'Wi-Fi interne, 10.0.6.0/24, remplie à 25 %'
     }
 
     It 'Entrée in the search box shows the first scope found, unless the one shown is among them, and gives its rows the keys' {
@@ -2587,18 +2699,19 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         Get-Speech $buttons[0] | Should -Be 'Postes, 10.0.1.0/24, remplie à 40 %, choisie'
     }
 
-    It 'Gives a server''s Retirer its name, and as help what is under it: its domain, « basculement », what went wrong' {
+    It 'Says a server by its name, and as help what is under it: its domain, « basculement », what went wrong' {
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $pair = New-TestGroup @('dhcp-01.demo.local', 'dhcp-02.demo.local') @($a) -Failed @('DHCP-02 : accès refusé')
         $refused = New-TestGroup @('dhcp-03.demo.local') @() 'accès refusé'
         Set-TestRail @($pair, $refused)
         Update-DhcpRail
-        $removes = @(Get-RailRemove)
-        Get-Speech $removes[0] | Should -Be 'Retirer DHCP-01 ⇄ DHCP-02'
-        [System.Windows.Automation.AutomationProperties]::GetHelpText($removes[0]) | Should -Be 'basculement, DHCP-02 : accès refusé'
-        Get-Speech $removes[1] | Should -Be 'Retirer DHCP-03'
-        [System.Windows.Automation.AutomationProperties]::GetHelpText($removes[1]) | Should -Be 'accès refusé'
-        $removes[1].ToolTip | Should -Be 'Retirer DHCP-03 : il n''est plus interrogé'
+        $servers = @(Get-RailServer)
+        Get-Speech $servers[0] | Should -Be 'DHCP-01 ⇄ DHCP-02'
+        [System.Windows.Automation.AutomationProperties]::GetHelpText($servers[0]) | Should -Be 'basculement, DHCP-02 : accès refusé'
+        Get-Speech $servers[1] | Should -Be 'DHCP-03'
+        [System.Windows.Automation.AutomationProperties]::GetHelpText($servers[1]) | Should -Be 'accès refusé'
+        # And whose a scope is, as two servers can each have a « Wi-Fi ».
+        [System.Windows.Automation.AutomationProperties]::GetHelpText(@(Get-RailButton)[0]) | Should -Be 'DHCP-01 ⇄ DHCP-02'
     }
 
     It 'Draws the bars'' track in the control''s color with an outline, which the high-contrast themes keep apart from the fill' {
@@ -2793,15 +2906,15 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
         }
         function Get-TestTop($Element) {
             # Where it shows: from the top of what the rail's scroll leaves in sight.
-            $Element.TranslatePoint([System.Windows.Point]::new(0, 0), $script:Scroll).Y
+            [Math]::Round($Element.TranslatePoint([System.Windows.Point]::new(0, 0), $script:Scroll).Y, 3)
         }
         function Get-TestHeader([int]$Index) { $script:Rail.Children[$Index].Children[0] }
         function Get-TestScope([int]$Block, [int]$Index) { @($script:Rail.Children[$Block].Children | Where-Object { $_ -is [System.Windows.Controls.Button] })[$Index] }
-        function Get-TestBlockTop([int]$Index) { [System.Windows.Media.VisualTreeHelper]::GetOffset($script:Rail.Children[$Index]).Y }
+        function Get-TestBlockTop([int]$Index) { [Math]::Round([System.Windows.Media.VisualTreeHelper]::GetOffset($script:Rail.Children[$Index]).Y, 3) }
     }
     BeforeEach {
         Reset-DhcpPage
-        # Three servers (not a small site: each has its Retirer) of 15 scopes: far more than the rail shows.
+        # Three servers of 15 scopes: far more than the rail shows.
         $page = $script:DhcpPage
         $page.Groups = @(foreach ($n in 1..3) {
                 New-TestGroup @("dhcp-0$n.demo.local") @(foreach ($i in 1..15) { New-TestScopeRow "dhcp-0$n.demo.local" "10.$n.$i.0" "Étendue $n-$i" })
@@ -2849,26 +2962,23 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
         $script:DhcpPage.RailPinned | Should -BeNullOrEmpty
         foreach ($i in 0..2) {
             Get-TestTop (Get-TestHeader $i) | Should -Be (Get-TestBlockTop $i)
-            (Get-TestHeader $i).Tag.Visibility | Should -Be 'Collapsed'
         }
     }
 
     It 'Holds the header of the server scrolled at the top, over its scopes, and no other' {
         Set-TestScroll 300
         Get-TestTop (Get-TestHeader 0) | Should -Be 0
-        (Get-TestHeader 0).Tag.Visibility | Should -Be 'Visible'
-        Get-TestTop (Get-TestHeader 1) | Should -Be ((Get-TestBlockTop 1) - 300)
+        Get-TestTop (Get-TestHeader 1) | Should -Be ([Math]::Round((Get-TestBlockTop 1) - 300, 3))
         [System.Windows.Controls.Panel]::GetZIndex((Get-TestHeader 0)) | Should -Be 1
         # The card's own background (no theme is loaded here): the scopes don't show through.
         $script:Root.Resources['R.Surface'] = [System.Windows.Media.Brushes]::Beige
         try { (Get-TestHeader 0).Background | Should -Be ([System.Windows.Media.Brushes]::Beige) } finally { $script:Root.Resources.Remove('R.Surface') }
-        (Get-TestHeader 0).ActualWidth | Should -Be (Get-TestScope 0 0).ActualWidth
+        (Get-TestHeader 0).ActualWidth | Should -Be ((Get-TestScope 0 0).ActualWidth + 12) -Because 'the scopes are set in from it'
         # The next server: its own, and the first one's back where it was.
         $offset = [Math]::Round((Get-TestBlockTop 1) + 200)
         Set-TestScroll $offset
         Get-TestTop (Get-TestHeader 1) | Should -Be 0
-        Get-TestTop (Get-TestHeader 0) | Should -Be ((Get-TestBlockTop 0) - $offset)
-        (Get-TestHeader 0).Tag.Visibility | Should -Be 'Collapsed'
+        Get-TestTop (Get-TestHeader 0) | Should -Be ([Math]::Round((Get-TestBlockTop 0) - $offset, 3))
         Set-TestScroll 0
         $script:DhcpPage.RailPinned | Should -BeNullOrEmpty
         Get-TestTop (Get-TestHeader 1) | Should -Be (Get-TestBlockTop 1)
@@ -2944,12 +3054,25 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
             [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $first[$i] -1), $first[$i - 1]) | Should -BeTrue
             [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $first[$i - 1] 1), $first[$i]) | Should -BeTrue
         }
-        # From a server to the next, by its Retirer; none past the ends, nor from elsewhere.
+        # From a server to the next, by its header; none past the ends, nor from elsewhere.
         [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $first[15] 1), $second[0]) | Should -BeTrue
         [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $second[0] -1), $first[15]) | Should -BeTrue
         Get-DhcpRailNext $script:Rail $first[0] -1 | Should -BeNullOrEmpty
         Get-DhcpRailNext $script:Rail (Get-TestScope 2 14) 1 | Should -BeNullOrEmpty
         Get-DhcpRailNext $script:Rail $script:Root.FindName('dhcp_query') 1 | Should -BeNullOrEmpty
+    }
+
+    It 'Folded while it is held at the top, a server stays in sight, and the next comes up under it' {
+        Set-TestScroll ([Math]::Round((Get-TestBlockTop 1) + 300))
+        [object]::ReferenceEquals($script:DhcpPage.RailPinned, (Get-TestHeader 1)) | Should -BeTrue
+        Switch-DhcpFold 'dhcp-02.demo.local'
+        Update-TestLayout
+        Get-TestTop (Get-TestHeader 1) | Should -Be 0
+        Get-TestTop (Get-TestHeader 2) | Should -BeLessThan 100
+        # Unfolded there: its scopes come back under it.
+        Switch-DhcpFold 'dhcp-02.demo.local'
+        Update-TestLayout
+        Get-TestTop (Get-TestHeader 1) | Should -Be 0
     }
 
     It 'Leaves a server with no scope to scroll away' {
@@ -2958,6 +3081,6 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
         Update-TestLayout
         Set-TestScroll 15
         $script:DhcpPage.RailPinned | Should -BeNullOrEmpty
-        Get-TestTop (Get-TestHeader 0) | Should -Be ((Get-TestBlockTop 0) - 15)
+        Get-TestTop (Get-TestHeader 0) | Should -Be ([Math]::Round((Get-TestBlockTop 0) - 15, 3))
     }
 }

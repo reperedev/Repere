@@ -199,7 +199,7 @@ La page **DHCP** (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point
 
 Pour commencer :
 
-1. **Ajouter des serveurs…**, à gauche, et choisissez ceux que vous voulez lire.
+1. **Ajouter ou retirer des serveurs…**, à gauche, et cochez ceux que vous voulez lire.
 2. Cliquez sur une étendue pour voir ses baux. Le champ de recherche la trouve par son nom, son serveur ou une adresse IP.
 
 Il faut les outils RSAT du serveur DHCP sur votre ordinateur, et le droit de lire chaque serveur : voir [Administration](administration.md#dhcp).
@@ -208,12 +208,13 @@ Il faut les outils RSAT du serveur DHCP sur votre ordinateur, et le droit de lir
 
 Repère n'interroge que les serveurs ajoutés : un site qui en a beaucoup n'est pas lu en entier d'un coup. Vos serveurs sont gardés d'une fois à l'autre.
 
-- **Ajouter des serveurs…** propose ceux que l'AD autorise ; **×** en retire un. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus, sans rien à ajouter.
+- **Ajouter ou retirer des serveurs…** liste ceux que l'AD autorise : cochez pour ajouter, décochez pour retirer, puis **Appliquer**. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus, sans rien à choisir.
+- Un clic sur un serveur replie ses étendues, un autre les déplie. Repère s'en souvient. Un serveur replié est lu quand même : pour qu'il ne le soit plus, retirez-le.
 - Deux serveurs en basculement ne font qu'une entrée (**DHCP-01 ⇄ DHCP-02**) dès que l'un d'eux a été lu.
 - Un serveur qui ne répond pas dit pourquoi sous son nom : voir [Dépannage](depannage.md#dhcp).
 - **… entrées de l'AD sans FQDN, jamais lues**, sous les serveurs : l'AD autorise ces serveurs sous une adresse IP ou un nom court. Repère ne les interroge pas. **Tout afficher** les nomme, et le [dépannage](depannage.md#dhcp) dit comment les corriger.
 
-Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées. Quand la liste défile, le serveur dont vous parcourez les étendues reste affiché en haut.
+Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées. Quand la liste défile, le serveur dont vous parcourez les étendues reste affiché en haut. Une recherche montre aussi les étendues des serveurs repliés.
 
 Glissez le bord droit de la liste pour l'élargir ou la réduire ; un double-clic lui rend sa largeur de départ. Repère garde la largeur choisie.
 
@@ -324,7 +325,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | Utilisateurs | Suppr | Supprimer de l'AD… (avec confirmation) |
 | DHCP | Ctrl+F | Aller au champ de recherche |
 | | Entrée (champ de recherche) | Ouvrir la première étendue trouvée |
-| | ↓ ↑ (liste des serveurs) | Parcourir les étendues ; Entrée ouvre celle choisie |
+| | ↓ ↑ (liste des serveurs) | Parcourir les serveurs et les étendues ; Entrée ouvre l'étendue, ou replie le serveur |
 | | ← → (bord de la liste) | Changer la largeur de la liste |
 | | Ctrl+C | Copier les adresses IP sélectionnées |
 | | F5 | Actualiser |

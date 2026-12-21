@@ -6,9 +6,10 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### DHCP
 - **A DHCP page (Ctrl+4) says which computer has an IP address, and how full a scope is**: the DHCP servers authorized in AD, their scopes with how much of each is used, and the leases and reservations of the chosen scope.
-  - You add the servers to read (**Add servers…**, **×** to remove one): a site with many isn't read all at once, and a server not added is never asked. When AD authorizes only one or two, they're all read. Two servers in failover are one entry. The choice is kept in `parametres.json`.
+  - You add the servers to read (**Add or remove servers…**): a site with many isn't read all at once, and a server not added is never asked. When AD authorizes only one or two, they're all read. Two servers in failover are one entry. The choice is kept in `parametres.json`.
   - Drag the right edge of the server list to widen it; it keeps its width from one session to the next.
-  - The servers AD authorizes under an IP address or a short name are counted under the list of servers and under the one in **Add servers…** (**Show all** names them): Repère never asks them. Troubleshooting says how to authorize them under their FQDN.
+  - The servers AD authorizes under an IP address or a short name are counted under the list of servers and under the one in **Add or remove servers…** (**Show all** names them): Repère never asks them. Troubleshooting says how to authorize them under their FQDN.
+  - Click a server to collapse its scopes; Repère remembers it.
   - As the server list scrolls, the server whose scopes you're going through stays at the top.
   - **Open computer**, or a double-click, looks up the computer of that name in AD and opens its **Properties**. **Copy**, **Export**, **Columns**, **Filters** and **Filter results** work as on the other pages.
 - **A search finds a scope by its name, its server or an IP address**: a full IP address opens the scope that holds it. In the scope, **Filter results** finds a lease by its name, its IP address or its MAC address (with or without separators).

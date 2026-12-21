@@ -201,7 +201,7 @@ The **DHCP** page (Ctrl+4) says which computer has an IP address, and how full a
 
 To start:
 
-1. **Add servers…**, on the left, and choose the ones you want to read.
+1. **Add or remove servers…**, on the left, and check the ones you want to read.
 2. Click a scope to see its leases. The search box finds it by its name, its server or an IP address.
 
 You need the RSAT DHCP Server tools on your computer, and the right to read each server: see [Administration](administration.md#dhcp).
@@ -210,12 +210,13 @@ You need the RSAT DHCP Server tools on your computer, and the right to read each
 
 Repère asks only the servers added: a site with many isn't read all at once. Your servers are kept from one session to the next.
 
-- **Add servers…** offers those AD authorizes; **×** removes one. When AD authorizes only one or two, they're all read, with nothing to add.
+- **Add or remove servers…** lists those AD authorizes: check to add, uncheck to remove, then **Apply**. When AD authorizes only one or two, they're all read, with nothing to choose.
+- Click a server to collapse its scopes, and again to expand them. Repère remembers it. A collapsed server is still read: to stop that, remove it.
 - Two servers in failover are one entry (**DHCP-01 ⇄ DHCP-02**) once either has been read.
 - A server that doesn't answer says why under its name: see [Troubleshooting](troubleshooting.md#dhcp).
 - **… AD entries without a FQDN, never read**, below the servers: AD authorizes these servers under an IP address or a short name. Repère doesn't ask them. **Show all** names them, and [Troubleshooting](troubleshooting.md#dhcp) says how to fix them.
 
-Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. DHCPv6 and multicast scopes aren't shown. As the list scrolls, the server whose scopes you're going through stays at the top.
+Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. DHCPv6 and multicast scopes aren't shown. As the list scrolls, the server whose scopes you're going through stays at the top. A search also shows the scopes of collapsed servers.
 
 Drag the right edge of the list to widen or narrow it; a double-click gives it its first width back. Repère keeps the width you choose.
 
@@ -326,7 +327,7 @@ Under the version number, **What's new** shows what the version brought. That wi
 | Users | Del | Delete from AD… (with confirmation) |
 | DHCP | Ctrl+F | Go to the search box |
 | | Enter (search box) | Open the first scope found |
-| | ↓ ↑ (list of servers) | Go through the scopes; Enter opens the chosen one |
+| | ↓ ↑ (list of servers) | Go through the servers and the scopes; Enter opens the scope, or collapses the server |
 | | ← → (edge of the list) | Change the width of the list |
 | | Ctrl+C | Copy the selected IP addresses |
 | | F5 | Refresh |

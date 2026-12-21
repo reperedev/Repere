@@ -4,9 +4,10 @@
 
 ### DHCP
 - **Une page DHCP (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point une étendue est pleine** : les serveurs DHCP autorisés dans l'AD, leurs étendues avec leur taux d'utilisation, et les baux et les réservations de l'étendue choisie.
-  - Vous ajoutez les serveurs à lire (**Ajouter des serveurs…**, **×** pour en retirer) : un site qui en a beaucoup n'est pas lu en entier d'un coup, et un serveur non ajouté n'est jamais interrogé. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus. Deux serveurs en basculement ne font qu'une entrée. Le choix est gardé dans `parametres.json`.
+  - Vous ajoutez les serveurs à lire (**Ajouter ou retirer des serveurs…**) : un site qui en a beaucoup n'est pas lu en entier d'un coup, et un serveur non ajouté n'est jamais interrogé. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus. Deux serveurs en basculement ne font qu'une entrée. Le choix est gardé dans `parametres.json`.
   - La liste des serveurs s'élargit en glissant son bord droit, et garde sa largeur d'une fois à l'autre.
-  - Les serveurs que l'AD autorise sous une adresse IP ou un nom court sont comptés sous la liste des serveurs et sous celle d'**Ajouter des serveurs…** (**Tout afficher** les nomme) : Repère ne les interroge jamais. Le dépannage dit comment les autoriser sous leur FQDN.
+  - Les serveurs que l'AD autorise sous une adresse IP ou un nom court sont comptés sous la liste des serveurs et sous celle d'**Ajouter ou retirer des serveurs…** (**Tout afficher** les nomme) : Repère ne les interroge jamais. Le dépannage dit comment les autoriser sous leur FQDN.
+  - Un clic sur un serveur replie ses étendues, et Repère s'en souvient.
   - Quand la liste des serveurs défile, le serveur dont vous parcourez les étendues reste affiché en haut.
   - **Ouvrir l'ordinateur**, ou un double-clic, cherche dans l'AD l'ordinateur de ce nom et ouvre ses **Propriétés**. **Copier**, **Exporter**, **Colonnes**, **Filtres** et **Filtrer les résultats** marchent comme sur les autres pages.
 - **Une recherche trouve une étendue par son nom, son serveur ou une adresse IP** : une adresse IP complète ouvre l'étendue qui la contient. Dans l'étendue, **Filtrer les résultats** trouve un bail par son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs).
