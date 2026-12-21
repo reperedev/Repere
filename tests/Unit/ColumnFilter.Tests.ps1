@@ -108,6 +108,23 @@ Describe 'Get-ColumnFilterChoice' {
         $state = New-FilterState $Rows @{ OS = @{ Order = 'Win 11 24H2', 'Win 10 22H2' } }
         (@(Get-ColumnFilterChoice $state 'OS' '') | ForEach-Object Label) -join ' | ' | Should -BeExactly 'Win 11 24H2 | Win 10 22H2'
     }
+
+    It 'Counts the same with nothing else filtering (all the values at once) as through the rows, a list or one row too' {
+        # A value that is a list (two OS) is one value, as the row loop reads it; a value that is the empty label counts
+        # with the empty ones.
+        $rows = @($Rows) + @(
+            [pscustomobject]@{ Name = 'ORD-05'; State = 'Actif'; Description = '(vide)'; OS = @('Win 10', 'Win 11'); LastLogon = ''; Text = 'ord-05' }
+        )
+        $state = New-FilterState $rows
+        $all = (@(Get-ColumnFilterChoice $state 'OS' '') | ForEach-Object { "$($_.Label) $($_.Count)" }) -join ' | '
+        $all | Should -BeExactly 'Win 10 22H2 2 | Win 10 Win 11 1 | Win 11 24H2 2'
+        $looped = (@(Get-ColumnFilterChoice $state 'OS' 'ord') | ForEach-Object { "$($_.Label) $($_.Count)" }) -join ' | '
+        $looped | Should -BeExactly $all -Because 'the filter box''s « ord » is in every row: the loop gives the same'
+        (@(Get-ColumnFilterChoice $state 'Description' '') | ForEach-Object { "$($_.Label) $($_.Count)" }) -join ' | ' | Should -BeExactly '(vide) 3 | Accueil 2'
+        $one = New-FilterState @($Rows[0])
+        (@(Get-ColumnFilterChoice $one 'OS' '') | ForEach-Object { "$($_.Label) $($_.Count)" }) -join ' | ' | Should -BeExactly 'Win 11 24H2 1'
+        @(Get-ColumnFilterChoice (New-FilterState @()) 'OS' '').Count | Should -Be 0
+    }
 }
 
 Describe 'Contains filters' {

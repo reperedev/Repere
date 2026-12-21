@@ -599,7 +599,7 @@ function Read-FakeADUnary($State) {
     $operator = $State.Tokens[$State.Position + 1]
     $value = $State.Tokens[$State.Position + 2]
     $State.Position += 3
-    if ($attribute -notmatch '^(Name|Description|dNSHostName|DistinguishedName|objectClass|lastLogonTimestamp|whenCreated|Enabled|OperatingSystem)$' -or $null -eq $value) { throw "Error parsing query: '$($State.Filter)'" }
+    if ($attribute -notmatch '^(Name|SamAccountName|Description|dNSHostName|DistinguishedName|objectClass|lastLogonTimestamp|whenCreated|Enabled|OperatingSystem)$' -or $null -eq $value) { throw "Error parsing query: '$($State.Filter)'" }
     if ($operator -in '-like', '-eq' -and $value -match "^'(.*)'$") {
         return @{ Kind = 'clause'; Attribute = $attribute; Operator = $operator; Value = $Matches[1] -replace "''", "'" }
     }
@@ -1653,14 +1653,17 @@ function Test-ComputerPort {
 function Resolve-DnsName {
     # The fake DNS: a computer's DNS name gives its address (ord-01 has an IPv6 one too), and with -Type PTR an address
     # gives the name back, except ord-04's (no PTR record: the IP search then looks up each computer's name). Like the
-    # real one, a name or address it doesn't know is an error. Only what Repère uses: -Name and -Type.
+    # real one, a name or address it doesn't know is an error. Only what Repère uses: -Name and -Type (-DnsOnly and
+    # -QuickTimeout change nothing here: there's no other way it would find a name).
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'QuickTimeout', Justification = 'Same parameters as the real cmdlet.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DnsOnly', Justification = 'Same parameters as the real cmdlet.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory, Position = 0)]
         [string]$Name,
         [string]$Type,
-        [switch]$QuickTimeout
+        [switch]$QuickTimeout,
+        [switch]$DnsOnly
     )
 
     if ($Type -eq 'PTR') {

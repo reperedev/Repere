@@ -278,6 +278,7 @@ $script:Icons = @{
     users ='M15,20 V18.5 A3.5,3.5 0 0 0 11.5,15 H5.5 A3.5,3.5 0 0 0 2,18.5 V20 M5,8 A3.5,3.5 0 1 1 12,8 A3.5,3.5 0 1 1 5,8 Z M17,15.3 A3.5,3.5 0 0 1 22,18.5 V20 M15.5,4.7 A3.5,3.5 0 0 1 15.5,11.3'
     power = 'M12,3 V12 M17.66,6.34 A8,8 0 1 1 6.34,6.34'
     terminal = 'M4,7 L9,12 L4,17 M12,18 H20'
+    network = 'M17,16 H21 A1,1 0 0 1 22,17 V21 A1,1 0 0 1 21,22 H17 A1,1 0 0 1 16,21 V17 A1,1 0 0 1 17,16 Z M3,16 H7 A1,1 0 0 1 8,17 V21 A1,1 0 0 1 7,22 H3 A1,1 0 0 1 2,21 V17 A1,1 0 0 1 3,16 Z M10,2 H14 A1,1 0 0 1 15,3 V7 A1,1 0 0 1 14,8 H10 A1,1 0 0 1 9,7 V3 A1,1 0 0 1 10,2 Z M5,16 V13 A1,1 0 0 1 6,12 H18 A1,1 0 0 1 19,13 V16 M12,12 V8'
     server = 'M5,4 H19 A1,1 0 0 1 20,5 V9 A1,1 0 0 1 19,10 H5 A1,1 0 0 1 4,9 V5 A1,1 0 0 1 5,4 Z M5,14 H19 A1,1 0 0 1 20,15 V19 A1,1 0 0 1 19,20 H5 A1,1 0 0 1 4,19 V15 A1,1 0 0 1 5,14 Z M8,7 H8.01 M8,17 H8.01'
     list = 'M9,6 H20 M9,12 H20 M9,18 H20 M4.5,6 H4.51 M4.5,12 H4.51 M4.5,18 H4.51'
     xcircle = 'M3,12 A9,9 0 1 1 21,12 A9,9 0 1 1 3,12 Z M15,9 L9,15 M9,9 L15,15'
@@ -310,11 +311,12 @@ $script:AppearancePath = Get-SettingPath 'apparence.json'
 # Theme: the mode (Système, Clair or Sombre). Scheme: the theme's key, a preset's or one of CustomThemes' Id (c1, c2…).
 # CustomThemes: the user's own, each an Id, a Name, an Accent (#RRGGBB) and a Tint. Columns: the results grid's columns
 # as the user left them (each a Key, Visible, Width, Unit and Index), $null until they're changed; ComputerPage.ps1
-# checks them. UserColumns and GroupColumns: the same for the Utilisateurs and Groupes pages (UserPage.ps1, GroupPage.ps1).
+# checks them. UserColumns and GroupColumns: the same for the Utilisateurs and Groupes pages (UserPage.ps1, GroupPage.ps1);
+# DhcpLeaseColumns and DhcpReservationColumns, for the two grids of the DHCP page (DhcpPage.ps1).
 # FoldedSections: the cards folded in a user's or a group's Propriétés (UserDetails.ps1), by key. HiddenColumnFilters:
 # the pages (Computers, Users, Groups) whose Filtres button is off (ColumnFilter.ps1). Density: one of Densities' names.
 $script:Appearance = @{ Theme = 'Système'; Scheme = 'Repere'; CustomThemes = [System.Collections.Generic.List[object]]::new(); Columns = $null
-                        UserColumns = $null; GroupColumns = $null; FoldedSections = @(); HiddenColumnFilters = @()
+                        UserColumns = $null; GroupColumns = $null; DhcpLeaseColumns = $null; DhcpReservationColumns = $null; FoldedSections = @(); HiddenColumnFilters = @()
                         FontFamily = 'Segoe UI'; TextScale = 1.0; FontWeight = 'SemiBold'; Density = 'Normale' }
 # The weights offered: Normale (ordinary text semi-bold, Windows' regular weight being thin on screen) and Grasse.
 # Names and labels (Strong) and titles (Title) go one step further, so they keep standing out.
@@ -624,7 +626,7 @@ function Read-Appearance {
     try {
         # Every setting this version knows, $null when the file doesn't have it (an older or newer Repère wrote it):
         # strict mode or not, a setting that's missing then reads as none.
-        $saved = Read-JsonSetting $script:AppearancePath Theme, Scheme, CustomThemes, Columns, UserColumns, GroupColumns, FoldedSections, HiddenColumnFilters, FontFamily, FontWeight, TextScale, Density, Accent, DarkStyle
+        $saved = Read-JsonSetting $script:AppearancePath Theme, Scheme, CustomThemes, Columns, UserColumns, GroupColumns, DhcpLeaseColumns, DhcpReservationColumns, FoldedSections, HiddenColumnFilters, FontFamily, FontWeight, TextScale, Density, Accent, DarkStyle
         if (-not $saved) { return }
         if ($saved.Theme -in 'Système', 'Clair', 'Sombre') { $script:Appearance.Theme = $saved.Theme }
         foreach ($theme in @($saved.CustomThemes | Where-Object { $_ } | Select-Object Id, Name, Accent, Tint, Colors, Exact)) {
@@ -644,6 +646,8 @@ function Read-Appearance {
         if ($saved.Columns) { $script:Appearance.Columns = @($saved.Columns) }
         if ($saved.UserColumns) { $script:Appearance.UserColumns = @($saved.UserColumns) }
         if ($saved.GroupColumns) { $script:Appearance.GroupColumns = @($saved.GroupColumns) }
+        if ($saved.DhcpLeaseColumns) { $script:Appearance.DhcpLeaseColumns = @($saved.DhcpLeaseColumns) }
+        if ($saved.DhcpReservationColumns) { $script:Appearance.DhcpReservationColumns = @($saved.DhcpReservationColumns) }
         if ($saved.FoldedSections) { $script:Appearance.FoldedSections = @($saved.FoldedSections | ForEach-Object { [string]$_ }) }
         if ($saved.HiddenColumnFilters) { $script:Appearance.HiddenColumnFilters = @($saved.HiddenColumnFilters | ForEach-Object { [string]$_ }) }
         # A font that isn't offered stays Segoe UI; one no longer found is drawn in Segoe UI (Set-UiText).
@@ -720,6 +724,8 @@ function Save-Appearance {
     if ($script:Appearance.Columns) { $settings.Columns = @($script:Appearance.Columns) }
     if ($script:Appearance.UserColumns) { $settings.UserColumns = @($script:Appearance.UserColumns) }
     if ($script:Appearance.GroupColumns) { $settings.GroupColumns = @($script:Appearance.GroupColumns) }
+    if ($script:Appearance.DhcpLeaseColumns) { $settings.DhcpLeaseColumns = @($script:Appearance.DhcpLeaseColumns) }
+    if ($script:Appearance.DhcpReservationColumns) { $settings.DhcpReservationColumns = @($script:Appearance.DhcpReservationColumns) }
     if (@($script:Appearance.FoldedSections).Count) { $settings.FoldedSections = @($script:Appearance.FoldedSections) }
     if (@($script:Appearance.HiddenColumnFilters).Count) { $settings.HiddenColumnFilters = @($script:Appearance.HiddenColumnFilters) }
     # Only when changed: settings saved with the defaults stay as they were.

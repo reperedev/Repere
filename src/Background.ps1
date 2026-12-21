@@ -71,7 +71,8 @@ function Get-SccmReadPool {
 $script:SccmReadPool = $null
 
 function Start-BackgroundRead {
-    # Runs $Command with $Arguments on a search runspace (with -Sccm, one of SCCM's reads, Get-SccmReadPool's), with
+    # Runs $Command with $Arguments on a search runspace (with -Sccm, one of SCCM's reads, Get-SccmReadPool's; with -Pool,
+    # on that runspace pool, as the DHCP reads do with Get-DhcpReadPool's, which loads what they ask the servers with), with
     # $Functions defined there and $Variables as its script-scope variables; then, on the window's thread, & $OnDone
     # $Context $Result $Problem $TimedOut ($Problem: the error's message, or $null). $Timeout: the most seconds it may
     # run ($script:ReadTimeout by default, 0 for no limit). Past it, the read is stopped, and $OnDone gets no result,
@@ -84,31 +85,41 @@ function Start-BackgroundRead {
         [Parameter(Mandatory)] [scriptblock]$OnDone,
         $Context,
         [int]$Timeout = $script:ReadTimeout,
-        [switch]$Sccm
+        [switch]$Sccm,
+        $Pool
     )
     # ConvertTo-FrenchError (Errors.ps1) on every one: a read says why a part of it couldn't be read.
     $Functions = @($Functions) + 'ConvertTo-FrenchError'
     $Variables = @{ FrenchErrors = $script:FrenchErrors } + $Variables
-    $definitions = foreach ($name in @($Command) + $Functions | Select-Object -Unique) {
-        "function $name {$([Environment]::NewLine)$((Get-Item "function:$name").Definition)$([Environment]::NewLine)}"
+    # Each function's text, by its name, and the row builder's: a runspace defines one only when it hasn't it as it is now
+    # (its Defined, kept between reads: a script runs in the runspace's global scope). Parsed at every read, a DHCP read's
+    # 56 KB of functions took 31 ms; the script itself is the same for every read, which PowerShell parses once.
+    $definitions = [ordered]@{ ' row builder' = [string]$script:rowBuilderScript }
+    foreach ($name in @($Command) + $Functions | Select-Object -Unique) {
+        $definitions[$name] = "function $name {$([Environment]::NewLine)$((Get-Item "function:$name").Definition)$([Environment]::NewLine)}"
     }
     # When it starts on its runspace, for its time limit (Test-ReadTimedOut).
     $clock = [hashtable]::Synchronized(@{ Started = $null })
-    $script = @"
-param(`$Variables, `$Arguments, `$RowBuilder, `$Clock)
-`$Clock.Started = [datetime]::UtcNow
-. ([scriptblock]::Create(`$RowBuilder))
-foreach (`$name in `$Variables.Keys) { Set-Variable -Scope Script -Name `$name -Value `$Variables[`$name] }
-$($definitions -join [Environment]::NewLine)
-& '$Command' @Arguments
-"@
-    $pool = if ($Sccm) { Get-SccmReadPool } else { $script:searchPool }
+    $script = @'
+param($Variables, $Arguments, $RepereDefinitions, $RepereCommand, $Clock)
+$Clock.Started = [datetime]::UtcNow
+if (-not (Get-Variable RepereDefined -Scope Global -ErrorAction Ignore)) { $global:RepereDefined = @{} }
+foreach ($name in $RepereDefinitions.Keys) {
+    if (-not [string]::Equals($global:RepereDefined[$name], $RepereDefinitions[$name], [System.StringComparison]::Ordinal)) {
+        . ([scriptblock]::Create($RepereDefinitions[$name]))
+        $global:RepereDefined[$name] = $RepereDefinitions[$name]
+    }
+}
+foreach ($name in $Variables.Keys) { Set-Variable -Scope Script -Name $name -Value $Variables[$name] }
+& $RepereCommand @Arguments
+'@
+    if (-not $Pool) { $Pool = if ($Sccm) { Get-SccmReadPool } else { $script:searchPool } }
     $shell = [powershell]::Create()
-    $shell.RunspacePool = $pool
-    $null = $shell.AddScript($script).AddArgument($Variables).AddArgument($Arguments).AddArgument($script:rowBuilderScript).AddArgument($clock)
+    $shell.RunspacePool = $Pool
+    $null = $shell.AddScript($script).AddArgument($Variables).AddArgument($Arguments).AddArgument($definitions).AddArgument($Command).AddArgument($clock)
     # Asked while the runspaces are still opening (right after launch): started by the timer once they have.
-    $handle = if ("$($pool.RunspacePoolStateInfo.State)" -notin 'BeforeOpen', 'Opening') { $shell.BeginInvoke() }
-    $script:BackgroundReadList.Add(@{ Shell = $shell; Handle = $handle; OnDone = $OnDone; Context = $Context; Timeout = $Timeout; Clock = $clock; Stopped = $false; Pool = $pool })
+    $handle = if ("$($Pool.RunspacePoolStateInfo.State)" -notin 'BeforeOpen', 'Opening') { $shell.BeginInvoke() }
+    $script:BackgroundReadList.Add(@{ Shell = $shell; Handle = $handle; OnDone = $OnDone; Context = $Context; Timeout = $Timeout; Clock = $clock; Stopped = $false; Pool = $Pool })
     $script:BackgroundReadTimer.Start()
 }
 

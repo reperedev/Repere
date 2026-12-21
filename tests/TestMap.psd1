@@ -16,17 +16,17 @@
         'src/Settings.ps1'                                 = @{ Unit = '*'; UI = 'Settings', 'SettingsSave', 'SearchMemory', 'Appearance' }
         'src/Language.ps1'                                 = @{ Unit = '*'; UI = 'Changelog', 'Search' }
         'src/FakeAD/FakeAD.psm1'                           = @{ Unit = '*'; UI = '*' }
-        'src/Errors.ps1'                                   = @{ Unit = 'Errors', 'RemoteAccess', 'NextName', 'Laps'; UI = 'Actions', 'Remote', 'UserPage' }
+        'src/Errors.ps1'                                   = @{ Unit = 'Errors', 'RemoteAccess', 'NextName', 'Laps', 'Dhcp', 'DhcpPage', 'ComputerDhcp'; UI = 'Actions', 'Remote', 'UserPage' }
         'src/Language.en.psd1'                             = @{ Unit = 'Language'; UI = @() }
 
         # Ordinateurs: the page, its search, its actions and their windows.
-        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters', 'PCSpecs', 'ComputerDetails'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain', 'ComputerDetail' }
+        'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters', 'PCSpecs', 'ComputerDetails', 'Dhcp'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain', 'ComputerDetail' }
         'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers', 'SecurityFilters'; UI = 'Advanced', 'Search' }
         'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity', 'Notices'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay', 'Specs', 'SpecsSccm', 'ComputerDetail' }
         # Accès rapide, at the top of the right-click menu: Actions tests it with the rest of the menu.
         'src/QuickAccess.ps1'                              = @{ Unit = 'QuickAccess'; UI = 'Actions' }
         'src/OuTree.ps1'                                   = @{ Unit = 'OuTree', 'MoveTarget'; UI = 'Actions', 'Settings', 'MoveRootsLong', 'SpecsDelay', 'Advanced', 'Unreachable' }
-        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
+        'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'ComputerDhcp', 'DhcpReadOnly', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail' }
         'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
         'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
         'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard'; UI = 'Actions', 'ComputerDetail' }
@@ -41,6 +41,11 @@
         # What asks SCCM: Prochain nom…, Caractéristiques' inventory, Paramètres › SCCM › Tester.
         'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
+        # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), the tab, and the fake module that stands in for theirs.
+        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage', 'DhcpProbe'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/DhcpPage.ps1'                                 = @{ Unit = 'DhcpPage', 'Dhcp', 'DhcpReadOnly'; UI = 'DhcpPage' }
+
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
         'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'ComputerDetail' }
@@ -49,13 +54,13 @@
         'src/GroupPage.ps1'                                = @{ Unit = 'Groups'; UI = 'GroupPage' }
         'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
 
-        # What the three pages share.
-        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters', 'UserRemoval'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage' }
-        'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter'; UI = 'Column' }
-        'src/GridText.ps1'                                 = @{ Unit = @(); UI = 'Copy' }
+        # What the pages share (the DHCP tab uses its columns, filters, export and copies).
+        'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters', 'UserRemoval', 'DhcpPage'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage', 'DhcpPage' }
+        'src/ColumnFilter.ps1'                             = @{ Unit = 'ColumnFilter', 'DhcpPage'; UI = 'Column' }
+        'src/GridText.ps1'                                 = @{ Unit = 'DhcpPage'; UI = 'Copy' }
 
         # The window, its look and Paramètres.
-        'src/Theme.ps1'                                    = @{ Unit = 'Theme', 'Helpers', 'Settings', 'SecuritySecrets'; UI = 'Appearance', 'Density' }
+        'src/Theme.ps1'                                    = @{ Unit = 'Theme', 'Helpers', 'Settings', 'SecuritySecrets', 'DhcpPage', 'ComputerDhcp'; UI = 'Appearance', 'Density' }
         'src/SettingsWindow.ps1'                           = @{ Unit = 'Settings', 'SecurityLauncher', 'SecuritySecrets'; UI = 'Settings', 'SettingsSave', 'Appearance' }
         'src/Changelog.ps1'                                = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'src/Splash.ps1'                                   = @{ Unit = 'Startup'; UI = 'Search' }
@@ -66,6 +71,7 @@
         'CHANGELOG.md'                                     = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'CHANGELOG.en.md'                                  = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'tools/Test-SccmInventory.ps1'                     = @{ Unit = 'SccmProbe'; UI = @() }
+        'tools/Test-DhcpRead.ps1'                          = @{ Unit = 'DhcpProbe', 'DhcpReadOnly'; UI = @() }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }
         'tests/Unit/StaticAnalysis.ps1'                    = @{ Unit = 'StaticChecks', 'Language'; UI = @() }

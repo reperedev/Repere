@@ -1,7 +1,7 @@
 ﻿# Checks on Repère's code itself, through PowerShell's parser, for mistakes this repo has made: a byte order mark
 # written twice, LF line endings, and names that collide because PowerShell ignores their case (Background.ps1's
 # $script:BackgroundTimer replaced by the main script's $backgroundTimer; a parameter $Inherited overwritten by a
-# local $inherited). Each Find- function returns its findings as text, one per problem; none when all is well.
+# local $inherited), and controls a screen reader can't say or use. Each Find- function returns its findings as text, one per problem; none when all is well.
 # Dot-sourced by StaticChecks.Tests.ps1, which also runs them on samples of the mistakes.
 
 function Get-ParsedScript([string]$Path) {
@@ -187,12 +187,13 @@ function Find-ButtonTagData($File) {
     # A button's Tag set in code: Theme.ps1's button template takes its corner radius from the Tag, so data there makes
     # the button square, or rounded by 12 for a 12 (#225). What its click needs goes in its CommandParameter. A button
     # here: a variable named …button…, FindName of a name ending in _copy, _show, _hide, _open, _expand_all or
-    # _collapse_all (with an index or not), or a variable set to one of those or to [System.Windows.Controls.Button]::new().
+    # _collapse_all (with an index or not), or a variable set to one of those, to [System.Windows.Controls.Button]::new() or to
+    # XamlReader's reading of a <Button…>.
     $isButtonName = '(_copy|_show|_hide|_open|_expand_all|_collapse_all)([_"'']|$)'
     $made = @($File.Ast.FindAll({
         param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
         $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-        ("$($node.Right)" -match '^\[System\.Windows\.Controls\.Button\]::new\(' -or ("$($node.Right)" -match '\.FindName\(' -and "$($node.Right)" -match $isButtonName))
+        ("$($node.Right)" -match '^\[System\.Windows\.Controls\.Button\]::new\(|XamlReader\]::Parse\(.*?["'']<(Toggle)?Button\b' -or ("$($node.Right)" -match '\.FindName\(' -and "$($node.Right)" -match $isButtonName))
     }, $true) | ForEach-Object { $_.Left.VariablePath.UserPath.ToLowerInvariant() })
     $sets = $File.Ast.FindAll({
         param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
@@ -243,5 +244,75 @@ function Find-ParameterCaseAssignment($File, [string[]]$Allowed = @()) {
                 }
             }
         }
+    }
+}
+
+function Get-XamlElement($File, [string]$Name) {
+    # The elements called $Name (a pattern) of the XAML in a file's strings: line, attributes, content and x:Name. Read as
+    # text: a file's XAML is in pieces, with {{icon:…}} and variables in it, which no XML parser takes.
+    $text = $File.Ast.Extent.Text
+    foreach ($match in [regex]::Matches($text, "(?s)<(?<tag>$Name)(?=[\s/>])(?<attributes>(?:[^>`"]|`"[^`"]*`")*?)(?:/>|>(?<content>.*?)</\k<tag>>)")) {
+        $attributes = $match.Groups['attributes'].Value
+        [pscustomobject]@{
+            Line = $File.Ast.Extent.StartLineNumber + [regex]::Matches($text.Substring(0, $match.Index), "`n").Count
+            Offset = $match.Index; Attributes = $attributes; Content = $match.Groups['content'].Value; Id = [regex]::Match($attributes, 'x:Name="([^"]*)"').Groups[1].Value
+        }
+    }
+}
+
+function Find-UnnamedIconButton($File) {
+    # A button made of an icon, with or without a text beside it, has no name for a screen reader: WPF takes one from a
+    # button's text only when the text is all it holds. It needs AutomationProperties.Name, or to be named in code: by
+    # SetName, on its x:Name or on the variable it's made in, or by a function called …SpokenName that has its x:Name.
+    $setNames = @($File.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'SetName' }, $true))
+    $namedVariables = @($setNames | ForEach-Object { "$($_.Arguments[0])" })
+    $namedMakings = @($File.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($node.Left)" -in $namedVariables }, $true) | ForEach-Object { $_.Right.Extent })
+    $namedInCode = @(
+        $setNames
+        $File.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -like '*SpokenName' }, $true)
+    ) | ForEach-Object { $_.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) } | ForEach-Object Value
+    foreach ($button in Get-XamlElement $File 'Button|ToggleButton') {
+        if ($button.Content -notmatch '\{\{icon:' -or $button.Attributes -match 'AutomationProperties\.Name=' -or ($button.Id -and $button.Id -in $namedInCode)) { continue }
+        $at = $File.Ast.Extent.StartOffset + $button.Offset
+        if ($namedMakings | Where-Object { $_.StartOffset -le $at -and $at -lt $_.EndOffset }) { continue }
+        "$($File.Name):$($button.Line): the button $($button.Id) has an icon and no name for a screen reader; give it AutomationProperties.Name"
+    }
+}
+
+function Find-UnnamedTemplateColumn($File) {
+    # A grid's template column whose cells have no name: a screen reader then says every property of the row's object. Its
+    # CellStyle sets AutomationProperties.Name, here or through DhcpPage.ps1's @CELL:Property@ (Get-DhcpCellStyleXaml).
+    foreach ($column in Get-XamlElement $File 'DataGridTemplateColumn') {
+        if ("$($column.Attributes)$($column.Content)" -match '@CELL:\w+@' -or $column.Content -match '(?s)\.CellStyle>.*AutomationProperties\.Name') { continue }
+        $header = [regex]::Match($column.Attributes, 'Header="([^"]*)"').Groups[1].Value
+        "$($File.Name):$($column.Line): the cells of the column « $header » have no name for a screen reader; set AutomationProperties.Name in its CellStyle"
+    }
+}
+
+function Find-RadioButtonClick($File) {
+    # What a radio button does, hung on its Click: a screen reader (UI Automation) and the arrow keys select it without a
+    # click, so nothing happens. Checked is raised however it's selected.
+    $ids = @(Get-XamlElement $File 'RadioButton' | ForEach-Object Id | Where-Object { $_ })
+    if (-not $ids.Count) { return }
+    $getId = {
+        # The names a FindName may be given: a text, or the texts its foreach goes through.
+        param($Call)
+        $argument = $Call.Arguments[0]
+        if ($argument -isnot [System.Management.Automation.Language.VariableExpressionAst]) { return "$argument".Trim('"', "'") }
+        for ($parent = $Call.Parent; $parent; $parent = $parent.Parent) {
+            if ($parent -is [System.Management.Automation.Language.ForEachStatementAst] -and "$($parent.Variable)" -eq "$argument") {
+                return $parent.Condition.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object Value
+            }
+        }
+    }
+    $isFind = { param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'FindName' }
+    $variables = @{}
+    foreach ($set in $File.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
+        $find = $set.Right.Find($isFind, $false)
+        if ($find -and (& $getId $find | Where-Object { $_ -in $ids })) { $variables["$($set.Left)"] = $true }
+    }
+    foreach ($call in $File.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'Add_Click' }, $true)) {
+        $isRadio = if (& $isFind $call.Expression) { & $getId $call.Expression | Where-Object { $_ -in $ids } } else { $variables.ContainsKey("$($call.Expression)") }
+        if ($isRadio) { "$($File.Name):$($call.Extent.StartLineNumber): a radio button's Click isn't raised by a screen reader or the arrow keys; use Add_Checked" }
     }
 }

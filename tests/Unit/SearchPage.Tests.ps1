@@ -580,6 +580,30 @@ Describe 'The empty grid says why it is empty' {
         $page.Root.FindName("$($Prefix)_empty").Visibility | Should -Be 'Collapsed'
     }
 
+    It 'Puts the filters'' predicate on the view only while the filter box or a column filter narrows the rows' {
+        $rows = @([pscustomobject]@{ Name = 'Bertrand'; Text = 'bertrand' }, [pscustomobject]@{ Name = 'Durand'; Text = 'durand' })
+        $page = New-CountPage 'user' $rows
+        $page.EmptyText = $script:PageCountTexts['user'].None
+        $page.Filter = ''
+        $page.ColumnFilter = @{ Holder = $page; QueryKey = 'Filter'; List = @(); Active = [ordered]@{} }
+        $page.RowFilter = New-RowFilter $page.ColumnFilter
+        Update-PageFilter $page
+        $page.View.Filter | Should -BeNullOrEmpty -Because 'nothing filters: no predicate run on every row at each refresh'
+        $page.Filter = 'dur'
+        Update-PageFilter $page
+        [object]::ReferenceEquals($page.View.Filter, $page.RowFilter) | Should -BeTrue
+        @($page.View).Count | Should -Be 1
+        # The box emptied, a column filter on: still filtered.
+        $page.Filter = ''
+        $page.ColumnFilter.List = @(@{ Kind = 'Contains'; Property = 'Name'; Text = 'bert'; Empty = '' })
+        Update-PageFilter $page
+        @($page.View | ForEach-Object Name) | Should -Be 'Bertrand'
+        $page.ColumnFilter.List = @()
+        Update-PageFilter $page
+        $page.View.Filter | Should -BeNullOrEmpty
+        @($page.View).Count | Should -Be 2
+    }
+
     It 'Says the search found nothing when it did, and what to type before the first search' {
         $page = New-CountPage 'user' @()
         Update-PageCount $page

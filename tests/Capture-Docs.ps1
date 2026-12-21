@@ -14,7 +14,7 @@ param(
     [ValidateSet('fr', 'en')]
     [string]$Language = 'fr',
     # Only these: apercu, avancee, menu, bitlocker, laps, prochain-nom, caracteristiques, prendre-la-main, apparence,
-    # utilisateurs, reinitialiser, proprietes, groupes.
+    # utilisateurs, reinitialiser, proprietes, groupes, dhcp, dhcp-carte.
     [string[]]$Only
 )
 
@@ -114,6 +114,9 @@ $script:pwsh = (Get-Process -Id $PID).Path
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $script:ScreenshotDirectory = (Resolve-Path $OutDir).Path
 
+# The DHCP servers Start-App adds to the DHCP page: not dhcp-03, which refuses the read.
+$script:FakeDhcpServers = @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-nord.nord.demo.local')
+
 function Test-Wanted([string]$Name) { -not $Only -or $Only -contains $Name }
 
 function Invoke-Capture([string[]]$Names) {
@@ -126,6 +129,11 @@ function Invoke-Capture([string[]]$Names) {
     New-Item -ItemType Directory -Force -Path (Join-Path $appData 'Repere') | Out-Null
     '{"Theme":"Sombre","Scheme":"Repere"}' | Set-Content (Join-Path $appData 'Repere\apparence.json') -Encoding utf8
     $env:APPDATA = $appData
+    # The mouse out of the window, or what's under it shows as hovered.
+    Add-Type -AssemblyName System.Windows.Forms
+    $pointer = [System.Windows.Forms.Cursor]::Position
+    $screen = [System.Windows.Forms.Screen]::FromPoint($pointer).Bounds
+    [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($screen.Right - 1, $screen.Bottom - 1)
     $env:REPERE_FAKEAD_LOG = Join-Path ([IO.Path]::GetTempPath()) "repere-capture-$PID.log"
     try {
         Start-App
@@ -141,6 +149,7 @@ function Invoke-Capture([string[]]$Names) {
     }
     finally {
         Stop-App
+        [System.Windows.Forms.Cursor]::Position = $pointer
         $env:APPDATA = $previousAppData
         Remove-Item $env:REPERE_FAKEAD_LOG -ErrorAction SilentlyContinue
         Remove-Item Env:REPERE_FAKEAD_LOG -ErrorAction SilentlyContinue
@@ -148,7 +157,7 @@ function Invoke-Capture([string[]]$Names) {
     }
 }
 
-# Each screenshot, in this order: the computer page's with ORD-01 selected, then Utilisateurs' and Groupes'.
+# Each screenshot, in this order: the computer page's with ORD-01 selected, then Utilisateurs', Groupes' and DHCP's.
 $script:Captures = [ordered]@{
     'apercu'           = { Save-Screenshot 'apercu' }
     'avancee'          = {
@@ -278,7 +287,29 @@ $script:Captures = [ordered]@{
         Save-Screenshot 'groupes' $details
         Close-UserDetail $details
     }
-}
+    'dhcp-carte'       = {
+        # ORD-01's Propriétés once its lease is read, the cards above Connexion folded so that Réseau (DHCP) shows whole.
+        Invoke-Element (Find-Control 'tab_computers')
+        $details = Open-ComputerDetail 'ORD-01'
+        $null = Wait-Until { [string](Get-DialogPart $details 'computer_detail_dhcp_ip').Current.Name } 15 200
+        foreach ($section in 'ordinateur', 'gestion', 'systeme') { Invoke-Element (Get-DialogPart $details "user_section_$section") }
+        Start-Sleep -Milliseconds 800
+        Save-Screenshot 'dhcp-carte' $details
+        # Repère keeps what's folded for the next window: unfolded again for the other captures.
+        Invoke-Element (Get-DialogPart $details 'computer_detail_expand_all')
+        Close-UserDetail $details
+    }
+    'dhcp'             = {
+        # The DHCP page: the scope Postes, its leases with their AD location, ORD-01's selected.
+        Invoke-Element (Find-Control 'tab_dhcp')
+        $null = Wait-Until { Find-DhcpRailItem 'Nord – Postes' 'Button' } 20 200
+        Select-DhcpScopeButton 'Postes'
+        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -match ' · Postes · ' } 15 200
+        # AD's locations come after the leases.
+        Start-Sleep -Seconds 2
+        Select-DhcpRow 'ORD-01'
+        Save-Screenshot 'dhcp'
+    }}
 $unknown = @($Only | Where-Object { $_ -and -not $script:Captures.Contains($_) })
 if ($unknown) { throw "Unknown screenshot: $($unknown -join ', '). Known: $($script:Captures.Keys -join ', ')." }
 

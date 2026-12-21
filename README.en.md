@@ -9,6 +9,7 @@ The IT support tool for Active Directory. Find a computer, a user or a group fro
 - **Computers**: search by name, description, IP address, list of names or BitLocker key ID. BitLocker keys, LAPS password, specifications, Remote Desktop, take control, restart, move to an OU, groups… all a right-click away.
 - **Users**: unlock an account, give a new password that's easy to dictate, see why an account is locked out, manage its groups, and delete it from AD (**Delete from AD…**, after a confirmation that says what the account takes with it or leaves behind).
 - **Groups**: their members, from the whole forest, to add or remove.
+- **DHCP**: which computer has an IP address, and how full a scope is, read-only, with the RSAT DHCP Server tools.
 
 Repère acts with **your** rights: what your account can't do in the console, Repère can't do either.
 
@@ -34,7 +35,7 @@ Repère follows Windows's language the first time: French or English. To switch,
 2. **Type a few letters** of a name (`ORD`) or a description (`reception`), then press Enter.
 3. **Right-click** a result: every action is there, grouped by topic.
 
-Switch pages with **Computers**, **Users** and **Groups** at the top of the window (Ctrl+1, Ctrl+2, Ctrl+3). Before disabling, moving or deleting anything, Repère asks you to confirm.
+Switch pages with **Computers**, **Users**, **Groups** and **DHCP** at the top of the window (Ctrl+1 to Ctrl+4). Before disabling, moving or deleting anything, Repère asks you to confirm.
 
 ## Documentation
 
