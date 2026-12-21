@@ -3014,6 +3014,94 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
     }
 }
 
+Describe 'The width of the rail' {
+    BeforeAll {
+        $script:WidthHost = [System.Windows.Controls.ContentControl]::new()
+        if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:WidthHost }
+        $script:Root = $script:DhcpPage.Root
+        $script:RailColumn = $script:Root.FindName('dhcp_rail_column')
+
+        function Set-TestWidth([double]$Width) {
+            # The page laid out in a window of that width (the grid's margins left out).
+            $size = [System.Windows.Size]::new($Width, 700)
+            $script:Root.Measure($size)
+            $script:Root.Arrange([System.Windows.Rect]::new($size))
+            $script:Root.UpdateLayout()
+        }
+        function Move-TestSplitter([double]$By) {
+            # As the arrows and a screen reader move it.
+            [System.Windows.Automation.Peers.GridSplitterAutomationPeer]::new($script:Root.FindName('dhcp_splitter')).GetPattern('Transform').Move($By, 0)
+            $script:Root.UpdateLayout()
+        }
+    }
+    BeforeEach {
+        Mock Save-Appearance {}
+        $script:Appearance.DhcpRailWidth = 0.0
+        $script:RailColumn.Width = [System.Windows.GridLength]::new(300)
+        Set-TestWidth 1600
+    }
+    AfterAll {
+        $script:Appearance.DhcpRailWidth = 0.0
+        $script:RailColumn.Width = [System.Windows.GridLength]::new(300)
+    }
+
+    It 'Opens at 300, or as it was left, never under its least' {
+        Get-DhcpRailWidth | Should -Be 300
+        $script:Appearance.DhcpRailWidth = 420.0
+        Get-DhcpRailWidth | Should -Be 420
+        $script:Appearance.DhcpRailWidth = 12.0
+        Get-DhcpRailWidth | Should -Be 220
+    }
+
+    It 'Leaves the other side its room, and keeps its own least in a window too narrow for both' {
+        Get-DhcpRailLimit 1090 | Should -Be 434
+        Get-DhcpRailLimit 500 | Should -Be 220
+    }
+
+    It 'Follows its edge, between its least and the room there is' {
+        $script:RailColumn.ActualWidth | Should -Be 300
+        Move-TestSplitter 100
+        $script:RailColumn.ActualWidth | Should -Be 400
+        Move-TestSplitter -5000
+        $script:RailColumn.ActualWidth | Should -Be 220
+        Move-TestSplitter 5000
+        $script:RailColumn.ActualWidth | Should -Be (Get-DhcpRailLimit $script:Root.FindName('dhcp_body').ActualWidth)
+    }
+
+    It 'Gives way in a narrower window, and has its width back in a wider one' {
+        Move-TestSplitter 300
+        Set-TestWidth 1122
+        $script:RailColumn.ActualWidth | Should -Be (Get-DhcpRailLimit $script:Root.FindName('dhcp_body').ActualWidth)
+        $script:RailColumn.ActualWidth | Should -BeLessThan 600
+        Set-TestWidth 1600
+        $script:RailColumn.ActualWidth | Should -Be 600
+    }
+
+    It 'Is kept when it changed, and only then; back at 300, nothing is kept' {
+        Save-DhcpRailWidth
+        Should -Invoke Save-Appearance -Times 0 -Exactly
+        Move-TestSplitter 80
+        Save-DhcpRailWidth
+        $script:Appearance.DhcpRailWidth | Should -Be 380
+        Save-DhcpRailWidth
+        Should -Invoke Save-Appearance -Times 1 -Exactly
+        Move-TestSplitter -80
+        Save-DhcpRailWidth
+        $script:Appearance.DhcpRailWidth | Should -Be 0
+        Should -Invoke Save-Appearance -Times 2 -Exactly
+    }
+
+    It 'Goes back to 300 with a double-click on its edge' {
+        Move-TestSplitter 80
+        $click = [System.Windows.Input.MouseButtonEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0, 'Left')
+        $click.RoutedEvent = [System.Windows.Controls.Control]::MouseDoubleClickEvent
+        $script:Root.FindName('dhcp_splitter').RaiseEvent($click)
+        $click.Handled | Should -BeTrue -Because 'the second click must not start a drag'
+        $script:Root.UpdateLayout()
+        $script:RailColumn.ActualWidth | Should -Be 300
+    }
+}
+
 Describe 'Servers that share a first label, and a hub with several partners' {
     BeforeAll {
         $script:LabelHost = [System.Windows.Controls.ContentControl]::new()

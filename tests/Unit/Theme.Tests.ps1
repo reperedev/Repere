@@ -111,6 +111,42 @@ Describe 'Get-ThemeAdvice: what the editor says under the accent and about contr
     }
 }
 
+Describe 'Read-Appearance: the width of the DHCP page''s list of servers' {
+    BeforeEach {
+        $script:SavedPath = $script:AppearancePath
+        $script:AppearancePath = Join-Path $TestDrive 'apparence.json'
+        $script:Appearance.DhcpRailWidth = 0.0
+    }
+    AfterEach {
+        $script:AppearancePath = $script:SavedPath
+        $script:Appearance.DhcpRailWidth = 0.0
+    }
+
+    It 'Reads <Json> as <Expected>' -ForEach @(
+        @{ Json = '{"DhcpRailWidth":380.5}'; Expected = 380.5 }
+        @{ Json = '{}'; Expected = 0 }
+        @{ Json = '{"DhcpRailWidth":-40}'; Expected = 0 }
+        @{ Json = '{"DhcpRailWidth":"large"}'; Expected = 0 }
+        @{ Json = '{"DhcpRailWidth":"NaN"}'; Expected = 0 }
+        @{ Json = '{"DhcpRailWidth":[1,2]}'; Expected = 0 }
+    ) {
+        Set-Content -LiteralPath $script:AppearancePath -Encoding utf8 -Value $Json
+        Read-Appearance
+        $script:Appearance.DhcpRailWidth | Should -Be $Expected
+    }
+
+    It 'Is written when it was changed, and read back' {
+        $script:Appearance.DhcpRailWidth = 412.0
+        Save-Appearance
+        $script:Appearance.DhcpRailWidth = 0.0
+        Read-Appearance
+        $script:Appearance.DhcpRailWidth | Should -Be 412
+        $script:Appearance.DhcpRailWidth = 0.0
+        Save-Appearance
+        Get-Content -LiteralPath $script:AppearancePath -Raw | Should -Not -Match 'DhcpRailWidth'
+    }
+}
+
 Describe 'Read-Appearance: the themes of one''s own' {
     BeforeEach {
         $script:Appearance.CustomThemes.Clear()

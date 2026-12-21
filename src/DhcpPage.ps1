@@ -15,9 +15,10 @@
 # no timer, only what was asked on this tab (Actualiser, a server added, a scope, a search).
 #
 # Its search box, Ctrl+F, F5, Échap and Ctrl+C are the pages' (SearchPage.ps1's keys), but not its LDAP search: the search
-# here matches what was read (Test-DhcpMatch). The two grids (leases and reservations have different columns) are each a
-# page hashtable as SearchPage.ps1 describes them, so that their columns (shown or hidden, moved, resized, kept), their
-# column filters, Exporter and Copier les lignes are SearchPage's own; the search, the count and the empty grid are not.
+# here matches what was read (Test-DhcpMatch). The rail's edge is dragged to widen or narrow it (Initialize-DhcpRailSize).
+# The two grids (leases and reservations have different columns) are each a page hashtable as SearchPage.ps1 describes them,
+# so that their columns (shown or hidden, moved, resized, kept), their column filters, Exporter and Copier les lignes are
+# SearchPage's own; the search, the count and the empty grid are not.
 # Dot-sourced by the main script, after GroupPage.ps1; uses Dhcp.ps1's reads and ComputerDetails.ps1's Propriétés.
 #
 # Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
@@ -94,6 +95,7 @@ $script:DhcpReservationPage = @{
 #   Timing                 how long the search or the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
 #   InQueue, QueueAgain, ViewAgain   Invoke-DhcpQueue is running (a start that fails is handled inside it, which asks for the
 #                          queue again: that only says another round is wanted), and a redraw asked meanwhile, made once it's done.
+#   SplitterFocus          what had the keys when the mouse took the rail's edge, which gets them back (Initialize-DhcpRailSize).
 #   Leases, Reservations   the two grids' pages; each also has NameRows, the rows it shows by the name AD is asked for
 #                          (Get-DhcpNameRow).
 $script:DhcpPage = @{
@@ -104,8 +106,13 @@ $script:DhcpPage = @{
     ADCache = @{}; ADPending = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); ADProblems = @(); ADBusy = $false; ADWanted = $false
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFind = ''; RailFocus = $null; ScopeWords = $null
     SearchMemo = @{ Query = ''; ByScope = @{} }; SearchTimer = $null; FilterTimer = $null; RowsAt = [datetime]::MinValue; RowTimer = $null; Timing = $null
+    SplitterFocus = $null
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
+
+# The rail's width: Default until it's changed, never under Least; Right is what the other side keeps whatever the window's
+# width (its buttons in the widest font, and a filter box still usable), Gap the space between the two, where its edge is dragged.
+$script:DhcpRailSize = @{ Default = 300.0; Least = 220.0; Right = 640.0; Gap = 16.0 }
 
 # A grid (Get-DhcpGridXaml gives each its prefix: dhcp for the leases, dhcpr for the reservations). Their columns' keys are
 # their SortMemberPath, which Initialize-PageColumn keeps the layout by. The state's chip is bound to the state's raw value
@@ -326,8 +333,9 @@ $script:DhcpPageXamlTemplate = @'
         </Grid>
       </Border>
 
-      <Grid Margin="{DynamicResource R.ActionRowMargin}">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Grid x:Name="dhcp_body" Margin="{DynamicResource R.ActionRowMargin}">
+        <!-- The rail's width and its bounds are set in code (Initialize-DhcpRailSize). -->
+        <Grid.ColumnDefinitions><ColumnDefinition x:Name="dhcp_rail_column"/><ColumnDefinition x:Name="dhcp_rail_gap"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
         <!-- The rail: the search, the servers with their scopes, and when they were read. -->
         <Border Style="{StaticResource Card}" Padding="12" Margin="0,0,0,0">
@@ -366,6 +374,32 @@ $script:DhcpPageXamlTemplate = @'
             </ScrollViewer>
           </DockPanel>
         </Border>
+
+        <!-- The rail's edge, dragged or moved with ← and →: the whole gap takes the mouse, a short grip shows where. -->
+        <GridSplitter x:Name="dhcp_splitter" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                      KeyboardIncrement="16" AutomationProperties.Name="Largeur de la liste des serveurs">
+          <!-- Around the grip, not FocusRing around the gap: that one covers the first letters of the title. -->
+          <GridSplitter.FocusVisualStyle>
+            <Style>
+              <Setter Property="Control.Template">
+                <Setter.Value>
+                  <ControlTemplate><Rectangle Width="14" Height="46" RadiusX="7" RadiusY="7" Stroke="{DynamicResource R.Accent}" StrokeThickness="2" HorizontalAlignment="Center" VerticalAlignment="Center"/></ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </GridSplitter.FocusVisualStyle>
+          <GridSplitter.Template>
+            <ControlTemplate TargetType="GridSplitter">
+              <Border Background="Transparent">
+                <Border x:Name="Grip" Width="4" Height="36" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource R.BorderStrong}"/>
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource R.Accent}"/></Trigger>
+                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource R.Accent}"/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </GridSplitter.Template>
+        </GridSplitter>
 
         <DockPanel Grid.Column="2">
           <!-- The scope's name (or the search), what it holds, and the selection with what can be done to it. -->
@@ -2580,6 +2614,54 @@ function Show-DhcpSearch([string]$Text) {
     Start-DhcpSearch
 }
 
+function Get-DhcpRailWidth {
+    # The rail's width as it was left (apparence.json), at least its least; the default without one.
+    $saved = $script:Appearance.DhcpRailWidth
+    if ($saved) { [Math]::Max($script:DhcpRailSize.Least, $saved) } else { $script:DhcpRailSize.Default }
+}
+
+function Get-DhcpRailLimit([double]$Width) {
+    # The most the rail may take of the $Width it shares with the other side.
+    [Math]::Max($script:DhcpRailSize.Least, $Width - $script:DhcpRailSize.Gap - $script:DhcpRailSize.Right)
+}
+
+function Initialize-DhcpRailSize($Root) {
+    # The rail as wide as it was left, and its edge: dragged, moved with ← and → (GridSplitter's own), or double-clicked for
+    # the default width.
+    $size = $script:DhcpRailSize
+    $column = $Root.FindName('dhcp_rail_column')
+    $column.MinWidth = $size.Least
+    $column.Width = [System.Windows.GridLength]::new((Get-DhcpRailWidth))
+    $Root.FindName('dhcp_rail_gap').Width = [System.Windows.GridLength]::new($size.Gap)
+    # A limit, not a new width: in a window made narrower the rail gives way, and it has its width back in a wider one.
+    $Root.FindName('dhcp_body').Add_SizeChanged({
+        param($body)
+        $script:DhcpPage.Root.FindName('dhcp_rail_column').MaxWidth = Get-DhcpRailLimit $body.ActualWidth
+    })
+    $splitter = $Root.FindName('dhcp_splitter')
+    # Handled: else the second click would also start a drag, from where the edge no longer is.
+    $splitter.Add_MouseDoubleClick({
+        $args[1].Handled = $true
+        $script:DhcpPage.Root.FindName('dhcp_rail_column').Width = [System.Windows.GridLength]::new($script:DhcpRailSize.Default)
+    })
+    # A drag takes the keys: they go back to the box or the row that had them.
+    $splitter.Add_PreviewMouseLeftButtonDown({ $script:DhcpPage.SplitterFocus = [System.Windows.Input.Keyboard]::FocusedElement })
+    $splitter.Add_DragCompleted({
+        $focus = $script:DhcpPage.SplitterFocus
+        $script:DhcpPage.SplitterFocus = $null
+        if ($focus) { $null = $focus.Focus() }
+    })
+    $script:win.Add_Closing({ Save-DhcpRailWidth })
+}
+
+function Save-DhcpRailWidth {
+    # The rail's width, kept when Repère closes, as the columns' are: only if it changed. 0: the default, which isn't written.
+    $width = [Math]::Round($script:DhcpPage.Root.FindName('dhcp_rail_column').Width.Value)
+    if ($width -eq (Get-DhcpRailWidth)) { return }
+    $script:Appearance.DhcpRailWidth = if ($width -eq $script:DhcpRailSize.Default) { 0.0 } else { $width }
+    Save-Appearance
+}
+
 function Set-DhcpSpokenName($Root) {
     # What a screen reader calls the grids and the buttons.
     [System.Windows.Automation.AutomationProperties]::SetName($Root.FindName('dhcp_grid'), (Tr 'Baux'))
@@ -2686,6 +2768,7 @@ function Initialize-DhcpPage($HostControl) {
     $root.FindName('dhcp_mode_reservations').Add_Checked({ Set-DhcpMode 'Reservations' })
     foreach ($name in 'dhcp_refresh', 'dhcp_message_refresh') { $root.FindName($name).Add_Click({ Invoke-DhcpRefresh }) }
     $root.FindName('dhcp_add').Add_Click({ Show-DhcpAddDialog })
+    Initialize-DhcpRailSize $root
     Set-DhcpSpokenName $root
     Register-DhcpNoFqdnMore $root.FindName('dhcp_nofqdn')
     $root.FindName('dhcp_open').Add_Click({ Open-DhcpComputer })

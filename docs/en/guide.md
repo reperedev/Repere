@@ -217,6 +217,8 @@ Repère asks only the servers added: a site with many isn't read all at once. Yo
 
 Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. A **!** marks a scope that can't be read. DHCPv6 and multicast scopes aren't shown.
 
+Drag the right edge of the list to widen or narrow it; a double-click gives it its first width back. Repère keeps the width you choose.
+
 ### Leases and reservations
 
 The chosen scope shows its range, its lease duration, and its leases, reservations and free addresses. **Leases** and **Reservations** switch the list.
@@ -325,6 +327,7 @@ Under the version number, **What's new** shows what the version brought. That wi
 | Users | Del | Delete from AD… (with confirmation) |
 | DHCP | Ctrl+F | Go to the search box |
 | | ↓ ↑ (list of servers) | Go through the scopes; Enter opens the chosen one |
+| | ← → (edge of the list) | Change the width of the list |
 | | Ctrl+C | Copy the selected IP addresses |
 | | F5 | Refresh |
 | | Esc | Clear the search, then the filter |
