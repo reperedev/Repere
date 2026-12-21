@@ -86,6 +86,7 @@ $script:DhcpReservationPage = @{
 #                          (Restore-DhcpRailFocus).
 #   RailFind               the search for which the rail has scrolled to the first scope whose name or prefix holds the text, so a
 #                          scope that arrives later doesn't move the rail under the hand that is scrolling it.
+#   RailPinned             the header of the server whose scopes are scrolled, held at the top of the rail (Update-DhcpRailPin).
 #   SearchMemo             what each scope's read matched for the query (Get-DhcpSearchResult's Memo): a scope that arrives
 #                          is matched once, not with all the others at each arrival; Gave and Kept, the rows on which the reads' index gave up\r
 #                          for it or didn't.
@@ -104,7 +105,7 @@ $script:DhcpPage = @{
     Groups = @(); Selected = $null; Query = ''; Typed = ''
     Queue = $null; Epoch = 0; Plan = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false
     ADCache = @{}; ADPending = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); ADProblems = @(); ADBusy = $false; ADWanted = $false
-    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFind = ''; RailFocus = $null; ScopeWords = $null
+    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFind = ''; RailFocus = $null; RailPinned = $null; ScopeWords = $null
     SearchMemo = @{ Query = ''; ByScope = @{} }; SearchTimer = $null; FilterTimer = $null; RowsAt = [datetime]::MinValue; RowTimer = $null; Timing = $null
     SplitterFocus = $null
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
@@ -367,7 +368,7 @@ $script:DhcpPageXamlTemplate = @'
                     ToolTip="Choisir d'autres serveurs DHCP de l'AD à lire">
               <StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des serveurs…" Margin="6,0,0,0"/></StackPanel>
             </Button>
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="dhcp_rail_scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <!-- One Tab stop for the whole rail, the arrows going from a server's Retirer or a scope to the next: with a
                    thousand scopes, a Tab for each would be a thousand to reach the grid. -->
               <StackPanel x:Name="dhcp_rail" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained"/>
@@ -1666,8 +1667,10 @@ function New-DhcpGroupBlock($Group) {
     # site), the servers that couldn't be read, and its scopes.
     $block = [System.Windows.Controls.StackPanel]::new()
     $block.Margin = [System.Windows.Thickness]::new(0, 6, 0, 4)
+    # Opaque, as wide as the scopes and above them: they go under it while it's held at the top (Update-DhcpRailPin).
     $header = [System.Windows.Controls.Grid]::new()
-    $header.Margin = [System.Windows.Thickness]::new(4, 2, 0, 2)
+    $header.SetResourceReference([System.Windows.Controls.Panel]::BackgroundProperty, 'R.Surface')
+    [System.Windows.Controls.Panel]::SetZIndex($header, 1)
     $null = $header.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]::new())
     $side = [System.Windows.Controls.ColumnDefinition]::new()
     $side.Width = [System.Windows.GridLength]::Auto
@@ -1683,13 +1686,14 @@ function New-DhcpGroupBlock($Group) {
     $sub.TextWrapping = 'Wrap'
     $sub.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, $(if ($Group.Warn) { 'R.WarnText' } else { 'R.Muted' }))
     $content = [System.Windows.Controls.StackPanel]::new()
+    $content.Margin = [System.Windows.Thickness]::new(4, 2, 0, 2)
     $null = $content.Children.Add($label)
     $null = $content.Children.Add($sub)
     $id = ($Group.Label -replace '[^\p{L}\p{N}]+', '_')
     [System.Windows.Automation.AutomationProperties]::SetAutomationId($content, "dhcp_group_$id")
     $null = $header.Children.Add($content)
     if ($Group.Removable) {
-        $remove = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon '<Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" VerticalAlignment="Top" Margin="6,0,0,0">{{icon:x:14}}</Button>'))
+        $remove = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon '<Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" VerticalAlignment="Top" Margin="6,2,0,2">{{icon:x:14}}</Button>'))
         $remove.Style = $script:DhcpPage.Root.FindResource('Btn.Mini')
         $remove.CommandParameter = $Group.Id
         $remove.ToolTip = (Tr 'Retirer {0} : il n''est plus interrogé') -f $Group.Label
@@ -1702,6 +1706,17 @@ function New-DhcpGroupBlock($Group) {
         $remove.Add_Click({ param($button) Remove-DhcpGroup ([string]$button.CommandParameter) })
         $null = $header.Children.Add($remove)
     }
+    # The line between it and the scopes that go under it, only while they do.
+    $line = [System.Windows.Controls.Border]::new()
+    $line.Height = 1
+    $line.VerticalAlignment = 'Bottom'
+    $line.Visibility = 'Collapsed'
+    $line.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'R.Border')
+    [System.Windows.Controls.Grid]::SetColumnSpan($line, 2)
+    $null = $header.Children.Add($line)
+    $header.Tag = $line
+    # A block built again while its scopes are scrolled: its new header takes the old one's place once it's laid out.
+    $header.Add_SizeChanged({ Update-DhcpRailPin })
     $null = $block.Children.Add($header)
     foreach ($line in $Group.Failed) {
         $note = [System.Windows.Controls.TextBlock]::new()
@@ -1714,6 +1729,78 @@ function New-DhcpGroupBlock($Group) {
     }
     foreach ($scope in $Group.Scopes) { $null = $block.Children.Add((New-DhcpScopeItem $scope $Group.Label)) }
     $block
+}
+
+function Update-DhcpRailPin {
+    # The server whose scopes are scrolled stays named at the top of the rail: its header follows the scroll inside its block,
+    # whose end pushes it out as the next server comes. The header itself is moved, not a copy: its Retirer still works, and a
+    # screen reader has it once. The other headers are where they're laid out.
+    $page = $script:DhcpPage
+    $offset = $page.Root.FindName('dhcp_rail_scroll').VerticalOffset
+    $pinned = $null
+    $shift = 0.0
+    if ($offset -gt 0) {
+        foreach ($block in $page.Root.FindName('dhcp_rail').Children) {
+            $past = $offset - [System.Windows.Media.VisualTreeHelper]::GetOffset($block).Y
+            if ($past -ge $block.ActualHeight) { continue }
+            $header = $block.Children[0]
+            $shift = [Math]::Min($past, $block.ActualHeight - $header.ActualHeight)
+            if ($shift -gt 0) { $pinned = $header }
+            break
+        }
+    }
+    $old = $page.RailPinned
+    if ($old -and -not [object]::ReferenceEquals($old, $pinned)) {
+        $old.RenderTransform = [System.Windows.Media.Transform]::Identity
+        $old.Tag.Visibility = 'Collapsed'
+    }
+    if ($pinned) {
+        $pinned.RenderTransform = [System.Windows.Media.TranslateTransform]::new(0, $shift)
+        $pinned.Tag.Visibility = 'Visible'
+    }
+    $page.RailPinned = $pinned
+}
+
+function Get-DhcpRailNext($Panel, $Element, [int]$Step) {
+    # The Retirer or scope after $Element in the rail's order ($Step 1), or before it (-1); none past its ends.
+    for ($index = 0; $index -lt $Panel.Children.Count; $index++) {
+        $elements = @(Get-DhcpBlockElement $Panel.Children[$index])
+        $at = [Array]::IndexOf($elements, $Element)
+        if ($at -lt 0) { continue }
+        $at += $Step
+        if ($at -ge 0 -and $at -lt $elements.Count) { return $elements[$at] }
+        for ($index += $Step; $index -ge 0 -and $index -lt $Panel.Children.Count; $index += $Step) {
+            $elements = @(Get-DhcpBlockElement $Panel.Children[$index])
+            if ($elements.Count) { return $elements[$(if ($Step -gt 0) { 0 } else { -1 })] }
+        }
+        return $null
+    }
+    $null
+}
+
+function Invoke-DhcpRailKey($Panel, $e) {
+    # ↑ and ↓ in the rail, by its order: WPF goes by where things show, and from the scope under the header held at the top, ↑
+    # would go to that header's Retirer, which Espace presses, instead of the scope before.
+    if ($e.Key -notin 'Up', 'Down' -or (Get-DhcpKeyModifier) -ne [System.Windows.Input.ModifierKeys]::None) { return }
+    $next = Get-DhcpRailNext $Panel $e.OriginalSource $(if ($e.Key -eq 'Down') { 1 } else { -1 })
+    if (-not $next) { return }
+    $null = $next.Focus()
+    $e.Handled = $true
+}
+
+function Show-DhcpRailScope($Panel, $e) {
+    # A scope asked into view (the arrows, a search's match): with its server's header above it, which would otherwise cover it.
+    $item = $e.TargetObject
+    # Not the request made here, nor a Retirer's: its header is already in sight, or is where it's laid out.
+    if (-not $e.TargetRect.IsEmpty -or $item -isnot [System.Windows.Controls.Button]) { return }
+    $block = $item.Parent
+    if ($block -isnot [System.Windows.Controls.StackPanel] -or -not [object]::ReferenceEquals($block.Parent, $Panel)) { return }
+    # A block just built has no height yet.
+    $item.UpdateLayout()
+    if (-not $item.ActualHeight) { return }
+    $e.Handled = $true
+    $room = $block.Children[0].ActualHeight
+    $item.BringIntoView([System.Windows.Rect]::new(0, -$room, $item.ActualWidth, $item.ActualHeight + $room))
 }
 
 function New-DhcpScopeItem($Scope, [string]$GroupLabel) {
@@ -2771,6 +2858,9 @@ function Initialize-DhcpPage($HostControl) {
     Initialize-DhcpRailSize $root
     Set-DhcpSpokenName $root
     Register-DhcpNoFqdnMore $root.FindName('dhcp_nofqdn')
+    $root.FindName('dhcp_rail_scroll').Add_ScrollChanged({ Update-DhcpRailPin })
+    $root.FindName('dhcp_rail').Add_RequestBringIntoView({ param($panel, $e) Show-DhcpRailScope $panel $e })
+    $root.FindName('dhcp_rail').Add_PreviewKeyDown({ param($panel, $e) Invoke-DhcpRailKey $panel $e })
     $root.FindName('dhcp_open').Add_Click({ Open-DhcpComputer })
     $root.FindName('dhcp_copy').Add_Click({ Copy-DhcpText 'IPAddress' })
     $root.FindName('dhcp_export').Add_Click({ Export-DhcpRow })

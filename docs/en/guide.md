@@ -215,7 +215,7 @@ Repère asks only the servers added: a site with many isn't read all at once. Yo
 - A server that doesn't answer says why under its name: see [Troubleshooting](troubleshooting.md#dhcp).
 - **… AD entries without a FQDN, never read**, below the servers: AD authorizes these servers under an IP address or a short name. Repère doesn't ask them. **Show all** names them, and [Troubleshooting](troubleshooting.md#dhcp) says how to fix them.
 
-Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. A **!** marks a scope that can't be read. DHCPv6 and multicast scopes aren't shown.
+Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. A **!** marks a scope that can't be read. DHCPv6 and multicast scopes aren't shown. As the list scrolls, the server whose scopes you're going through stays at the top.
 
 Drag the right edge of the list to widen or narrow it; a double-click gives it its first width back. Repère keeps the width you choose.
 
