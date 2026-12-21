@@ -1656,7 +1656,7 @@ function New-DhcpGroupBlock($Group) {
     if ($Group.Removable) {
         $remove = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon '<Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" VerticalAlignment="Top" Margin="6,0,0,0">{{icon:x:14}}</Button>'))
         $remove.Style = $script:DhcpPage.Root.FindResource('Btn.Mini')
-        $remove.Tag = $Group.Id
+        $remove.CommandParameter = $Group.Id
         $remove.ToolTip = (Tr 'Retirer {0} : il n''est plus interrogé') -f $Group.Label
         [System.Windows.Controls.Grid]::SetColumn($remove, 1)
         [System.Windows.Automation.AutomationProperties]::SetAutomationId($remove, "dhcp_remove_$id")
@@ -1664,7 +1664,7 @@ function New-DhcpGroupBlock($Group) {
         # or what went wrong), with the servers that couldn't be read.
         [System.Windows.Automation.AutomationProperties]::SetName($remove, (Tr 'Retirer {0}') -f $Group.Label)
         [System.Windows.Automation.AutomationProperties]::SetHelpText($remove, ((@($Group.Sub) + @($Group.Failed) | Where-Object { $_ }) -join ', '))
-        $remove.Add_Click({ param($button) Remove-DhcpGroup ([string]$button.Tag) })
+        $remove.Add_Click({ param($button) Remove-DhcpGroup ([string]$button.CommandParameter) })
         $null = $header.Children.Add($remove)
     }
     $null = $block.Children.Add($header)
@@ -2133,14 +2133,17 @@ function Update-DhcpCount($Page) {
         if ($null -ne $model.Result.ReadAt) { $text += ' · ' + ((Tr 'lu à {0}') -f $model.Result.ReadAt.ToString('HH:mm')) }
     }
     elseif ($model.Scope) {
-        $text += ' · ' + $model.Scope.Name
-        if ($model.Read -and -not $model.Read.Problem) {
+        # A scope still being read, or that couldn't be, has no count: « 0 baux » would say it's empty.
+        $known = $model.Read -and -not $model.Read.Problem
+        $text = if ($known) { "$text · $($model.Scope.Name)" } else { $model.Scope.Name }
+        if ($known) {
             # The server that gave the rows: the failover partner's when the first couldn't (Complete-DhcpRead's From).
             $from = if ($model.Read.PSObject.Properties['From']) { $model.Read.From } else { $model.Read.Server }
             $text += ' · ' + ((Tr 'lu à {0} sur {1}') -f $model.Read.ReadAt.ToString('HH:mm'), (Get-DhcpDistinctName $from $script:DhcpPage.Servers))
         }
     }
-    if ($dhcp.Typed.Length -eq 1 -and -not $dhcp.Query) { $text += ' · ' + (Tr 'Au moins 2 caractères pour chercher') }
+    else { $text = '' }
+    if ($dhcp.Typed.Length -eq 1 -and -not $dhcp.Query) { $text = @(@($text, (Tr 'Au moins 2 caractères pour chercher')) | Where-Object { $_ }) -join ' · ' }
     $root.FindName('dhcp_count').Text = $text
     $root.FindName('dhcp_export').IsEnabled = $shown -gt 0
     $empty = $root.FindName('dhcp_empty')

@@ -1305,6 +1305,23 @@ Describe 'The page end to end, on the fake servers' {
         @($block.Children[0].Children[0].Children | ForEach-Object Text) | Should -Be 'DHCP-03', 'accès refusé (Utilisateurs DHCP)'
     }
 
+    It 'Gives no count of a scope still being read, nor of one that couldn''t be: « 0 baux » would say it''s empty' {
+        Enter-DhcpPage
+        $script:Root.FindName('dhcp_count').Text | Should -BeExactly '' -Because 'the servers are still being read'
+        $script:Root.FindName('dhcp_mode_leases').Content | Should -BeExactly 'Baux'
+        Wait-DhcpPage
+        $scope = @($script:DhcpPage.Groups.Scopes | Where-Object { $_.Name -eq 'Wi-Fi invités' })[0]
+        Select-DhcpScope (Get-DhcpScopeKey $scope)
+        Get-DhcpScopeRead $scope | Should -BeNullOrEmpty -Because 'its read is still under way'
+        $script:Root.FindName('dhcp_count').Text | Should -BeExactly 'Wi-Fi invités'
+        Wait-DhcpPage
+        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux · Wi-Fi invités · lu à '
+        (Get-DhcpScopeRead $scope).Problem = 'ne répond pas'
+        $script:DhcpPage.ReadVersion++
+        Update-DhcpGrid
+        $script:Root.FindName('dhcp_count').Text | Should -BeExactly 'Wi-Fi invités'
+    }
+
     It 'Reads the scope chosen once, and shows its leases with their AD location, the strip and the counts' {
         Enter-DhcpPage
         Wait-DhcpPage

@@ -7477,7 +7477,7 @@ function Test-DhcpPage {
     Invoke-Check 'DHCP: Wi-Fi invités has about 980 leases, shown at once and still quick to filter' {
         param($problems)
         Select-DhcpScopeButton 'Wi-Fi invités'
-        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -match '^[\d  ]+ baux · Wi-Fi invités' } 10 200
+        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -match '^[\d  ]+ baux · Wi-Fi invités · lu à ' } 10 200
         $count = (Find-Control 'dhcp_count').Current.Name
         $number = [int](($count -split ' baux')[0] -replace '\D', '')
         if ($number -lt 900 -or $number -gt 1100) { $problems.Add("the count says '$count'") }
