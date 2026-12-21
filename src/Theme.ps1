@@ -312,11 +312,12 @@ $script:AppearancePath = Get-SettingPath 'apparence.json'
 # CustomThemes: the user's own, each an Id, a Name, an Accent (#RRGGBB) and a Tint. Columns: the results grid's columns
 # as the user left them (each a Key, Visible, Width, Unit and Index), $null until they're changed; ComputerPage.ps1
 # checks them. UserColumns and GroupColumns: the same for the Utilisateurs and Groupes pages (UserPage.ps1, GroupPage.ps1);
-# DhcpLeaseColumns and DhcpReservationColumns, for the two grids of the DHCP page (DhcpPage.ps1).
+# DhcpLeaseColumns and DhcpReservationColumns, for the two grids of the DHCP page (DhcpPage.ps1). DhcpRailWidth: the width of
+# its list of servers, 0 until it's changed.
 # FoldedSections: the cards folded in a user's or a group's Propriétés (UserDetails.ps1), by key. HiddenColumnFilters:
 # the pages (Computers, Users, Groups) whose Filtres button is off (ColumnFilter.ps1). Density: one of Densities' names.
 $script:Appearance = @{ Theme = 'Système'; Scheme = 'Repere'; CustomThemes = [System.Collections.Generic.List[object]]::new(); Columns = $null
-                        UserColumns = $null; GroupColumns = $null; DhcpLeaseColumns = $null; DhcpReservationColumns = $null; FoldedSections = @(); HiddenColumnFilters = @()
+                        UserColumns = $null; GroupColumns = $null; DhcpLeaseColumns = $null; DhcpReservationColumns = $null; DhcpRailWidth = 0.0; FoldedSections = @(); HiddenColumnFilters = @()
                         FontFamily = 'Segoe UI'; TextScale = 1.0; FontWeight = 'SemiBold'; Density = 'Normale' }
 # The weights offered: Normale (ordinary text semi-bold, Windows' regular weight being thin on screen) and Grasse.
 # Names and labels (Strong) and titles (Title) go one step further, so they keep standing out.
@@ -626,7 +627,7 @@ function Read-Appearance {
     try {
         # Every setting this version knows, $null when the file doesn't have it (an older or newer Repère wrote it):
         # strict mode or not, a setting that's missing then reads as none.
-        $saved = Read-JsonSetting $script:AppearancePath Theme, Scheme, CustomThemes, Columns, UserColumns, GroupColumns, DhcpLeaseColumns, DhcpReservationColumns, FoldedSections, HiddenColumnFilters, FontFamily, FontWeight, TextScale, Density, Accent, DarkStyle
+        $saved = Read-JsonSetting $script:AppearancePath Theme, Scheme, CustomThemes, Columns, UserColumns, GroupColumns, DhcpLeaseColumns, DhcpReservationColumns, DhcpRailWidth, FoldedSections, HiddenColumnFilters, FontFamily, FontWeight, TextScale, Density, Accent, DarkStyle
         if (-not $saved) { return }
         if ($saved.Theme -in 'Système', 'Clair', 'Sombre') { $script:Appearance.Theme = $saved.Theme }
         foreach ($theme in @($saved.CustomThemes | Where-Object { $_ } | Select-Object Id, Name, Accent, Tint, Colors, Exact)) {
@@ -648,6 +649,9 @@ function Read-Appearance {
         if ($saved.GroupColumns) { $script:Appearance.GroupColumns = @($saved.GroupColumns) }
         if ($saved.DhcpLeaseColumns) { $script:Appearance.DhcpLeaseColumns = @($saved.DhcpLeaseColumns) }
         if ($saved.DhcpReservationColumns) { $script:Appearance.DhcpReservationColumns = @($saved.DhcpReservationColumns) }
+        $railWidth = 0.0
+        if ([double]::TryParse("$($saved.DhcpRailWidth)", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$railWidth) -and
+            [double]::IsFinite($railWidth) -and $railWidth -gt 0) { $script:Appearance.DhcpRailWidth = $railWidth }
         if ($saved.FoldedSections) { $script:Appearance.FoldedSections = @($saved.FoldedSections | ForEach-Object { [string]$_ }) }
         if ($saved.HiddenColumnFilters) { $script:Appearance.HiddenColumnFilters = @($saved.HiddenColumnFilters | ForEach-Object { [string]$_ }) }
         # A font that isn't offered stays Segoe UI; one no longer found is drawn in Segoe UI (Set-UiText).
@@ -726,6 +730,7 @@ function Save-Appearance {
     if ($script:Appearance.GroupColumns) { $settings.GroupColumns = @($script:Appearance.GroupColumns) }
     if ($script:Appearance.DhcpLeaseColumns) { $settings.DhcpLeaseColumns = @($script:Appearance.DhcpLeaseColumns) }
     if ($script:Appearance.DhcpReservationColumns) { $settings.DhcpReservationColumns = @($script:Appearance.DhcpReservationColumns) }
+    if ($script:Appearance.DhcpRailWidth) { $settings.DhcpRailWidth = $script:Appearance.DhcpRailWidth }
     if (@($script:Appearance.FoldedSections).Count) { $settings.FoldedSections = @($script:Appearance.FoldedSections) }
     if (@($script:Appearance.HiddenColumnFilters).Count) { $settings.HiddenColumnFilters = @($script:Appearance.HiddenColumnFilters) }
     # Only when changed: settings saved with the defaults stay as they were.

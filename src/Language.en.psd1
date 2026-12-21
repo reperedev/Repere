@@ -1287,6 +1287,7 @@
         @('✔ {0} noms copiés', '✔ {0} names copied'),
         @('Chercher dans les serveurs DHCP ajoutés', 'Search the DHCP servers added'),
         @('IP, MAC ou nom, serveurs ajoutés', 'IP, MAC or name, servers added'),
+        @('Largeur de la liste des serveurs', 'Width of the server list'),
         @('Une adresse IP, une adresse MAC ou un nom, dans les serveurs ajoutés (Ctrl+F)', 'An IP address, a MAC address or a name, in the servers added (Ctrl+F)'),
         @('Effacer la recherche', 'Clear the search'),
         @('Effacer la recherche (Échap)', 'Clear the search (Esc)'),

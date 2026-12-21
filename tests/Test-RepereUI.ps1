@@ -7623,6 +7623,34 @@ function Test-DhcpKeyboard {
         $null = Wait-Until { Find-DhcpRailItem 'Nord – Postes' 'Button' } 5 150
         if (-not (Find-DhcpRailItem 'Nord – Postes' 'Button')) { $problems.Add('Espace then Entrée in the dialog does not add DHCP-NORD') }
     }
+
+    Invoke-Check 'DHCP: → on the edge of the list of servers widens it, by 16 each time' {
+        param($problems)
+        $before = (Find-Control 'dhcp_splitter').Current.BoundingRectangle
+        (Find-Control 'dhcp_splitter').SetFocus()
+        for ($i = 0; $i -lt 5; $i++) { Send-Key 0x27 }
+        # The edge is 16 wide too: its own width is the measure, whatever the screen's scale.
+        $moved = ((Find-Control 'dhcp_splitter').Current.BoundingRectangle.Left - $before.Left) / $before.Width
+        if ([Math]::Abs($moved - 5) -gt 0.2) { $problems.Add("five times → moves it by $([Math]::Round($moved, 2)) times 16") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-liste-large' }
+    }
+}
+
+function Test-DhcpRailKept {
+    # Started again after Test-DhcpKeyboard, which left the list of servers 80 wider: 380.
+    Invoke-Check 'DHCP: the list of servers is as wide as it was when Repère closed' {
+        param($problems)
+        Show-DhcpPage
+        $saved = (Read-SavedSetting 'apparence.json').DhcpRailWidth
+        if ($saved -ne 380) { $problems.Add("apparence.json holds DhcpRailWidth = $saved") }
+        $splitter = (Find-Control 'dhcp_splitter').Current.BoundingRectangle
+        $wide = ($splitter.Left - (Find-Control 'dhcp_query').Current.BoundingRectangle.Left) / $splitter.Width
+        # The search box starts some 50 into the list: at 300 this would be 16 at most.
+        if ($wide -lt 18) { $problems.Add("the list opens $([Math]::Round($wide * 16)) wide from its search box") }
+        # Back to 300, for the sessions after this one: apparence.json stays from one to the next.
+        (Find-Control 'dhcp_splitter').SetFocus()
+        for ($i = 0; $i -lt 5; $i++) { Send-Key 0x25 }
+    }
 }
 
 function Test-DhcpNoFqdn {
@@ -10937,6 +10965,7 @@ try {
         $env:REPERE_FAKEAD_DHCP_NOFQDN = '40'
         try {
             Start-App
+            Test-DhcpRailKept
             Test-DhcpNoFqdn
             Stop-App
         }
