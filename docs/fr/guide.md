@@ -227,18 +227,17 @@ L'étendue choisie montre sa plage, la durée de ses baux, et ses baux, réserva
 | **Nom** | Le nom que l'appareil s'est donné |
 | **Adresse IP**, **Adresse MAC** | |
 | **Expire** | Quand le bail se termine |
-| **Emplacement AD** | L'OU de l'ordinateur de ce nom (précédée de son domaine quand la forêt en a plusieurs), avec **· Désactivé** s'il l'est, ou **Absent d'AD** |
 
-**Colonnes** masque l'**Emplacement AD** et ajoute **Nom d'hôte**, **Description**, **Serveur** et **Étendue**.
-
-Repère cherche l'ordinateur par le nom d'hôte du bail (d'abord dans le domaine du serveur DHCP), et par son compte : un ordinateur renommé dans l'AD seulement est trouvé. L'**Emplacement AD** reste vide pour un bail sans nom utilisable (aucun, ou le **BAD_ADDRESS** d'une adresse refusée), et quand l'AD ne répond pas : la barre sous la grille le dit (**Emplacement AD non lu : …**).
-
-> **L'Emplacement AD ne prouve pas l'identité d'un appareil.** Il suit le nom que l'appareil s'est donné, et un appareil peut emprunter le nom d'un autre ordinateur.
+**Colonnes** ajoute **Nom d'hôte**, **Description**, **Serveur** et **Étendue**.
 
 Sur une ligne :
 
-- **Ouvrir l'ordinateur**, ou un double-clic, ouvre les **Propriétés** de l'ordinateur, quand l'AD le connaît.
+- **Ouvrir l'ordinateur**, ou un double-clic, cherche dans l'AD l'ordinateur de ce nom et ouvre ses **Propriétés**. Si l'AD n'en a aucun, la barre du bas le dit. Un bail sans nom utilisable (aucun, ou le **BAD_ADDRESS** d'une adresse refusée) n'a pas d'ordinateur à ouvrir.
 - Le clic droit propose aussi **Copier** : l'adresse IP (Ctrl+C), l'adresse MAC, le nom ou les lignes (Ctrl+Maj+C).
+
+Repère cherche l'ordinateur par le nom d'hôte du bail (d'abord dans le domaine du serveur DHCP), et par son compte : un ordinateur renommé dans l'AD seulement est trouvé.
+
+> **Le nom ne prouve pas l'identité d'un appareil.** C'est celui que l'appareil s'est donné, et un appareil peut emprunter le nom d'un autre ordinateur.
 
 **Filtrer les résultats** garde les lignes qui contiennent un texte, et **Filtres** filtre une colonne. **Exporter** enregistre en CSV les lignes affichées. Un export liste l'adresse MAC et le nom de chaque appareil : gardez-le là où seule votre équipe peut le lire.
 

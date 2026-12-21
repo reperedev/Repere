@@ -5,7 +5,8 @@
 # or for the servers in failover with each other (one entry for the pair), which lists its scopes, each with how full it
 # is, and Ajouter des serveurs…, which picks others among those AD authorizes: a site with many servers isn't read all at
 # once. A site with one or two has them all, with nothing to add (Test-DhcpSmallSite). On the right, the scope chosen (or the search's results): its figures, a Baux / Réservations choice, the
-# actions and the grid. Ouvrir l'ordinateur opens the Propriétés of the computer a row's name is in AD (ComputerDetails.ps1).
+# actions and the grid. Ouvrir l'ordinateur looks a row's name up in AD, that one only, and opens its Propriétés
+# (ComputerDetails.ps1).
 #
 # What's shown is always worked out from what was read (Dhcp.ps1's cache, DhcpPage's own state): every read, when it ends,
 # only adds to the cache and draws the page again (Update-DhcpView), so a late answer can't put the page in a state it
@@ -28,7 +29,7 @@
 # The filter box is the page's, one for both, and its text is each one's Filter. Count is what draws the count and the empty
 # grid, which here also says the scope.
 $script:DhcpLeasePage = @{
-    Root = $null; Prefix = 'dhcp'; Rows = $null; View = $null; NameRows = $null; Filter = ''; MultiDomain = $false; Errors = $null
+    Root = $null; Prefix = 'dhcp'; Rows = $null; View = $null; Filter = ''; MultiDomain = $false; Errors = $null
     Setting = 'DhcpLeaseColumns'; SearchSetting = 'DhcpLeases'; Hidden = 'HostName', 'Description', 'Server', 'ScopeName'
     Forced = { if ($script:DhcpPage.Query) { 'Server', 'ScopeName' } }
     Count = 'Update-DhcpCount'
@@ -46,7 +47,7 @@ $script:DhcpLeasePage = @{
     Columns = @{ ByKey = [ordered]@{}; Shown = @{}; Items = @{}; Default = $null; Loaded = ''; Updating = $false; Menu = $null }
 }
 $script:DhcpReservationPage = @{
-    Root = $null; Prefix = 'dhcpr'; Rows = $null; View = $null; NameRows = $null; Filter = ''; MultiDomain = $false; Errors = $null
+    Root = $null; Prefix = 'dhcpr'; Rows = $null; View = $null; Filter = ''; MultiDomain = $false; Errors = $null
     Setting = 'DhcpReservationColumns'; SearchSetting = 'DhcpReservations'; Hidden = 'Server', 'ScopeName'
     Forced = { if ($script:DhcpPage.Query) { 'Server', 'ScopeName' } }
     Count = 'Update-DhcpCount'
@@ -71,10 +72,6 @@ $script:DhcpReservationPage = @{
 #   Query, Typed           the search under way (trimmed) and the box's text, which becomes the query after a pause.
 #   Queue, Epoch, Plan     the reads to make (New-DhcpQueue); the count of Actualiser's, a read of an earlier one is dropped;
 #                          what Actualiser reads again (Get-DhcpRefreshPlan).
-#   ADCache, ADPending, ADProblems   AD's answer for each name (a hashtable, so whatever its case), the names being asked, the
-#                          domains that failed.
-#   ADBusy, ADWanted       a lookup of AD is under way (only one at a time: a broad search draws its rows again every second and
-#                          would otherwise take all the search runspaces), and another was asked for meanwhile.
 #   ReadVersion, Model, RailKey      what changed since the rows were worked out (Get-DhcpViewRow keeps them while it
 #                          hasn't), and the rail's structure as last built, so a read that changes none of it builds
 #                          nothing again.
@@ -93,20 +90,20 @@ $script:DhcpReservationPage = @{
 #   SearchTimer, FilterTimer         the pause before a search starts; the one before a long list is filtered.
 #   RowsAt, RowTimer       when the grid's rows were last replaced, and the one-shot timer that brings the rows a search found
 #                          meanwhile (Test-DhcpRowRedraw).
+#   ViewAt, ViewTimer      when the page was last drawn whole (a Stopwatch timestamp), and the one-shot timer that draws it for the
+#                          scopes a search read meanwhile (Update-DhcpViewSoon).
 #   Timing                 how long the search or the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
 #   InQueue, QueueAgain, ViewAgain   Invoke-DhcpQueue is running (a start that fails is handled inside it, which asks for the
 #                          queue again: that only says another round is wanted), and a redraw asked meanwhile, made once it's done.
 #   SplitterFocus          what had the keys when the mouse took the rail's edge, which gets them back (Initialize-DhcpRailSize).
-#   Leases, Reservations   the two grids' pages; each also has NameRows, the rows it shows by the name AD is asked for
-#                          (Get-DhcpNameRow).
+#   Leases, Reservations   the two grids' pages.
 $script:DhcpPage = @{
     Root = $null; Shown = $false; Started = $false; Mode = 'Leases'
     ModuleProblem = ''; ListProblem = ''; ListReading = $false; Servers = @(); NoFqdn = @(); Saved = @(); Added = @(); ChoiceRead = $false
     Groups = @(); Selected = $null; Query = ''; Typed = ''
     Queue = $null; Epoch = 0; Plan = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false
-    ADCache = @{}; ADPending = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); ADProblems = @(); ADBusy = $false; ADWanted = $false
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFind = ''; RailFocus = $null; RailPinned = $null; ScopeWords = $null
-    SearchMemo = @{ Query = ''; ByScope = @{} }; SearchTimer = $null; FilterTimer = $null; RowsAt = [datetime]::MinValue; RowTimer = $null; Timing = $null
+    SearchMemo = @{ Query = ''; ByScope = @{} }; SearchTimer = $null; FilterTimer = $null; RowsAt = [datetime]::MinValue; RowTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null
     SplitterFocus = $null
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
@@ -175,26 +172,6 @@ $script:DhcpGridCommonXaml = @'
             <DataGridTextColumn Header="Adresse IP" Binding="{Binding IPAddress}" SortMemberPath="AddressKey" Width="125" MinWidth="105" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:IPAddress@--></DataGridTextColumn>
             <DataGridTextColumn Header="Adresse MAC" Binding="{Binding MAC}" SortMemberPath="MacKey" Width="155" MinWidth="140" FontFamily="Consolas" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:MAC@--></DataGridTextColumn>
 <!--@EXTRACOLUMNS@-->
-            <DataGridTemplateColumn Header="Emplacement AD" SortMemberPath="ADText" Width="1.6*" MinWidth="130"><!--@CELL:ADText@-->
-              <DataGridTemplateColumn.CellTemplate>
-                <DataTemplate>
-                  <!-- Where the name is in AD, once looked up: « … » meanwhile, nothing for a name there's none to look up, muted for
-                       a computer AD doesn't have, in red for a disabled one. -->
-                  <TextBlock>
-                    <TextBlock.Style>
-                      <Style TargetType="TextBlock" BasedOn="{StaticResource Grid.Text}">
-                        <Setter Property="Text" Value="{Binding ADText}"/><Setter Property="ToolTip" Value="{Binding ADText}"/>
-                        <Style.Triggers>
-                          <DataTrigger Binding="{Binding ADKind}" Value=""><Setter Property="Text" Value="…"/><Setter Property="Foreground" Value="{DynamicResource R.Faint}"/><Setter Property="ToolTip" Value="{x:Null}"/></DataTrigger>
-                          <DataTrigger Binding="{Binding ADKind}" Value="Absent"><Setter Property="Foreground" Value="{DynamicResource R.Muted}"/><Setter Property="FontStyle" Value="Italic"/></DataTrigger>
-                          <DataTrigger Binding="{Binding ADKind}" Value="Disabled"><Setter Property="Foreground" Value="{DynamicResource R.DangerText}"/></DataTrigger>
-                        </Style.Triggers>
-                      </Style>
-                    </TextBlock.Style>
-                  </TextBlock>
-                </DataTemplate>
-              </DataGridTemplateColumn.CellTemplate>
-            </DataGridTemplateColumn>
             <DataGridTextColumn Header="Serveur" Binding="{Binding Server}" SortMemberPath="Server" Width="*" MinWidth="110" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:Server@--></DataGridTextColumn>
             <DataGridTextColumn Header="Étendue" Binding="{Binding ScopeName}" SortMemberPath="ScopeName" Width="*" MinWidth="110" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:ScopeName@--></DataGridTextColumn>
           </DataGrid.Columns>
@@ -278,12 +255,10 @@ function Get-DhcpNoFqdnXaml([string]$Id) {
 }
 
 function Get-DhcpCellStyleXaml([string]$Column, [string]$Property) {
-    # The style of a column's cells: what a screen reader says of one, the text it shows (« — » for none, « … » for a name AD
-    # wasn't asked for yet). Without it, WPF says every property of the row's object. $Column: DataGridTextColumn or
-    # DataGridTemplateColumn.
-    $waiting = if ($Property -eq 'ADText') { '<DataTrigger Binding="{Binding ADKind}" Value=""><Setter Property="AutomationProperties.Name" Value="…"/></DataTrigger>' }
+    # The style of a column's cells: what a screen reader says of one, the text it shows (« — » for none). Without it, WPF
+    # says every property of the row's object. $Column: DataGridTextColumn or DataGridTemplateColumn.
     "<$Column.CellStyle><Style TargetType=`"DataGridCell`" BasedOn=`"{StaticResource Grid.Cell}`"><Setter Property=`"AutomationProperties.Name`" Value=`"{Binding $Property}`"/>" +
-    "<Style.Triggers><DataTrigger Binding=`"{Binding $Property}`" Value=`"`"><Setter Property=`"AutomationProperties.Name`" Value=`"—`"/></DataTrigger>$waiting</Style.Triggers></Style></$Column.CellStyle>"
+    "<Style.Triggers><DataTrigger Binding=`"{Binding $Property}`" Value=`"`"><Setter Property=`"AutomationProperties.Name`" Value=`"—`"/></DataTrigger></Style.Triggers></Style></$Column.CellStyle>"
 }
 
 function Get-DhcpGridXaml {
@@ -328,8 +303,6 @@ $script:DhcpPageXamlTemplate = @'
             <TextBlock x:Name="dhcp_time" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="4,0,0,0"/>
             <TextBlock x:Name="dhcpr_time" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="4,0,0,0"/>
           </StackPanel>
-          <!-- The domains AD couldn't answer for: the names of their computers aren't looked up, which the column leaves empty. -->
-          <TextBlock x:Name="dhcp_ad_note" Grid.Column="1" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
           <TextBlock Grid.Column="2" Margin="16,0,0,0" Style="{StaticResource Txt.Faint}" FontSize="12" Text="Clic droit sur une ligne : toutes les actions"/>
         </Grid>
       </Border>
@@ -411,7 +384,7 @@ $script:DhcpPageXamlTemplate = @'
               <TextBlock x:Name="dhcp_subtitle" Style="{StaticResource Txt.Muted}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
             <TextBlock x:Name="dhcp_selection" Grid.Column="1" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="12,0,0,0" Text="Aucune sélection"/>
-            <Button x:Name="dhcp_open" Grid.Column="2" Height="{DynamicResource R.ControlHeight}" Margin="12,0,0,0" IsEnabled="False" ToolTip="Les Propriétés de l'ordinateur de cette ligne (double-clic)" ToolTipService.ShowOnDisabled="True">
+            <Button x:Name="dhcp_open" Grid.Column="2" Height="{DynamicResource R.ControlHeight}" Margin="12,0,0,0" IsEnabled="False" ToolTip="Les Propriétés de l'ordinateur de ce nom dans l'AD (double-clic)" ToolTipService.ShowOnDisabled="True">
               <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ouvrir l'ordinateur" Margin="8,0,0,0"/></StackPanel>
             </Button>
             <Button x:Name="dhcp_copy" Grid.Column="3" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'adresse IP (Ctrl+C)" AutomationProperties.Name="Copier l'adresse IP">{{icon:copy}}</Button>
@@ -950,80 +923,6 @@ function Register-DhcpNoFqdnMore($Panel) {
         })
 }
 
-function Get-DhcpNameRow {
-    # The rows a grid shows that AD hasn't been asked about (ADKind ''), by the name AD is asked for (the row's LookupName,
-    # whatever its case): what an AD answer fills, so that an answer for 50 names touches the rows of those 50 names and not
-    # every row on show (56,000 rows took 2 s). A name's value is its row, or a list of them when several leases have it.
-    # Made once for the rows a grid is given (Set-DhcpRow), not at each redraw. The rows Dhcp.ps1 builds have their
-    # LookupName; a hand-made one is worked out (Get-DhcpRowName). A row is read as the properties it has, never through
-    # PSObject.Properties, which builds each row a member table of its own (3.7 KB). The loop calls no method and no
-    # function: each costs as much as the rest of the loop's work (20,000 rows: 28 ms, with a list made for each name 670).
-    param([object[]]$Rows = @())
-    $index = @{}
-    # No row, no property to read: strict mode would list that as an error.
-    if (-not $Rows) { return , $index }
-    $known = $true
-    try { $null = $Rows.LookupName } catch { $known = $false }
-    foreach ($row in $Rows) {
-        if ($row.ADKind) { continue }
-        $name = if ($known) { $row.LookupName } else { Get-DhcpRowName $row }
-        if (-not $name) { continue }
-        $held = $index[$name]
-        if ($null -eq $held) { $index[$name] = $row }
-        elseif ($held -is [System.Collections.Generic.List[object]]) { $held.Add($row) }
-        else { $index[$name] = [System.Collections.Generic.List[object]]::new([object[]]@($held, $row)) }
-    }
-    , $index
-}
-
-function Set-DhcpADMatch {
-    # Fills the rows not looked up yet (ADKind '') from AD's answers ($Cache, by name, a hashtable: whatever its case):
-    # their ADText, ADKind and ADComputer, and their Text, which has the AD location. $Index is the rows by name
-    # (Get-DhcpNameRow). $Name says which names to look at (those AD has just answered); without it the shorter of the
-    # answers and the names on show is walked. Returns how many rows were filled. A row's Text is what Get-DhcpRowText
-    # gives, which ends with the AD location in lower case, and the row had none: so it's added to it, not worked out again
-    # for each row (20,000 rows: 300 ms less).
-    param($Index, [hashtable]$Cache, [string[]]$Name)
-    $filled = 0
-    if (-not $Index -or -not $Index.Count -or -not $Cache.Count) { return $filled }
-    $names = if ($PSBoundParameters.ContainsKey('Name')) { $Name } elseif ($Cache.Count -lt $Index.Count) { @($Cache.Keys) } else { @($Index.Keys) }
-    foreach ($each in $names) {
-        $held = $Index[$each]
-        if ($null -eq $held) { continue }
-        $match = $Cache[$each]
-        if (-not $match) { continue }
-        $kind = $match.ADKind
-        $text = $match.ADText
-        $computer = $match.ADComputer
-        $added = if ($text) { ' ' + $text.ToLowerInvariant() } else { '' }
-        foreach ($row in $(if ($held -is [System.Collections.Generic.List[object]]) { $held } else { , $held })) {
-            if ($row.ADKind) { continue }
-            $row.ADText = $text
-            $row.ADKind = $kind
-            $row.ADComputer = $computer
-            $row.Text += $added
-            $filled++
-        }
-    }
-    $filled
-}
-
-function Get-DhcpADName {
-    # The names to ask AD for: those of the rows (their LookupName), once each whatever its case, left out when AD already
-    # answered ($Cache) or is being asked ($Pending). Worked out with sets and the rows' LookupName read as a
-    # whole: a PowerShell loop over the rows took 575 ms for a scope of 20,000 leases, this 15 ms. Every name asked ends in
-    # the cache (Complete-DhcpADLookup), so a row already looked up has its name there and is left out with it.
-    param([object[]]$Rows = @(), [hashtable]$Cache, $Pending)
-    if (-not $Rows) { return }
-    $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    try { $names.UnionWith([string[]]@($Rows.LookupName)) }
-    catch { foreach ($row in $Rows) { $name = Get-DhcpRowName $row; if ($name) { $null = $names.Add($name) } } }
-    $null = $names.Remove('')
-    $names.ExceptWith([string[]]@($Cache.Keys))
-    $names.ExceptWith($Pending)
-    $names
-}
-
 function Get-DhcpEmptyText {
     # Why the grid has no row, in one line (or nothing when it has some). $State: Mode, Searching, Query, Names (the servers
     # added), Scope (the scope chosen), Read (its read, or nothing when not read), Filtered (rows exist but the filter
@@ -1293,83 +1192,18 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
         if (-not $handled) { try { Invoke-DhcpQueue } catch { Write-Verbose "DHCP queue: $($_.Exception.Message)" } }
     }
     $page.ReadVersion++
-    # The groups are made from the servers' reads only (Merge-DhcpServerScope): a scope's read changes none of them, and
-    # ReadVersion, raised above, is what makes the view work out its rows again.
-    if ($Item.Kind -eq 'Server') { Update-DhcpGroup }
-    Update-DhcpWork
-    Update-DhcpView
-}
-
-# ---- AD: where a lease's name is. ----
-
-function Start-DhcpADLookup([object[]]$Rows) {
-    # Asks AD for the names of rows not looked up yet, on the search runspaces, all in one read (Read-DhcpADMatch groups them
-    # by domain and by batch): the grid says « … » for them meanwhile. Names AD already answered, or is being asked, aren't.
-    # One lookup at a time for the page: a broad search draws its rows again every second, and a lookup for each would take
-    # all the search runspaces. While one is under way the next is only remembered (ADWanted): when it ends, one is made for
-    # the rows shown then.
-    $page = $script:DhcpPage
-    $names = @(Get-DhcpADName $Rows $page.ADCache $page.ADPending)
-    if (-not $names.Count) { return }
-    if ($page.ADBusy) { $page.ADWanted = $true; return }
-    $page.ADBusy = $true
-    $page.ADPending.UnionWith([string[]]$names)
-    $queries = [Math]::Ceiling($names.Count / [double][Math]::Max(1, $script:DhcpADBatchSize)) + @($script:domainList).Count
-    $seconds = Get-DhcpTimeout Match -Count $queries
-    $arguments = @($names, $script:domainList, $script:defaultDomain, (Get-Date).Date, $script:SpecsCollectorPath)
-    # Timing and At: the timing the lookup is made for and when it started, for the time's tooltip (Show-DhcpTiming).
-    $context = @{ Epoch = $page.Epoch; Names = $names; Seconds = $seconds; Timing = $page.Timing; At = [System.Diagnostics.Stopwatch]::GetTimestamp() }
-    try {
-        Start-BackgroundRead -Command 'Read-DhcpADMatch' -Arguments $arguments -Functions (Get-DhcpReadFunction) -Variables (Get-DhcpReadVariable) `
-            -Timeout $seconds -Context $context `
-            -OnDone { param($context, $result, $problem, $timedOut) Complete-DhcpADLookup $context $result $problem $timedOut }
+    if ($Item.Kind -eq 'Server') {
+        # The groups are made from the servers' reads (Merge-DhcpServerScope), and its scopes may be ones to read.
+        Update-DhcpGroup
+        Update-DhcpWork
+        Update-DhcpView
+        return
     }
-    catch { Complete-DhcpADLookup $context $null $_.Exception.Message $false }
-}
-
-function Complete-DhcpADLookup($Context, $Result, $Problem, [bool]$TimedOut) {
-    # AD's answer: kept by name until Actualiser, put in the rows shown, and the grid told to draw them again. A name AD
-    # didn't answer for (its domain failed, the read ran out of time) is kept as not looked up, ADKind Unread, so it's
-    # not asked again and again; the reason is in the bar under the grid.
-    # An answer of before an Actualiser touches nothing: not even the names being asked, which Actualiser forgot and which
-    # are the new lookup's if they're there.
-    $page = $script:DhcpPage
-    if ($Context.Epoch -ne $page.Epoch) { return }
-    # The lookup's time, if it was made for the timing under way: one runs at a time, so their times add up.
-    if ($Context['Timing'] -and [object]::ReferenceEquals($Context.Timing, $page.Timing)) {
-        $page.Timing.AD += [long][System.Diagnostics.Stopwatch]::GetElapsedTime([long]$Context.At).TotalMilliseconds
-        $page.Timing.ADCount++
-    }
-    $page.ADBusy = $false
-    $wanted = $page.ADWanted
-    $page.ADWanted = $false
-    $page.ADPending.ExceptWith([string[]]@($Context.Names))
-    $problems = [System.Collections.Generic.List[string]]::new()
-    if ($Result -and $Result.PSObject.Properties['Matches']) {
-        foreach ($match in @($Result.Matches)) { $page.ADCache[$match.Name] = $match }
-        foreach ($each in @($Result.Problems)) { if ($each) { $problems.Add([string]$each) } }
-    }
-    else {
-        $problems.Add($(if ($TimedOut) { Get-DhcpTimeoutReason $Context.Seconds } else { ConvertTo-FrenchError "$Problem" }))
-    }
-    foreach ($name in $Context.Names) {
-        if ($null -eq $page.ADCache[$name]) {
-            $page.ADCache[$name] = [pscustomobject]@{ Name = $name; ADKind = 'Unread'; ADText = ''; ADComputer = $null }
-        }
-    }
-    foreach ($each in $problems) { if ($each -notin $page.ADProblems) { $page.ADProblems += $each } }
-    if (-not $page.Root) { return }
-    # The rows of both grids, those on show or not: the one that isn't shown keeps its rows (switching back to it replaces
-    # nothing), and would stay at « … » for good if only the grid on show were filled. Only the rows of the names answered.
-    $active = Get-DhcpPageActive
-    foreach ($grid in $page.Leases, $page.Reservations) {
-        if (Set-DhcpADMatch $grid.NameRows $page.ADCache ([string[]]@($Context.Names))) { Update-DhcpGridCell $grid }
-    }
-    Update-DhcpADNote
-    Update-DhcpAction
-    if ($wanted) { Start-DhcpADLookup @($active.Rows) }
-    # The last lookup is done: its time joins the tooltip.
-    if (-not $page.ADBusy) { Show-DhcpTiming -TipOnly }
+    # A scope's read changes no group and gives nothing more to read: only the server's next read starts. Update-DhcpWork
+    # would look at every scope again for nothing, at each scope's arrival, and so would a redraw for each: a search of 300
+    # scopes kept the window busy 13 seconds. ReadVersion, raised above, is what makes the view work out its rows again.
+    Invoke-DhcpQueue
+    Update-DhcpViewSoon $Item
 }
 
 # ---- What's shown. ----
@@ -1478,6 +1312,29 @@ function Update-DhcpView {
     Set-DhcpNoFqdnNote $root.FindName('dhcp_nofqdn') $page.NoFqdn
     Update-DhcpGrid
     Update-DhcpFooter
+    # Taken once it's drawn, as RowsAt is: a page that takes long to draw leaves the window that long before the next.
+    $page.ViewTimer.Stop()
+    $page.ViewAt = [System.Diagnostics.Stopwatch]::GetTimestamp()
+}
+
+function Update-DhcpViewSoon($Item) {
+    # The page drawn again after a scope's read ($Item): at once when it's the last one, or the scope shown, else at most
+    # four times a second. The rail alone goes over every scope, so with hundreds to read a redraw for each would leave
+    # the window no time for anything else. What came meanwhile is drawn by the timer.
+    $page = $script:DhcpPage
+    if (-not $page.Root) { return }
+    $shown = -not $page.Query -and $Item.Key -eq "scope|$($page.Selected)"
+    $left = 250 - [System.Diagnostics.Stopwatch]::GetElapsedTime([long]$page.ViewAt).TotalMilliseconds
+    if ($shown -or $left -le 0 -or -not @(Get-DhcpQueueBusy $page.Queue).Count) { Update-DhcpView; return }
+    if ($page.ViewTimer.IsEnabled) { return }
+    $page.ViewTimer.Interval = [timespan]::FromMilliseconds([Math]::Max(10, $left))
+    $page.ViewTimer.Start()
+}
+
+function Update-DhcpViewLate {
+    # The timer's tick: the page with what has been read since it was last drawn.
+    $script:DhcpPage.ViewTimer.Stop()
+    Update-DhcpView
 }
 
 function Get-DhcpRailStructure {
@@ -1972,7 +1829,7 @@ function Update-DhcpGrid {
     $root.FindName('dhcp_mode_leases').Content = if ($null -ne $leasesCount) { (Tr 'Baux ({0})') -f $leasesCount.ToString('N0', (Get-TextCulture)) } else { Tr 'Baux' }
     $root.FindName('dhcp_mode_reservations').Content = if ($null -ne $reservationsCount) { (Tr 'Réservations ({0})') -f $reservationsCount.ToString('N0', (Get-TextCulture)) } else { Tr 'Réservations' }
     # The rows: while a search still has scopes to read, at most once a second (the rail, the counts and the footer follow
-    # every arrival, which is cheap), else at once. The time a redraw is made is taken when it's done: a redraw of 56,000
+    # more closely: Update-DhcpViewSoon), else at once. The time a redraw is made is taken when it's done: a redraw of 56,000
     # rows takes seconds, and the second to wait is from its end (taken before, the next arrival would find it already past
     # and redraw too, for every arrival).
     $now = [datetime]::Now
@@ -2025,16 +1882,15 @@ function Clear-DhcpTime {
 # As on the other pages, « en 1 234 ms » after the count, with where the time went in its tooltip. What's timed is a search
 # (from its start to when every scope it looks in has been read and its rows are shown) or a scope chosen (until its leases
 # are shown). The servers' reads queue one behind another, so each server's line says when its last read came in, counted
-# from the start, rather than how long its reads took: what the user waited for. AD's lookup of the rows' names comes after
-# the rows show, so it isn't in the time; its own is added to the tooltip when it's done.
+# from the start, rather than how long its reads took: what the user waited for.
 
 function New-DhcpTiming([string]$Key) {
     # Key: what's timed, « search|text » or « scope|key » (Start-DhcpTiming), '' when it's not known yet. Arrived: when each
-    # read came in, by its queue key, in ms from the start. Total and Grid: the time, and the last redraw's. AD, ADCount:
-    # AD's lookups' time and number. Servers: the tooltip's lines once it's done (Get-DhcpTimingServer).
+    # read came in, by its queue key, in ms from the start. Total and Grid: the time, and the last redraw's. Servers: the
+    # tooltip's lines once it's done (Get-DhcpTimingServer).
     @{
         Key = $Key; Start = [System.Diagnostics.Stopwatch]::GetTimestamp(); Arrived = @{}; Done = $false
-        Total = [long]0; Grid = [long]0; AD = [long]0; ADCount = 0; Servers = @()
+        Total = [long]0; Grid = [long]0; Servers = @()
     }
 }
 
@@ -2115,10 +1971,10 @@ function Get-DhcpTimingServer {
     }
 }
 
-function Get-DhcpTimingTable($Timing, [string]$Mode, [bool]$WithAD) {
+function Get-DhcpTimingTable($Timing, [string]$Mode) {
     # The tooltip's table, as Get-SearchTimingTable makes the other pages' (New-SearchTimingTip draws both): each group's
-    # time, scopes and rows (Baux or Réservations, the grid shown's), the grid's time, then AD's lookup when it's done
-    # ($WithAD) and there was one. Lines: the same as sentences, for screen readers.
+    # time, scopes and rows (Baux or Réservations, the grid shown's), then the grid's time. Lines: the same as sentences,
+    # for screen readers.
     $culture = Get-TextCulture
     $leases = $Mode -eq 'Leases'
     $format = if ($leases) { Tr '{0} : DHCP {1}, étendues : {2}, baux : {3}' } else { Tr '{0} : DHCP {1}, étendues : {2}, réservations : {3}' }
@@ -2133,14 +1989,8 @@ function Get-DhcpTimingTable($Timing, [string]$Mode, [bool]$WithAD) {
     }
     $grid = ([long]$Timing.Grid).ToString('N0', $culture)
     $lines.Add(((Tr 'Grille : {0} ms') -f $grid))
-    $extra = @()
-    if ($WithAD -and $Timing.ADCount) {
-        $ad = ([long]$Timing.AD).ToString('N0', $culture)
-        $extra = @([pscustomobject]@{ Name = Tr 'Emplacement AD'; Text = "$ad ms" })
-        $lines.Add(((Tr 'Emplacement AD : {0} ms') -f $ad))
-    }
     $rowsName = if ($leases) { Tr 'Baux' } else { Tr 'Réservations' }
-    [pscustomobject]@{ Columns = @('DHCP', (Tr 'Étendues'), $rowsName); Domains = $domains.ToArray(); Grid = "$grid ms"; Extra = $extra; Lines = $lines.ToArray() }
+    [pscustomobject]@{ Columns = @('DHCP', (Tr 'Étendues'), $rowsName); Domains = $domains.ToArray(); Grid = "$grid ms"; Lines = $lines.ToArray() }
 }
 
 function Get-DhcpTimingText($Timing) {
@@ -2149,17 +1999,13 @@ function Get-DhcpTimingText($Timing) {
 }
 
 function Show-DhcpTiming {
-    # The time after the count of the grid shown, with its table in the tooltip, once the timing is done. -TipOnly, when AD's
-    # lookup ends: the tooltip again, with its time, if the time is still what's there (an export's line replaces it).
-    param([switch]$TipOnly)
+    # The time after the count of the grid shown, with its table in the tooltip, once the timing is done.
     $page = $script:DhcpPage
     $timing = $page.Timing
     if (-not $page.Root -or -not $timing -or -not $timing.Done) { return }
     $time = $page.Root.FindName("$((Get-DhcpPageActive).Prefix)_time")
-    $text = Get-DhcpTimingText $timing
-    if ($TipOnly -and $time.Text -cne $text) { return }
-    $time.Text = $text
-    Set-SearchTimingTip $time (Get-DhcpTimingTable $timing $page.Mode (-not $page.ADBusy))
+    $time.Text = Get-DhcpTimingText $timing
+    Set-SearchTimingTip $time (Get-DhcpTimingTable $timing $page.Mode)
 }
 
 function Update-DhcpRowLate {
@@ -2180,15 +2026,12 @@ function Test-DhcpSameRow([object[]]$Rows, $Current) {
 
 function Set-DhcpRow([object[]]$Rows) {
     # Gives the grid shown its rows, all at once (Set-PageRow), with what the user had selected still selected and the grid
-    # scrolled where it was, so a search that grows doesn't throw the user back to the top. The rows' AD columns are filled
-    # from what AD already answered, and what it didn't is asked. The rows come from Dhcp.ps1's builders with their Text and
-    # their Late and Never, so nothing is made for each row here but the index by name that AD's answers fill them by.
+    # scrolled where it was, so a search that grows doesn't throw the user back to the top. The rows come from Dhcp.ps1's
+    # builders with their Text and their Late and Never, so nothing is made for each row here.
     $page = $script:DhcpPage
     $active = Get-DhcpPageActive
     $grid = $page.Root.FindName("$($active.Prefix)_grid")
     Clear-DhcpTime
-    $active.NameRows = Get-DhcpNameRow $Rows
-    $null = Set-DhcpADMatch $active.NameRows $page.ADCache
     $selected = @($grid.SelectedItems | ForEach-Object { $_ })
     $offset = Get-DhcpGridScroll $grid
     Set-PageRow $active $Rows
@@ -2198,7 +2041,6 @@ function Set-DhcpRow([object[]]$Rows) {
     }
     if ($offset) { Set-DhcpGridScroll $grid $offset }
     Update-DhcpAction
-    Start-DhcpADLookup $Rows
 }
 
 function Find-DhcpScrollViewer($Element) {
@@ -2221,15 +2063,6 @@ function Set-DhcpGridScroll($Grid, [double]$Offset) {
     if ($viewer) { $viewer.ScrollToVerticalOffset($Offset) }
 }
 
-function Update-DhcpGridCell($Page) {
-    # The grid drawn again after AD's names filled the rows' cells (a row isn't told when a property changes), with its
-    # selection and scroll as they were: the view's refresh keeps the first, the offset is put back.
-    $grid = $script:DhcpPage.Root.FindName("$($Page.Prefix)_grid")
-    $offset = Get-DhcpGridScroll $grid
-    $Page.View.Refresh()
-    if ($offset) { Set-DhcpGridScroll $grid $offset }
-}
-
 function Update-DhcpCount($Page) {
     # The count under the grid and why the grid is empty, from the rows shown (after the filter box and the column filters):
     # « 17 baux · Postes · lu à 14:32 sur DHCP-01 », or a search's progress. Called by the page's own (Update-PageFilter's
@@ -2246,7 +2079,7 @@ function Update-DhcpCount($Page) {
     if ($dhcp.Query) {
         # Read counts the scopes that failed too (the search is done with them), so how many of them is said here: one hit
         # must not make a search of scopes that couldn't be read look complete. The time is of the oldest read that gave rows:
-        # what they say of expiry and of AD is as of then.
+        # what they say of expiry is as of then.
         $culture = Get-TextCulture
         $text += ' · ' + ((Tr 'étendues lues : {0} sur {1}') -f $model.Result.Read.ToString('N0', $culture), $model.Result.Total.ToString('N0', $culture))
         $unreadable = @($model.Result.Failed).Count
@@ -2303,25 +2136,14 @@ function Update-DhcpFooter {
     $page.Root.FindName('dhcp_rail_footer').Text = $text
 }
 
-function Update-DhcpADNote {
-    # The domains AD couldn't answer for, in a short muted line under the grid (the whole text in its tooltip), said by what
-    # isn't shown: the Emplacement AD column.
-    $page = $script:DhcpPage
-    $note = $page.Root.FindName('dhcp_ad_note')
-    if (-not $page.ADProblems.Count) { $note.Visibility = 'Collapsed'; return }
-    $note.Text = (Tr 'Emplacement AD non lu : {0}') -f ($page.ADProblems -join (Tr ' ; '))
-    $note.ToolTip = $note.Text
-    $note.Visibility = 'Visible'
-}
-
 function Update-DhcpAction {
-    # What can be done to the rows selected: Ouvrir l'ordinateur for one whose name AD has, the copies for any; and the
-    # selection said at the top right.
+    # What can be done to the rows selected: Ouvrir l'ordinateur for one with a name to look up in AD, the copies for any;
+    # and the selection said at the top right.
     $page = $script:DhcpPage
     $root = $page.Root
     if (-not $root) { return }
     $selected = Get-PageSelection (Get-DhcpPageActive)
-    $open = $selected.Count -eq 1 -and $null -ne $selected[0].ADComputer
+    $open = $selected.Count -eq 1 -and [bool](Get-DhcpRowName $selected[0])
     foreach ($name in 'dhcp_open', 'dhcp_menu_open', 'dhcpr_menu_open') { $root.FindName($name).IsEnabled = $open }
     foreach ($name in 'dhcp_copy', 'dhcp_menu_group_copy', 'dhcpr_menu_group_copy') { $root.FindName($name).IsEnabled = $selected.Count -gt 0 }
     $root.FindName('dhcp_selection').Text = switch ($selected.Count) {
@@ -2501,9 +2323,6 @@ function Set-DhcpMode([string]$Mode) {
     $root.FindName('dhcp_mode_leases').IsChecked = $leases
     $root.FindName('dhcp_mode_reservations').IsChecked = -not $leases
     Update-DhcpView
-    # The grid that comes on show may have names AD wasn't asked for (they were asked for the other's rows, and its own rows
-    # aren't replaced when they're the ones it had).
-    Start-DhcpADLookup @((Get-DhcpPageActive).Rows)
     # The filter box set both pages' Filter, but only the one that was shown was refreshed: this one is now.
     Update-PageFilter (Get-DhcpPageActive)
     # The same search's time, with this grid's rows in its tooltip.
@@ -2559,7 +2378,7 @@ function Clear-DhcpSearch {
 function Invoke-DhcpRefresh {
     # Actualiser: everything is read again, in the order the page needs it: the list of servers, then the servers added,
     # then the scopes whose leases were read before (what was on show comes back, not every scope). What was kept is
-    # forgotten first (Dhcp.ps1's cache, AD's answers), and the reads already under way are dropped when they end.
+    # forgotten first (Dhcp.ps1's cache), and the reads already under way are dropped when they end.
     $page = $script:DhcpPage
     $plan = Get-DhcpRefreshPlan $page.Servers $page.Added $page.Groups
     # A second Actualiser before the first one's reads are back finds nothing in the cache: the scopes the first one still
@@ -2574,13 +2393,6 @@ function Invoke-DhcpRefresh {
         }
     }
     Clear-DhcpCache
-    $page.ADCache = @{}
-    $page.ADPending.Clear()
-    $page.ADProblems = @()
-    # A lookup still under way isn't stopped: its answer is dropped when it ends (its epoch is the old one), and the new
-    # page may have a lookup of its own running by then, so two can run at once for a moment.
-    $page.ADBusy = $false
-    $page.ADWanted = $false
     # A read still under way keeps its server busy in the new queue until it ends (Complete-DhcpRead lets it go): one read
     # at a time for a server, Actualiser or not.
     $old = $page.Queue
@@ -2603,15 +2415,27 @@ function Invoke-DhcpRefresh {
     Start-DhcpTiming -Again
     # Whoever just installed the DHCP tools can press Actualiser: the module is looked for again, not after the minute.
     Reset-DhcpModuleCheck
-    if ($page.Root) { Update-DhcpADNote }
     Start-DhcpLoad
 }
 
 function Open-DhcpComputer {
-    # The Propriétés of the computer behind the row selected: the row AD's answer made for it (the Ordinateurs grid's own).
+    # The Propriétés of the computer the row selected is for. Its name is looked up in AD now, that one only, and never with
+    # the rows: a broad search has thousands of names, which would keep AD and the window busy for a column.
     $selected = Get-PageSelection (Get-DhcpPageActive)
-    if ($selected.Count -ne 1 -or $null -eq $selected[0].ADComputer) { return }
-    Show-ComputerDetail $selected[0].ADComputer $script:win $script:windowIcon
+    if ($selected.Count -ne 1) { return }
+    $name = Get-DhcpRowName $selected[0]
+    if (-not $name) { return }
+    Start-WindowRead -Kind 'DhcpComputer' -Target $name -Command 'Read-DhcpComputer' -Functions 'Get-DhcpLookupName' `
+        -Arguments @($name, $script:domainList, $script:defaultDomain, (Get-Date).Date, $script:SpecsCollectorPath) -Context @{ Name = $selected[0].Name } -OnDone {
+        param($context, $read, $problem)
+        $title = Tr 'Ouvrir l''ordinateur'
+        if ($problem -or -not $read) {
+            $reason = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
+            Show-ActionReport @((Tr '✖ {0} : {1}') -f $context.Name, $reason) -Title $title
+        }
+        elseif (-not $read.Computer) { Show-ActionNotice $title ((Tr '✖ {0} : aucun ordinateur de ce nom dans l''AD') -f $context.Name) }
+        else { Show-ComputerDetail $read.Computer $script:win $script:windowIcon }
+    }
 }
 
 function Copy-DhcpText([string]$Property) {
@@ -2776,6 +2600,8 @@ function Initialize-DhcpPage($HostControl) {
     $page.SearchTimer.Add_Tick({ Start-DhcpSearch })
     $page.RowTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.RowTimer.Add_Tick({ Update-DhcpRowLate })
+    $page.ViewTimer = [System.Windows.Threading.DispatcherTimer]::new()
+    $page.ViewTimer.Add_Tick({ Update-DhcpViewLate })
     $page.FilterTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.FilterTimer.Interval = [timespan]::FromMilliseconds(200)
     $page.FilterTimer.Add_Tick({
@@ -2790,11 +2616,11 @@ function Initialize-DhcpPage($HostControl) {
         $grid.View = [System.Windows.Data.CollectionViewSource]::GetDefaultView($grid.Rows)
         $script:SearchPages[$grid.Prefix] = $grid
         $control.Add_SelectionChanged({ Update-DhcpAction })
-        # A double-click on a row opens its computer, when AD has it (one on a header has no row behind it).
+        # A double-click on a row opens its computer (one on a header has no row behind it).
         $control.Add_MouseDoubleClick({
             $e = $args[1]
             $context = $e.OriginalSource.DataContext
-            if ($context -and $context.PSObject.Properties['ADComputer'] -and $context.ADComputer) { Open-DhcpComputer }
+            if ($context -and $context.PSObject.Properties['LookupName']) { Open-DhcpComputer }
         })
         $control.Add_PreviewKeyDown({
             param($grid, $e)
@@ -2808,15 +2634,6 @@ function Initialize-DhcpPage($HostControl) {
         })
         Initialize-GridText $control
         Initialize-PageColumn $grid
-        # The Emplacement AD header says what the match rests on. Its style is based on the grid's (which Initialize-PageColumn
-        # gave the columns' menu) and is the base of the funnel's styles, as a header's own style is (Initialize-ColumnFilter).
-        $adColumn = @($control.Columns | Where-Object { $_.SortMemberPath -eq 'ADText' })[0]
-        $adStyle = [System.Windows.Style]::new([System.Windows.Controls.Primitives.DataGridColumnHeader], $control.ColumnHeaderStyle)
-        $adStyle.Setters.Add([System.Windows.Setter]::new([System.Windows.FrameworkElement]::ToolTipProperty, (Tr 'Cherché d''après le nom que l''appareil s''est donné')))
-        $adColumn.HeaderStyle = $adStyle
-        $grid.ColumnFilter.Bases['ADText'] = $adStyle
-        foreach ($tag in 'Filter', 'Active') { $grid.ColumnFilter.Styles.Remove("ADText|$tag") }
-        Update-ColumnFilterHeader $grid.ColumnFilter
         $prefix = $grid.Prefix
         $root.FindName("$($prefix)_menu_open").Add_Click({ Open-DhcpComputer })
         $root.FindName("$($prefix)_menu_copy_ip").Add_Click({ Copy-DhcpText 'IPAddress' })

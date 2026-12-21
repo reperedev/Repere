@@ -114,9 +114,6 @@ Repère asks only the servers added, and there are none. Click **Add servers…*
 **"Server list can't be read: …"**
 AD didn't give the list of DHCP servers; the reason follows. Fix it, then click **Refresh**: otherwise Repère reads again after 5 minutes.
 
-**"AD location not read: …" under the grid**
-Repère couldn't read that domain's AD: the leases' AD location stays empty. **Refresh** tries again.
-
 **"Scope can't be read: …"**
 Reading this scope failed; the reason follows, one of those on this page.
 

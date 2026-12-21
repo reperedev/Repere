@@ -10,8 +10,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - Drag the right edge of the server list to widen it; it keeps its width from one session to the next.
   - The servers AD authorizes under an IP address or a short name are counted under the list of servers and under the one in **Add servers…** (**Show all** names them): Repère never asks them. Troubleshooting says how to authorize them under their FQDN.
   - As the server list scrolls, the server whose scopes you're going through stays at the top.
-  - Leases and reservations have an **AD location** column, shown by default (**Columns** hides it): the OU of the computer of that name (after its domain when the forest has several), with **Disabled**, or **Not in AD**.
-  - **Open computer**, or a double-click, opens its **Properties**. **Copy**, **Export**, **Columns**, **Filters** and **Filter results** work as on the other pages.
+  - **Open computer**, or a double-click, looks up the computer of that name in AD and opens its **Properties**. **Copy**, **Export**, **Columns**, **Filters** and **Filter results** work as on the other pages.
 - **A search finds an IP address, a MAC address (with or without separators) or a name** in the servers added. A full IP address reads only the scopes that can hold it. Its time follows the count of results, as on the other pages; its tooltip says when each server answered.
 - **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. **Show in DHCP** searches that address on the page; if the lease is under another name, the card says so: the DNS record is probably old.
 - **Repère only reads, and only when you ask**: nothing in the background or at regular intervals, and what was read is kept until **Refresh** (F5).

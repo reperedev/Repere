@@ -79,7 +79,7 @@ Describe 'DHCP is only read' {
 
     It 'calls through a variable only the script blocks it was written with' {
         # & $x and . $x: the local script blocks of Dhcp.ps1 ($addHex, $resolve, $root, $isHost), DhcpPage.ps1's $GetRead
-        # (a parameter, given Get-DhcpScopeRead), the card's $x (ConvertTo-XamlValue) and Read-DhcpADMatch's . $SpecsPath
+        # (a parameter, given Get-DhcpScopeRead), the card's $x (ConvertTo-XamlValue) and Read-DhcpComputer's . $SpecsPath
         # (PCSpecs.ps1, from the app's folder). A new one is added here once checked.
         $allowed = '$addHex', '$resolve', '$root', '$isHost', '$GetRead', '$x', '$SpecsPath'
         $found = foreach ($scope in $script:DhcpScopes) {
@@ -93,9 +93,9 @@ Describe 'DHCP is only read' {
     }
 
     It 'starts on a runspace only its own reads, by a constant name' {
-        $reads = 'Get-DhcpServerList', 'Read-DhcpServer', 'Read-DhcpScope', 'Read-DhcpADMatch', 'Read-ComputerDhcp'
+        $reads = 'Get-DhcpServerList', 'Read-DhcpServer', 'Read-DhcpScope', 'Read-DhcpComputer', 'Read-ComputerDhcp'
         $found = foreach ($scope in $script:DhcpScopes) {
-            foreach ($command in $scope.FindAll({ param($a) $a -is [CommandAst] -and $a.GetCommandName() -eq 'Start-BackgroundRead' }, $true)) {
+            foreach ($command in $scope.FindAll({ param($a) $a -is [CommandAst] -and $a.GetCommandName() -in 'Start-BackgroundRead', 'Start-WindowRead' }, $true)) {
                 $elements = $command.CommandElements
                 $index = 0..($elements.Count - 1) | Where-Object { $elements[$_] -is [CommandParameterAst] -and $elements[$_].ParameterName -eq 'Command' } | Select-Object -First 1
                 $value = if ($null -ne $index) { $elements[$index + 1] }

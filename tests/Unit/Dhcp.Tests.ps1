@@ -27,7 +27,6 @@ BeforeAll {
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
         $script:DhcpModuleCheckedAt = [datetime]::MinValue
-        $script:DhcpADBatchSize = 50
         if (Test-Path variable:script:fakeADModule) { Remove-Variable fakeADModule -Scope Script }
         # The module the reads load: the fake one, which these tests have loaded (a test that asks for another sets its own).
         $script:DhcpModule = $script:FakeDhcpModule
@@ -246,10 +245,7 @@ Describe 'The rows' {
         $row.Expires | Should -Be $script:Now.AddDays(6).AddHours(3)
         $row.ExpiresText | Should -BeExactly 'dans 6 jours'
         $row.SearchText | Should -BeExactly 'ord-01 ord-01.demo.local 10.0.1.11'
-        $row.ADText | Should -BeExactly ''
-        $row.ADKind | Should -BeExactly ''
-        $row.ADComputer | Should -BeNullOrEmpty
-        $row.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'HostName', 'Name', 'State', 'StateText', 'Expires', 'ExpiresText', 'Description', 'SearchText', 'ADText', 'ADKind', 'ADComputer', 'Late', 'Never', 'LookupName', 'Text'
+        $row.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'HostName', 'Name', 'State', 'StateText', 'Expires', 'ExpiresText', 'Description', 'SearchText', 'Late', 'Never', 'LookupName', 'Text'
         # What the grid needs of a row is made with it: not late and not ending, the name AD is asked for, what the filters read.
         $row.Late | Should -BeFalse
         $row.Never | Should -BeFalse
@@ -268,27 +264,26 @@ Describe 'The rows' {
 
     It 'A declined address: BAD_ADDRESS is not a computer, so it is not looked up in AD' {
         $declined = ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'BAD_ADDRESS' -State 'Declined') 's'
-        $declined.ADKind | Should -BeExactly 'None'
         $declined.LookupName | Should -BeExactly ''
         Get-DhcpRowName $declined | Should -BeExactly ''
         # A lease of that name that isn't declined, in any case, is the same; a declined one with another name too.
-        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'BAD_ADDRESS' -State 'Active') 's').ADKind | Should -BeExactly 'None'
-        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'bad_address' -State 'Active') 's').ADKind | Should -BeExactly 'None'
-        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'ORD-01' -State 'Declined') 's').ADKind | Should -BeExactly 'None'
-        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'ORD-01' -State 'Active') 's').ADKind | Should -BeExactly ''
+        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'BAD_ADDRESS' -State 'Active') 's').LookupName | Should -BeExactly ''
+        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'bad_address' -State 'Active') 's').LookupName | Should -BeExactly ''
+        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'ORD-01' -State 'Declined') 's').LookupName | Should -BeExactly ''
+        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'ORD-01' -State 'Active') 's').LookupName | Should -BeExactly 'ORD-01'
     }
 
     It 'A lease: without a name, without an end, from a MAC with other separators' {
         $none = ConvertTo-DhcpLeaseRow (New-TestLease -HostName $null) 's'
         $none.HostName | Should -BeExactly ''
         $none.Name | Should -BeExactly ''
-        $none.ADKind | Should -BeExactly 'None'
+        $none.LookupName | Should -BeExactly ''
         $reserved = ConvertTo-DhcpLeaseRow (New-TestLease -State 'ActiveReservation' -Expires $null) 's' '' $script:Now
         $reserved.Expires | Should -BeNullOrEmpty
         $reserved.ExpiresText | Should -BeExactly 'jamais'
         $reserved.StateText | Should -BeExactly 'Réservé'
         (ConvertTo-DhcpLeaseRow (New-TestLease -ClientId '0015.5d0a.1201') 's').MAC | Should -BeExactly '00-15-5D-0A-12-01'
-        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'BAD ADDRESS') 's').ADKind | Should -BeExactly 'None'
+        (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'BAD ADDRESS') 's').LookupName | Should -BeExactly ''
         (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'ORD-04') 's').Name | Should -BeExactly 'ORD-04'
     }
 
@@ -298,7 +293,6 @@ Describe 'The rows' {
         $hidden = ConvertTo-DhcpLeaseRow (New-TestLease -HostName "ord-01$([char]0x200B).demo.local") 's'
         $hidden.Name | Should -BeExactly "ORD-01$mark"
         $hidden.HostName | Should -BeExactly "ord-01$mark.demo.local"
-        $hidden.ADKind | Should -BeExactly 'None'
         Get-DhcpRowName $hidden | Should -BeExactly '' -Because 'what the AD lookup goes by: nothing'
         (ConvertTo-DhcpLeaseRow (New-TestLease -HostName "pc$([char]0x202E)10-dro") 's').Name | Should -BeExactly "PC$($mark)10-DRO"
         $reservation = [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.8.11'); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = '00-17-c8-3a-5e-0b'; Name = "IMP$([char]0x0A)ACCUEIL"; Description = ''; Type = 'Dhcp' }
@@ -317,18 +311,16 @@ Describe 'The rows' {
         $used.MacKey | Should -BeExactly '0017c83a5e0b'
         $used.Name | Should -BeExactly 'IMP-ACCUEIL'
         $used.SearchText | Should -BeExactly 'imp-accueil 10.0.8.11'
-        $used.ADKind | Should -BeExactly ''
         $free = ConvertTo-DhcpReservationRow $reservation 'dhcp-01.demo.local' 'Imprimantes' $false
         $free.InUse | Should -BeFalse
         $free.StateText | Should -BeExactly 'Libre'
-        $used.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'Name', 'Description', 'InUse', 'StateText', 'SearchText', 'ADText', 'ADKind', 'ADComputer', 'Late', 'Never', 'LookupName', 'Text'
+        $used.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'Name', 'Description', 'InUse', 'StateText', 'SearchText', 'Late', 'Never', 'LookupName', 'Text'
         $used.Late | Should -BeFalse
         $used.Never | Should -BeTrue
         $used.LookupName | Should -BeExactly 'IMP-ACCUEIL.demo.local' -Because 'a bare name is looked up in the DHCP server''s own domain'
         $used.Text | Should -BeExactly (Get-DhcpRowText $used)
         $reservation.Name = 'Imprimante RDC'
         (ConvertTo-DhcpReservationRow $reservation 's').LookupName | Should -BeExactly ''
-        (ConvertTo-DhcpReservationRow $reservation 's').ADKind | Should -BeExactly 'None'
     }
 
     It 'The name an AD lookup goes by: the host name of a lease, the name of a reservation, none when it isn''t a computer''s' {
@@ -1256,7 +1248,7 @@ Describe 'A server and a scope read through the fake module' {
         $expired.ExpiresText | Should -BeExactly 'il y a 3 mois'
         ($read.Leases | Where-Object HostName -EQ 'ORD-04').ExpiresText | Should -Match '^dans (13|14) h$'
         ($read.Leases | Where-Object HostName -EQ 'ord-01.demo.local').ExpiresText | Should -Match '^dans [567] jours$'
-        @($read.Leases | Where-Object ADKind -EQ 'None').Count | Should -Be 3 -Because 'the leases without a name, and the declined one'
+        @($read.Leases | Where-Object LookupName -EQ '').Count | Should -Be 3 -Because 'the leases without a name, and the declined one'
     }
 
     It 'A scope read the page can search: a MAC with colons finds one lease, and a part of an address several' {
@@ -1451,14 +1443,11 @@ Describe 'The reads on their own runspaces' {
         Get-DhcpTimeout 'Server' | Should -Be 60
         Get-DhcpTimeout 'Scope' | Should -Be 120
         Get-DhcpTimeout 'Find' | Should -Be 30
-        Get-DhcpTimeout 'Match' | Should -Be (Get-ReadTimeout 1)
-        Get-DhcpTimeout 'Match' 5 | Should -Be (Get-ReadTimeout 5)
         { Get-DhcpTimeout 'Autre' } | Should -Throw
     }
 
-    It 'Every function a read needs is there to be sent, the variables too' {
+    It 'Every function a read needs is there to be sent' {
         foreach ($name in Get-DhcpReadFunction) { Get-Command $name -CommandType Function -ErrorAction Stop | Should -Not -BeNullOrEmpty -Because $name }
-        (Get-DhcpReadVariable).DhcpADBatchSize | Should -Be 50
     }
 }
 
@@ -1639,112 +1628,23 @@ Describe 'Which servers are read: the choice kept in parametres.json' {
     }
 }
 
-Describe 'The names looked up in AD' {
+Describe 'The computer of a lease, looked up in AD' {
     BeforeEach { Reset-Dhcp }
     AfterEach { Reset-Dhcp }
     BeforeAll {
         $script:Domains = 'demo.local', 'nord.demo.local'
-        function Read-Match([string[]]$Name) { Read-DhcpADMatch $Name $script:Domains 'demo.local' $script:Now.Date $script:SpecsPath }
-        function Get-Match($Read, [string]$Name) { @($Read.Matches | Where-Object Name -EQ $Name)[0] }
-    }
-
-    It 'A computer found says where it is, as the Ordinateurs grid''s Emplacement does' {
-        $read = Read-Match 'ord-01.demo.local', 'ORD-04', 'ord-11.demo.local'
-        $read.Problems.Count | Should -Be 0
-        $one = Get-Match $read 'ord-01.demo.local'
-        $one.ADKind | Should -BeExactly 'Found'
-        $one.ADText | Should -BeExactly 'demo.local/Postes'
-        (Get-Match $read 'ORD-04').ADText | Should -BeExactly 'demo.local/Kiosques/Communs-Kiosques'
-        (Get-Match $read 'ord-11.demo.local').ADText | Should -BeExactly 'demo.local/Postes/Communs/Communs-Entree'
-        $read.Matches.Count | Should -Be 3
-        $read.PSObject.Properties.Name | Should -Be 'Matches', 'Problems', 'ReadAt'
-        $one.PSObject.Properties.Name | Should -Be 'Name', 'ADKind', 'ADText', 'ADComputer'
-    }
-
-    It 'With one domain in the forest, the place alone; with several, its domain too, so that two of the same name in two domains differ' {
-        (Get-Match (Read-DhcpADMatch 'ord-11.demo.local' @('demo.local') 'demo.local' $script:Now.Date $script:SpecsPath) 'ord-11.demo.local').ADText | Should -BeExactly 'Postes › Communs › Communs-Entree'
-        (Get-Match (Read-Match 'ord-01.nord.demo.local') 'ord-01.nord.demo.local').ADText | Should -BeExactly 'nord.demo.local/Postes'
-        (Get-Match (Read-Match 'ord-01.demo.local') 'ord-01.demo.local').ADText | Should -BeExactly 'demo.local/Postes'
-    }
-    It 'A computer that is off in AD says so, and is still found' {
-        $read = Read-Match 'ord-05.demo.local'
-        $match = Get-Match $read 'ord-05.demo.local'
-        $match.ADKind | Should -BeExactly 'Disabled'
-        $match.ADText | Should -BeExactly 'demo.local/Postes/Communs · Désactivé'
-        $match.ADComputer.IsOn | Should -BeFalse
-    }
-
-    It 'A name AD doesn''t have is absent; no name, or not a computer''s, isn''t looked up' {
-        $read = Read-Match 'LAPTOP-3F9K2', '', 'BAD ADDRESS', "x') -or (Name -like '*"
-        (Get-Match $read 'LAPTOP-3F9K2').ADKind | Should -BeExactly 'Absent'
-        (Get-Match $read 'LAPTOP-3F9K2').ADText | Should -BeExactly 'Absent d''AD'
-        (Get-Match $read 'LAPTOP-3F9K2').ADComputer | Should -BeNullOrEmpty
-        foreach ($name in '', 'BAD ADDRESS', "x') -or (Name -like '*") {
-            (Get-Match $read $name).ADKind | Should -BeExactly 'None'
-            (Get-Match $read $name).ADText | Should -BeExactly ''
-        }
-    }
-
-    It 'A computer whose account has another login is found by its name, one of the same name in another domain by its domain' {
-        # ORD-10's account is SALLE-REU2$, its name ORD-10.
-        (Get-Match (Read-Match 'ord-10.demo.local') 'ord-10.demo.local').ADKind | Should -BeExactly 'Found'
-        $read = Read-Match 'ORD-01', 'ord-01.nord.demo.local', 'ord-01.demo.local'
-        (Get-Match $read 'ORD-01').ADComputer.Domain | Should -BeExactly 'demo.local'
-        (Get-Match $read 'ord-01.demo.local').ADComputer.Domain | Should -BeExactly 'demo.local'
-        (Get-Match $read 'ord-01.nord.demo.local').ADComputer.Domain | Should -BeExactly 'nord.demo.local'
-        (Get-Match $read 'ord-01.nord.demo.local').ADComputer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=nord,DC=demo,DC=local'
-    }
-
-    It 'A name with a domain that isn''t the forest''s is that computer only when its DNS name says so' {
-        $read = Read-Match 'ord-01.exemple.com', 'serveur.exemple.com'
-        (Get-Match $read 'ord-01.exemple.com').ADKind | Should -BeExactly 'Absent'
-        (Get-Match $read 'serveur.exemple.com').ADKind | Should -BeExactly 'Absent'
-    }
-
-    It 'A computer renamed in ADUC is found by its account, which is still the PC''s own name' {
-        # ORD-10 was SALLE-REU2: its CN changed, its account (SALLE-REU2$) didn't, and the PC still calls itself SALLE-REU2.
-        $match = Get-Match (Read-Match 'salle-reu2.demo.local') 'salle-reu2.demo.local'
-        $match.ADKind | Should -BeExactly 'Found'
-        $match.ADComputer.ComputerName | Should -BeExactly 'ORD-10'
-    }
-
-    It 'A host name over 15 characters is found by its account, cut to 15, when its DNS name is that host''s: not one that only shares the cut' {
-        Mock Get-ADComputer {
+        function Find-Computer([string]$Name, [string[]]$In = $script:Domains) { (Read-DhcpComputer $Name $In 'demo.local' $script:Now.Date $script:SpecsPath).Computer }
+        function New-ADAnswer([string]$Name, [string]$Account, [string]$Dns, [string]$OU = 'Postes') {
+            # A computer as Get-ADComputer gives it, with what the lookup reads.
             [pscustomobject]@{
-                Name = 'POSTE-COMPTABIL'; SamAccountName = 'POSTE-COMPTABIL$'; DNSHostName = 'poste-comptabilite-01.demo.local'; Enabled = $true
-                DistinguishedName = 'CN=POSTE-COMPTABIL,OU=Postes,DC=demo,DC=local'; Description = ''; LastLogonDate = $null; OperatingSystem = $null; OperatingSystemVersion = $null
+                Name = $Name; SamAccountName = $Account; DNSHostName = $Dns; Enabled = $true; DistinguishedName = "CN=$Name,OU=$OU,DC=demo,DC=local"
+                Description = ''; LastLogonDate = $null; OperatingSystem = $null; OperatingSystemVersion = $null
             }
         }
-        $read = Read-Match 'poste-comptabilite-01.demo.local', 'POSTE-COMPTABILITE-02'
-        (Get-Match $read 'poste-comptabilite-01.demo.local').ADKind | Should -BeExactly 'Found'
-        (Get-Match $read 'poste-comptabilite-01.demo.local').ADText | Should -BeExactly 'demo.local/Postes'
-        (Get-Match $read 'POSTE-COMPTABILITE-02').ADKind | Should -BeExactly 'Absent'
-        Should -Invoke Get-ADComputer -Times 1 -Exactly -ParameterFilter { $Filter -like '*SamAccountName -eq ''poste-comptabil$''*' -and $Filter -like '*Name -eq ''poste-comptabilite-01''*' }
     }
 
-    It 'Several objects of the same name: the one whose DNS name is that host''s, else the first by its place in AD, never the last AD gave' {
-        Mock Get-ADComputer {
-            foreach ($each in $script:Twins) {
-                [pscustomobject]@{
-                    Name = 'PC-DOUBLE'; SamAccountName = $each.Account; DNSHostName = $each.Dns; Enabled = $true; DistinguishedName = "CN=PC-DOUBLE,OU=$($each.OU),DC=demo,DC=local"
-                    Description = ''; LastLogonDate = $null; OperatingSystem = $null; OperatingSystemVersion = $null
-                }
-            }
-        }
-        $script:Twins = @(@{ OU = 'Postes'; Account = 'PCD-1$'; Dns = 'pc-double.demo.local' }, @{ OU = 'Anciens'; Account = 'PCD-2$'; Dns = 'autre.demo.local' })
-        (Get-Match (Read-Match 'pc-double.demo.local') 'pc-double.demo.local').ADText | Should -BeExactly 'demo.local/Postes'
-        $script:Twins = @(@{ OU = 'Anciens'; Account = 'PCD-2$'; Dns = $null }, @{ OU = 'Postes'; Account = 'PCD-1$'; Dns = $null })
-        (Get-Match (Read-Match 'pc-double.demo.local') 'pc-double.demo.local').ADText | Should -BeExactly 'demo.local/Anciens'
-    }
-
-    It 'The name case doesn''t matter, and a name given twice answers once' {
-        $read = Read-Match 'ORD-02.DEMO.LOCAL', 'ord-02.demo.local', 'Ord-02.Demo.Local'
-        $read.Matches.Count | Should -Be 1
-        $read.Matches[0].ADKind | Should -BeExactly 'Found'
-    }
-
-    It 'ADComputer is the Ordinateurs grid''s row for that computer, which Propriétés opens' {
-        $computer = (Get-Match (Read-Match 'ord-02.demo.local') 'ord-02.demo.local').ADComputer
+    It 'Is the Ordinateurs grid''s row for that computer, which Propriétés opens' {
+        $computer = Find-Computer 'ord-02.demo.local'
         $computer.ComputerName | Should -BeExactly 'ORD-02'
         $computer.Domain | Should -BeExactly 'demo.local'
         $computer.DistinguishedName | Should -BeExactly 'CN=ORD-02,OU=Postes,DC=demo,DC=local'
@@ -1753,52 +1653,71 @@ Describe 'The names looked up in AD' {
         $computer.Description | Should -BeExactly 'Salle de réunion 1'
         $computer.IsOn | Should -BeTrue
         $computer.OSShort | Should -Not -BeNullOrEmpty -Because 'Get-WindowsRelease was loaded for it'
-        # What Show-ComputerDetail reads, and keeps a copy of.
-        $computer.PSObject.Properties.Name | Should -Contain 'ComputerName'
-        $computer.PSObject.Copy().DistinguishedName | Should -BeExactly $computer.DistinguishedName
+        $computer.PSObject.Copy().DistinguishedName | Should -BeExactly $computer.DistinguishedName -Because 'Show-ComputerDetail keeps a copy'
         $reference = New-ResultRow ([pscustomobject]@{ Name = 'ORD-02'; Description = 'Salle de réunion 1'; Enabled = $true; DistinguishedName = $computer.DistinguishedName; LastLogonDate = $null; OperatingSystem = $null; OperatingSystemVersion = $null; DNSHostName = 'ord-02.demo.local' }) 'demo.local' $script:Now.Date @() @{}
         $computer.PSObject.Properties.Name | Should -Be $reference.PSObject.Properties.Name
     }
 
-    It 'One query for each domain and each batch of names, whatever the number of names' {
-        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'ad.log'
-        $names = 'ORD-01', 'ORD-02', 'ORD-04', 'ORD-05', 'ORD-06', 'ord-01.nord.demo.local', 'nrd-01.nord.demo.local'
-        $script:DhcpADBatchSize = 50
-        $null = Read-Match $names
-        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer').Count | Should -Be 2
-        Clear-FakeADLog
-        $script:DhcpADBatchSize = 2
-        $read = Read-Match $names
-        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer').Count | Should -Be 4 -Because 'three batches of demo.local''s five names, two of nord''s'
-        @($read.Matches | Where-Object ADKind -In 'Found', 'Disabled').Count | Should -Be 7
-        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer' | ForEach-Object Server | Sort-Object -Unique) | Should -Be 'demo.local', 'nord.demo.local'
+    It 'Is found whatever the case of the name, without a domain, and when it''s off in AD' {
+        (Find-Computer 'ORD-02.DEMO.LOCAL').ComputerName | Should -BeExactly 'ORD-02'
+        (Find-Computer 'ORD-04').ComputerName | Should -BeExactly 'ORD-04'
+        $off = Find-Computer 'ord-05.demo.local'
+        $off.ComputerName | Should -BeExactly 'ORD-05'
+        $off.IsOn | Should -BeFalse
     }
 
-    It 'A batch that fails leaves out its own names only: the answers of the batches before it are kept' {
-        $script:DhcpADBatchSize = 2
-        # The second batch (ORD-04, ORD-05) fails; the first (ORD-01, ORD-02) is answered by the fake AD.
-        Mock Get-ADComputer { throw 'Le serveur AD ne répond plus' } -ParameterFilter { "$Filter" -like '*ORD-04*' }
-        $read = Read-Match 'ORD-01', 'ORD-02', 'ORD-04', 'ORD-05'
-        @($read.Matches | ForEach-Object Name) | Should -Be 'ORD-01', 'ORD-02'
-        @($read.Matches | ForEach-Object ADKind) | Should -Be 'Found', 'Found'
-        $read.Problems.Count | Should -Be 1
-        $read.Problems[0] | Should -BeLike 'demo.local : *'
+    It 'Is none for a name AD doesn''t have; no name, or not a computer''s, asks AD nothing' {
+        Find-Computer 'LAPTOP-3F9K2' | Should -BeNullOrEmpty
+        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'ad-none.log'
+        foreach ($name in '', 'BAD ADDRESS', "x') -or (Name -like '*") { Find-Computer $name | Should -BeNullOrEmpty }
+        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer').Count | Should -Be 0
     }
 
-    It 'A domain that doesn''t answer leaves its names out, with its problem' {
+    It 'Makes one query, to the domain the name says' {
+        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'ad-one.log'
+        $computer = Find-Computer 'ord-01.nord.demo.local'
+        $computer.Domain | Should -BeExactly 'nord.demo.local'
+        $computer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=nord,DC=demo,DC=local'
+        @(Read-FakeADLog | Where-Object Command -EQ 'Get-ADComputer' | ForEach-Object Server) | Should -Be 'nord.demo.local'
+        (Find-Computer 'ord-01.demo.local').Domain | Should -BeExactly 'demo.local'
+        (Find-Computer 'ORD-01').Domain | Should -BeExactly 'demo.local' -Because 'a name without a domain is asked of this computer''s'
+    }
+
+    It 'A name with a domain that isn''t the forest''s is that computer only when its DNS name says so' {
+        Find-Computer 'ord-01.exemple.com' | Should -BeNullOrEmpty
+        Find-Computer 'serveur.exemple.com' | Should -BeNullOrEmpty
+        (Find-Computer 'ord-01.demo.local' @('autre.local')).ComputerName | Should -BeExactly 'ORD-01'
+    }
+
+    It 'A computer renamed in ADUC is found by its account, which is still the PC''s own name, and by its new name' {
+        # ORD-10 was SALLE-REU2: its CN changed, its account (SALLE-REU2$) didn't, and the PC still calls itself SALLE-REU2.
+        (Find-Computer 'salle-reu2.demo.local').ComputerName | Should -BeExactly 'ORD-10'
+        (Find-Computer 'ord-10.demo.local').ComputerName | Should -BeExactly 'ORD-10'
+    }
+
+    It 'A host name of 15 characters or less is found by its account; one of 16 or more only if the computer''s DNS name starts with it' {
+        # NetBIOS names are cut to 15 characters: two computers can share them. 15 characters is the account's whole name.
+        $script:Answer = New-ADAnswer 'ABCDEFGHIJKLMNO' 'ABCDEFGHIJKLMNO$' 'another-host.demo.local'
+        Mock Get-ADComputer { $script:Answer }
+        (Find-Computer 'abcdefghijklmno.demo.local').ComputerName | Should -BeExactly 'ABCDEFGHIJKLMNO' -Because 'the DNS name needn''t say it'
+        Find-Computer 'abcdefghijklmnop.demo.local' | Should -BeNullOrEmpty -Because 'it''s the account of another computer, unless its DNS name is this one'
+        $script:Answer = New-ADAnswer 'ABCDEFGHIJKLMNO' 'ABCDEFGHIJKLMNO$' 'abcdefghijklmnop.demo.local'
+        (Find-Computer 'abcdefghijklmnop.demo.local').ComputerName | Should -BeExactly 'ABCDEFGHIJKLMNO'
+        Should -Invoke Get-ADComputer -Times 2 -Exactly -ParameterFilter { $Filter -eq 'Name -eq ''abcdefghijklmnop'' -or SamAccountName -eq ''abcdefghijklmno$''' }
+    }
+
+    It 'Several objects of the same name: the one whose DNS name is that host''s, else the first by its place in AD, never the last AD gave' {
+        $script:Twins = @((New-ADAnswer 'PC-DOUBLE' 'PCD-1$' 'pc-double.demo.local' 'Postes'), (New-ADAnswer 'PC-DOUBLE' 'PCD-2$' 'autre.demo.local' 'Anciens'))
+        Mock Get-ADComputer { $script:Twins }
+        (Find-Computer 'pc-double.demo.local').OUPath | Should -BeExactly 'Postes'
+        $script:Twins = @((New-ADAnswer 'PC-DOUBLE' 'PCD-1$' $null 'Postes'), (New-ADAnswer 'PC-DOUBLE' 'PCD-2$' $null 'Anciens'))
+        (Find-Computer 'pc-double.demo.local').OUPath | Should -BeExactly 'Anciens'
+    }
+
+    It 'A domain that doesn''t answer is an error, not a computer AD doesn''t have' {
         $env:REPERE_FAKEAD_UNREACHABLE = 'nord.demo.local'
-        try { $read = Read-Match 'ord-01.demo.local', 'ord-01.nord.demo.local' }
+        try { { Read-DhcpComputer 'ord-01.nord.demo.local' $script:Domains 'demo.local' $script:Now.Date $script:SpecsPath } | Should -Throw }
         finally { $env:REPERE_FAKEAD_UNREACHABLE = $null }
-        $read.Matches.Count | Should -Be 1
-        $read.Matches[0].Name | Should -BeExactly 'ord-01.demo.local'
-        $read.Problems.Count | Should -Be 1
-        $read.Problems[0] | Should -BeLike 'nord.demo.local : *'
-    }
-
-    It 'Nothing asked, nothing read' {
-        $read = Read-DhcpADMatch @() $script:Domains 'demo.local'
-        $read.Matches.Count | Should -Be 0
-        $read.Problems.Count | Should -Be 0
     }
 
     It 'Runs on the search runspaces, with the AD module and the row builder they have' {
@@ -1808,12 +1727,16 @@ Describe 'The names looked up in AD' {
         $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
         $script:searchPool.Open()
         try {
-            $done = Start-TestRead 'Read-DhcpADMatch' @(@('ord-01.demo.local', 'ORD-05.demo.local', 'LAPTOP-3F9K2', ''), $script:Domains, 'demo.local', $script:Now.Date, $script:SpecsPath) $null
+            $done = Start-TestRead 'Read-DhcpComputer' @('ord-01.demo.local', $script:Domains, 'demo.local', $script:Now.Date, $script:SpecsPath) $null
             Wait-Read $done
             $done.Problem | Should -BeNullOrEmpty
-            @($done.Result.Matches | ForEach-Object ADKind) | Should -Be 'Found', 'Disabled', 'Absent', 'None'
-            $done.Result.Matches[0].ADComputer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
-            $done.Result.Matches[0].ADComputer.OSShort | Should -Not -BeNullOrEmpty
+            $done.Result.Computer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+            $done.Result.Computer.OSShort | Should -Not -BeNullOrEmpty
+            $done = Start-TestRead 'Read-DhcpComputer' @('LAPTOP-3F9K2', $script:Domains, 'demo.local', $script:Now.Date, $script:SpecsPath) $null
+            Wait-Read $done
+            $done.Problem | Should -BeNullOrEmpty
+            $done.Result.ContainsKey('Computer') | Should -BeTrue -Because 'an answer: AD has none'
+            $done.Result.Computer | Should -BeNullOrEmpty
         }
         finally { $script:searchPool.Dispose(); $script:searchPool = $null }
     }
@@ -1831,7 +1754,7 @@ Describe 'The functions a background read calls are sent with it' {
             }
         }
         # Not listed on purpose: Tr (the language script every runspace gets), New-ResultRow (the row builder script that
-        # Read-DhcpADMatch's read is shipped with) and ConvertTo-FrenchError (which Start-BackgroundRead adds).
+        # Read-DhcpComputer's read is shipped with) and ConvertTo-FrenchError (which Start-BackgroundRead adds).
         $script:SentOtherwise = 'Tr', 'New-ResultRow', 'ConvertTo-FrenchError'
 
         function Get-UnlistedCall([string[]]$Listed) {
@@ -1852,6 +1775,12 @@ Describe 'The functions a background read calls are sent with it' {
         $list = @(Get-DhcpReadFunction)
         $list.Count | Should -BeGreaterThan 10
         @(Get-UnlistedCall $list | Select-Object -Unique) | Should -Be @()
+    }
+
+    It 'The lookup of a lease''s computer: Get-DhcpLookupName is all it calls, and what Open-DhcpComputer sends' {
+        # Get-WindowsRelease is PCSpecs.ps1's, which it loads itself.
+        @(Get-UnlistedCall 'Read-DhcpComputer', 'Get-DhcpLookupName' | Select-Object -Unique) | Should -Be @()
+        @($script:SrcFunctions['Open-DhcpComputer'])[0].Extent.Text | Should -Match "-Command 'Read-DhcpComputer' -Functions 'Get-DhcpLookupName'"
     }
 
     It 'A computer''s DHCP read: the same, with Get-ComputerDhcpReadFunction' {
@@ -2045,7 +1974,7 @@ Describe 'The servers AD lists, and the names a lease has' {
     }
 
     It 'A server whose DNS domain isn''t one of the forest''s leaves its bare names bare (this PC''s domain, by account)' {
-        Get-DhcpHostDomain 'dhcp01.srv.example.com' | Should -BeExactly '' -Because 'Read-DhcpADMatch would take ORD-04.srv.example.com as a strict name'
+        Get-DhcpHostDomain 'dhcp01.srv.example.com' | Should -BeExactly '' -Because 'Read-DhcpComputer would take ORD-04.srv.example.com as a strict name'
         (ConvertTo-DhcpLeaseRow (New-TestLease -HostName 'ORD-04') 'dhcp01.srv.example.com').LookupName | Should -BeExactly 'ORD-04'
         (Get-DhcpReadVariable).DhcpForestDomains | Should -Be @('demo.local', 'nord.demo.local') -Because 'a read''s runspace has no domainList'
         $script:DhcpForestDomains = @('srv.example.com')
@@ -2079,44 +2008,5 @@ Describe 'The servers AD lists, and the names a lease has' {
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
         }
         finally { $script:SettingsPath = $script:SavedSettings; $script:UnreadableSettings.Remove('parametres.json') }
-    }
-}
-
-Describe 'AD lookups by batch, and a host name over 15 characters' {
-    BeforeEach { Reset-Dhcp }
-    AfterEach { Reset-Dhcp }
-    BeforeAll {
-        $script:Domains2 = 'demo.local', 'nord.demo.local'
-        function New-LongComputer([string]$Account, [string]$Name, [string]$Dns) {
-            # A computer of the fake AD, as AD returns it, with the account and the DNS name given.
-            $computer = (Get-ADComputer -Filter "Name -eq 'ORD-01'" -Properties * -ErrorAction Stop).PSObject.Copy()
-            $computer.SamAccountName = $Account; $computer.Name = $Name; $computer.DNSHostName = $Dns
-            $computer
-        }
-    }
-
-    It 'Every name asked is answered, whatever the size of the batches: <Size>' -ForEach @(@{ Size = 1 }, @{ Size = 2 }, @{ Size = 3 }, @{ Size = 50 }, @{ Size = 0 }, @{ Size = -4 }) {
-        $script:DhcpADBatchSize = $Size
-        $names = 'ord-01.demo.local', 'ORD-04', 'ord-11.demo.local', 'LAPTOP-3F9K2', 'ord-02.demo.local'
-        $read = Read-DhcpADMatch $names $script:Domains2 'demo.local' $script:Now.Date $script:SpecsPath
-        $read.Problems.Count | Should -Be 0
-        @($read.Matches.Name) | Should -Be $names
-        @($read.Matches | Where-Object ADKind -EQ 'Found').Count | Should -Be 4
-        ($read.Matches | Where-Object Name -EQ 'LAPTOP-3F9K2').ADKind | Should -BeExactly 'Absent'
-    }
-
-    It 'A host name of 15 characters or less is found by its account; one of 16 or more only if the computer''s DNS name starts with it' {
-        # NetBIOS names are cut to 15 characters: two computers can share them. 15 characters is the account's whole name.
-        $fifteen = 'abcdefghijklmno'
-        $sixteen = 'abcdefghijklmnop'
-        $script:Other = New-LongComputer 'ABCDEFGHIJKLMNO$' 'ABCDEFGHIJKLMNO' 'another-host.demo.local'
-        Mock Get-ADComputer { $script:Other }
-        $short = Read-DhcpADMatch "$fifteen.demo.local" $script:Domains2 'demo.local' $script:Now.Date $script:SpecsPath
-        ($short.Matches | Select-Object -First 1).ADKind | Should -BeExactly 'Found' -Because '15 characters is the account''s own name: the DNS name needn''t say it'
-        $long = Read-DhcpADMatch "$sixteen.demo.local" $script:Domains2 'demo.local' $script:Now.Date $script:SpecsPath
-        ($long.Matches | Select-Object -First 1).ADKind | Should -BeExactly 'Absent' -Because 'a host name cut to 15 characters is the account of another computer, unless its DNS name is this one'
-        $same = New-LongComputer 'ABCDEFGHIJKLMNO$' 'ABCDEFGHIJKLMNOP' "$sixteen.demo.local"
-        $script:Other = $same
-        ((Read-DhcpADMatch "$sixteen.demo.local" $script:Domains2 'demo.local' $script:Now.Date $script:SpecsPath).Matches | Select-Object -First 1).ADKind | Should -BeExactly 'Found'
     }
 }

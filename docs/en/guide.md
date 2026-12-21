@@ -229,18 +229,17 @@ The chosen scope shows its range, its lease duration, and its leases, reservatio
 | **Name** | The name the device gave itself |
 | **IP address**, **MAC address** | |
 | **Expires** | When the lease ends |
-| **AD location** | The OU of the computer of that name (after its domain when the forest has several), with **· Disabled** if it is, or **Not in AD** |
 
-**Columns** hides the **AD location** and adds **Host name**, **Description**, **Server** and **Scope**.
-
-Repère looks the computer up by the lease's host name (in the DHCP server's domain first) and by its account: a computer renamed in AD only is found. The **AD location** stays empty for a lease with no usable name (none, or a declined address's **BAD_ADDRESS**), and when AD doesn't answer: the bar under the grid says so (**AD location not read: …**).
-
-> **The AD location isn't proof of a device's identity.** It follows the name the device gave itself, and a device can borrow another computer's name.
+**Columns** adds **Host name**, **Description**, **Server** and **Scope**.
 
 On a row:
 
-- **Open computer**, or a double-click, opens the computer's **Properties**, when AD knows it.
+- **Open computer**, or a double-click, looks up the computer of that name in AD and opens its **Properties**. If AD has none, the bar at the bottom says so. A lease with no usable name (none, or a declined address's **BAD_ADDRESS**) has no computer to open.
 - Right-click also offers **Copy**: the IP address (Ctrl+C), the MAC address, the name or the rows (Ctrl+Shift+C).
+
+Repère looks the computer up by the lease's host name (in the DHCP server's domain first) and by its account: a computer renamed in AD only is found.
+
+> **The name isn't proof of a device's identity.** It's the one the device gave itself, and a device can borrow another computer's name.
 
 **Filter results** keeps the rows that contain a text, and **Filters** filters a column. **Export** saves the rows shown as CSV. An export lists each device's MAC address and name: keep it where only your team can read it.
 
