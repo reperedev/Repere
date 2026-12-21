@@ -7517,7 +7517,8 @@ function Test-DhcpPage {
         if ($lines.Count -ne 1 -or $lines[0].'Adresse IP' -ne '10.0.1.11') { $problems.Add("the export has $($lines.Count) rows: $(@($lines | ForEach-Object 'Adresse IP') -join ', ')") }
         # A computer's name: a lease, not the rail's to find.
         Set-Text 'dhcp_query' 'ORD-01'
-        $null = Wait-Until { Find-ShownControl 'dhcp_find_note' } 3 150
+        # The line is there already, for DHCP-03: its text is what changes, once the search starts.
+        $null = Wait-Until { ($line = Find-ShownControl 'dhcp_find_note') -and $line.Current.Name -like '*ORD-01*' } 5 150
         $note = Find-ShownControl 'dhcp_find_note'
         $said = if ($note) { $note.Current.Name } else { '(not shown)' }
         if ($said -notlike 'Aucune étendue ni aucun serveur ajouté ne contient « ORD-01 ».*') { $problems.Add("under the search box: '$said'") }
