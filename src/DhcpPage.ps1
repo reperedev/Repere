@@ -349,13 +349,15 @@ $script:DhcpPageXamlTemplate = @'
     <DockPanel>
       <Border DockPanel.Dock="Bottom" Padding="{DynamicResource R.StatusPadding}">
         <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <StackPanel Orientation="Horizontal">
             <TextBlock x:Name="dhcp_count" Style="{StaticResource Txt.Muted}" FontSize="12"/>
             <TextBlock x:Name="dhcp_time" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="4,0,0,0"/>
             <TextBlock x:Name="dhcpr_time" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="4,0,0,0"/>
           </StackPanel>
-          <TextBlock Grid.Column="2" Margin="16,0,0,0" Style="{StaticResource Txt.Faint}" FontSize="12" Text="Clic droit sur une ligne : toutes les actions"/>
+          <!-- The selection, or what a right click offers when nothing is selected (Update-DhcpAction). -->
+          <TextBlock x:Name="dhcp_selection" Grid.Column="1" Margin="16,0,0,0" HorizontalAlignment="Right" Style="{StaticResource Txt.Muted}" FontSize="12" TextTrimming="CharacterEllipsis"
+                     Text="Clic droit sur une ligne : toutes les actions"/>
         </Grid>
       </Border>
 
@@ -448,46 +450,36 @@ $script:DhcpPageXamlTemplate = @'
         </GridSplitter>
 
         <DockPanel Grid.Column="2">
-          <!-- The scope's name, what it holds, and the selection with what can be done to it. -->
-          <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel>
-              <TextBlock x:Name="dhcp_title" FontSize="18" FontWeight="{DynamicResource R.FontWeightTitle}" TextTrimming="CharacterEllipsis"/>
-              <TextBlock x:Name="dhcp_subtitle" Style="{StaticResource Txt.Muted}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-            </StackPanel>
-            <TextBlock x:Name="dhcp_selection" Grid.Column="1" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="12,0,0,0" Text="Aucune sélection"/>
-            <Button x:Name="dhcp_open" Grid.Column="2" Height="{DynamicResource R.ControlHeight}" Margin="12,0,0,0" IsEnabled="False" ToolTip="Les Propriétés de l'ordinateur de ce nom dans l'AD (double-clic)" ToolTipService.ShowOnDisabled="True">
-              <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ouvrir l'ordinateur" Margin="8,0,0,0"/></StackPanel>
-            </Button>
-            <Button x:Name="dhcp_copy" Grid.Column="3" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'adresse IP (Ctrl+C)" AutomationProperties.Name="Copier l'adresse IP">{{icon:copy}}</Button>
-          </Grid>
-
-          <!-- How full the scope is: leases, reservations, what's free. Not for a scope turned off. -->
-          <Border x:Name="dhcp_strip" DockPanel.Dock="Top" Style="{StaticResource Card}" Padding="14,10" Margin="0,0,0,10" Visibility="Collapsed">
-            <StackPanel>
-              <!-- The bar's track is the control's color with an outline: R.Border alone is as light as the fill in the high-contrast themes. -->
-              <Border Height="10" CornerRadius="5" ClipToBounds="True" Background="{DynamicResource R.Control}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="dhcp_strip_col_leases" Width="0*"/><ColumnDefinition x:Name="dhcp_strip_col_reserved" Width="0*"/><ColumnDefinition x:Name="dhcp_strip_col_free" Width="1*"/>
-                  </Grid.ColumnDefinitions>
-                  <Border Background="{DynamicResource R.Accent}"/>
-                  <Border Grid.Column="1" Background="{DynamicResource R.SuccessText}"/>
-                </Grid>
-              </Border>
-              <Grid Margin="0,8,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal">
-                  <Border Width="9" Height="9" CornerRadius="5" Background="{DynamicResource R.Accent}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                  <TextBlock x:Name="dhcp_strip_leases" FontWeight="{DynamicResource R.FontWeightStrong}"/>
-                  <Border Width="9" Height="9" CornerRadius="5" Background="{DynamicResource R.SuccessText}" VerticalAlignment="Center" Margin="22,0,6,0"/>
-                  <TextBlock x:Name="dhcp_strip_reserved" FontWeight="{DynamicResource R.FontWeightStrong}"/>
-                  <TextBlock x:Name="dhcp_strip_free" Style="{StaticResource Txt.Muted}" Margin="22,0,0,0"/>
-                </StackPanel>
-                <TextBlock x:Name="dhcp_strip_percent" Grid.Column="1" Style="{StaticResource Txt.Muted}" HorizontalAlignment="Right"/>
+          <!-- The scope's name with what can be done to the row selected; under it, what the scope holds and how full it is, in
+               figures (dhcp_usage) and as a bar (dhcp_usage_bar). Both hide for a scope turned off, or without statistics. -->
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="dhcp_title" FontSize="18" FontWeight="{DynamicResource R.FontWeightTitle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              <Button x:Name="dhcp_open" Grid.Column="1" Height="{DynamicResource R.ControlHeight}" Margin="12,0,0,0" IsEnabled="False" ToolTip="Les Propriétés de l'ordinateur de ce nom dans l'AD (double-clic)" ToolTipService.ShowOnDisabled="True">
+                <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ouvrir l'ordinateur" Margin="8,0,0,0"/></StackPanel>
+              </Button>
+              <Button x:Name="dhcp_copy" Grid.Column="2" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'adresse IP (Ctrl+C)" AutomationProperties.Name="Copier l'adresse IP">{{icon:copy}}</Button>
+            </Grid>
+            <Grid Margin="0,3,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock x:Name="dhcp_subtitle" Style="{StaticResource Txt.Muted}" TextTrimming="CharacterEllipsis"/>
+              <!-- « 16 sur 200 utilisées » and « 184 libres »: the server's figures, which count every reservation as in use. -->
+              <StackPanel x:Name="dhcp_usage" Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0" Background="Transparent" Visibility="Collapsed"
+                          ToolTip="Baux, réservations et adresses refusées, comme le serveur les compte">
+                <TextBlock x:Name="dhcp_usage_text" FontWeight="{DynamicResource R.FontWeightStrong}"/>
+                <TextBlock x:Name="dhcp_usage_free" Style="{StaticResource Txt.Muted}" Margin="12,0,0,0"/>
+              </StackPanel>
+            </Grid>
+            <!-- The track is the control's color with an outline, as the rail's: R.Border alone is as light as the fill in the
+                 high-contrast themes. -->
+            <Border x:Name="dhcp_usage_bar" Height="6" CornerRadius="3" Margin="0,8,0,0" ClipToBounds="True" Background="{DynamicResource R.Control}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1" Visibility="Collapsed">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition x:Name="dhcp_usage_fill" Width="0*"/><ColumnDefinition x:Name="dhcp_usage_rest" Width="1*"/></Grid.ColumnDefinitions>
+                <Border x:Name="dhcp_usage_color" Background="{DynamicResource R.Accent}"/>
               </Grid>
-            </StackPanel>
-          </Border>
+            </Border>
+          </StackPanel>
 
           <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
@@ -581,7 +573,8 @@ $script:DhcpServerXaml = @'
 </Grid>
 '@
 
-# One scope of the rail, made for each (New-DhcpScopeItem): its name and how full it is, the bar, its prefix.
+# One scope of the rail, made for each (New-DhcpScopeItem), on two lines: its name and how full it is (« inactive » when it's
+# off), then its prefix with the bar beside it (none when it's off).
 $script:DhcpScopeItemXaml = @'
 <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <StackPanel>
@@ -590,16 +583,16 @@ $script:DhcpScopeItemXaml = @'
       <TextBlock x:Name="scope_name" FontWeight="{DynamicResource R.FontWeightStrong}" TextTrimming="CharacterEllipsis"/>
       <TextBlock x:Name="scope_count" Grid.Column="1" Margin="8,0,0,0" FontSize="12"/>
     </Grid>
-    <Border Height="7" CornerRadius="3.5" Margin="0,5,0,4" ClipToBounds="True" Background="{DynamicResource R.Control}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1">
-      <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition x:Name="scope_fill" Width="0*"/><ColumnDefinition x:Name="scope_rest" Width="1*"/></Grid.ColumnDefinitions>
-        <Border x:Name="scope_bar"/>
-      </Grid>
-    </Border>
-    <StackPanel Orientation="Horizontal">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <TextBlock x:Name="scope_prefix" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource R.Muted}"/>
-      <TextBlock x:Name="scope_off" FontSize="12" Margin="8,0,0,0" Foreground="{DynamicResource R.Faint}" Visibility="Collapsed"/>
-    </StackPanel>
+      <Border x:Name="scope_track" Grid.Column="1" Height="6" CornerRadius="3" Margin="12,0,0,0" VerticalAlignment="Center" ClipToBounds="True" Background="{DynamicResource R.Control}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition x:Name="scope_fill" Width="0*"/><ColumnDefinition x:Name="scope_rest" Width="1*"/></Grid.ColumnDefinitions>
+          <Border x:Name="scope_bar"/>
+        </Grid>
+      </Border>
+    </Grid>
   </StackPanel>
 </Button>
 '@
@@ -754,21 +747,24 @@ function Format-DhcpCount([int]$Count, [string]$One, [string]$Many) {
     $Many -f $Count.ToString('N0', (Get-TextCulture))
 }
 
-function Get-DhcpStrip {
-    # The figures under a scope's title, from its row: how many leases, reservations and free addresses, the share of each in
-    # the bar (a fraction of the scope's addresses) and « 84 % utilisée ». The server's InUse already counts every
-    # reservation, in use or not (and the Declined and Expired leases), so the leases are what's left of it once the
-    # reservations are taken off, and the bar is of InUse + Free: adding Reserved again would count each reservation twice.
-    # Total is what the bar is of, at least 1.
+function Get-DhcpUsage {
+    # How full a scope is, from its row, as the header says it: « 16 sur 200 utilisées » and « 184 libres », and the share
+    # the bar fills. Used is the server's InUse, which already counts every reservation, in use or not, with the Declined and
+    # Expired leases: nothing is taken off it or added to it, as a reservation would then count twice or not at all. Total is
+    # InUse + Free, the addresses the server can give, and Share is 0 when it's 0 (a scope without statistics). Full is the
+    # rail's: from 90 % the bar is red.
     param($Scope)
-    $inUse = [int]$Scope.InUse
-    $reserved = [int]$Scope.Reserved
-    $leases = [Math]::Max(0, $inUse - $reserved)
-    $total = [Math]::Max(1, $inUse + [int]$Scope.Free)
+    $used = [int]$Scope.InUse
+    $free = [int]$Scope.Free
+    $total = $used + $free
+    $culture = Get-TextCulture
+    $text = if ($used -eq 1) { (Tr '1 sur {0} utilisée') -f $total.ToString('N0', $culture) }
+            else { (Tr '{0} sur {1} utilisées') -f $used.ToString('N0', $culture), $total.ToString('N0', $culture) }
     [pscustomobject]@{
-        Leases = $leases; Reserved = $reserved; Free = [int]$Scope.Free; Total = $total
-        LeaseShare = $leases / $total; ReservedShare = [Math]::Min($reserved, $total) / $total
-        PercentText = (Tr '{0} % utilisée') -f [int]$Scope.Percent
+        Used = $used; Free = $free; Total = $total
+        Share = $(if ($total -gt 0) { [Math]::Min(1.0, $used / $total) } else { 0.0 })
+        Full = [int]$Scope.Percent -ge 90
+        Text = $text; FreeText = Format-DhcpCount $free (Tr '1 libre') (Tr '{0} libres')
     }
 }
 
@@ -1631,9 +1627,9 @@ function Show-DhcpRailScope($Panel, $e) {
 }
 
 function New-DhcpScopeItem($Scope, [string]$GroupLabel) {
-    # A scope of the rail, a button: its name, « 84 % », a bar as full as it is (in red from 90 %), its prefix; muted and
-    # « inactive » when it's off, hidden when a search doesn't find it. What changes without the structure
-    # (Update-DhcpScopeItem) is set there; this gives the button what doesn't, and keeps it by key.
+    # A scope of the rail, a button: its name and « 84 % », then its prefix and a bar as full as it is (in red from 90 %);
+    # muted, with « inactive » for the percent and no bar, when it's off; hidden when a search doesn't find it. What changes
+    # without the structure (Update-DhcpScopeItem) is set there; this gives the button what doesn't, and keeps it by key.
     $item = [System.Windows.Markup.XamlReader]::Parse($script:DhcpScopeItemXaml)
     $item.Style = $script:DhcpPage.Root.FindResource('Dhcp.Scope')
     $item.CommandParameter = $Scope.Key
@@ -1682,22 +1678,15 @@ function Update-DhcpScopeItem($Item, $Scope) {
     [System.Windows.Automation.AutomationProperties]::SetName($Item, (Get-DhcpScopeSpeech $Scope $words))
     $full = $Scope.Percent -ge 90
     $count = $Item.FindName('scope_count')
-    $count.Text = if ($Scope.Active) { (Tr '{0} %') -f $Scope.Percent } else { '' }
-    $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, $(if ($full) { 'R.DangerText' } else { 'R.Muted' }))
+    $count.Text = if ($Scope.Active) { (Tr '{0} %') -f $Scope.Percent } else { Tr 'inactive' }
+    $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, $(if (-not $Scope.Active) { 'R.Faint' } elseif ($full) { 'R.DangerText' } else { 'R.Muted' }))
     $percent = if ($Scope.Active) { $Scope.Percent } else { 0 }
     $Item.FindName('scope_fill').Width = [System.Windows.GridLength]::new([Math]::Max(0.0001, $percent), 'Star')
     $Item.FindName('scope_rest').Width = [System.Windows.GridLength]::new([Math]::Max(0.0001, 100 - $percent), 'Star')
     $Item.FindName('scope_bar').SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, $(if ($full) { 'R.DangerText' } else { 'R.Accent' }))
-    $off = $Item.FindName('scope_off')
-    if ($Scope.Active) {
-        $Item.ClearValue([System.Windows.Controls.Control]::ForegroundProperty)
-        $off.Visibility = 'Collapsed'
-    }
-    else {
-        $Item.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'R.Faint')
-        $off.Text = Tr 'inactive'
-        $off.Visibility = 'Visible'
-    }
+    $Item.FindName('scope_track').Visibility = ConvertTo-Visibility $Scope.Active
+    if ($Scope.Active) { $Item.ClearValue([System.Windows.Controls.Control]::ForegroundProperty) }
+    else { $Item.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'R.Faint') }
 }
 
 function Get-DhcpViewRow {
@@ -1733,20 +1722,20 @@ function Update-DhcpGrid {
         $title.Text = 'DHCP'
         $subtitle.Text = ''
     }
-    # The strip: a scope's figures, which one that's off doesn't have.
-    $strip = $root.FindName('dhcp_strip')
-    if ($model.Scope -and $model.Scope.Active) {
-        $figures = Get-DhcpStrip $model.Scope
-        $strip.Visibility = 'Visible'
-        $root.FindName('dhcp_strip_col_leases').Width = [System.Windows.GridLength]::new($figures.LeaseShare, 'Star')
-        $root.FindName('dhcp_strip_col_reserved').Width = [System.Windows.GridLength]::new($figures.ReservedShare, 'Star')
-        $root.FindName('dhcp_strip_col_free').Width = [System.Windows.GridLength]::new([Math]::Max(0.0001, 1 - $figures.LeaseShare - $figures.ReservedShare), 'Star')
-        $root.FindName('dhcp_strip_leases').Text = Format-DhcpCount $figures.Leases (Tr '1 bail') (Tr '{0} baux')
-        $root.FindName('dhcp_strip_reserved').Text = Format-DhcpCount $figures.Reserved (Tr '1 réservation') (Tr '{0} réservations')
-        $root.FindName('dhcp_strip_free').Text = Format-DhcpCount $figures.Free (Tr '1 libre') (Tr '{0} libres')
-        $root.FindName('dhcp_strip_percent').Text = $figures.PercentText
+    # Trimmed in a narrow window: the whole text is in the tooltip.
+    $subtitle.ToolTip = if ($subtitle.Text) { $subtitle.Text }
+    # How full the scope is: its figures and its bar, which a scope that's off, or without statistics, doesn't have.
+    $usage = if ($model.Scope -and $model.Scope.Active) { Get-DhcpUsage $model.Scope }
+    $shown = $usage -and $usage.Total -gt 0
+    $root.FindName('dhcp_usage').Visibility = ConvertTo-Visibility ([bool]$shown)
+    $root.FindName('dhcp_usage_bar').Visibility = ConvertTo-Visibility ([bool]$shown)
+    if ($shown) {
+        $root.FindName('dhcp_usage_text').Text = $usage.Text
+        $root.FindName('dhcp_usage_free').Text = $usage.FreeText
+        $root.FindName('dhcp_usage_fill').Width = [System.Windows.GridLength]::new([Math]::Max(0.0001, $usage.Share), 'Star')
+        $root.FindName('dhcp_usage_rest').Width = [System.Windows.GridLength]::new([Math]::Max(0.0001, 1 - $usage.Share), 'Star')
+        $root.FindName('dhcp_usage_color').SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, $(if ($usage.Full) { 'R.DangerText' } else { 'R.Accent' }))
     }
-    else { $strip.Visibility = 'Collapsed' }
     # Baux (N) and Réservations (N): N is what the scope holds, once read.
     $leasesCount = $null
     $reservationsCount = $null
@@ -1982,7 +1971,7 @@ function Update-DhcpFooter {
 
 function Update-DhcpAction {
     # What can be done to the rows selected: Ouvrir l'ordinateur for one with a name to look up in AD, the copies for any;
-    # and the selection said at the top right.
+    # and the selection said in the footer, with what a right click offers when there is none.
     $page = $script:DhcpPage
     $root = $page.Root
     if (-not $root) { return }
@@ -1991,7 +1980,7 @@ function Update-DhcpAction {
     foreach ($name in 'dhcp_open', 'dhcp_menu_open', 'dhcpr_menu_open') { $root.FindName($name).IsEnabled = $open }
     foreach ($name in 'dhcp_copy', 'dhcp_menu_group_copy', 'dhcpr_menu_group_copy') { $root.FindName($name).IsEnabled = $selected.Count -gt 0 }
     $root.FindName('dhcp_selection').Text = switch ($selected.Count) {
-        0 { Tr 'Aucune sélection' }
+        0 { Tr 'Clic droit sur une ligne : toutes les actions' }
         1 { (Tr '{0} sélectionné') -f $(if ($selected[0].Name) { $selected[0].Name } else { $selected[0].IPAddress }) }
         default { (Tr '{0} lignes sélectionnées') -f $selected.Count }
     }

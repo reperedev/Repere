@@ -325,46 +325,65 @@ Describe 'The rail' {
 }
 
 Describe 'The figures of a scope' {
-    It 'Splits the bar into leases, reservations and what is free, and says the percent' {
-        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 50
-        # The server's InUse counts the 10 reservations: 40 leases and 10 reservations are 50 in use.
-        $scope.Reserved = 10; $scope.InUse = 50; $scope.Free = 50
-        $strip = Get-DhcpStrip $scope
-        $strip.Leases | Should -Be 40
-        $strip.Reserved | Should -Be 10
-        $strip.Free | Should -Be 50
-        $strip.Total | Should -Be 100
-        $strip.LeaseShare | Should -Be 0.4
-        $strip.ReservedShare | Should -Be 0.1
-        $strip.PercentText | Should -BeExactly '50 % utilisée'
+    It 'Says how many addresses are in use out of those the server can give, how many are free, and the share of the bar' {
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
+        $scope.InUse = 16; $scope.Free = 184; $scope.Percent = 8
+        $usage = Get-DhcpUsage $scope
+        $usage.Used | Should -Be 16
+        $usage.Free | Should -Be 184
+        $usage.Total | Should -Be 200
+        $usage.Share | Should -BeExactly 0.08
+        $usage.Text | Should -BeExactly '16 sur 200 utilisées'
+        $usage.FreeText | Should -BeExactly '184 libres'
+        $usage.Full | Should -BeFalse
     }
 
     It 'Counts a reservation once: the server''s in-use figure already has them (DC01: in use 10, reserved 5, free 210)' {
         $scope = New-TestScopeRow 'dc01.demo.local' '172.20.2.0' 'REPERE-TEST réservations' '' 50
         $scope.InUse = 10; $scope.Reserved = 5; $scope.Free = 210
-        $strip = Get-DhcpStrip $scope
-        $strip.Leases | Should -Be 5
-        $strip.Reserved | Should -Be 5
-        $strip.Free | Should -Be 210
-        $strip.Total | Should -Be 220
-        $strip.LeaseShare | Should -BeExactly (5 / 220)
-        $strip.ReservedShare | Should -BeExactly (5 / 220)
-        (Format-DhcpCount $strip.Leases '1 bail' '{0} baux') | Should -BeExactly '5 baux'
+        $usage = Get-DhcpUsage $scope
+        $usage.Used | Should -Be 10
+        $usage.Total | Should -Be 220
+        $usage.Share | Should -BeExactly (10 / 220)
+        $usage.Text | Should -BeExactly '10 sur 220 utilisées'
     }
 
-    It 'Has no negative leases when the server says fewer in use than reserved' {
+    It 'Takes nothing off for the reservations, even when the server says fewer in use than reserved' {
         $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 50
         $scope.InUse = 3; $scope.Reserved = 5; $scope.Free = 20
-        $strip = Get-DhcpStrip $scope
-        $strip.Leases | Should -Be 0
-        $strip.Total | Should -Be 23
-        ($strip.LeaseShare + $strip.ReservedShare) | Should -BeLessOrEqual 1
+        $usage = Get-DhcpUsage $scope
+        $usage.Used | Should -Be 3
+        $usage.Total | Should -Be 23
+    }
+
+    It 'Says one, none and thousands: <Used> in use, <Free> free' -ForEach @(
+        @{ Used = 1; Free = 199; Text = '1sur200utilisée'; FreeText = '199libres' }
+        @{ Used = 0; Free = 200; Text = '0sur200utilisées'; FreeText = '200libres' }
+        @{ Used = 199; Free = 1; Text = '199sur200utilisées'; FreeText = '1libre' }
+        @{ Used = 200; Free = 0; Text = '200sur200utilisées'; FreeText = '0libres' }
+        @{ Used = 1; Free = 65533; Text = '1sur65534utilisée'; FreeText = '65533libres' }
+        @{ Used = 64000; Free = 1534; Text = '64000sur65534utilisées'; FreeText = '1534libres' }
+    ) {
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
+        $scope.InUse = $Used; $scope.Free = $Free
+        $usage = Get-DhcpUsage $scope
+        # The thousands' separator is the culture's: any space, taken out here.
+        $usage.Text -replace '\s', '' | Should -BeExactly $Text
+        $usage.FreeText -replace '\s', '' | Should -BeExactly $FreeText
+        if ($Used -ge 1000) { $usage.Text | Should -Not -Match '64000' -Because 'thousands are set apart' }
+    }
+
+    It 'Is full from 90 %, as the rail''s bar, and not at 89' {
+        (Get-DhcpUsage (New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 89)).Full | Should -BeFalse
+        (Get-DhcpUsage (New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 90)).Full | Should -BeTrue
     }
 
     It 'Does not divide by zero for a scope with no address' {
         $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Vide' '' 0
         $scope.InUse = 0; $scope.Free = 0; $scope.Reserved = 0
-        (Get-DhcpStrip $scope).LeaseShare | Should -Be 0
+        $usage = Get-DhcpUsage $scope
+        $usage.Total | Should -Be 0
+        $usage.Share | Should -Be 0
     }
 
     It 'Format-DhcpCount: one or many, thousands apart' {
@@ -818,7 +837,7 @@ Describe 'The page built offscreen' {
 
     It 'Has the controls the window, the keys and the UI tests name' -ForEach @(
         'dhcp_main', 'dhcp_message', 'dhcp_message_text', 'dhcp_message_refresh', 'dhcp_query', 'dhcp_query_clear', 'dhcp_find_note', 'dhcp_rail', 'dhcp_rail_footer', 'dhcp_refresh',
-        'dhcp_title', 'dhcp_subtitle', 'dhcp_selection', 'dhcp_strip', 'dhcp_strip_leases', 'dhcp_strip_reserved', 'dhcp_strip_free', 'dhcp_strip_percent',
+        'dhcp_title', 'dhcp_subtitle', 'dhcp_selection', 'dhcp_usage', 'dhcp_usage_text', 'dhcp_usage_free', 'dhcp_usage_bar', 'dhcp_usage_fill', 'dhcp_usage_rest',
         'dhcp_mode_leases', 'dhcp_mode_reservations', 'dhcp_open', 'dhcp_copy', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters',
         'dhcp_filter', 'dhcp_grid', 'dhcpr_grid', 'dhcp_empty', 'dhcp_empty_text', 'dhcp_count', 'dhcp_time', 'dhcpr_time',
         'dhcp_menu_open', 'dhcp_menu_copy_ip', 'dhcp_menu_copy_mac', 'dhcp_menu_copy_name', 'dhcp_menu_copy_rows',
@@ -868,9 +887,44 @@ Describe 'The page built offscreen' {
     It 'Starts on the leases with nothing to open or copy' {
         $script:Root.FindName('dhcp_open').IsEnabled | Should -BeFalse
         $script:Root.FindName('dhcp_copy').IsEnabled | Should -BeFalse
-        $script:Root.FindName('dhcp_selection').Text | Should -Be 'Aucune sélection'
+        $script:Root.FindName('dhcp_selection').Text | Should -Be 'Clic droit sur une ligne : toutes les actions'
         $script:Root.FindName('dhcp_grid').Visibility | Should -Be 'Visible'
         $script:Root.FindName('dhcpr_grid').Visibility | Should -Be 'Collapsed'
+    }
+
+    It 'Draws the header''s bar red from 90 %, and not at 89' {
+        # The theme's brushes, which this test's application doesn't have: two of the test's own, to tell which one is drawn.
+        $script:Root.Resources['R.Accent'] = [System.Windows.Media.Brushes]::Blue
+        $script:Root.Resources['R.DangerText'] = [System.Windows.Media.Brushes]::Red
+        try {
+            foreach ($case in @{ Percent = 89; Color = [System.Windows.Media.Brushes]::Blue }, @{ Percent = 90; Color = [System.Windows.Media.Brushes]::Red }, @{ Percent = 40; Color = [System.Windows.Media.Brushes]::Blue }) {
+                $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' $case.Percent
+                $script:DhcpPage.Groups = @((New-TestGroup @('dhcp-01.demo.local') @($scope)))
+                $script:DhcpPage.Selected = Get-DhcpScopeKey $scope
+                $script:DhcpPage.ReadVersion++
+                Update-DhcpGrid
+                $script:Root.FindName('dhcp_usage_bar').Visibility | Should -Be 'Visible'
+                $script:Root.FindName('dhcp_usage_fill').Width.Value | Should -Be ($case.Percent / 100)
+                $script:Root.FindName('dhcp_usage_color').Background | Should -Be $case.Color -Because "$($case.Percent) %"
+            }
+        }
+        finally {
+            $script:Root.Resources.Remove('R.Accent')
+            $script:Root.Resources.Remove('R.DangerText')
+        }
+    }
+
+    It 'Shows no figure and no bar for a scope without statistics' {
+        $scope = ConvertTo-DhcpScopeRow ([pscustomobject]@{
+                ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); SubnetMask = [System.Net.IPAddress]::Parse('255.255.255.0'); Name = 'Postes'; State = 'Active'
+                StartRange = [System.Net.IPAddress]::Parse('10.0.1.10'); EndRange = [System.Net.IPAddress]::Parse('10.0.1.209'); LeaseDuration = [timespan]::FromDays(8); Description = ''
+            }) $null 'dhcp-01.demo.local' ''
+        $script:DhcpPage.Groups = @((New-TestGroup @('dhcp-01.demo.local') @($scope)))
+        $script:DhcpPage.Selected = Get-DhcpScopeKey $scope
+        $script:DhcpPage.ReadVersion++
+        Update-DhcpGrid
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
+        foreach ($name in 'dhcp_usage', 'dhcp_usage_bar') { $script:Root.FindName($name).Visibility | Should -Be 'Collapsed' -Because $name }
     }
 
     It 'Says why DHCP cannot be read, instead of the page, and reads nothing' {
@@ -1119,14 +1173,17 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_count').Text | Should -BeExactly 'Wi-Fi invités'
     }
 
-    It 'Reads the scope chosen once, and shows its leases, the strip and the counts' {
+    It 'Reads the scope chosen once, and shows its leases, how full it is and the counts' {
         Enter-DhcpPage
         Wait-DhcpPage
         @(Get-RowName).Count | Should -Be 17
         $script:Root.FindName('dhcp_mode_leases').Content | Should -Be 'Baux (17)'
         $script:Root.FindName('dhcp_mode_reservations').Content | Should -Be 'Réservations (1)'
-        $script:Root.FindName('dhcp_strip').Visibility | Should -Be 'Visible'
-        $script:Root.FindName('dhcp_strip_leases').Text | Should -Match 'baux?$'
+        foreach ($name in 'dhcp_usage', 'dhcp_usage_bar') { $script:Root.FindName($name).Visibility | Should -Be 'Visible' -Because $name }
+        $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 200 utilisées'
+        $script:Root.FindName('dhcp_usage_free').Text | Should -BeExactly '184 libres'
+        $subtitle = $script:Root.FindName('dhcp_subtitle')
+        $subtitle.ToolTip | Should -BeExactly $subtitle.Text -Because 'trimmed in a narrow window'
         # The scope is read from the first of the pair to have answered with its scopes, which isn't always DHCP-01: on a busy
         # machine DHCP-02's list may come first. The count says the one the rows came from, and the read says it too.
         $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
@@ -1169,13 +1226,17 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_grid').Items.Count | Should -Be @($script:DhcpPage.Leases.Rows).Count
     }
 
-    It 'Shows the scope that is off without a strip, and says so' {
+    It 'Shows the scope that is off without figures nor bar, and says so' {
         Enter-DhcpPage
         Wait-DhcpPage
         $off = @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes } | Where-Object { -not $_.Active })[0]
         Select-DhcpScope (Get-DhcpScopeKey $off)
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_strip').Visibility | Should -Be 'Collapsed'
+        foreach ($name in 'dhcp_usage', 'dhcp_usage_bar') { $script:Root.FindName($name).Visibility | Should -Be 'Collapsed' -Because $name }
+        # In the rail, « inactive » takes the percent's place and there is no bar.
+        $button = @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children } | Where-Object { $_ -is [System.Windows.Controls.Button] -and $_.CommandParameter -eq (Get-DhcpScopeKey $off) })[0]
+        $button.FindName('scope_count').Text | Should -BeExactly 'inactive'
+        $button.FindName('scope_track').Visibility | Should -Be 'Collapsed'
         $script:Root.FindName('dhcp_empty').Visibility | Should -Be 'Visible'
         $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Étendue inactive : elle ne donne pas d''adresses.'
     }
@@ -1704,7 +1765,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_open').IsEnabled | Should -BeFalse
         Open-DhcpComputer
         $grid.SelectedItems.Clear()
-        $script:Root.FindName('dhcp_selection').Text | Should -Be 'Aucune sélection'
+        $script:Root.FindName('dhcp_selection').Text | Should -Be 'Clic droit sur une ligne : toutes les actions'
         foreach ($row in $rows[0..1]) { $null = $grid.SelectedItems.Add($row) }
         $script:Root.FindName('dhcp_open').IsEnabled | Should -BeFalse
         Open-DhcpComputer
@@ -2016,22 +2077,47 @@ Describe 'The page end to end, on the fake servers' {
         $panel.Visibility | Should -Be 'Collapsed'
     }
 
-    It 'Fits in the narrowest window: the filter box and the buttons end within the page, none cut at its right edge' {
+    It 'Fits in the narrowest window: the filter box, the buttons and the figures end within the page, none cut at its right edge' {
+        $env:REPERE_FAKEAD_DHCP_LEASES = '65000'
         Enter-DhcpPage
         Wait-DhcpPage
         # Get-MainMinWidth's, without the Domaine list, less the page's margins, which come from the theme, not loaded here.
         $width = 1122 - 32
-        $script:Root.Measure([System.Windows.Size]::new($width, 700))
-        $script:Root.Arrange([System.Windows.Rect]::new(0, 0, $width, 700))
-        $script:Root.UpdateLayout()
         $getRight = { param($control) $control.TransformToAncestor($script:Root).Transform([System.Windows.Point]::new($control.ActualWidth, 0)).X }
-        $edge = & $getRight $script:Root.FindName('dhcp_empty').Parent
-        foreach ($id in 'dhcp_filter', 'dhcp_column_filters', 'dhcp_open', 'dhcp_copy') {
-            $control = $script:Root.FindName($id)
-            $control.ActualWidth | Should -BeGreaterThan 30 -Because "$id shows"
-            & $getRight $control | Should -BeLessOrEqual ($edge + 1) -Because "$id ends where the grid does, or before"
+        # Postes, then a large site's scope, whose figures and counts are the longest.
+        foreach ($key in $script:DhcpPage.Selected, 'dhcp-nord.nord.demo.local|172.21.0.0') {
+            Select-DhcpScope $key
+            Wait-DhcpPage
+            $script:Root.Measure([System.Windows.Size]::new($width, 700))
+            $script:Root.Arrange([System.Windows.Rect]::new(0, 0, $width, 700))
+            $script:Root.UpdateLayout()
+            $edge = & $getRight $script:Root.FindName('dhcp_empty').Parent
+            foreach ($id in 'dhcp_filter', 'dhcp_column_filters', 'dhcp_open', 'dhcp_copy', 'dhcp_usage') {
+                $control = $script:Root.FindName($id)
+                $control.ActualWidth | Should -BeGreaterThan 30 -Because "$id shows, $key"
+                & $getRight $control | Should -BeLessOrEqual ($edge + 1) -Because "$id ends where the grid does, or before, $key"
+            }
+            $script:Root.FindName('dhcp_title').ActualWidth | Should -BeGreaterOrEqual 120 -Because "the scope's name keeps its room, $key"
+            $script:Root.FindName('dhcp_filter').ActualWidth | Should -BeGreaterThan 150 -Because "its placeholder shows whole, $key"
         }
-        $script:Root.FindName('dhcp_filter').ActualWidth | Should -BeGreaterThan 150 -Because 'its placeholder shows whole'
+        @($script:DhcpPage.Leases.Rows).Count | Should -Be 65000
+        $script:Root.FindName('dhcp_usage_text').Text -replace '\s', '' | Should -Match 'sur65534utilisées$'
+    }
+
+    It 'Draws each scope of the rail on two lines, at most 48 px high at the default text size' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $script:Root.Measure([System.Windows.Size]::new(1122 - 32, 700))
+        $script:Root.Arrange([System.Windows.Rect]::new(0, 0, 1122 - 32, 700))
+        $script:Root.UpdateLayout()
+        $buttons = @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children } | Where-Object { $_ -is [System.Windows.Controls.Button] })
+        $buttons.Count | Should -BeGreaterThan 3
+        @($buttons | Where-Object { $_.FindName('scope_count').Text -eq 'inactive' }).Count | Should -BeGreaterThan 0 -Because 'a scope that is off is measured too'
+        foreach ($button in $buttons) {
+            $name = $button.FindName('scope_name').Text
+            $button.ActualHeight | Should -BeGreaterThan 30 -Because "$name is laid out"
+            $button.ActualHeight | Should -BeLessOrEqual 48 -Because $name
+        }
     }
     It 'Says every button by its text, and every column''s cells by the text they show, to a screen reader' {
         $name = { param($element) [System.Windows.Automation.AutomationProperties]::GetName($element) }
@@ -2720,12 +2806,12 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         Update-DhcpRail
         $track = (@(Get-RailButton)[0].FindName('scope_bar')).Parent.Parent
         $track.BorderThickness.Left | Should -Be 1
-        $outer = $script:Root.FindName('dhcp_strip').Child.Children[0]
+        $outer = $script:Root.FindName('dhcp_usage_bar')
         $outer.BorderThickness.Left | Should -Be 1
         # The brushes are theme resources, which this test's application doesn't have: the XAML says which.
         $outline = 'Background="\{DynamicResource R\.Control\}" BorderBrush="\{DynamicResource R\.Border\}" BorderThickness="1"'
-        $script:DhcpScopeItemXaml | Should -Match "Margin=`"0,5,0,4`" ClipToBounds=`"True`" $outline"
-        $script:DhcpPageXamlTemplate | Should -Match "CornerRadius=`"5`" ClipToBounds=`"True`" $outline"
+        $script:DhcpScopeItemXaml | Should -Match "VerticalAlignment=`"Center`" ClipToBounds=`"True`" $outline"
+        $script:DhcpPageXamlTemplate | Should -Match "Margin=`"0,8,0,0`" ClipToBounds=`"True`" $outline"
     }
 
     It 'Has a tooltip on the Actualiser of the message, as the rail''s has' {
