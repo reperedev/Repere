@@ -2819,6 +2819,32 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
         Reset-DhcpPage
     }
 
+    It 'Has its scroll bar left of the scopes, which are as wide with it as without' {
+        $bar = $script:Scroll.Template.FindName('PART_VerticalScrollBar', $script:Scroll)
+        $bar.Visibility | Should -Be 'Visible'
+        $left = { param($element) $element.TranslatePoint([System.Windows.Point]::new(0, 0), $script:Scroll).X }
+        ((& $left $bar) + $bar.ActualWidth) | Should -BeLessOrEqual (& $left $script:Rail)
+        $width = $script:Rail.ActualWidth
+        foreach ($i in 1, 2) { $script:Rail.Children[$i].Visibility = 'Collapsed' }
+        foreach ($scope in @($script:Rail.Children[0].Children | Where-Object { $_ -is [System.Windows.Controls.Button] })[3..14]) { $scope.Visibility = 'Collapsed' }
+        Update-TestLayout
+        $bar.Visibility | Should -Be 'Collapsed'
+        $script:Rail.ActualWidth | Should -Be $width
+        $script:DhcpPage.RailKey = ''
+        Update-DhcpRail
+    }
+
+    It 'Keeps a scroll bar''s thumb long enough to take, however many scopes there are' {
+        $bar = $script:Scroll.Template.FindName('PART_VerticalScrollBar', $script:Scroll)
+        $track = $bar.Template.FindName('PART_Track', $bar)
+        $script:Rail.MinHeight = 60000
+        try {
+            Update-TestLayout
+            $track.Thumb.ActualHeight | Should -BeGreaterOrEqual 28
+        }
+        finally { $script:Rail.MinHeight = 0 }
+    }
+
     It 'Leaves every header in its place while nothing is scrolled' {
         $script:DhcpPage.RailPinned | Should -BeNullOrEmpty
         foreach ($i in 0..2) {

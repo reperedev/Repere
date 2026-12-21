@@ -270,7 +270,8 @@ function Get-DhcpGridXaml {
 }
 
 $script:DhcpPageXamlTemplate = @'
-<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:sys="clr-namespace:System;assembly=System.Runtime">
   <Grid.Resources>
     <!-- A scope of the rail: flat, the theme's selection color once chosen (the code sets its Background), the hover color
          under the mouse. -->
@@ -285,6 +286,40 @@ $script:DhcpPageXamlTemplate = @'
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource R.ControlHover}"/></Trigger>
             </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- The rail's scroll bar: slim, in the card's left margin, so it takes no room from the scopes and is far from the
+         grip on the right edge. The whole margin takes the mouse. -->
+    <Style x:Key="Dhcp.RailBar" TargetType="ScrollBar">
+      <Setter Property="Width" Value="12"/><Setter Property="MinWidth" Value="0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Grid Background="Transparent">
+              <Track x:Name="PART_Track" IsDirectionReversed="True">
+                <!-- The thumb is never shorter than half of this: with a thousand scopes, still one to take hold of. -->
+                <Track.Resources><sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">56</sys:Double></Track.Resources>
+                <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" IsTabStop="False"/></Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" IsTabStop="False"/></Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent">
+                          <Border x:Name="Bar" Width="6" CornerRadius="3" HorizontalAlignment="Center" Background="{DynamicResource R.Faint}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource R.Muted}"/></Trigger>
+                          <Trigger Property="IsDragging" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource R.Muted}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -341,7 +376,19 @@ $script:DhcpPageXamlTemplate = @'
                     ToolTip="Choisir d'autres serveurs DHCP de l'AD à lire">
               <StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des serveurs…" Margin="6,0,0,0"/></StackPanel>
             </Button>
-            <ScrollViewer x:Name="dhcp_rail_scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <!-- Out to the card's edge on the left: its padding is the scroll bar's column. -->
+            <ScrollViewer x:Name="dhcp_rail_scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Margin="-12,0,0,0">
+              <ScrollViewer.Template>
+                <ControlTemplate TargetType="ScrollViewer">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <ScrollBar x:Name="PART_VerticalScrollBar" Style="{StaticResource Dhcp.RailBar}" Orientation="Vertical" Minimum="0" Maximum="{TemplateBinding ScrollableHeight}"
+                               ViewportSize="{TemplateBinding ViewportHeight}" Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}"
+                               Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
+                    <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Grid.Column="1" CanContentScroll="{TemplateBinding CanContentScroll}"/>
+                  </Grid>
+                </ControlTemplate>
+              </ScrollViewer.Template>
               <!-- One Tab stop for the whole rail, the arrows going from a server's Retirer or a scope to the next: with a
                    thousand scopes, a Tab for each would be a thousand to reach the grid. -->
               <StackPanel x:Name="dhcp_rail" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained"/>
@@ -349,7 +396,7 @@ $script:DhcpPageXamlTemplate = @'
           </DockPanel>
         </Border>
 
-        <!-- The rail's edge, dragged or moved with ← and →: the whole gap takes the mouse, a short grip shows where. -->
+        <!-- The rail's edge, dragged or moved with ← and →: the whole gap takes the mouse, a grip of dots shows where. -->
         <GridSplitter x:Name="dhcp_splitter" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                       KeyboardIncrement="16" AutomationProperties.Name="Largeur de la liste des serveurs">
           <!-- Around the grip, not FocusRing around the gap: that one covers the first letters of the title. -->
@@ -357,7 +404,7 @@ $script:DhcpPageXamlTemplate = @'
             <Style>
               <Setter Property="Control.Template">
                 <Setter.Value>
-                  <ControlTemplate><Rectangle Width="14" Height="46" RadiusX="7" RadiusY="7" Stroke="{DynamicResource R.Accent}" StrokeThickness="2" HorizontalAlignment="Center" VerticalAlignment="Center"/></ControlTemplate>
+                  <ControlTemplate><Rectangle Width="16" Height="32" RadiusX="6" RadiusY="6" Stroke="{DynamicResource R.Accent}" StrokeThickness="2" HorizontalAlignment="Center" VerticalAlignment="Center"/></ControlTemplate>
                 </Setter.Value>
               </Setter>
             </Style>
@@ -365,11 +412,13 @@ $script:DhcpPageXamlTemplate = @'
           <GridSplitter.Template>
             <ControlTemplate TargetType="GridSplitter">
               <Border Background="Transparent">
-                <Border x:Name="Grip" Width="4" Height="36" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource R.BorderStrong}"/>
+                <!-- Two columns of four dots: dashes of no length, whose round caps are the dots. -->
+                <Path x:Name="Grip" Width="9" Height="21" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M1.5,1.5 V20 M7.5,1.5 V20"
+                      Stroke="{DynamicResource R.Faint}" StrokeThickness="3" StrokeDashArray="0 2" StrokeDashCap="Round" StrokeStartLineCap="Round"/>
               </Border>
               <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource R.Accent}"/></Trigger>
-                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource R.Accent}"/></Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Stroke" Value="{DynamicResource R.Accent}"/></Trigger>
+                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Stroke" Value="{DynamicResource R.Accent}"/></Trigger>
               </ControlTemplate.Triggers>
             </ControlTemplate>
           </GridSplitter.Template>
