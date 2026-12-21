@@ -115,10 +115,18 @@ $script:DhcpGridCommonXaml = @'
                   CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column"
                   GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource R.Border}" Background="Transparent" RowBackground="Transparent"
                   Foreground="{DynamicResource R.Text}" BorderThickness="0" RowHeight="{DynamicResource R.RowHeight}" Margin="1" @VISIBILITY@
-                  RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}"
+                  CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}"
                   EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
+          <DataGrid.RowStyle>
+            <!-- What a screen reader says of a row: its address and name, not every property of its object. -->
+            <Style TargetType="DataGridRow" BasedOn="{StaticResource Grid.Row}">
+              <Setter Property="AutomationProperties.Name">
+                <Setter.Value><MultiBinding StringFormat="{}{0} {1}"><Binding Path="IPAddress"/><Binding Path="Name"/></MultiBinding></Setter.Value>
+              </Setter>
+            </Style>
+          </DataGrid.RowStyle>
           <DataGrid.Columns>
-            <DataGridTemplateColumn Header="État" SortMemberPath="StateText" Width="105" MinWidth="90">
+            <DataGridTemplateColumn Header="État" SortMemberPath="StateText" Width="105" MinWidth="90"><!--@CELL:StateText@-->
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <!-- The state as a chip: Réservé in the accent, Expiré muted, Refusé and Offert in amber. -->
@@ -138,7 +146,7 @@ $script:DhcpGridCommonXaml = @'
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <!-- The name: bold, or a muted dash for a lease that has none. -->
-            <DataGridTemplateColumn Header="Nom" SortMemberPath="Name" Width="1.4*" MinWidth="120">
+            <DataGridTemplateColumn Header="Nom" SortMemberPath="Name" Width="1.4*" MinWidth="120"><!--@CELL:Name@-->
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <TextBlock>
@@ -156,10 +164,10 @@ $script:DhcpGridCommonXaml = @'
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
-            <DataGridTextColumn Header="Adresse IP" Binding="{Binding IPAddress}" SortMemberPath="AddressKey" Width="125" MinWidth="105" ElementStyle="{StaticResource Grid.Text}"/>
-            <DataGridTextColumn Header="Adresse MAC" Binding="{Binding MAC}" SortMemberPath="MacKey" Width="155" MinWidth="140" FontFamily="Consolas" ElementStyle="{StaticResource Grid.Text}"/>
+            <DataGridTextColumn Header="Adresse IP" Binding="{Binding IPAddress}" SortMemberPath="AddressKey" Width="125" MinWidth="105" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:IPAddress@--></DataGridTextColumn>
+            <DataGridTextColumn Header="Adresse MAC" Binding="{Binding MAC}" SortMemberPath="MacKey" Width="155" MinWidth="140" FontFamily="Consolas" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:MAC@--></DataGridTextColumn>
 <!--@EXTRACOLUMNS@-->
-            <DataGridTemplateColumn Header="Emplacement AD" SortMemberPath="ADText" Width="1.6*" MinWidth="130">
+            <DataGridTemplateColumn Header="Emplacement AD" SortMemberPath="ADText" Width="1.6*" MinWidth="130"><!--@CELL:ADText@-->
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <!-- Where the name is in AD, once looked up: « … » meanwhile, nothing for a name there's none to look up, muted for
@@ -179,8 +187,8 @@ $script:DhcpGridCommonXaml = @'
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
-            <DataGridTextColumn Header="Serveur" Binding="{Binding Server}" SortMemberPath="Server" Width="*" MinWidth="110" ElementStyle="{StaticResource Grid.Text}"/>
-            <DataGridTextColumn Header="Étendue" Binding="{Binding ScopeName}" SortMemberPath="ScopeName" Width="*" MinWidth="110" ElementStyle="{StaticResource Grid.Text}"/>
+            <DataGridTextColumn Header="Serveur" Binding="{Binding Server}" SortMemberPath="Server" Width="*" MinWidth="110" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:Server@--></DataGridTextColumn>
+            <DataGridTextColumn Header="Étendue" Binding="{Binding ScopeName}" SortMemberPath="ScopeName" Width="*" MinWidth="110" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:ScopeName@--></DataGridTextColumn>
           </DataGrid.Columns>
           <DataGrid.ContextMenu>
             <ContextMenu>
@@ -225,7 +233,7 @@ $script:DhcpReservationTriggers = @'
 # reservations' Description. Nom d'hôte and Description are hidden until chosen in Colonnes (a lease's host name is its name's
 # whole form, its description is seldom set).
 $script:DhcpLeaseColumnsXaml = @'
-            <DataGridTemplateColumn Header="Expire" SortMemberPath="Expires" Width="*" MinWidth="110">
+            <DataGridTemplateColumn Header="Expire" SortMemberPath="Expires" Width="*" MinWidth="110"><!--@CELL:ExpiresText@-->
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <TextBlock>
@@ -242,11 +250,11 @@ $script:DhcpLeaseColumnsXaml = @'
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
-            <DataGridTextColumn Header="Nom d'hôte" Binding="{Binding HostName}" SortMemberPath="HostName" Width="*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"/>
-            <DataGridTextColumn Header="Description" Binding="{Binding Description}" SortMemberPath="Description" Width="1.4*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"/>
+            <DataGridTextColumn Header="Nom d'hôte" Binding="{Binding HostName}" SortMemberPath="HostName" Width="*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:HostName@--></DataGridTextColumn>
+            <DataGridTextColumn Header="Description" Binding="{Binding Description}" SortMemberPath="Description" Width="1.4*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:Description@--></DataGridTextColumn>
 '@
 $script:DhcpReservationColumnsXaml = @'
-            <DataGridTextColumn Header="Description" Binding="{Binding Description}" SortMemberPath="Description" Width="1.4*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"/>
+            <DataGridTextColumn Header="Description" Binding="{Binding Description}" SortMemberPath="Description" Width="1.4*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"><!--@CELL:Description@--></DataGridTextColumn>
 '@
 
 function Get-DhcpNoFqdnXaml([string]$Id) {
@@ -261,13 +269,23 @@ function Get-DhcpNoFqdnXaml([string]$Id) {
 "@
 }
 
+function Get-DhcpCellStyleXaml([string]$Column, [string]$Property) {
+    # The style of a column's cells: what a screen reader says of one, the text it shows (« — » for none, « … » for a name AD
+    # wasn't asked for yet). Without it, WPF says every property of the row's object. $Column: DataGridTextColumn or
+    # DataGridTemplateColumn.
+    $waiting = if ($Property -eq 'ADText') { '<DataTrigger Binding="{Binding ADKind}" Value=""><Setter Property="AutomationProperties.Name" Value="…"/></DataTrigger>' }
+    "<$Column.CellStyle><Style TargetType=`"DataGridCell`" BasedOn=`"{StaticResource Grid.Cell}`"><Setter Property=`"AutomationProperties.Name`" Value=`"{Binding $Property}`"/>" +
+    "<Style.Triggers><DataTrigger Binding=`"{Binding $Property}`" Value=`"`"><Setter Property=`"AutomationProperties.Name`" Value=`"—`"/></DataTrigger>$waiting</Style.Triggers></Style></$Column.CellStyle>"
+}
+
 function Get-DhcpGridXaml {
     # One of the two grids' XAML: Prefix dhcp (the leases) or dhcpr (the reservations, collapsed until chosen).
     param([Parameter(Mandatory)] [ValidateSet('dhcp', 'dhcpr')] [string]$Prefix)
     $leases = $Prefix -eq 'dhcp'
-    $script:DhcpGridCommonXaml.Replace('@P@', $Prefix).Replace('@VISIBILITY@', $(if ($leases) { '' } else { 'Visibility="Collapsed"' })).
+    $xaml = $script:DhcpGridCommonXaml.Replace('@P@', $Prefix).Replace('@VISIBILITY@', $(if ($leases) { '' } else { 'Visibility="Collapsed"' })).
         Replace('<!--@STATETRIGGERS@-->', $(if ($leases) { $script:DhcpLeaseTriggers } else { $script:DhcpReservationTriggers })).
         Replace('<!--@EXTRACOLUMNS@-->', $(if ($leases) { $script:DhcpLeaseColumnsXaml } else { $script:DhcpReservationColumnsXaml }))
+    [regex]::Replace($xaml, '(?m)<(DataGrid(?:Text|Template)Column) ([^\n]*)<!--@CELL:(\w+)@-->', { param($m) "<$($m.Groups[1].Value) $($m.Groups[2].Value)$(Get-DhcpCellStyleXaml $m.Groups[1].Value $m.Groups[3].Value)" })
 }
 
 $script:DhcpPageXamlTemplate = @'
@@ -2558,6 +2576,20 @@ function Show-DhcpSearch([string]$Text) {
     Start-DhcpSearch
 }
 
+function Set-DhcpSpokenName($Root) {
+    # What a screen reader calls the grids and the buttons.
+    [System.Windows.Automation.AutomationProperties]::SetName($Root.FindName('dhcp_grid'), (Tr 'Baux'))
+    [System.Windows.Automation.AutomationProperties]::SetName($Root.FindName('dhcpr_grid'), (Tr 'Réservations'))
+    # The buttons made of an icon and a text have no name of their own for a screen reader: their text is, as it changes.
+    foreach ($id in 'dhcp_refresh', 'dhcp_message_refresh', 'dhcp_add', 'dhcp_open', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters') {
+        $button = $Root.FindName($id)
+        $text = @($button.Content.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] -and $_.Text })[-1]
+        $binding = [System.Windows.Data.Binding]::new('Text')
+        $binding.Source = $text
+        $null = $button.SetBinding([System.Windows.Automation.AutomationProperties]::NameProperty, $binding)
+    }
+}
+
 function Initialize-DhcpPage($HostControl) {
     # Builds the page the first time its tab is chosen, and wires it: the grids as pages (their columns, filters and
     # selection), the rail's box and buttons, the keys. Nothing is read here: Enter-DhcpPage does, once the tab shows.
@@ -2650,6 +2682,7 @@ function Initialize-DhcpPage($HostControl) {
     $root.FindName('dhcp_mode_reservations').Add_Checked({ Set-DhcpMode 'Reservations' })
     foreach ($name in 'dhcp_refresh', 'dhcp_message_refresh') { $root.FindName($name).Add_Click({ Invoke-DhcpRefresh }) }
     $root.FindName('dhcp_add').Add_Click({ Show-DhcpAddDialog })
+    Set-DhcpSpokenName $root
     Register-DhcpNoFqdnMore $root.FindName('dhcp_nofqdn')
     $root.FindName('dhcp_open').Add_Click({ Open-DhcpComputer })
     $root.FindName('dhcp_copy').Add_Click({ Copy-DhcpText 'IPAddress' })

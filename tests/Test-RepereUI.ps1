@@ -7439,6 +7439,18 @@ function Test-DhcpPage {
         if ($open.Current.IsEnabled) { $problems.Add('Ouvrir l''ordinateur is on with no row selected') }
     }
 
+    Invoke-Check 'DHCP: a screen reader gets the text of the cells, the rows and the buttons, not the rows'' objects' {
+        param($problems)
+        $grid = Find-Control 'dhcp_grid'
+        foreach ($class in 'DataGridCell', 'DataGridRow') {
+            $names = @($grid.FindAll($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::ClassNameProperty, $class)) | ForEach-Object { $_.Current.Name })
+            if (-not $names.Count) { $problems.Add("no $class") }
+            $bad = @($names | Where-Object { -not $_ -or $_ -match '@\{|^Item:' })
+            if ($bad.Count) { $problems.Add("$($bad.Count) $class of $($names.Count) say: $($bad[0])") }
+        }
+        foreach ($id in 'dhcp_refresh', 'dhcp_export', 'dhcp_columns', 'dhcp_column_filters') { if (-not (Find-Control $id).Current.Name) { $problems.Add("$id has no name") } }
+    }
+
     Invoke-Check 'DHCP: Réservations shows the reservations of the scope, and Baux comes back' {
         param($problems)
         $item = (Find-Control 'dhcp_mode_reservations').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)

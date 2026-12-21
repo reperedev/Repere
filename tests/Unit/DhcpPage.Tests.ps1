@@ -2066,6 +2066,21 @@ Describe 'The page end to end, on the fake servers' {
         $panel.Visibility | Should -Be 'Collapsed'
     }
 
+    It 'Says every button by its text, and every column''s cells by the text they show, to a screen reader' {
+        $name = { param($element) [System.Windows.Automation.AutomationProperties]::GetName($element) }
+        & $name $script:Root.FindName('dhcp_add') | Should -BeExactly 'Ajouter des serveurs…'
+        & $name $script:Root.FindName('dhcp_refresh') | Should -BeExactly 'Actualiser'
+        & $name $script:Root.FindName('dhcp_export') | Should -BeExactly 'Exporter'
+        foreach ($id in 'dhcp_message_refresh', 'dhcp_open', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters') { & $name $script:Root.FindName($id) | Should -Not -BeNullOrEmpty -Because $id }
+        foreach ($id in 'dhcp_grid', 'dhcpr_grid') {
+            $grid = $script:Root.FindName($id)
+            & $name $grid | Should -Not -BeNullOrEmpty
+            foreach ($column in $grid.Columns) {
+                @($column.CellStyle.Setters | Where-Object { $_.Property -eq [System.Windows.Automation.AutomationProperties]::NameProperty }).Count | Should -Be 1 -Because "$id, $($column.SortMemberPath)"
+            }
+        }
+    }
+
     It 'Baux and Réservations change the grid as they''re checked, which a screen reader or voice control does without a click' {
         Enter-DhcpPage
         Wait-DhcpPage
