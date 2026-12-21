@@ -81,7 +81,8 @@ $script:DhcpReservationPage = @{
 #                          groups' order: a group whose structure didn't change keeps its block (Update-DhcpRail).
 #   RailItems, RailState   the rail's scope buttons by key, and what each shows (a change of hits, of the scope chosen or of
 #                          a percent updates the button in place); ScopeWords, the words they're read out with (Get-DhcpScopeWord).
-#   RailFocus              what had the keys in the rail when Actualiser emptied it (Get-DhcpRailFocus's), for the next rail.
+#   RailFocus              what had the keys in the rail when Actualiser emptied it (Get-DhcpRailFocus's), until it's back in it
+#                          (Restore-DhcpRailFocus).
 #   RailFind               the search for which the rail has scrolled to the first scope whose name or prefix holds the text, so a
 #                          scope that arrives later doesn't move the rail under the hand that is scrolling it.
 #   SearchMemo             what each scope's read matched for the query (Get-DhcpSearchResult's Memo): a scope that arrives
@@ -905,6 +906,8 @@ function Get-DhcpNameRow {
     # function: each costs as much as the rest of the loop's work (20,000 rows: 28 ms, with a list made for each name 670).
     param([object[]]$Rows = @())
     $index = @{}
+    # No row, no property to read: strict mode would list that as an error.
+    if (-not $Rows) { return , $index }
     $known = $true
     try { $null = $Rows.LookupName } catch { $known = $false }
     foreach ($row in $Rows) {
@@ -957,6 +960,7 @@ function Get-DhcpADName {
     # whole: a PowerShell loop over the rows took 575 ms for a scope of 20,000 leases, this 15 ms. Every name asked ends in
     # the cache (Complete-DhcpADLookup), so a row already looked up has its name there and is left out with it.
     param([object[]]$Rows = @(), [hashtable]$Cache, $Pending)
+    if (-not $Rows) { return }
     $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     try { $names.UnionWith([string[]]@($Rows.LookupName)) }
     catch { foreach ($row in $Rows) { $name = Get-DhcpRowName $row; if ($name) { $null = $names.Add($name) } } }
@@ -1457,10 +1461,10 @@ function Test-DhcpFocusFree {
     $now -is [System.Windows.DependencyObject] -and -not [System.Windows.PresentationSource]::FromDependencyObject($now)
 }
 
-function Find-DhcpRailElement($Panel, $Focus) {
+function Find-DhcpRailElement($Panel, $Focus, [switch]$Same) {
     # The Retirer or scope Get-DhcpRailFocus described, in the rail as it is now: the one with the same AutomationId, else,
     # when it's gone (its server was removed, so its scopes are), the first of the block now in its place, or of the nearest
-    # before it that has one (a server with no scope on a small site has none).
+    # before it that has one (a server with no scope on a small site has none). -Same: that one or none.
     if (-not $Focus -or -not $Panel.Children.Count) { return $null }
     if ($Focus.Id) {
         foreach ($block in $Panel.Children) {
@@ -1469,11 +1473,27 @@ function Find-DhcpRailElement($Panel, $Focus) {
             }
         }
     }
+    if ($Same) { return $null }
     for ($index = [Math]::Min([int]$Focus.Block, $Panel.Children.Count - 1); $index -ge 0; $index--) {
         $first = Get-DhcpBlockElement $Panel.Children[$index] | Select-Object -First 1
         if ($first) { return $first }
     }
     $null
+}
+
+function Restore-DhcpRailFocus($Panel) {
+    # After Actualiser, the keys given back to what had them in the rail (RailFocus), once it's there again. The servers come
+    # back one at a time: while some are still read, only that one gets them, not the first to come back, whose Retirer
+    # Espace would press. Once they're all read without it, what's in its place does. The keys that went somewhere else
+    # meanwhile stay there.
+    $page = $script:DhcpPage
+    if (-not $page.RailFocus -or -not $Panel.Children.Count) { return }
+    $reading = Test-DhcpReadPending
+    if (Test-DhcpFocusFree) {
+        $element = Find-DhcpRailElement $Panel $page.RailFocus -Same:$reading
+        if ($element) { $null = $element.Focus() } elseif ($reading) { return }
+    }
+    $page.RailFocus = $null
 }
 
 function Get-DhcpBlockElement($Block) {
@@ -1530,10 +1550,7 @@ function Update-DhcpRail {
     if ($structure -cne $page.RailKey) {
         $panel = $page.Root.FindName('dhcp_rail')
         $focus = Get-DhcpRailFocus $panel
-        # Actualiser empties the rail before the servers come back: what had the keys then is kept (RailFocus) for the
-        # next rail that has blocks, unless the keys went somewhere else meanwhile.
-        if (-not $focus -and $page.RailFocus -and (Test-DhcpFocusFree)) { $focus = $page.RailFocus }
-        $page.RailFocus = $null
+        if ($focus) { $page.RailFocus = $null }
         $old = if ($page.RailKey) { $page.RailBlocks } else { @{} }
         if (-not $page.RailKey) { $page.RailItems = @{}; $page.RailState = @{} }
         $wanted = @{}
@@ -1579,6 +1596,7 @@ function Update-DhcpRail {
             $element = Find-DhcpRailElement $panel $focus
             if ($element -and -not $element.IsKeyboardFocused) { $null = $element.Focus() }
         }
+        # Emptied by Actualiser: kept for when the servers are back (Restore-DhcpRailFocus, below).
         elseif ($focus) { $page.RailFocus = $focus }
     }
     else {
@@ -1586,6 +1604,7 @@ function Update-DhcpRail {
             foreach ($scope in $group.Scopes) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
         }
     }
+    Restore-DhcpRailFocus $page.Root.FindName('dhcp_rail')
     Show-DhcpRailMatch $view
 }
 
@@ -1896,6 +1915,12 @@ function Start-DhcpTiming {
     elseif (-not $timing.Key) { $timing.Key = $key }
 }
 
+function Test-DhcpReadPending {
+    # Whether AD's list or a server added is still to come (read, or in line for it).
+    $page = $script:DhcpPage
+    $page.ListReading -or [bool]@(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
+}
+
 function Complete-DhcpTiming($Model) {
     # The timing ends once the rows it waited for are shown: a search's when every scope it looks in has been read (failed
     # ones too) and no server added is still to come, a scope's when its read is in. Update-DhcpGrid calls it last, after
@@ -1904,8 +1929,7 @@ function Complete-DhcpTiming($Model) {
     $timing = $page.Timing
     if (-not $timing -or $timing.Done -or -not $timing.Key) { return }
     if ($page.Query) {
-        $reading = $page.ListReading -or [bool]@(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
-        if ($reading -or -not $Model.Result -or $Model.Result.Read -lt $Model.Result.Total) { return }
+        if ((Test-DhcpReadPending) -or -not $Model.Result -or $Model.Result.Read -lt $Model.Result.Total) { return }
     }
     elseif (-not $Model.Read) { return }
     $timing.Done = $true
@@ -2621,8 +2645,9 @@ function Initialize-DhcpPage($HostControl) {
         $page.FilterTimer.Stop()
         if ((Get-DhcpPageActive).Rows.Count -ge 1000) { $page.FilterTimer.Start() } else { Update-PageFilter (Get-DhcpPageActive) }
     })
-    $root.FindName('dhcp_mode_leases').Add_Click({ Set-DhcpMode 'Leases' })
-    $root.FindName('dhcp_mode_reservations').Add_Click({ Set-DhcpMode 'Reservations' })
+    # Checked, not Click: a screen reader or voice control chooses one without a click.
+    $root.FindName('dhcp_mode_leases').Add_Checked({ Set-DhcpMode 'Leases' })
+    $root.FindName('dhcp_mode_reservations').Add_Checked({ Set-DhcpMode 'Reservations' })
     foreach ($name in 'dhcp_refresh', 'dhcp_message_refresh') { $root.FindName($name).Add_Click({ Invoke-DhcpRefresh }) }
     $root.FindName('dhcp_add').Add_Click({ Show-DhcpAddDialog })
     Register-DhcpNoFqdnMore $root.FindName('dhcp_nofqdn')

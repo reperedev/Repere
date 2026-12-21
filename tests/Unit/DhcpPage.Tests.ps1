@@ -73,6 +73,8 @@ BeforeAll {
         if ($page.Root) {
             $page.Root.FindName('dhcp_query').Clear()
             $page.Root.FindName('dhcp_filter').Clear()
+            # The toggle and the grid too, when the test before left them on Réservations: Mode alone, set above, doesn't change them.
+            if ($page.Root.FindName('dhcp_mode_reservations').IsChecked) { $page.Mode = 'Reservations' }
             Set-DhcpMode 'Leases'
             Update-DhcpADNote
             # Clearing the boxes started the pauses before a search and a filter: not wanted.
@@ -609,6 +611,14 @@ Describe 'Baux and Réservations keep their own filtering up to date, and what A
         Wait-DhcpPage
     }
 
+    It 'Looks for no name in an empty grid, and raises no error for it (strict mode lists those that are caught too)' {
+        $pending = [System.Collections.Generic.HashSet[string]]::new()
+        $before = $Error.Count
+        (Get-DhcpNameRow @()).Count | Should -Be 0
+        @(Get-DhcpADName @() @{} $pending).Count | Should -Be 0
+        $Error.Count | Should -Be $before
+    }
+
     It 'An exact address reads only the scope that can hold it, and a name reads them all' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -623,8 +633,8 @@ Describe 'Baux and Réservations keep their own filtering up to date, and what A
         $script:Root.FindName('dhcp_query').Text = 'ord'
         Start-DhcpSearch
         Wait-DhcpPage
-        $all = @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes } | ForEach-Object { Get-DhcpScopeKey $_ })
-        foreach ($key in $all) { $server, $id = $key -split '\|'; Get-DhcpScopeCache $server $id | Should -Not -BeNullOrEmpty -Because "$key is read for a name" }
+        # As the page finds a read: under either partner, whichever answered first (Get-DhcpScopeRead).
+        foreach ($scope in @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes })) { Get-DhcpScopeRead $scope | Should -Not -BeNullOrEmpty -Because "$(Get-DhcpScopeKey $scope) is read for a name" }
     }
 
     It 'Going from a name to an exact address drops what the name still had to read' {
@@ -1582,13 +1592,14 @@ Describe 'The page end to end, on the fake servers' {
         $script:FocusAsked = @()
         # The keys on a scope of the rail as it was, once: the rails after it are built while they're nowhere.
         Mock Get-DhcpRailFocus { if (-not $script:FocusGiven -and $Panel.Children.Count -gt 0) { $script:FocusGiven = $true; $script:FocusRecord } }
-        Mock Find-DhcpRailElement { $script:FocusAsked += , $Focus; $null }
+        Mock Find-DhcpRailElement { $script:FocusAsked += , @{ Id = $Focus.Id; Same = [bool]$Same }; $null }
         Mock Test-DhcpFocusFree { $true }
         Invoke-DhcpRefresh
         $script:DhcpPage.RailFocus | Should -Be $script:FocusRecord -Because 'the rail was emptied while the servers are read again'
         Wait-DhcpPage
-        @($script:FocusAsked).Count | Should -Be 1
-        $script:FocusAsked[0].Id | Should -BeExactly 'dhcp_scope_test'
+        @($script:FocusAsked | ForEach-Object { $_.Id } | Select-Object -Unique) | Should -BeExactly 'dhcp_scope_test'
+        $script:FocusAsked[-1].Same | Should -BeFalse -Because 'every server is back without it: what is in its place will do'
+        @($script:FocusAsked | Where-Object { -not $_.Same }).Count | Should -Be 1 -Because 'until then, only that scope will'
         $script:DhcpPage.RailFocus | Should -BeNullOrEmpty
         # The keys went to the search box meanwhile: the rail doesn't take them back.
         $script:FocusGiven = $false
@@ -1599,6 +1610,32 @@ Describe 'The page end to end, on the fake servers' {
         @($script:FocusAsked).Count | Should -Be 0
         $script:DhcpPage.RailFocus | Should -BeNullOrEmpty
     }
+
+    It 'After F5, the first server back does not get the keys of a scope still to come: its Retirer would be pressed by Espace' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $panel = $script:Root.FindName('dhcp_rail')
+        $here = [System.Windows.Automation.AutomationProperties]::GetAutomationId($script:DhcpPage.RailItems['dhcp-01.demo.local|10.0.4.0'])
+        $gone = @{ Id = 'dhcp_scope_gone'; Block = 0 }
+        Find-DhcpRailElement $panel $gone -Same | Should -BeNullOrEmpty
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId((Find-DhcpRailElement $panel @{ Id = $here; Block = 2 } -Same)) | Should -BeExactly $here
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId((Find-DhcpRailElement $panel $gone)) | Should -BeLike 'dhcp_remove_*'
+        Mock Test-DhcpFocusFree { $true }
+        Mock Test-DhcpReadPending { $true }
+        $script:DhcpPage.RailFocus = $gone
+        Restore-DhcpRailFocus $panel
+        $script:DhcpPage.RailFocus | Should -Be $gone -Because 'a server is still read: it may bring the scope'
+        Mock Test-DhcpReadPending { $false }
+        Restore-DhcpRailFocus $panel
+        $script:DhcpPage.RailFocus | Should -BeNullOrEmpty
+        # The keys went somewhere else: nothing is kept for later either.
+        Mock Test-DhcpFocusFree { $false }
+        Mock Test-DhcpReadPending { $true }
+        $script:DhcpPage.RailFocus = $gone
+        Restore-DhcpRailFocus $panel
+        $script:DhcpPage.RailFocus | Should -BeNullOrEmpty
+    }
+
     It 'Actualiser keeps the servers as the page has them: a server removed whose choice couldn''t be saved isn''t asked again' {
         Mock Save-DhcpServerChoice { $false }
         Enter-DhcpPage
@@ -2027,6 +2064,19 @@ Describe 'The page end to end, on the fake servers' {
         $script:DhcpPage.NoFqdn = @()
         Update-DhcpView
         $panel.Visibility | Should -Be 'Collapsed'
+    }
+
+    It 'Baux and Réservations change the grid as they''re checked, which a screen reader or voice control does without a click' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $script:Root.FindName('dhcp_mode_reservations').IsChecked = $true
+        $script:DhcpPage.Mode | Should -Be 'Reservations'
+        $script:Root.FindName('dhcpr_grid').Visibility | Should -Be 'Visible'
+        $script:Root.FindName('dhcp_grid').Visibility | Should -Be 'Collapsed'
+        $script:Root.FindName('dhcp_mode_leases').IsChecked = $true
+        $script:DhcpPage.Mode | Should -Be 'Leases'
+        $script:Root.FindName('dhcp_grid').Visibility | Should -Be 'Visible'
+        $script:Root.FindName('dhcp_mode_reservations').IsChecked | Should -BeFalse
     }
 
     It 'Tout afficher names every entry without a FQDN, in a scroll of its own, and Afficher moins says only how many again' {
