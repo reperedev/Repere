@@ -42,7 +42,7 @@ $script:DhcpFindSeconds = 30
 $script:DhcpReadRunspaces = 4
 
 # What's been read, by server (its name, lower case): Server is the server read, Scopes the scope reads by ScopeId. Failed
-# reads are kept too, so a search doesn't ask again and again for a scope that can't be read; Actualiser clears them.
+# reads are kept too, so a scope that can't be read isn't asked for again and again; Actualiser clears them.
 $script:DhcpCache = @{}
 # The servers authorized in AD, as Get-DhcpServerList gave them (its result object, Problem included): read once, by
 # whichever of the DHCP tab and Propriétés' Réseau card asks first, and kept for the other. Actualiser reads it again.
@@ -198,7 +198,7 @@ function Get-DhcpReadFunction {
     'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Test-DhcpDnsName', 'ConvertTo-DhcpNoFqdnEntry', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'New-DhcpServerRead', 'New-DhcpScopeRead',
     'ConvertTo-DhcpScopeRow', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
     'ConvertTo-DhcpMacKey', 'ConvertTo-DhcpAddressKey', 'Get-DhcpStateText', 'Get-DhcpShortName', 'Get-DhcpLookupName', 'ConvertTo-DhcpShownName', 'Get-DhcpFailureReason',
-    'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'New-DhcpSearchIndex', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
+    'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
     'ConvertTo-DhcpLeaseRowList', 'Get-DhcpHostDomain'
 }
 
@@ -564,7 +564,7 @@ function New-DhcpServerRead([string]$Server, [string]$Problem = '') {
 
 function New-DhcpScopeRead([string]$Server, [string]$ScopeId, [string]$Problem = '') {
     # A scope read as Read-DhcpScope gives it: nothing read yet, and why if it's a failure.
-    [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Leases = @(); Reservations = @(); Index = $null; Problem = $Problem; ReadAt = [datetime]::Now }
+    [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Leases = @(); Reservations = @(); Problem = $Problem; ReadAt = [datetime]::Now }
 }
 
 function Get-DhcpStatisticValue($Statistics, [string]$Name, [string]$BaseName) {
@@ -802,56 +802,12 @@ function Get-DhcpRowName($Row) {
     Get-DhcpLookupName $(if ($Row.PSObject.Properties['HostName']) { $Row.HostName } else { $Row.Name })
 }
 
-function Test-DhcpMatch {
-    # Whether a lease or reservation row is one the search box asks for: the text, in any case, is in its name, host name or
-    # IP address (a part of an address does, a whole one only as itself: see below), or it's part of its MAC address once
-    # both lose their separators (- : . and spaces: « 00:15:5D », « 0015.5d » and « 00155d » are the same), when what's
-    # left is two hex digits or more: a single one would match nearly every MAC. Digits and dots with at least one dot, no
-    # part over three digits (« 10.0.1 », « 10.0. »), are an IP address, never a MAC: stripped of its dots, « 10.0.1 » would
-    # be « 1001 », found in MACs of computers that aren't in 10.0.1 at all. A Cisco-style MAC (« 0015.5d0a », parts of
-    # four) or any with a-f isn't one.
-    # A whole IPv4 address (four parts) is that address and no other: « 10.0.1.1 » is in « 10.0.1.15 »'s text, but asks
-    # which machine has 10.0.1.1, as Voir dans DHCP does. No text matches every row.
-    param($Row, [string]$Text)
-    $needle = "$Text".Trim().ToLowerInvariant()
-    if (-not $needle) { return $true }
-    if ($needle -match '^\d{1,3}(?:\.\d{1,3}){3}$') { return "$($Row.IPAddress)" -eq $needle }
-    if ($Row.SearchText.Contains($needle)) { return $true }
-    if ($needle -match '^\d{1,3}(?:\.\d{0,3})+$') { return $false }
-    $key = ConvertTo-DhcpMacKey $needle
-    $key.Length -ge 2 -and $key -match '^[0-9a-f]+$' -and $Row.MacKey.Contains($key)
-}
-
-function New-DhcpSearchIndex([object[]]$Rows) {
-    # What a search of a scope's rows looks in, made once on the read's runspace: for the rows' SearchText, MacKey and
-    # IPAddress, their values joined by line breaks (one before the first and after the last), with where each row's value
-    # starts. A new search text is then one String.IndexOf over each instead of a PowerShell loop over every row: 2 to 3
-    # times faster for a text matched against 100,000 leases on the window's thread (DhcpPage.ps1's Select-DhcpMatch). A line
-    # break inside a value (none should be: ConvertTo-DhcpShownName marks control characters) is made a space, so that a
-    # value can't be taken for two.
-    $count = @($Rows).Count
-    $index = @{}
-    foreach ($kind in 'SearchText', 'MacKey', 'IPAddress') {
-        $values = [string[]]::new($count)
-        $starts = [int[]]::new($count)
-        $at = 1
-        for ($i = 0; $i -lt $count; $i++) {
-            $value = "$($Rows[$i].$kind)".Replace("`n", ' ')
-            $values[$i] = $value
-            $starts[$i] = $at
-            $at += $value.Length + 1
-        }
-        $index[$kind] = @{ Joined = "`n" + [string]::Join("`n", $values) + "`n"; Starts = $starts }
-    }
-    $index
-}
-
 function Test-DhcpInScope($Scope, [string]$Address) {
     # Whether an IPv4 address is in a scope's subnet (its ScopeId and Mask): which servers can have a lease for it.
     $ip = $null
     if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $false }
     # A scope whose id or mask isn't an address (what a broken or hostile server could give) holds none: it's no error for
-    # the search or the card, which ask every scope of every server.
+    # the DHCP tab's search or the card, which ask every scope of every server.
     $netIp, $maskIp = $null, $null
     if (-not [System.Net.IPAddress]::TryParse("$($Scope.ScopeId)", [ref]$netIp) -or -not [System.Net.IPAddress]::TryParse("$($Scope.Mask)", [ref]$maskIp)) { return $false }
     if ($netIp.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or $maskIp.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $false }
@@ -1028,8 +984,6 @@ function Read-DhcpScope {
     }
     $read.Leases = $leaseRows
     $read.Reservations = $reservationRows
-    # What a search looks in (New-DhcpSearchIndex), made here rather than on the window's thread.
-    $read.Index = @{ Leases = (New-DhcpSearchIndex $leaseRows); Reservations = (New-DhcpSearchIndex $reservationRows) }
     $read.ReadAt = $now
     $read
 }

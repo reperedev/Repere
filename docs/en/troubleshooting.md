@@ -120,14 +120,14 @@ Reading this scope failed; the reason follows, one of those on this page.
 **"No scope can be read: the reason is on the left."**
 No scope of the servers added could be read; the reason is under the server's name, in the list on the left, and it's one of those on this page.
 
-**"No server added could be read: the reason is on the left."**
-A search that could read none of the servers added: nothing was searched. The reason is under each server's name, in the list on the left.
+**"No scope and no server added contains "…"."**
+The search on the left finds only scopes and servers. For a computer or a MAC address, open its scope, then type in **Filter results**, on the right.
 
-**"1 scope couldn't be read." or "N scopes couldn't be read."**
-Added to a search that finds nothing: the text searched for may be in those scopes. In the list on the left they carry a **!**; **Refresh** reads them again.
+**"No scope on the servers added holds 10.0.9.20."**, under the search box
+The address is in none of the scopes read. If it should be, add the server that has its scope (**Add servers…**).
 
 **"DHCP-03 couldn't be read."**
-Added to a search that finds nothing: that server didn't answer, so its list wasn't searched. Its reason is under its name, on the left. A failover server whose partner answered isn't named: its scopes were searched on the partner.
+Said under the search box: that server couldn't be read, so the search doesn't know its scopes. Clear the search: the reason is under its name, on the left. A failover server whose partner answered isn't named: the partner gave its scopes.
 
 **A line "DHCP-02: …" under two servers in failover**
 One of the two answered and its scopes show; the line says why the other didn't, with one of the reasons on this page.

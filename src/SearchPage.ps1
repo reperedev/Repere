@@ -1371,20 +1371,14 @@ function Set-PageColumnLayout($Page, $Layout) {
 }
 
 function Update-PageColumn($Page) {
-    # Shows the columns chosen and ticks them in the menu. Domaine only shows after a search of several domains. A page
-    # with a Forced script block (the DHCP page's) has columns that show whatever was chosen while it says so, Serveur and
-    # Étendue in a search's results: they're ticked and can't be unticked meanwhile.
+    # Shows the columns chosen and ticks them in the menu. Domaine only shows after a search of several domains.
     $columns = $Page.Columns
-    $forced = if ($Page['Forced']) { @(& $Page.Forced) } else { @() }
     $columns.Updating = $true
     try {
         foreach ($key in $columns.ByKey.Keys) {
-            $shown = $key -eq 'Name' -or $key -in $forced -or ($columns.Shown[$key] -and ($key -ne 'Domain' -or $Page.MultiDomain))
+            $shown = $key -eq 'Name' -or ($columns.Shown[$key] -and ($key -ne 'Domain' -or $Page.MultiDomain))
             $columns.ByKey[$key].Visibility = if ($shown) { 'Visible' } else { 'Collapsed' }
-            if ($columns.Items.Contains($key)) {
-                $columns.Items[$key].IsChecked = [bool]$columns.Shown[$key] -or $key -in $forced
-                $columns.Items[$key].IsEnabled = $key -notin $forced
-            }
+            if ($columns.Items.Contains($key)) { $columns.Items[$key].IsChecked = [bool]$columns.Shown[$key] }
         }
     }
     finally { $columns.Updating = $false }

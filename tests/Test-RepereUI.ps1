@@ -7392,14 +7392,14 @@ function Select-DhcpRow([string]$Name) {
     Start-Sleep -Milliseconds 200
 }
 
-function Search-Dhcp([string]$Text) {
-    # Types in the search box and presses Entrée (the search starts at once), then waits until its title shows and every
-    # scope was read (the count alone may still be the search's before).
+function Search-Dhcp([string]$Text, [string]$Scope) {
+    # Types in the search box and presses Entrée (the search starts at once), then waits until the scope it shows, $Scope,
+    # has its rows.
     Set-Text 'dhcp_query' $Text
     (Find-Control 'dhcp_query').SetFocus()
     Send-Key 0x0D
-    $null = Wait-Until { (Find-Control 'dhcp_title').Current.Name -eq "Résultats pour « $Text »" } 5 150
-    $null = Wait-Until { $count = (Find-Control 'dhcp_count').Current.Name; $count -match 'étendues lues : (\d+) sur (\d+)(?:, dont \d+ illisibles?)?(?: · lu à \d\d:\d\d)?$' -and $Matches[1] -eq $Matches[2] } 30 250
+    $null = Wait-Until { (Find-Control 'dhcp_title').Current.Name -eq $Scope } 5 150
+    $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -like "* · $Scope · lu à *" } 15 200
 }
 
 function Test-DhcpPage {
@@ -7493,40 +7493,51 @@ function Test-DhcpPage {
         Set-Text 'dhcp_filter' ''
     }
 
-    Invoke-Check 'DHCP: a search finds an address, and a part of a MAC, in every scope of the servers checked' {
+    Invoke-Check 'DHCP: an address shows the scope that holds it, whose lease the filter finds by its MAC; the search finds no computer' {
         param($problems)
-        Search-Dhcp '10.0.1.11'
+        Search-Dhcp '10.0.1.11' 'Postes'
         $title = (Find-Control 'dhcp_title').Current.Name
-        if ($title -ne 'Résultats pour « 10.0.1.11 »') { $problems.Add("the title says '$title'") }
-        $rows = @(Get-DialogRow (Find-Control 'dhcp_grid'))
-        if ($rows.Count -ne 1 -or $rows[0] -notmatch 'ORD-01' -or $rows[0] -notmatch 'DHCP-0[12]' -or $rows[0] -notmatch 'Postes') { $problems.Add("the address's rows: $($rows -join ' // ')") }
+        if ($title -ne 'Postes') { $problems.Add("the title says '$title'") }
         $count = (Find-Control 'dhcp_count').Current.Name
-        if ($count -notmatch '^1 bail · étendues lues : (\d+) sur \1 · lu à \d\d:\d\d$') { $problems.Add("the count says '$count'") }
-        Search-Dhcp '0a:12:01'
+        if ($count -notlike '17 baux · Postes · *') { $problems.Add("the count says '$count'") }
+        if (-not (Find-DhcpRailItem 'Postes' 'Button')) { $problems.Add("Postes isn't in the rail") }
+        if (Find-DhcpRailItem 'Wi-Fi invités' 'Button') { $problems.Add('Wi-Fi invités is still in the rail') }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-recherche' }
+        Set-Text 'dhcp_filter' '0a:12:01'
+        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -like '1 bail sur 17 *' } 3 150
         # The cell by its own name, which a screen reader says: the text inside it can be missing from UI Automation once the
         # grid has reused its rows.
         $isMac = [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, '00-15-5D-0A-12-01')
         if (-not (Find-Control 'dhcp_grid').FindFirst($Descendants, $isMac)) { $problems.Add("the MAC's rows: $(@(Get-DialogRow (Find-Control 'dhcp_grid')) -join ' // ')") }
-        # Exporter: the rows of the search, with Serveur and Étendue, which a search always shows.
+        # Exporter: the rows shown.
         Remove-Item $exportFile -ErrorAction SilentlyContinue
         Invoke-Element (Find-Control 'dhcp_export')
         for ($i = 0; $i -lt 20 -and -not (Test-Path $exportFile); $i++) { Start-Sleep -Milliseconds 150 }
         $lines = @(Import-Csv -LiteralPath $exportFile -Delimiter (Get-Culture).TextInfo.ListSeparator -Encoding utf8)
-        if (-not $lines.Count -or -not $lines[0].PSObject.Properties['Serveur'] -or -not $lines[0].PSObject.Properties['Étendue'] -or -not $lines[0].PSObject.Properties['Adresse IP']) {
-            $problems.Add("the export's columns: $(@($lines[0].PSObject.Properties.Name) -join ', ')")
-        }
-        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-recherche' }
+        if ($lines.Count -ne 1 -or $lines[0].'Adresse IP' -ne '10.0.1.11') { $problems.Add("the export has $($lines.Count) rows: $(@($lines | ForEach-Object 'Adresse IP') -join ', ')") }
+        # A computer's name: a lease, not the rail's to find.
+        Set-Text 'dhcp_query' 'ORD-01'
+        $null = Wait-Until { Find-ShownControl 'dhcp_find_note' } 3 150
+        $note = Find-ShownControl 'dhcp_find_note'
+        $said = if ($note) { $note.Current.Name } else { '(not shown)' }
+        if ($said -notlike 'Aucune étendue ni aucun serveur ajouté ne contient « ORD-01 ».*') { $problems.Add("under the search box: '$said'") }
+        if ((Find-Control 'dhcp_title').Current.Name -ne 'Postes') { $problems.Add('the scope shown changed') }
     }
 
-    Invoke-Check 'DHCP: Échap in the search box ends the search and brings back the scope' {
+    Invoke-Check 'DHCP: Échap clears the filter in its box and leaves the search, then the search in its own, and the rail is whole again' {
         param($problems)
+        $text = { param($id) (Find-Control $id).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+        (Find-Control 'dhcp_filter').SetFocus()
+        Send-Key 0x1B
+        $null = Wait-Until { -not (& $text 'dhcp_filter') } 3 150
+        if (& $text 'dhcp_filter') { $problems.Add("the filter still holds '$(& $text 'dhcp_filter')'") }
+        if ((& $text 'dhcp_query') -ne 'ORD-01') { $problems.Add("the search box holds '$(& $text 'dhcp_query')'") }
         (Find-Control 'dhcp_query').SetFocus()
         Send-Key 0x1B
-        $null = Wait-Until { (Find-Control 'dhcp_title').Current.Name -eq 'Wi-Fi invités' } 3 150
-        $title = (Find-Control 'dhcp_title').Current.Name
-        if ($title -ne 'Wi-Fi invités') { $problems.Add("the title says '$title'") }
-        $query = (Find-Control 'dhcp_query').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-        if ($query) { $problems.Add("the search box still holds '$query'") }
+        $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
+        if (-not (Find-DhcpRailItem 'Wi-Fi invités' 'Button')) { $problems.Add("Wi-Fi invités isn't back in the rail") }
+        if (& $text 'dhcp_query') { $problems.Add("the search box still holds '$(& $text 'dhcp_query')'") }
+        if (Find-ShownControl 'dhcp_find_note') { $problems.Add('the line under the search box is still there') }
     }
 
     Invoke-Check 'DHCP: Retirer takes a pair''s scopes away at once and is kept; Ajouter des serveurs… brings them back' {
@@ -7708,7 +7719,7 @@ function Test-DhcpNoFqdn {
         if ((& $place $pair).Top -ne $before.Top) { $problems.Add("scrolled back, the pair's Retirer isn't where it was") }
     }
 
-    Invoke-Check 'DHCP: a search scrolls the rail to the first scope that matches, with the note open' {
+    Invoke-Check 'DHCP: a search brings a scope out of sight to the top of the rail, with the note open' {
         param($problems)
         # In sight between the search box and the note, by their places: WPF's IsOffscreen doesn't say what a scroll hides.
         $inSight = {
@@ -7717,7 +7728,7 @@ function Test-DhcpNoFqdn {
                 $scope.Bottom -le (Find-Control 'dhcp_nofqdn_note').Current.BoundingRectangle.Top + 1
         }
         if (& $inSight) { $problems.Add('Nord – Wi-Fi is in sight before the search: the check proves nothing') }
-        Search-Dhcp 'Nord – Wi-Fi'
+        Search-Dhcp 'Nord – Wi-Fi' 'Nord – Wi-Fi'
         if (-not (Wait-Until $inSight 3 150)) { $problems.Add('Nord – Wi-Fi is still out of sight') }
         (Find-Control 'dhcp_query').SetFocus()
         Send-Key 0x1B

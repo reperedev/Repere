@@ -17,7 +17,7 @@
 - [DHCP](#dhcp)
   - [Servers and scopes](#servers-and-scopes)
   - [Leases and reservations](#leases-and-reservations)
-  - [Finding an address or a device](#finding-an-address-or-a-device)
+  - [Finding a scope or a device](#finding-a-scope-or-a-device)
   - [What Repère reads, and when](#what-repère-reads-and-when)
   - [The Network (DHCP) card](#the-network-dhcp-card)
 - [Settings](#settings)
@@ -202,7 +202,7 @@ The **DHCP** page (Ctrl+4) says which computer has an IP address, and how full a
 To start:
 
 1. **Add servers…**, on the left, and choose the ones you want to read.
-2. Click a scope to see its leases, or type an IP address, a MAC address or a name in the search box.
+2. Click a scope to see its leases. The search box finds it by its name, its server or an IP address.
 
 You need the RSAT DHCP Server tools on your computer, and the right to read each server: see [Administration](administration.md#dhcp).
 
@@ -215,7 +215,7 @@ Repère asks only the servers added: a site with many isn't read all at once. Yo
 - A server that doesn't answer says why under its name: see [Troubleshooting](troubleshooting.md#dhcp).
 - **… AD entries without a FQDN, never read**, below the servers: AD authorizes these servers under an IP address or a short name. Repère doesn't ask them. **Show all** names them, and [Troubleshooting](troubleshooting.md#dhcp) says how to fix them.
 
-Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. A **!** marks a scope that can't be read. DHCPv6 and multicast scopes aren't shown. As the list scrolls, the server whose scopes you're going through stays at the top.
+Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. DHCPv6 and multicast scopes aren't shown. As the list scrolls, the server whose scopes you're going through stays at the top.
 
 Drag the right edge of the list to widen or narrow it; a double-click gives it its first width back. Repère keeps the width you choose.
 
@@ -243,24 +243,24 @@ Repère looks the computer up by the lease's host name (in the DHCP server's dom
 
 **Filter results** keeps the rows that contain a text, and **Filters** filters a column. **Export** saves the rows shown as CSV. An export lists each device's MAC address and name: keep it where only your team can read it.
 
-### Finding an address or a device
+### Finding a scope or a device
 
-Type in the box at the top left (Ctrl+F), then Enter, or wait a moment (at least 2 characters). Repère searches the servers added; Esc clears the search.
+The box at the top left (Ctrl+F) looks for a scope or a server among those added, not in the leases. The list keeps only what's found; Esc brings it back whole.
 
-| You type | Repère searches |
+| You type | Repère shows |
 |---|---|
-| a full IP address, `10.0.1.14` | for that address only, in the scopes that can hold it: the fastest |
-| a MAC address or part of one, `00-15-5D` or `00155d` | with or without separators, in every scope |
-| a name or the start of an address, `ORD` or `10.0.1.` | in every scope |
+| a full IP address, `10.0.1.14` | the scope that holds it, with its leases |
+| a scope's name or the start of an address, `Wi-Fi` or `10.0.1` | the scopes found; Enter opens the first |
+| a server, `DHCP-01` | all its scopes |
 
-Scopes are read as the search goes, and the bar under the grid says how many have been. The results add the **Server** and the **Scope**. On the left, the scopes whose name or prefix holds the text stand out, and the list scrolls to the first one.
+To find a device, open its scope, then type its name, its IP address or its MAC address (with or without separators) in **Filter results**, on the right. A full IP address keeps only that address. If you don't know a computer's scope, the [Network (DHCP) card](#the-network-dhcp-card) in its **Properties** shows its lease.
 
 ### What Repère reads, and when
 
 Nothing is read in the background or at regular intervals.
 
 - **When the page opens**: the servers added and their scopes.
-- **When you choose a scope**: its leases and reservations. How many there are shows only once the scope is read.
+- **When you choose a scope**, or search for a full IP address: that scope's leases and reservations. How many there are shows only once the scope is read.
 - **With Refresh** (F5): the list of servers, the servers added and the scopes already read. Until then, Repère keeps what it read; the time it was read is under the grid.
 
 ### The Network (DHCP) card
@@ -269,7 +269,7 @@ A computer's **Properties** have a **Network (DHCP)** card, after **Connection**
 
 ![The Network (DHCP) card in ORD-01's Properties](images/dhcp-carte.png)
 
-Repère takes the IPv4 address DNS gives for the computer's DNS name (the first, if there are several), looks for it in the servers added (not asking those whose known scopes can't hold it) and stops at the first lease found. **Show in DHCP** opens the DHCP page and searches that address.
+Repère takes the IPv4 address DNS gives for the computer's DNS name (the first, if there are several), looks for it in the servers added (not asking those whose known scopes can't hold it) and stops at the first lease found. **Show in DHCP** opens the DHCP page on that lease: the scope that holds the address, filtered on it.
 
 If the lease's host name isn't the computer's, the card adds **Name in DHCP** with *DNS gives … for …: an old record?*: the address in DNS probably belongs to another computer now.
 
@@ -325,10 +325,11 @@ Under the version number, **What's new** shows what the version brought. That wi
 | | Esc | Stop reading, then close the window |
 | Users | Del | Delete from AD… (with confirmation) |
 | DHCP | Ctrl+F | Go to the search box |
+| | Enter (search box) | Open the first scope found |
 | | ↓ ↑ (list of servers) | Go through the scopes; Enter opens the chosen one |
 | | ← → (edge of the list) | Change the width of the list |
 | | Ctrl+C | Copy the selected IP addresses |
 | | F5 | Refresh |
-| | Esc | Clear the search, then the filter |
+| | Esc | Clear the search, then the filter (the filter first, in its own box) |
 | Properties | F5 | Read again |
 | | Esc | Cancel the edit in progress, then close the window |

@@ -1,8 +1,8 @@
 ﻿# The DHCP tab (DhcpPage.ps1), without Repère's window: what it decides with no window (the per-server queue of reads, what
-# a box saves, the rail, a scope's figures, what a search finds, AD's names in the rows, what Actualiser reads again, why a
-# grid is empty); the page built offscreen, with the controls the tests and the window name; and the page end to end on the
-# DHCP runspaces with the fake DhcpServer module and the fake AD: the rail it makes, a scope read, a search, a box unticked,
-# Actualiser, the hooks of the fake module.
+# a box saves, the rail and what its search finds, a scope's figures, what the filter looks for, what Actualiser reads
+# again, why a grid is empty); the page built offscreen, with the controls the tests and the window name; and the page end to
+# end on the DHCP runspaces with the fake DhcpServer module and the fake AD: the rail it makes, a scope read, a search, a
+# server removed, Actualiser, the hooks of the fake module.
 
 # The fake servers are named in the calls on purpose: they are what the page asks about.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingComputerNameHardcoded', '', Justification = 'The servers asked are the fake ones.')]
@@ -63,12 +63,11 @@ BeforeAll {
         $page = $script:DhcpPage
         $page.Shown = $true; $page.Started = $false; $page.Mode = 'Leases'
         $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Saved = @($script:AllServers); $page.Added = @($script:AllServers); $page.ChoiceRead = $false
-        $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.Typed = ''
+        $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.FoundFor = ''; $page.LeaseOf = ''; $page.LeaseAt = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false
-        $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFind = ''; $page.RailFocus = $null
-        $page.SearchMemo = @{ Query = ''; ByScope = @{} }
-        $page.RowsAt = [datetime]::MinValue; $page.ViewAt = [long]0; $page.Timing = $null
-        foreach ($timer in $page.RowTimer, $page.ViewTimer) { if ($timer) { $timer.Stop() } }
+        $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
+        $page.ViewAt = [long]0; $page.Timing = $null
+        if ($page.ViewTimer) { $page.ViewTimer.Stop() }
         if ($page.Root) {
             $page.Root.FindName('dhcp_query').Clear()
             $page.Root.FindName('dhcp_filter').Clear()
@@ -130,11 +129,11 @@ BeforeAll {
 
 AfterAll {
     # The page's timers (the search's pause, the filter's) stopped: a later file's tests pump the dispatcher, which would tick them.
-    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
+    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
     # A tick already queued when its timer stopped still runs once the dispatcher is pumped, by whichever file does it next, in
     # its own state: it runs here, where the page is.
     [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
-    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
+    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
     foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
     Clear-DhcpCache
     Remove-Module FakeDhcp -Force -ErrorAction Ignore
@@ -145,15 +144,15 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
     BeforeEach { $script:Queue = New-DhcpQueue }
 
     It 'Starts the first read of each server, and no second one while it runs' {
-        foreach ($id in 1..3) { $null = Add-DhcpQueueItem $script:Queue @{ Key = "scope|a|$id"; Target = 'a'; Why = 'Search' } }
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|b|1'; Target = 'b'; Why = 'Search' }
+        foreach ($id in 1..3) { $null = Add-DhcpQueueItem $script:Queue @{ Key = "scope|a|$id"; Target = 'a'; Why = 'Plan' } }
+        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|b|1'; Target = 'b'; Why = 'Plan' }
         $first = @(Get-DhcpQueueStart $script:Queue)
         @($first | ForEach-Object Key) | Should -Be 'scope|a|1', 'scope|b|1'
         @(Get-DhcpQueueStart $script:Queue).Count | Should -Be 0 -Because 'both servers have a read running'
     }
 
     It 'Goes on in the order asked (first in, first out) as each read ends' {
-        foreach ($id in 1..3) { $null = Add-DhcpQueueItem $script:Queue @{ Key = "scope|a|$id"; Target = 'a'; Why = 'Search' } }
+        foreach ($id in 1..3) { $null = Add-DhcpQueueItem $script:Queue @{ Key = "scope|a|$id"; Target = 'a'; Why = 'Plan' } }
         $order = foreach ($i in 1..3) {
             $item = @(Get-DhcpQueueStart $script:Queue)[0]
             $item.Key
@@ -164,7 +163,7 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
     }
 
     It 'Asks for the same read once, whether it waits or runs' {
-        Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|1'; Target = 'a'; Why = 'Search' } | Should -BeTrue
+        Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|1'; Target = 'a'; Why = 'Plan' } | Should -BeTrue
         Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|1'; Target = 'a'; Why = 'Select' } | Should -BeFalse
         $item = @(Get-DhcpQueueStart $script:Queue)[0]
         Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|1'; Target = 'a'; Why = 'Select' } | Should -BeFalse -Because 'it runs'
@@ -173,7 +172,7 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
     }
 
     It '-Front puts a read before those waiting, and brings one that waits to the front' {
-        foreach ($id in 1..3) { $null = Add-DhcpQueueItem $script:Queue @{ Key = "scope|a|$id"; Target = 'a'; Why = 'Search' } }
+        foreach ($id in 1..3) { $null = Add-DhcpQueueItem $script:Queue @{ Key = "scope|a|$id"; Target = 'a'; Why = 'Plan' } }
         $null = Get-DhcpQueueStart $script:Queue
         $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|9'; Target = 'a'; Why = 'Select' } -Front
         $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|3'; Target = 'a'; Why = 'Select' } -Front
@@ -181,25 +180,14 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
     }
 
     It 'Asks nothing of a server removed meanwhile: its reads are dropped, not started' {
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a.demo.local|1'; Target = 'a.demo.local'; Why = 'Search' }
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|b.demo.local|1'; Target = 'b.demo.local'; Why = 'Search' }
+        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a.demo.local|1'; Target = 'a.demo.local'; Why = 'Plan' }
+        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|b.demo.local|1'; Target = 'b.demo.local'; Why = 'Plan' }
         $started = @(Get-DhcpQueueStart $script:Queue @('b.demo.local'))
         @($started | ForEach-Object Target) | Should -Be 'b.demo.local'
         $script:Queue.Wanted.Contains('scope|a.demo.local|1') | Should -BeFalse -Because 'it can be asked again once the server is added'
         # None added: nothing starts.
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|c.demo.local|1'; Target = 'c.demo.local'; Why = 'Search' }
+        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|c.demo.local|1'; Target = 'c.demo.local'; Why = 'Plan' }
         @(Get-DhcpQueueStart $script:Queue @()).Count | Should -Be 0
-    }
-
-    It 'Clear-DhcpQueuePending drops the reads a search asked for and leaves the others and the running one' {
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|1'; Target = 'a'; Why = 'Select' }
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|2'; Target = 'a'; Why = 'Search' }
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|3'; Target = 'a'; Why = 'Search' }
-        $running = @(Get-DhcpQueueStart $script:Queue)[0]
-        Clear-DhcpQueuePending $script:Queue 'Search'
-        @($script:Queue.Servers['a'].Pending).Count | Should -Be 0
-        $script:Queue.Servers['a'].Running | Should -Be $running
-        $script:Queue.Wanted.Contains('scope|a|2') | Should -BeFalse
     }
 
     It 'Complete-DhcpQueueItem -KeepWanted: a read that goes on with the partner is still wanted' {
@@ -211,8 +199,8 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
     }
 
     It 'Get-DhcpQueueBusy names the servers with a read running or waiting' {
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|b|1'; Target = 'b'; Why = 'Search' }
-        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|1'; Target = 'a'; Why = 'Search' }
+        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|b|1'; Target = 'b'; Why = 'Plan' }
+        $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|a|1'; Target = 'a'; Why = 'Plan' }
         @(Get-DhcpQueueBusy $script:Queue) | Should -Be 'a', 'b'
         $null = Get-DhcpQueueStart $script:Queue
         @(Get-DhcpQueueBusy $script:Queue) | Should -Be 'a', 'b' -Because 'running counts'
@@ -259,7 +247,7 @@ Describe 'The rail' {
 
     It 'Gives each group its Retirer, but not on a small site' {
         @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) | ForEach-Object Removable) | Should -Be $true, $true, $true
-        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' $false @{} @() '' @{} $false | ForEach-Object Removable) | Should -Be $false, $false, $false
+        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' '' $false | ForEach-Object Removable) | Should -Be $false, $false, $false
     }
 
     It 'Shows the problem of a group checked in warn, and its Sub as it is otherwise' {
@@ -273,11 +261,11 @@ Describe 'The rail' {
         @((Get-DhcpRailView @($group) @($group.Servers))[0].Failed) | Should -Be 'B : accès refusé'
     }
 
-    It 'Marks the scope chosen, but not during a search' {
+    It 'Marks the scope chosen, during a search too' {
         $key = Get-DhcpScopeKey $script:Pair.Scopes[1]
         $key | Should -BeExactly 'dhcp-01.demo.local|10.0.4.0'
         @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) $key)[0].Scopes | ForEach-Object Selected) | Should -Be $false, $true, $false
-        @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) $key $true)[0].Scopes | ForEach-Object Selected) | Should -Be $false, $false, $false
+        @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) $key 'postes')[0].Scopes | ForEach-Object Selected) | Should -Be $false, $true, $false
     }
 
     It 'Gives each scope its percent, its prefix and whether it is on, and a full one is known by its percent' {
@@ -287,16 +275,29 @@ Describe 'The rail' {
         @($scopes | ForEach-Object Active) | Should -Be $true, $true, $false
     }
 
-    It 'During a search, counts hits, says which scopes are still to be read or failed, and dims those without a hit' {
-        $postes = Get-DhcpScopeKey $script:Pair.Scopes[0]
-        $wifi = Get-DhcpScopeKey $script:Pair.Scopes[1]
-        $scopes = @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' $true @{ $postes = 3; $wifi = 0 } @())[0].Scopes)
-        @($scopes | ForEach-Object Badge) | Should -Be 'Hits', 'Hits', 'Waiting'
-        @($scopes | ForEach-Object HitCount) | Should -Be 3, 0, 0
-        @($scopes | ForEach-Object Dim) | Should -Be $false, $true, $false
-        $failed = @((Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' $true @{} @($postes))[0].Scopes)
-        $failed[0].Badge | Should -Be 'Failed'
-        $failed[0].Dim | Should -BeFalse -Because 'a scope that could not be read is not a scope with nothing in it: its « ! » is read at full contrast'
+    It 'A search leaves in sight the scopes it finds, with their server' {
+        $view = @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' ' postes ')
+        @($view | ForEach-Object Label) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD' -Because 'the others are hidden, not taken out of the rail'
+        @($view | ForEach-Object Shown) | Should -Be $true, $false, $true
+        @($view[0].Scopes | ForEach-Object Shown) | Should -Be $true, $false, $false
+        @($view[2].Scopes | ForEach-Object Shown) | Should -Be $true
+        $address = @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' '10.0.4.77')
+        @($address | ForEach-Object Shown) | Should -Be $true, $false, $false
+        @($address[0].Scopes | ForEach-Object Shown) | Should -Be $false, $true, $false
+        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' 'zzz' | ForEach-Object Shown) | Should -Be $false, $false, $false
+    }
+
+    It 'A server found is in sight with all its scopes, by either name of a pair, even when it couldn''t be read' {
+        $view = @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' 'DHCP-02')
+        @($view | ForEach-Object Shown) | Should -Be $true, $false, $false
+        @($view[0].Scopes | ForEach-Object Shown) | Should -Be $true, $true, $true
+        @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' 'dhcp-03' | ForEach-Object Shown) | Should -Be $false, $true, $false
+    }
+
+    It 'With no search, everything is in sight' {
+        $view = @(Get-DhcpRailView $script:Groups (Get-TestAll $script:Groups) '' '   ')
+        @($view | ForEach-Object Shown) | Should -Be $true, $true, $true
+        @($view.Scopes | Where-Object { -not $_.Shown }).Count | Should -Be 0
     }
 
     It 'Get-DhcpAddedGroup: a group is added while one of its servers is' {
@@ -363,144 +364,92 @@ Describe 'The figures of a scope' {
     }
 }
 
-Describe 'What a search finds in the scopes read' {
+Describe 'What the rail''s search finds' {
     BeforeAll {
-        $postes = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
-        $wifi = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
-        $nord = New-TestScopeRow 'dhcp-nord.nord.demo.local' '10.0.2.0' 'Nord – Postes'
-        $script:SearchGroups = @(
-            (New-TestGroup @('dhcp-01.demo.local') @($postes, $wifi)),
-            (New-TestGroup @('dhcp-nord.nord.demo.local') @($nord)))
-        $res = ConvertTo-DhcpReservationRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.1.50'); ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); ClientId = '00-15-5d-0a-12-50'; Name = 'imprimante-1'; Description = '' }) 'dhcp-01.demo.local' 'Postes' $true
-        $script:Reads = @{
-            'dhcp-01.demo.local|10.0.1.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @(
-                (New-TestLeaseRow '10.0.1.11' 'ord-01.demo.local' '00-15-5d-0a-12-01'),
-                (New-TestLeaseRow '10.0.1.12' 'ord-02.demo.local' '00-15-5d-0a-12-02')) @($res)
-            'dhcp-01.demo.local|10.0.4.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0' @(
-                (New-TestLeaseRow '10.0.4.11' 'phone-ord-01' 'aa-bb-cc-00-11-22'))
-        }
-        $script:GetRead = { param($scope) $script:Reads[(Get-DhcpScopeKey $scope)] }
+        # 10.0.4.0/22: from 10.0.4.0 to 10.0.7.255.
+        $script:Wide = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
+        $script:Wide.Mask = '255.255.252.0'
+        $script:Wide.Prefix = '10.0.4.0/22'
     }
 
-    It 'Finds a name, an address, part of an address and a MAC fragment, in the rail''s order' {
-        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord-01' $script:GetRead
-        @($result.Leases | ForEach-Object IPAddress) | Should -Be '10.0.1.11', '10.0.4.11'
-        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) '10.0.1.12' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'ORD-02'
-        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) '0a:12:02' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'ORD-02'
-        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'aabb' $script:GetRead).Leases | ForEach-Object Name) | Should -Be 'PHONE-ORD-01'
+    It 'A scope by its name, in any case, or by its prefix' {
+        foreach ($text in 'WI-FI', 'invités', 'fi inv', '10.0.4', '10.0.4.0/22', '/22', '4') { Test-DhcpFoundScope $script:Wide $text | Should -BeTrue -Because "'$text' is in its name or its prefix" }
+        foreach ($text in 'postes', '10.0.1', '/24', 'dhcp-01') { Test-DhcpFoundScope $script:Wide $text | Should -BeFalse -Because "'$text' isn't" }
     }
 
-    It 'Counts the hits of each scope, for the leases and for the reservations apart' {
-        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord-01' $script:GetRead
-        $result.Hits.Leases['dhcp-01.demo.local|10.0.1.0'] | Should -Be 1
-        $result.Hits.Leases['dhcp-01.demo.local|10.0.4.0'] | Should -Be 1
-        $result.Hits.Reservations['dhcp-01.demo.local|10.0.1.0'] | Should -Be 0
-        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'imprimante' $script:GetRead).Reservations).Count | Should -Be 1
+    It 'A full address, by the subnet that holds it' {
+        Test-DhcpFoundScope $script:Wide '10.0.4.17' | Should -BeTrue
+        Test-DhcpFoundScope $script:Wide '10.0.7.200' | Should -BeTrue
+        Test-DhcpFoundScope $script:Wide '10.0.8.1' | Should -BeFalse
+        Test-DhcpFoundScope $script:Wide '10.0.4.300' | Should -BeFalse -Because 'it isn''t an address'
     }
 
-    It 'Counts the scopes read of those searched, and leaves out the scope not read from the hits' {
-        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord' $script:GetRead
-        $result.Total | Should -Be 3
-        $result.Read | Should -Be 2
-        $result.Hits.Leases.ContainsKey('dhcp-nord.nord.demo.local|10.0.2.0') | Should -BeFalse
+    It 'The start of an address, by the subnet it begins: 10.0.6 is in 10.0.4.0/22' {
+        foreach ($text in '10.0.6', '10.0.6.', '10.0', '10.0.') { Test-DhcpFoundScope $script:Wide $text | Should -BeTrue -Because "'$text' begins addresses of the scope" }
+        foreach ($text in '10.0.8', '10.0.8.', '10.1', '10.0.600') { Test-DhcpFoundScope $script:Wide $text | Should -BeFalse -Because "'$text' doesn't" }
     }
 
-    It 'Does not search the servers not added' {
-        $result = Get-DhcpSearchResult $script:SearchGroups @(Get-TestAll $script:SearchGroups | Where-Object { $_ -ne 'dhcp-01.demo.local' }) 'ord' $script:GetRead
-        $result.Total | Should -Be 1
-        $result.Read | Should -Be 0
-        @($result.Leases).Count | Should -Be 0
+    It 'A server by its short name, or by its whole name from the start; not by its domain, which they all have' {
+        $pair = 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+        foreach ($text in 'DHCP-02', 'dhcp', '-01', 'dhcp-01.demo', 'DHCP-02.demo.local') { Test-DhcpFoundServer $pair $text | Should -BeTrue -Because "'$text' names one of them" }
+        foreach ($text in 'demo', '.local', 'dhcp-03', 'postes') { Test-DhcpFoundServer $pair $text | Should -BeFalse -Because "'$text' names neither" }
     }
 
-    It 'Says the scopes that failed, and finds nothing in them' {
-        $failing = @{ 'dhcp-01.demo.local|10.0.1.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'délai dépassé' }
-        $result = Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) 'ord' { param($scope) $failing[(Get-DhcpScopeKey $scope)] }
-        $result.Failed | Should -Be 'dhcp-01.demo.local|10.0.1.0'
-        $result.Read | Should -Be 1
+    It 'Says nothing when something is found, and why nothing is' {
+        Get-DhcpFindText '' $false $false | Should -BeExactly ''
+        Get-DhcpFindText 'postes' $true $false | Should -BeExactly ''
+        Get-DhcpFindText 'zzz' $false $true | Should -BeExactly 'Lecture des serveurs…' -Because 'a server still to come may have it'
+        Get-DhcpFindText 'zzz' $false $false | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « zzz ».'
+        Get-DhcpFindText '192.168.50.7' $false $false | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.50.7.'
     }
 
-    It 'Finds every row when there is no text' {
-        @((Get-DhcpSearchResult $script:SearchGroups (Get-TestAll $script:SearchGroups) '' $script:GetRead).Leases).Count | Should -Be 3
+    It 'Names the servers that couldn''t be read, found or not: their scopes aren''t known' {
+        Get-DhcpFindText 'postes' $true $false @('DHCP-03') | Should -BeExactly 'DHCP-03 n''a pas pu être lu.'
+        Get-DhcpFindText 'zzz' $false $false @('DHCP-02', 'DHCP-03') | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « zzz ». DHCP-02 et DHCP-03 n''ont pas pu être lus.'
+        Get-DhcpFindText '' $true $false @('DHCP-03') | Should -BeExactly '' -Because 'without a search, its block says it'
     }
 }
 
-Describe 'A search that grows is matched once per scope, and an exact address only looks where it can be' {
+Describe 'What Filtrer les résultats looks for in a row' {
     BeforeAll {
-        $script:A = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
-        $script:B = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
-        $script:C = New-TestScopeRow 'dhcp-01.demo.local' '10.0.8.0' 'Imprimantes'
-        $script:MemoGroups = @((New-TestGroup @('dhcp-01.demo.local') @($script:A, $script:B, $script:C)))
-        $script:MemoReads = @{
-            'dhcp-01.demo.local|10.0.1.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @((New-TestLeaseRow '10.0.1.11' 'ord-01' '00-15-5d-0a-12-01'), (New-TestLeaseRow '10.0.1.12' 'ord-02' '00-15-5d-0a-12-02'))
-            'dhcp-01.demo.local|10.0.4.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0' @((New-TestLeaseRow '10.0.4.11' 'ord-77' 'aa-bb-cc-00-11-22'))
-        }
-        $script:MemoGetRead = { param($scope) $script:MemoReads[(Get-DhcpScopeKey $scope)] }
+        $script:FilterRow = New-TestLeaseRow '10.0.1.11' 'ord-01.demo.local' '00-15-5d-0a-12-01'
+        $script:FilterReservation = ConvertTo-DhcpReservationRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.1.50'); ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); ClientId = '00-17-c8-3a-5e-0b'; Name = 'IMP-1'; Description = '' }) 'dhcp-01.demo.local' 'Postes' $true
+        function Test-FilterKept($Row, [string]$Text) { $Row.Text.Contains((ConvertTo-DhcpFilterText $Text)) }
     }
 
-    It 'Matches the rows of a scope already read once, not again when another scope arrives' {
-        $script:MatchCalls = 0
-        Mock Select-DhcpMatch { $script:MatchCalls += @($Rows).Count; $needle = ([string]$Text).Trim().ToLowerInvariant(); $kept = [object[]]@($Rows | Where-Object { $_.SearchText.Contains($needle) }); , $kept }
-        $memo = @{ Query = 'ord'; ByScope = @{} }
-        $first = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
-        $first.Leases.Count | Should -Be 3
-        $afterFirst = $script:MatchCalls
-        $afterFirst | Should -Be 3 -Because 'three leases, matched for the leases, and no reservation'
-        # One more scope is read: only its rows are matched.
-        $script:MemoReads['dhcp-01.demo.local|10.0.8.0'] = New-TestScopeRead 'dhcp-01.demo.local' '10.0.8.0' @((New-TestLeaseRow '10.0.8.5' 'imprimante-1' '00-15-5d-0a-12-99'), (New-TestLeaseRow '10.0.8.6' 'ord-99' '00-15-5d-0a-12-98'))
-        try {
-            $second = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
-            $script:MatchCalls - $afterFirst | Should -Be 2 -Because 'only the new scope''s two rows'
-            $second.Leases.Count | Should -Be 4
-            @($second.Leases | ForEach-Object IPAddress) | Should -Be '10.0.1.11', '10.0.1.12', '10.0.4.11', '10.0.8.6' -Because 'still in the rail''s order'
-            $second.Read | Should -Be 3
-        }
-        finally { $script:MemoReads.Remove('dhcp-01.demo.local|10.0.8.0') }
+    It 'A full address is that one only: 10.0.1.1 isn''t 10.0.1.11, with a name or not, in Baux and in Réservations' {
+        $nameless = New-TestLeaseRow '10.0.1.12' '' '00-15-5d-0a-12-02'
+        Test-FilterKept $script:FilterRow '10.0.1.11' | Should -BeTrue
+        Test-FilterKept $script:FilterRow ' 10.0.1.11 ' | Should -BeTrue
+        Test-FilterKept $script:FilterRow '10.0.1.1' | Should -BeFalse
+        Test-FilterKept $nameless '10.0.1.12' | Should -BeTrue
+        Test-FilterKept $nameless '10.0.1.1' | Should -BeFalse
+        Test-FilterKept $script:FilterReservation '10.0.1.50' | Should -BeTrue
+        Test-FilterKept $script:FilterReservation '10.0.1.5' | Should -BeFalse
+        Test-FilterKept $script:FilterRow '10.0.1.' | Should -BeTrue -Because 'the start of an address is any that begins so'
+        Test-FilterKept $script:FilterRow '1.11' | Should -BeTrue
     }
 
-    It 'Matches a scope again when its read is another one (Actualiser), and everything when the text changes' {
-        $script:MatchCalls = 0
-        Mock Select-DhcpMatch { $script:MatchCalls += @($Rows).Count; $needle = ([string]$Text).Trim().ToLowerInvariant(); $kept = [object[]]@($Rows | Where-Object { $_.SearchText.Contains($needle) }); , $kept }
-        $memo = @{ Query = 'ord'; ByScope = @{} }
-        $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
-        $script:MatchCalls = 0
-        $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
-        $script:MatchCalls | Should -Be 0
-        $old = $script:MemoReads['dhcp-01.demo.local|10.0.4.0']
-        $script:MemoReads['dhcp-01.demo.local|10.0.4.0'] = New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0' @($old.Leases)
-        try {
-            $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord' $script:MemoGetRead $memo
-            $script:MatchCalls | Should -Be 1
-            $script:MatchCalls = 0
-            $null = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) 'ord-0' $script:MemoGetRead $memo
-            $script:MatchCalls | Should -Be 3 -Because 'a memo made for another text is not used'
-        }
-        finally { $script:MemoReads['dhcp-01.demo.local|10.0.4.0'] = $old }
+    It 'A MAC address, whole or its start, with <Case>: <Text>' -ForEach @(
+        @{ Case = 'dashes'; Text = '00-15-5D-0A-12-01' }, @{ Case = 'colons'; Text = '00:15:5d:0a:12:01' }, @{ Case = 'colons, its start'; Text = '00:15:5D' }, @{ Case = 'colons, being typed'; Text = '00:15:5' }
+        @{ Case = 'dots in fours (Cisco)'; Text = '0015.5d0a.1201' }, @{ Case = 'dots, its start'; Text = '0015.5d' }, @{ Case = 'spaces'; Text = '00 15 5d' }, @{ Case = 'no separator'; Text = '00155d0a1201' }
+        @{ Case = 'colons, a part from the middle'; Text = '5D:0A' }, @{ Case = 'no separator, a part from the middle'; Text = 'a1201' }
+    ) {
+        Test-FilterKept $script:FilterRow $Text | Should -BeTrue
+        Test-FilterKept $script:FilterReservation $Text | Should -BeFalse
     }
 
-    It 'Test-DhcpSearchScope: a full address belongs to the scope that holds it, any other text to every scope' {
-        Test-DhcpSearchScope $script:A '10.0.1.200' | Should -BeTrue
-        Test-DhcpSearchScope $script:B '10.0.1.200' | Should -BeFalse
-        Test-DhcpSearchScope $script:B ' 10.0.4.7 ' | Should -BeTrue -Because 'the text is trimmed'
-        foreach ($text in 'ord', '10.0.1', '10.0.1.', '10.0', '0a:12:01', '10.0.1.300', '10.1', '::1') { Test-DhcpSearchScope $script:B $text | Should -BeTrue -Because "'$text' is looked for everywhere" }
+    It 'Digits and dots are an address, not a MAC: 10.0.1 isn''t 1001' {
+        $other = New-TestLeaseRow '10.0.2.5' 'pc-x.demo.local' '00-10-01-aa-bb-cc'
+        $other.MacKey | Should -BeLike '*1001*'
+        Test-FilterKept $other '10.0.1' | Should -BeFalse
     }
 
-    It 'Counts only the scopes that can hold the address, as read and as total' {
-        $result = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) '10.0.4.11' $script:MemoGetRead
-        $result.Total | Should -Be 1
-        $result.Read | Should -Be 1
-        @($result.Leases | ForEach-Object IPAddress) | Should -Be '10.0.4.11'
-        $result.Hits.Leases.ContainsKey('dhcp-01.demo.local|10.0.1.0') | Should -BeFalse
-        $none = Get-DhcpSearchResult $script:MemoGroups (Get-TestAll $script:MemoGroups) '10.9.9.9' $script:MemoGetRead
-        $none.Total | Should -Be 0
-    }
-
-    It 'Shows the scopes left out dimmed, with their percent, no hits and no « … »' {
-        $view = @(Get-DhcpRailView $script:MemoGroups (Get-TestAll $script:MemoGroups) '' $true @{ 'dhcp-01.demo.local|10.0.4.0' = 1 } @() '10.0.4.11')
-        $scopes = @($view[0].Scopes)
-        @($scopes | ForEach-Object Badge) | Should -Be 'Count', 'Hits', 'Count'
-        @($scopes | ForEach-Object Dim) | Should -Be $true, $false, $true
-        $name = @(Get-DhcpRailView $script:MemoGroups (Get-TestAll $script:MemoGroups) '' $true @{} @() 'ord')[0].Scopes
-        @($name | ForEach-Object Badge) | Should -Be 'Waiting', 'Waiting', 'Waiting'
+    It 'Anything else as it was typed, in lower case, without the spaces around it' {
+        ConvertTo-DhcpFilterText '  ORD-01 ' | Should -BeExactly 'ord-01'
+        ConvertTo-DhcpFilterText 'PC-10-20' | Should -BeExactly 'pc-10-20' -Because 'a name may look like a MAC with dashes'
+        ConvertTo-DhcpFilterText '' | Should -BeExactly ''
+        ConvertTo-DhcpFilterText '   ' | Should -BeExactly ''
     }
 }
 
@@ -514,7 +463,7 @@ Describe 'The rail is built once and updated in place' {
     BeforeEach { Reset-DhcpPage }
     AfterEach { Reset-DhcpPage }
 
-    It 'Keeps the buttons when only the hits and the scope chosen change, and shows the new values' {
+    It 'Keeps the buttons when only the search and the scope chosen change, and hides those the search doesn''t find' {
         $page = $script:DhcpPage
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 40
         $b = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités' '' 95
@@ -526,31 +475,39 @@ Describe 'The rail is built once and updated in place' {
         $first.Count | Should -Be 2
         $first[0].FindName('scope_count').Text | Should -Be '40 %'
         $first[1].FindName('scope_count').Text | Should -Be '95 %'
-        $first[0].Opacity | Should -Be 1
-        # A search: hits, Wi-Fi dimmed, and the other scope chosen.
-        $page.Query = 'zzz'
-        $page.SearchMemo = @{ Query = 'zzz'; ByScope = @{} }
-        $page.ReadVersion++
-        Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @((New-TestLeaseRow '10.0.1.11' 'zzz-01' '00-15-5d-0a-12-01')))
+        $block = $script:Root.FindName('dhcp_rail').Children[0]
+        $page.Query = 'wi-fi'
         Update-DhcpRail
         $second = @(Get-RailButton)
         [object]::ReferenceEquals($second[0], $first[0]) | Should -BeTrue
         [object]::ReferenceEquals($second[1], $first[1]) | Should -BeTrue
-        $second[0].FindName('scope_hits').Visibility | Should -Be 'Visible'
-        $second[0].FindName('scope_hits_text').Text | Should -Be '1'
-        $second[1].FindName('scope_count').Text | Should -Be ([string][char]0x2026)
+        @($second | ForEach-Object Visibility) | Should -Be 'Collapsed', 'Visible'
+        $block.Visibility | Should -Be 'Visible'
+        # Nothing found: the server's header goes too.
+        $page.Query = 'zzz'
+        Update-DhcpRail
+        $block.Visibility | Should -Be 'Collapsed'
         # The search ends, the other scope is chosen.
         $page.Query = ''
         $page.Selected = Get-DhcpScopeKey $b
-        $page.ReadVersion++
         Update-DhcpRail
         $third = @(Get-RailButton)
         [object]::ReferenceEquals($third[1], $first[1]) | Should -BeTrue
-        $third[0].FindName('scope_hits').Visibility | Should -Be 'Collapsed'
-        $third[0].FindName('scope_count').Text | Should -Be '40 %'
-        $third[0].Opacity | Should -Be 1
+        [object]::ReferenceEquals($script:Root.FindName('dhcp_rail').Children[0], $block) | Should -BeTrue
+        $block.Visibility | Should -Be 'Visible'
+        @($third | ForEach-Object Visibility) | Should -Be 'Visible', 'Visible'
         $page.RailState[(Get-DhcpScopeKey $b)] | Should -Match '^True\|' -Because 'the scope chosen is the one marked'
         $page.RailState[(Get-DhcpScopeKey $a)] | Should -Match '^False\|'
+    }
+
+    It 'A block built again during a search hides what the search doesn''t find' {
+        $page = $script:DhcpPage
+        $page.Servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local' }, [pscustomobject]@{ Name = 'dhcp-03.demo.local' })
+        $page.Groups = @((New-TestGroup @('dhcp-01.demo.local') @((New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'), (New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'))), (New-TestGroup @('dhcp-03.demo.local') @() 'accès refusé'))
+        $page.Query = 'wi-fi'
+        Update-DhcpRail
+        @(Get-RailButton | ForEach-Object Visibility) | Should -Be 'Collapsed', 'Visible'
+        @($script:Root.FindName('dhcp_rail').Children | ForEach-Object Visibility) | Should -Be 'Visible', 'Collapsed'
     }
 
     It 'Builds it again when the structure changes: a scope more, a group removed, a name' {
@@ -572,7 +529,7 @@ Describe 'The rail is built once and updated in place' {
     }
 }
 
-Describe 'Baux and Réservations keep their own filtering up to date, and what Actualiser forgets' {
+Describe 'Baux and Réservations keep their own filtering up to date, and what a search reads' {
     BeforeAll {
         $script:ModeHost = [System.Windows.Controls.ContentControl]::new()
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:ModeHost }
@@ -600,170 +557,45 @@ Describe 'Baux and Réservations keep their own filtering up to date, and what A
         $script:Root.FindName('dhcp_filter').Text = ''
     }
 
-    It 'Actualiser looks for the DhcpServer module again at once, and forgets what the search matched' {
+    It 'Actualiser looks for the DhcpServer module again at once' {
         Enter-DhcpPage
         Wait-DhcpPage
         $script:DhcpModuleCheckedAt = [datetime]::Now
-        $script:DhcpPage.SearchMemo = @{ Query = 'ord'; ByScope = @{ 'x|y' = @{} } }
         Invoke-DhcpRefresh
         $script:DhcpModuleCheckedAt | Should -Be ([datetime]::MinValue)
-        $script:DhcpPage.SearchMemo.ByScope.Count | Should -Be 0
         Wait-DhcpPage
     }
 
-    It 'An exact address reads only the scope that can hold it, and a name reads them all' {
+    It 'An address reads the scope that holds it, that one only; any other text reads nothing' {
         Enter-DhcpPage
         Wait-DhcpPage
         $script:Root.FindName('dhcp_query').Text = '10.0.12.5'
-        Start-DhcpSearch
-        Wait-DhcpPage
-        $cached = @(Get-DhcpCachedScopeId 'dhcp-01.demo.local' | Sort-Object)
-        $cached | Should -Contain '10.0.12.0'
-        $cached | Should -Not -Contain '10.0.4.0'
-        $cached | Should -Not -Contain '10.0.8.0'
-        $script:Root.FindName('dhcp_count').Text | Should -Match 'étendues lues : 1 sur 1 · lu à \d\d:\d\d$'
-        $script:Root.FindName('dhcp_query').Text = 'ord'
         Start-DhcpSearch
         Wait-DhcpPage
         # As the page finds a read: under either partner, whichever answered first (Get-DhcpScopeRead).
-        foreach ($scope in @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes })) { Get-DhcpScopeRead $scope | Should -Not -BeNullOrEmpty -Because "$(Get-DhcpScopeKey $scope) is read for a name" }
+        $read = { @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes } | Where-Object { Get-DhcpScopeRead $_ } | ForEach-Object ScopeId | Sort-Object) }
+        & $read | Should -Be '10.0.1.0', '10.0.12.0' -Because 'the first scope, chosen as the tab opened, then the address''s'
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Téléphonie IP'
+        $script:Root.FindName('dhcp_count').Text | Should -Match ' · Téléphonie IP · lu à \d\d:\d\d sur '
+        foreach ($text in 'ord-01', 'wi-fi', 'dhcp-nord', '8') {
+            $script:Root.FindName('dhcp_query').Text = $text
+            Start-DhcpSearch
+            $script:DhcpPage.Query | Should -Be $text
+            @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0 -Because "'$text' is looked for in what was read of the servers"
+            $script:Root.FindName('dhcp_title').Text | Should -Be 'Téléphonie IP' -Because 'the scope shown stays'
+        }
+        & $read | Should -Be '10.0.1.0', '10.0.12.0'
     }
 
-    It 'Going from a name to an exact address drops what the name still had to read' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        Clear-DhcpCache
-        $script:DhcpPage.Selected = $null
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
-        $pending = @($script:DhcpPage.Queue.Servers.Values | ForEach-Object { $_.Pending } | Where-Object { $_ })
-        $pending.Count | Should -BeGreaterThan 0 -Because 'a name waits to read the other scopes'
-        $script:Root.FindName('dhcp_query').Text = '10.0.12.5'
-        Start-DhcpSearch
-        $keys = @($script:DhcpPage.Queue.Servers.Values | ForEach-Object { $_.Pending } | Where-Object { $_ } | ForEach-Object { $_.Key })
-        @($keys | Where-Object { $_ -notmatch '10\.0\.12\.0' }).Count | Should -Be 0 -Because "only the scope that holds the address is still to read: $($keys -join ', ')"
-        $script:Root.FindName('dhcp_query').Text = ''
-        Start-DhcpSearch
-        Wait-DhcpPage
-    }
-
-    It 'One character is not a search: the scope stays, nothing is queued, the count says why' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = '1'
-        Start-DhcpSearch
-        $script:DhcpPage.Query | Should -Be ''
-        @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0
-        $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
-        $script:Root.FindName('dhcp_count').Text | Should -Match 'Au moins 2 caractères pour chercher$'
-        # Entrée does the same.
-        Start-DhcpSearch
-        $script:DhcpPage.Query | Should -Be ''
-        $script:Root.FindName('dhcp_count').Text | Should -Match 'Au moins 2 caractères pour chercher$'
-        $script:Root.FindName('dhcp_query').Text = ''
-        Start-DhcpSearch
-        $script:Root.FindName('dhcp_count').Text | Should -Not -Match 'Au moins'
-    }
-
-    It 'Two characters search, and going back to one ends the search and drops what it still had to read' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        Clear-DhcpCache
-        $script:DhcpPage.Selected = $null
-        $script:Root.FindName('dhcp_query').Text = '10'
-        Start-DhcpSearch
-        $script:DhcpPage.Query | Should -Be '10'
-        $script:Root.FindName('dhcp_title').Text | Should -Be 'Résultats pour « 10 »'
-        $script:Root.FindName('dhcp_count').Text | Should -Not -Match 'Au moins'
-        $pending = @($script:DhcpPage.Queue.Servers.Values | ForEach-Object { $_.Pending } | Where-Object { $_ -and $_.Why -eq 'Search' })
-        $pending.Count | Should -BeGreaterThan 0
-        $script:Root.FindName('dhcp_query').Text = '1'
-        Start-DhcpSearch
-        $script:DhcpPage.Query | Should -Be ''
-        @($script:DhcpPage.Queue.Servers.Values | ForEach-Object { $_.Pending } | Where-Object { $_ -and $_.Why -eq 'Search' }).Count | Should -Be 0
-        $script:Root.FindName('dhcp_title').Text | Should -Not -Match '^Résultats'
-        $script:Root.FindName('dhcp_query').Text = ''
-        Start-DhcpSearch
-        Wait-DhcpPage
-    }
 }
 
-Describe 'The grid''s rows during a search: at most once a second, at once otherwise' {
+Describe 'The grid''s rows: replaced when they change, and only then' {
     BeforeAll {
         $script:RowHost = [System.Windows.Controls.ContentControl]::new()
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:RowHost }
-        $script:Root = $script:DhcpPage.Root
-        function Set-TestRowSearch([int]$ScopeCount) {
-            # A search for « ord » over $ScopeCount scopes, none read: the page's state set by hand, the tab not shown (so that
-            # nothing is asked of the servers), the rows' replacements counted (Set-DhcpRow itself is mocked by the test).
-            $page = $script:DhcpPage
-            $scopes = @(1..$ScopeCount | ForEach-Object { New-TestScopeRow 'dhcp-01.demo.local' "10.0.$($_).0" "Etendue-$_" })
-            $page.Servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local' })
-            $page.Groups = @((New-TestGroup @('dhcp-01.demo.local') $scopes))
-            $page.Shown = $false
-            $page.Query = 'ord'
-            $page.SearchMemo = @{ Query = 'ord'; ByScope = @{} }
-            $script:RowSets = 0
-            $scopes
-        }
-        function Add-TestArrival($Scope) {
-            # What a scope's read does when it ends: cached, the rail's groups and the view told.
-            $id = "$($Scope.ScopeId)"
-            $reservation = ConvertTo-DhcpReservationRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse(($id -replace '\.0$', '.50')); ScopeId = [System.Net.IPAddress]::Parse($id); ClientId = '00-15-5d-0a-12-50'; Name = "ord-res-$id"; Description = '' }) $Scope.Server $Scope.Name $true
-            Set-DhcpScopeCache (New-TestScopeRead $Scope.Server $id @((New-TestLeaseRow ($id -replace '\.0$', '.11') "ord-$id" '00-15-5d-0a-12-01')) @($reservation))
-            $script:DhcpPage.ReadVersion++
-            Update-DhcpGrid
-        }
     }
     BeforeEach { Reset-DhcpPage }
     AfterEach { Reset-DhcpPage }
-
-    It 'Test-DhcpRowRedraw: always outside a search, once a second during one' {
-        $now = [datetime]'2026-12-10 12:00:00'
-        Test-DhcpRowRedraw $now $now $false | Should -BeTrue
-        Test-DhcpRowRedraw $now $now.AddMilliseconds(10) $false | Should -BeTrue
-        Test-DhcpRowRedraw $now $now.AddMilliseconds(999) $true | Should -BeFalse
-        Test-DhcpRowRedraw $now $now.AddMilliseconds(1000) $true | Should -BeTrue
-        Test-DhcpRowRedraw ([datetime]::MinValue) $now $true | Should -BeTrue -Because 'the first redraw, or one asked for by the user'
-    }
-
-    It 'Three arrivals within a second replace the rows once, and the timer brings the rest' {
-        Mock Set-DhcpRow { $script:RowSets++ }
-        $scopes = Set-TestRowSearch 4
-        Add-TestArrival $scopes[0]
-        $script:RowSets | Should -Be 1
-        Add-TestArrival $scopes[1]
-        Add-TestArrival $scopes[2]
-        $script:RowSets | Should -Be 1 -Because 'the rows were replaced a moment ago and the search goes on'
-        $script:DhcpPage.RowTimer.IsEnabled | Should -BeTrue
-        # The rail and the count follow each arrival.
-        $script:Root.FindName('dhcp_count').Text | Should -Match 'étendues lues : 3 sur 4 · lu à \d\d:\d\d$'
-        Update-DhcpRowLate
-        $script:RowSets | Should -Be 2
-        $script:DhcpPage.RowTimer.IsEnabled | Should -BeFalse
-    }
-
-    It 'The last arrival replaces the rows at once' {
-        Mock Set-DhcpRow { $script:RowSets++ }
-        $scopes = Set-TestRowSearch 3
-        Add-TestArrival $scopes[0]
-        Add-TestArrival $scopes[1]
-        $script:RowSets | Should -Be 1
-        Add-TestArrival $scopes[2]
-        $script:RowSets | Should -Be 2
-        $script:DhcpPage.RowTimer.IsEnabled | Should -BeFalse
-    }
-
-    It 'The second between two redraws starts when a redraw ends: one that takes over a second leaves the next arrival its second' {
-        Mock Set-DhcpRow { $script:RowSets++; Start-Sleep -Milliseconds 1100 }
-        $scopes = Set-TestRowSearch 4
-        Add-TestArrival $scopes[0]
-        $script:RowSets | Should -Be 1
-        Add-TestArrival $scopes[1]
-        $script:RowSets | Should -Be 1 -Because 'the time of the first redraw is taken when it''s done, so the second hasn''t gone by'
-        $script:DhcpPage.RowTimer.IsEnabled | Should -BeTrue
-        $script:DhcpPage.RowsAt | Should -BeGreaterThan ([datetime]::Now.AddMilliseconds(-900))
-    }
 
     It 'Test-DhcpSameRow: the same objects in the same order, and nothing else' {
         $rows = @(1..4 | ForEach-Object { [pscustomobject]@{ N = $_ } })
@@ -777,56 +609,43 @@ Describe 'The grid''s rows during a search: at most once a second, at once other
         Test-DhcpSameRow @() $current | Should -BeFalse
     }
 
-    It 'A new query replaces the rows at once, whatever came a moment ago' {
-        Mock Set-DhcpRow { $script:RowSets++ }
-        $scopes = Set-TestRowSearch 4
-        Add-TestArrival $scopes[0]
-        Add-TestArrival $scopes[1]
-        $script:RowSets | Should -Be 1
-        $script:Root.FindName('dhcp_query').Text = 'ord-1'
-        Start-DhcpSearch
-        $script:RowSets | Should -Be 2
-        $script:DhcpPage.SearchTimer.Stop()
-    }
-
-    It 'Baux and Réservations replace the rows at once too' {
-        Mock Set-DhcpRow { $script:RowSets++ }
-        $scopes = Set-TestRowSearch 4
-        Add-TestArrival $scopes[0]
-        Add-TestArrival $scopes[1]
-        $script:RowSets | Should -Be 1
-        Add-TestArrival $scopes[2]
-        Set-DhcpMode 'Reservations'
-        $script:RowSets | Should -Be 2 -Because 'the reservations of the scopes read so far'
-    }
-
-    It 'Outside a search, the read of a scope replaces the rows at once, as before' {
-        Mock Set-DhcpRow { $script:RowSets++ }
-        $scopes = Set-TestRowSearch 2
+    It 'The read of the scope shown replaces them at once; another scope''s read and a search leave them alone' {
         $page = $script:DhcpPage
-        $page.Query = ''
+        $scopes = @(1..2 | ForEach-Object { New-TestScopeRow 'dhcp-01.demo.local' "10.0.$($_).0" "Etendue-$_" })
+        $page.Servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local' })
+        $page.Groups = @((New-TestGroup @('dhcp-01.demo.local') $scopes))
+        $page.Shown = $false
         $page.Selected = Get-DhcpScopeKey $scopes[0]
-        Add-TestArrival $scopes[0]
+        $script:RowSets = 0
+        Mock Set-DhcpRow { $script:RowSets++; Set-PageRow (Get-DhcpPageActive) $Rows }
+        foreach ($scope in $scopes) {
+            $id = "$($scope.ScopeId)"
+            Set-DhcpScopeCache (New-TestScopeRead $scope.Server $id @((New-TestLeaseRow ($id -replace '\.0$', '.11') "ord-$id" '00-15-5d-0a-12-01')))
+            $page.ReadVersion++
+            Update-DhcpGrid
+            $script:RowSets | Should -Be 1 -Because 'only the first scope is shown'
+        }
+        $page.Root.FindName('dhcp_query').Text = 'Etendue-2'
+        Start-DhcpSearch
         $script:RowSets | Should -Be 1
-        $page.Selected = Get-DhcpScopeKey $scopes[1]
-        Add-TestArrival $scopes[1]
+        @($page.Leases.Rows | ForEach-Object IPAddress) | Should -Be '10.0.1.11'
+        Select-DhcpScope (Get-DhcpScopeKey $scopes[1])
         $script:RowSets | Should -Be 2
-        $page.RowTimer.IsEnabled | Should -BeFalse
+        @($page.Leases.Rows | ForEach-Object IPAddress) | Should -Be '10.0.2.11'
     }
 }
 
-Describe 'The page drawn again as a search''s scopes come in: at most four times a second' {
+Describe 'The page drawn again as the scopes Actualiser reads come in: at most four times a second' {
     BeforeAll {
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage ([System.Windows.Controls.ContentControl]::new()) }
-        function Start-TestScopeRead([int]$Count, [string]$Query = 'ord') {
+        function Start-TestScopeRead([int]$Count) {
             # $Count scopes of one server in line, the first being read, the page's state set by hand; their items.
             $page = $script:DhcpPage
             $page.Added = @('dhcp-01.demo.local')
             $page.Servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local' })
-            $page.Query = $Query
             $script:Views = 0
             foreach ($i in 1..$Count) {
-                $item = @{ Key = "scope|dhcp-01.demo.local|10.0.$i.0"; Kind = 'Scope'; Target = 'dhcp-01.demo.local'; Why = 'Search'; Epoch = $page.Epoch; Server = 'dhcp-01.demo.local'; ScopeId = "10.0.$i.0"; ScopeName = "Etendue-$i"; Partner = '' }
+                $item = @{ Key = "scope|dhcp-01.demo.local|10.0.$i.0"; Kind = 'Scope'; Target = 'dhcp-01.demo.local'; Why = 'Plan'; Epoch = $page.Epoch; Server = 'dhcp-01.demo.local'; ScopeId = "10.0.$i.0"; ScopeName = "Etendue-$i"; Partner = '' }
                 $null = Add-DhcpQueueItem $page.Queue $item
                 $item
             }
@@ -887,7 +706,7 @@ Describe 'The page drawn again as a search''s scopes come in: at most four times
     }
 
     It 'Draws the scope shown at once, whatever else is being read' {
-        $items = @(Start-TestScopeRead 4 '')
+        $items = @(Start-TestScopeRead 4)
         $script:DhcpPage.Selected = 'dhcp-01.demo.local|10.0.2.0'
         Set-TestJustDrawn
         Complete-TestScopeRead $items[0]
@@ -934,8 +753,7 @@ Describe 'Why the grid is empty' {
     BeforeAll {
         function New-EmptyState([hashtable]$Change) {
             $state = @{
-                Mode = 'Leases'; Searching = $false; Query = ''; Names = @('DHCP-01', 'DHCP-02'); Scope = $null; Read = $null; Filtered = $false; Waiting = $false; Added = $true
-                Reading = $false; Failed = $false
+                Mode = 'Leases'; Scope = $null; Read = $null; Filtered = $false; Added = $true; Reading = $false; Failed = $false
             }
             foreach ($key in $Change.Keys) { $state[$key] = $Change[$key] }
             [pscustomobject]$state
@@ -962,13 +780,6 @@ Describe 'Why the grid is empty' {
         Get-DhcpEmptyText (New-EmptyState @{ Filtered = $true; Scope = $script:Scope }) | Should -BeExactly 'Rien ne correspond au filtre.'
     }
 
-    It 'Says what a search found nothing of, in the servers it looked in, once it has read them all' {
-        $state = @{ Searching = $true; Query = 'xyz' }
-        Get-DhcpEmptyText (New-EmptyState $state) | Should -BeExactly 'Aucun bail ne contient « xyz » sur DHCP-01 et DHCP-02.'
-        Get-DhcpEmptyText (New-EmptyState ($state + @{ Mode = 'Reservations' })) | Should -BeExactly 'Aucune réservation ne contient « xyz » sur DHCP-01 et DHCP-02.'
-        Get-DhcpEmptyText (New-EmptyState ($state + @{ Waiting = $true })) | Should -BeExactly 'Recherche dans les étendues…'
-    }
-
     It 'Says a scope is being read, could not be read, is off, or holds nothing' {
         Get-DhcpEmptyText (New-EmptyState @{ Scope = $script:Scope }) | Should -BeExactly 'Lecture de l''étendue…'
         Get-DhcpEmptyText (New-EmptyState @{ Scope = $script:Scope; Read = (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'accès refusé') }) | Should -BeExactly 'Étendue illisible : accès refusé'
@@ -989,7 +800,7 @@ Describe 'The page built offscreen' {
     AfterEach { Reset-DhcpPage }
 
     It 'Has the controls the window, the keys and the UI tests name' -ForEach @(
-        'dhcp_main', 'dhcp_message', 'dhcp_message_text', 'dhcp_message_refresh', 'dhcp_query', 'dhcp_query_clear', 'dhcp_rail', 'dhcp_rail_footer', 'dhcp_refresh',
+        'dhcp_main', 'dhcp_message', 'dhcp_message_text', 'dhcp_message_refresh', 'dhcp_query', 'dhcp_query_clear', 'dhcp_find_note', 'dhcp_rail', 'dhcp_rail_footer', 'dhcp_refresh',
         'dhcp_title', 'dhcp_subtitle', 'dhcp_selection', 'dhcp_strip', 'dhcp_strip_leases', 'dhcp_strip_reserved', 'dhcp_strip_free', 'dhcp_strip_percent',
         'dhcp_mode_leases', 'dhcp_mode_reservations', 'dhcp_open', 'dhcp_copy', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters',
         'dhcp_filter', 'dhcp_grid', 'dhcpr_grid', 'dhcp_empty', 'dhcp_empty_text', 'dhcp_count', 'dhcp_time', 'dhcpr_time',
@@ -1020,21 +831,6 @@ Describe 'The page built offscreen' {
     It 'Sorts the addresses by their key, not as text' {
         $column = $script:Root.FindName('dhcp_grid').Columns | Where-Object { [string]$_.Header -eq 'Adresse IP' }
         $column.SortMemberPath | Should -Be 'AddressKey'
-    }
-
-    It 'Shows Serveur and Étendue for a search, whatever was chosen, and not otherwise' {
-        $grid = $script:Root.FindName('dhcp_grid')
-        $column = { param($name) $grid.Columns | Where-Object { [string]$_.Header -eq $name } }
-        (& $column 'Serveur').Visibility | Should -Be 'Collapsed'
-        $script:DhcpPage.Query = 'ord'
-        Update-PageColumn $script:DhcpPage.Leases
-        (& $column 'Serveur').Visibility | Should -Be 'Visible'
-        (& $column 'Étendue').Visibility | Should -Be 'Visible'
-        $script:DhcpPage.Leases.Columns.Items['Server'].IsEnabled | Should -BeFalse -Because 'it cannot be unticked meanwhile'
-        $script:DhcpPage.Query = ''
-        Update-PageColumn $script:DhcpPage.Leases
-        (& $column 'Serveur').Visibility | Should -Be 'Collapsed'
-        $script:DhcpPage.Leases.Columns.Items['Server'].IsEnabled | Should -BeTrue
     }
 
     It 'Has the same menu on both grids, in the words of the other pages' {
@@ -1081,67 +877,73 @@ Describe 'The page built offscreen' {
         $script:Root.FindName('dhcp_mode_leases').IsChecked | Should -BeTrue
     }
 
-    It 'Show-DhcpSearch shows the tab and searches the text at once' {
+    It 'Show-DhcpSearch shows the tab and searches the address at once' {
         $script:PageShown = ''
-        Show-DhcpSearch 'ord-01'
+        Show-DhcpSearch '10.0.1.11' 'dhcp-01.demo.local'
         $script:PageShown | Should -Be 'dhcp'
-        $script:Root.FindName('dhcp_query').Text | Should -Be 'ord-01'
-        $script:DhcpPage.Query | Should -Be 'ord-01'
+        $script:Root.FindName('dhcp_query').Text | Should -Be '10.0.1.11'
+        $script:DhcpPage.Query | Should -Be '10.0.1.11'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be '' -Because 'its scope isn''t known yet'
         $script:DhcpPage.SearchTimer.Stop()
     }
-}
 
-Describe 'Select-DhcpMatch with a read''s index' {
-    It 'Finds the same rows, in the same order, as the loop does, whatever the text' {
-        $rows = @(
-            New-TestLeaseRow '10.0.1.11' 'ord-01.demo.local' '00-15-5d-0a-12-01'
-            New-TestLeaseRow '10.0.1.110' 'PC-COMPTA-04' 'a4-bb-6d-31-0c-62'
-            New-TestLeaseRow '10.0.1.111' '' '00-15-5d-0a-12-0b'
-            New-TestLeaseRow '10.0.2.11' 'ord-11' '3c-52-82-77-e1-61' 'Expired'
-            New-TestLeaseRow '10.0.1.12' 'tablette-reunion' '5c-86-4a-1d-90-22'
-            New-TestLeaseRow '10.0.1.13' 'ord-0a' '00-15-5d-0a-0a-0a'
-        )
-        $index = New-DhcpSearchIndex $rows
-        $texts = '10.0.1.11', '10.0.1.1', '10.0.1', '10.0.', 'ord', 'ORD-1', '00:15:5D', '0015.5d0a', '5d0a12', '0a', 'a',
-                 'compta', 'expir', 'zzzz', '12-0b', '1', 'reunion', ' 10.0.2.11 '
-        foreach ($text in $texts) {
-            # As Get-DhcpSearchResult takes them: the array the function returns whole.
-            $loop = Select-DhcpMatch $rows $text
-            $indexed = Select-DhcpMatch $rows $text $index
-            $indexed.Count | Should -Be $loop.Count -Because "« $text »"
-            for ($i = 0; $i -lt $loop.Count; $i++) { [object]::ReferenceEquals($indexed[$i], $loop[$i]) | Should -BeTrue -Because "« $text », row $i" }
-        }
-        (Select-DhcpMatch $rows '10.0.1.11' $index).Count | Should -Be 1 -Because 'a whole address is that one, not 10.0.1.110 or .111'
-        (Select-DhcpMatch $rows 'ord' $index).Count | Should -BeGreaterThan 1
-        # A text in most rows (past a quarter, 16 at least): the index gives up and the loop finds them, the same.
-        $many = @(for ($i = 1; $i -le 80; $i++) { New-TestLeaseRow "10.0.9.$i" ('ord-{0:d2}' -f $i) ('00-15-5d-00-00-{0:x2}' -f $i) })
-        $manyIndex = New-DhcpSearchIndex $many
-        foreach ($text in 'ord', 'ord-1', '15-5d', '10.0.9.') {
-            $loop = Select-DhcpMatch $many $text
-            $indexed = Select-DhcpMatch $many $text $manyIndex
-            ($indexed | ForEach-Object IPAddress) -join ',' | Should -BeExactly (($loop | ForEach-Object IPAddress) -join ',') -Because "« $text »"
-        }
-        (Select-DhcpMatch $many 'ord' $manyIndex).Count | Should -Be 80
-        # The give-ups are counted for the text ($Hint), in rows: past 200, and four times the rows searched to the end, the
-        # next scopes go to the loop at once, with the same rows; rows the index searched to the end count the other way.
-        $hint = @{}
-        for ($i = 0; $i -lt 8; $i++) { $null = Select-DhcpMatch $many 'ord' $manyIndex $hint }
-        "$($hint.Gave) $([int]$hint['Kept'])" | Should -Be '240 0' -Because 'three scopes of 80 gave up, then the loop'
-        (Select-DhcpMatch $rows 'compta' $index $hint).Name | Should -Be 'PC-COMPTA-04'
-        "$($hint.Gave) $([int]$hint['Kept'])" | Should -Be '240 0' -Because 'the loop did it: nothing counted'
-        $narrow = @{}
-        $null = Select-DhcpMatch $many 'ord-42' $manyIndex $narrow
-        "$([int]$narrow['Gave']) $($narrow.Kept)" | Should -Be '0 80' -Because 'one row: the index found it'
-        # An index made for other rows isn't used: the loop is.
-        (Select-DhcpMatch $rows[0..2] 'ord' $index).Count | Should -Be (Select-DhcpMatch $rows[0..2] 'ord').Count
-        # A line break in a value can't make a row match across two.
-        $odd = @((New-TestLeaseRow '10.0.3.1' 'abc' '00-00-00-00-00-01'), (New-TestLeaseRow '10.0.3.2' 'def' '00-00-00-00-00-02'))
-        $odd[0].SearchText = "abc`nde"
-        (Select-DhcpMatch $odd "c`nd" (New-DhcpSearchIndex $odd)).Count | Should -Be 0
+    It 'Voir dans DHCP goes to the scope of the server that has the lease, and waits for that server' {
+        # Two servers share the subnet, without failover: the lease is on the second, still to be read.
+        $page = $script:DhcpPage
+        Mock Update-DhcpWork {}
+        $page.Saved = @('dhcp-a.demo.local', 'dhcp-b.demo.local')
+        $page.Servers = @('dhcp-a.demo.local', 'dhcp-b.demo.local', 'dhcp-c.demo.local' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+        $one = New-DhcpServerRead 'dhcp-a.demo.local'
+        $one.Scopes = @((New-TestScopeRow 'dhcp-a.demo.local' '10.0.1.0' 'Postes A'))
+        $two = New-DhcpServerRead 'dhcp-b.demo.local'
+        $two.Scopes = @((New-TestScopeRow 'dhcp-b.demo.local' '10.0.1.0' 'Postes B'))
+        Set-DhcpServerCache $one
+        Update-DhcpGroup
+        Show-DhcpSearch '10.0.1.11' 'dhcp-b.demo.local'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be '' -Because 'the server that has the lease isn''t read yet'
+        Set-DhcpServerCache $two
+        Update-DhcpGroup
+        $page.Selected | Should -Be 'dhcp-b.demo.local|10.0.1.0'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be '10.0.1.11'
+        # The other scope that holds it, clicked: it stays, though another server comes in.
+        Select-DhcpScope 'dhcp-a.demo.local|10.0.1.0'
+        Update-DhcpGroup
+        $page.Selected | Should -Be 'dhcp-a.demo.local|10.0.1.0'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be ''
+        # The same address again: a new search.
+        Show-DhcpSearch '10.0.1.11' 'dhcp-b.demo.local'
+        $page.Selected | Should -Be 'dhcp-b.demo.local|10.0.1.0'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be '10.0.1.11'
+    }
+
+    It 'An address typed keeps the scope shown when it holds it, else shows the first that does; typed again after Voir dans DHCP, it fills no filter' {
+        $page = $script:DhcpPage
+        Mock Update-DhcpWork {}
+        $page.Servers = @('dhcp-a.demo.local', 'dhcp-b.demo.local', 'dhcp-c.demo.local' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+        $page.Added = @($page.Servers | ForEach-Object Name)
+        $page.Groups = @(
+            (New-TestGroup @('dhcp-a.demo.local') @((New-TestScopeRow 'dhcp-a.demo.local' '10.0.1.0' 'Postes A'), (New-TestScopeRow 'dhcp-a.demo.local' '10.0.2.0' 'Salles')))
+            (New-TestGroup @('dhcp-b.demo.local') @((New-TestScopeRow 'dhcp-b.demo.local' '10.0.1.0' 'Postes B'))))
+        $search = { param($text) $script:Root.FindName('dhcp_query').Text = $text; Start-DhcpSearch }
+        $page.Selected = 'dhcp-b.demo.local|10.0.1.0'
+        $script:Root.FindName('dhcp_filter').Text = 'ord'
+        & $search '10.0.1.11'
+        $page.Selected | Should -Be 'dhcp-b.demo.local|10.0.1.0'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be 'ord' -Because 'the scope it filters is still the one shown'
+        & $search '10.0.2.9'
+        $page.Selected | Should -Be 'dhcp-a.demo.local|10.0.2.0'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be '' -Because 'the filter was for the scope before'
+        & $search '10.0.1.11'
+        $page.Selected | Should -Be 'dhcp-a.demo.local|10.0.1.0'
+        # An address asked by Voir dans DHCP that no scope holds, then another search: it's forgotten.
+        Show-DhcpSearch '10.0.9.9'
+        & $search 'salles'
+        $page.LeaseOf | Should -Be ''
+        $page.Selected | Should -Be 'dhcp-a.demo.local|10.0.1.0' -Because 'a name shows no scope by itself'
     }
 }
 
-Describe 'The search time: where it went' {
+Describe 'The time a scope took to show: where it went' {
     BeforeAll {
         $script:TimingPostes = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' 'dhcp-02.demo.local'
         $script:TimingPrinters = New-TestScopeRow 'dhcp-01.demo.local' '10.0.2.0' 'Imprimantes' 'dhcp-02.demo.local'
@@ -1152,54 +954,29 @@ Describe 'The search time: where it went' {
             (New-TestGroup @('dhcp-nord.nord.demo.local') @($script:TimingNord))
         )
         $script:PostesKey = Get-DhcpScopeKey $script:TimingPostes
-        $script:PrintersKey = Get-DhcpScopeKey $script:TimingPrinters
         $script:NordKey = Get-DhcpScopeKey $script:TimingNord
     }
 
-    It 'Get-DhcpTimingServer: a whole address, only the groups it looked in, each with when its last read came in' {
-        $result = [pscustomobject]@{ Hits = @{ Leases = @{ $script:PostesKey = 1 }; Reservations = @{ $script:PostesKey = 0 } }; Failed = @() }
-        $arrived = @{ "scope|$($script:PostesKey)" = 120; 'server|dhcp-01.demo.local' = 30; 'server|dhcp-03.demo.local' = 40; "scope|$($script:NordKey)" = 900 }
-        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) ([pscustomobject]@{ Result = $result }) '10.0.1.11' '' $arrived)
-        $lines.Count | Should -Be 2 -Because 'no scope of Nord can hold 10.0.1.11: it wasn''t looked in'
-        $lines[0].Name | Should -Be 'DHCP-01 ⇄ DHCP-02'
-        $lines[0].At | Should -Be 120 -Because 'the last of its reads the search waited for, not Nord''s'
-        $lines[0].Scopes | Should -Be 1
-        $lines[0].Leases | Should -Be 1
-        $lines[0].Failed | Should -BeFalse
-        $lines[1].Name | Should -Be 'DHCP-03'
-        $lines[1].Failed | Should -BeTrue
-        $lines[1].Scopes | Should -Be 0
-    }
-
-    It 'Get-DhcpTimingServer: any other text looks in every scope; nothing read meanwhile is in memory, all scopes failed is unreadable' {
-        $result = [pscustomobject]@{
-            Hits = @{ Leases = @{ $script:PostesKey = 3; $script:PrintersKey = 2 }; Reservations = @{ $script:PostesKey = 1; $script:PrintersKey = 0 } }
-            Failed = @($script:NordKey)
-        }
-        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) ([pscustomobject]@{ Result = $result }) 'ord' '' @{})
-        $lines.Count | Should -Be 3
-        $null -eq $lines[0].At | Should -BeTrue -Because 'its scopes were all read before the search'
-        $lines[0].Scopes | Should -Be 2
-        $lines[0].Leases | Should -Be 5
-        $lines[0].Reservations | Should -Be 1
-        $lines[2].Name | Should -Be 'DHCP-NORD'
-        $lines[2].Failed | Should -BeTrue -Because 'its one scope searched couldn''t be read'
-        # Not added: not in the lines.
-        @(Get-DhcpTimingServer $script:TimingGroups @(Get-TestAll $script:TimingGroups | Where-Object { $_ -notlike 'dhcp-nord.*' }) ([pscustomobject]@{ Result = $result }) 'ord' '' @{}).Count | Should -Be 2
-    }
-
-    It 'Get-DhcpTimingServer: a scope shown is its group''s line, with its read''s rows' {
+    It 'Get-DhcpTimingServer: the line of the scope''s group, with when the last read it waited for came in' {
         $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @(1, 2) @(3)
-        $model = [pscustomobject]@{ Result = $null; Read = $read }
-        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) $model '' $script:PostesKey @{ "scope|$($script:PostesKey)" = 75 })
+        $arrived = @{ "scope|$($script:PostesKey)" = 120; 'server|dhcp-01.demo.local' = 30; 'server|dhcp-03.demo.local' = 400; "scope|$($script:NordKey)" = 900 }
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) $read $script:PostesKey $arrived)
         $lines.Count | Should -Be 1
         $lines[0].Name | Should -Be 'DHCP-01 ⇄ DHCP-02'
-        $lines[0].At | Should -Be 75
+        $lines[0].At | Should -Be 120 -Because 'the last of its own reads, not DHCP-03''s nor Nord''s'
         $lines[0].Scopes | Should -Be 1
         $lines[0].Leases | Should -Be 2
         $lines[0].Reservations | Should -Be 1
-        $failed = [pscustomobject]@{ Result = $null; Read = (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'hors service') }
-        @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) $failed '' $script:PostesKey @{})[0].Failed | Should -BeTrue
+        $lines[0].Failed | Should -BeFalse
+    }
+
+    It 'Get-DhcpTimingServer: nothing read meanwhile is in memory, a scope that failed is unreadable, one removed has no line' {
+        $read = New-TestScopeRead 'dhcp-nord.nord.demo.local' '10.1.1.0' -Problem 'hors service'
+        $lines = @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) $read $script:NordKey @{})
+        $lines[0].Name | Should -Be 'DHCP-NORD'
+        $null -eq $lines[0].At | Should -BeTrue
+        $lines[0].Failed | Should -BeTrue
+        @(Get-DhcpTimingServer $script:TimingGroups @(Get-TestAll $script:TimingGroups | Where-Object { $_ -notlike 'dhcp-nord.*' }) $read $script:NordKey @{}).Count | Should -Be 0
     }
 
     It 'Get-DhcpTimingTable: the other pages'' table, with DHCP, Étendues and the rows of the grid shown' {
@@ -1249,6 +1026,18 @@ Describe 'The page end to end, on the fake servers' {
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:PageHost }
         $script:Root = $script:DhcpPage.Root
         function Get-RailLabel { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { $_.Children[0].Children[0].Children[0].Text }) }
+        function Get-RailShown {
+            # What a search leaves in sight: each server by its label, then its scopes by name.
+            foreach ($block in $script:Root.FindName('dhcp_rail').Children) {
+                if ($block.Visibility -ne 'Visible') { continue }
+                $block.Children[0].Children[0].Children[0].Text
+                foreach ($child in $block.Children) { if ($child -is [System.Windows.Controls.Button] -and $child.Visibility -eq 'Visible') { '  ' + $child.FindName('scope_name').Text } }
+            }
+        }
+        function Set-TestSearch([string]$Text) {
+            $script:Root.FindName('dhcp_query').Text = $Text
+            Start-DhcpSearch
+        }
         function Get-RailScope { @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { foreach ($child in $_.Children) { if ($child -is [System.Windows.Controls.Button]) { $child.FindName('scope_name').Text } } }) }
         function Invoke-TestExport {
             # Exporter on the page shown, to a file of the test's own, read back as the rows an Excel would show.
@@ -1336,10 +1125,9 @@ Describe 'The page end to end, on the fake servers' {
         Wait-DhcpPage
         Set-DhcpMode 'Reservations'
         Set-DhcpMode 'Leases'
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
+        Set-TestSearch '10.0.2.23'
         Wait-DhcpPage
-        @($script:DhcpPage.Leases.Rows).Count | Should -BeGreaterThan 3
+        @($script:DhcpPage.Leases.Rows | ForEach-Object IPAddress) | Should -Contain '10.0.2.23'
         Invoke-DhcpRefresh
         Wait-DhcpPage
         $calls = @(if (Test-Path $env:REPERE_FAKEAD_LOG) { Get-Content $env:REPERE_FAKEAD_LOG | ConvertFrom-Json | Where-Object Command -EQ 'Get-ADComputer' })
@@ -1375,28 +1163,71 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Étendue inactive : elle ne donne pas d''adresses.'
     }
 
-    It 'Searches an address in every scope of the servers checked, with the hits in the rail and Serveur and Étendue shown' {
+    It 'A full address shows the scope that holds it, whole: its lease is then looked for with the filter' {
         Enter-DhcpPage
         Wait-DhcpPage
-        $box = $script:Root.FindName('dhcp_query')
-        $box.Text = '10.0.1.11'
-        Start-DhcpSearch
+        $script:Root.FindName('dhcp_filter').Text = 'ord'
+        Set-TestSearch '10.0.5.17'
         Wait-DhcpPage
-        $script:DhcpPage.Query | Should -Be '10.0.1.11'
-        $script:Root.FindName('dhcp_title').Text | Should -Be 'Résultats pour « 10.0.1.11 »'
-        @($script:DhcpPage.Leases.Rows).Count | Should -Be 1
-        $script:DhcpPage.Leases.Rows[0].IPAddress | Should -Be '10.0.1.11'
-        # A whole address is looked for in the scopes that can hold it: Postes alone, the pair's.
-        $script:Root.FindName('dhcp_subtitle').Text | Should -BeExactly 'Dans 1 étendue de DHCP-01, DHCP-02 et DHCP-NORD'
+        $script:DhcpPage.Selected | Should -Be 'dhcp-01.demo.local|10.0.4.0'
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Wi-Fi invités'
+        $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^10\.0\.4\.0/22 · ' -Because 'the subnet goes to 10.0.7.255'
+        Get-RailShown | Should -Be 'DHCP-01 ⇄ DHCP-02', '  Wi-Fi invités'
+        # The whole scope: the search is the rail's, and the filter was for the scope before.
+        $script:Root.FindName('dhcp_filter').Text | Should -Be ''
+        @($script:DhcpPage.Leases.View).Count | Should -BeGreaterThan 900
         $grid = $script:Root.FindName('dhcp_grid')
-        @($grid.Columns | Where-Object { [string]$_.Header -in 'Serveur', 'Étendue' } | ForEach-Object Visibility) | Should -Be 'Visible', 'Visible'
-        # Every scope was read for it, and the rail counts the hits.
-        $script:Root.FindName('dhcp_count').Text | Should -Match 'étendues lues : (\d+) sur \1(, dont \d+ illisibles?)? · lu à \d\d:\d\d$'
-        $badges = @($script:Root.FindName('dhcp_rail').Children | ForEach-Object { foreach ($child in $_.Children) { if ($child -is [System.Windows.Controls.Button]) { $child.FindName('scope_hits_text').Text } } })
-        $badges | Should -Contain '1'
+        @($grid.Columns | Where-Object { [string]$_.Header -in 'Serveur', 'Étendue' } | ForEach-Object Visibility) | Should -Be 'Collapsed', 'Collapsed'
+        # The server that couldn't be read may have the subnet too: it's named, as its block is hidden.
+        $note = $script:Root.FindName('dhcp_find_note')
+        $note.Visibility | Should -Be 'Visible'
+        $note.Text | Should -BeExactly 'DHCP-03 n''a pas pu être lu.'
+        $script:Root.FindName('dhcp_filter').Text = '10.0.5.17'
+        @($script:DhcpPage.Leases.View | ForEach-Object IPAddress) | Should -Be '10.0.5.17'
     }
 
-    It 'Times the scope shown and each search as the other pages do: « · en N ms », with where the time went in its tooltip' {
+    It 'A scope''s name, its prefix or a server narrows the rail, and leaves the scope shown' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $all = @(Get-RailShown)
+        $all.Count | Should -Be 9 -Because 'three servers and six scopes'
+        Set-TestSearch 'postes'
+        Get-RailShown | Should -Be 'DHCP-01 ⇄ DHCP-02', '  Postes', 'DHCP-NORD', '  Nord – Postes'
+        Set-TestSearch '10.0.8'
+        Get-RailShown | Should -Be 'DHCP-01 ⇄ DHCP-02', '  Imprimantes'
+        Set-TestSearch 'dhcp-nord'
+        Get-RailShown | Should -Be 'DHCP-NORD', '  Nord – Postes', '  Nord – Wi-Fi'
+        Set-TestSearch 'dhcp-03'
+        Get-RailShown | Should -Be 'DHCP-03'
+        $script:Root.FindName('dhcp_find_note').Visibility | Should -Be 'Collapsed' -Because 'its block, in sight, says why it couldn''t be read'
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
+        @($script:DhcpPage.Leases.Rows).Count | Should -Be 17
+        Clear-DhcpSearch
+        Get-RailShown | Should -Be $all
+        $script:Root.FindName('dhcp_find_note').Visibility | Should -Be 'Collapsed'
+    }
+
+    It 'Voir dans DHCP, asked before the servers are read, ends on the computer''s lease, and again after another scope was chosen' {
+        Enter-DhcpPage
+        Set-DhcpMode 'Reservations'
+        Show-DhcpSearch '10.0.1.11' 'dhcp-02.demo.local'
+        Wait-DhcpPage
+        foreach ($again in $false, $true) {
+            if ($again) {
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+                Wait-DhcpPage
+                $script:Root.FindName('dhcp_filter').Text | Should -Be ''
+                Show-DhcpSearch '10.0.1.11' 'dhcp-02.demo.local'
+                Wait-DhcpPage
+            }
+            $script:DhcpPage.Mode | Should -Be 'Leases'
+            $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
+            $script:Root.FindName('dhcp_filter').Text | Should -Be '10.0.1.11'
+            @($script:DhcpPage.Leases.View | ForEach-Object Name) | Should -Be 'ORD-01'
+        }
+    }
+
+    It 'Times the scope shown as the other pages time a search: « · en N ms », with where the time went in its tooltip' {
         $ms = '[\d\u202F\u00A0 ]+ ms'
         $time = $script:Root.FindName('dhcp_time')
         $help = { param($Target) @([System.Windows.Automation.AutomationProperties]::GetHelpText($Target) -split "`n") }
@@ -1407,28 +1238,24 @@ Describe 'The page end to end, on the fake servers' {
         $lines = & $help $time
         $lines[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 1, baux : 17$" -Because 'the scope chosen, read after its servers'
         $lines[-1] | Should -Match "^Grille : $ms$"
-        # A whole address: the scope that can hold it was read already, the refused server is said, Nord isn't looked in.
-        $script:Root.FindName('dhcp_query').Text = '10.0.1.11'
-        Start-DhcpSearch
+        $lines.Count | Should -Be 2 -Because 'its group, then the grid'
+        # A search that shows no other scope times nothing.
+        $before = $script:DhcpPage.Timing
+        Set-TestSearch 'nord'
+        [object]::ReferenceEquals($before, $script:DhcpPage.Timing) | Should -BeTrue
+        # An address: its scope's read is timed. Back to the first scope: it was read already.
+        Set-TestSearch '10.0.12.5'
         Wait-DhcpPage
         $time.Text | Should -Match "^· en $ms$"
-        $lines = & $help $time
-        $lines[0..1] | Should -Be 'DHCP-01 ⇄ DHCP-02 : DHCP en mémoire, étendues : 1, baux : 1', 'DHCP-03 : DHCP illisible, étendues : 0, baux : 0'
-        $lines.Count | Should -Be 3 -Because 'the two groups, then the grid'
-        # Any other text: every scope, those not read yet are read for it.
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
-        Wait-DhcpPage
-        $lines = & $help $time
-        $lines[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 4, baux : \d+$"
-        $lines | Should -Contain 'DHCP-03 : DHCP illisible, étendues : 0, baux : 0'
-        @($lines -match "^DHCP-NORD : DHCP $ms, étendues : 2, baux : \d+$").Count | Should -Be 1
-        # Réservations: the same search's time, under its grid, with its rows.
+        (& $help $time)[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 1, baux : \d+$"
+        Set-TestSearch '10.0.1.11'
+        (& $help $time)[0] | Should -Be 'DHCP-01 ⇄ DHCP-02 : DHCP en mémoire, étendues : 1, baux : 17'
+        # Réservations: the same scope's time, under its grid, with its rows.
         Set-DhcpMode 'Reservations'
         $reservationsTime = $script:Root.FindName('dhcpr_time')
         $reservationsTime.Text | Should -Match "^· en $ms$"
         $time.Text | Should -Be ''
-        (& $help $reservationsTime)[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 4, réservations : \d+$"
+        (& $help $reservationsTime)[0] | Should -Be 'DHCP-01 ⇄ DHCP-02 : DHCP en mémoire, étendues : 1, réservations : 1'
         # Actualiser times it all again, from the servers' reads.
         $before = $script:DhcpPage.Timing
         Invoke-DhcpRefresh
@@ -1436,40 +1263,43 @@ Describe 'The page end to end, on the fake servers' {
         [object]::ReferenceEquals($before, $script:DhcpPage.Timing) | Should -BeFalse
         Wait-DhcpPage
         $reservationsTime.Text | Should -Match "^· en $ms$"
-        (& $help $reservationsTime)[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 4, réservations : \d+$" -Because 'everything was read again'
+        (& $help $reservationsTime)[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 1, réservations : 1$" -Because 'everything was read again'
     }
 
-    It 'Finds a MAC fragment, and Baux and Réservations count the hits of each' {
+    It 'The filter finds a lease by its MAC, however it''s typed, and by its full address, that one only' {
         Enter-DhcpPage
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = '5d:0a:12:01'
-        Start-DhcpSearch
-        Wait-DhcpPage
-        @($script:DhcpPage.Leases.Rows).Count | Should -BeGreaterThan 0
-        @($script:DhcpPage.Leases.Rows | Where-Object { $_.MAC -notlike '*5D-0A-12-01*' }).Count | Should -Be 0 -Because 'every row found has the MAC fragment'
-        $script:Root.FindName('dhcp_mode_leases').Content | Should -Match '^Baux \(\d+\)$'
-        $script:Root.FindName('dhcp_mode_reservations').Content | Should -Match '^Réservations \(\d+\)$'
-        # Not an address: every scope of the servers read is searched, and the subtitle counts them.
-        $script:Root.FindName('dhcp_subtitle').Text | Should -BeExactly "Dans les $($script:DhcpPage.Model.Result.Total) étendues de DHCP-01, DHCP-02 et DHCP-NORD"
-        $script:DhcpPage.Model.Result.Total | Should -Be 6 -Because 'the pair''s 4 scopes once, and Nord''s 2'
+        $filter = $script:Root.FindName('dhcp_filter')
+        foreach ($text in '5D:0A:12:01', '0015.5d0a.1201', '00-15-5d-0a-12-01', '10.0.1.11') {
+            $filter.Text = $text
+            @(Get-RowName) | Should -Be 'ORD-01' -Because "'$text' is ORD-01's"
+        }
+        $filter.Text = '10.0.1.1'
+        @(Get-RowName).Count | Should -Be 0 -Because 'no lease has that address, though 10.0.1.11 and others hold its text'
+        $script:Root.FindName('dhcp_empty_text').Text | Should -Be 'Rien ne correspond au filtre.'
+        $filter.Text = '10.0.1.18'
+        Set-DhcpMode 'Reservations'
+        @(Get-RowName 'dhcpr') | Should -Match '^ord-08' -Because 'both grids have the filter'
     }
 
-    It 'A search started before the servers are read waits for them, and says so' {
-        # As Voir dans DHCP does, from Propriétés, when the tab hasn't read its servers yet.
+    It 'An address searched before the servers are read waits for them, says so, and reads no other scope meanwhile' {
         Enter-DhcpPage
         $script:DhcpPage.ListReading | Should -BeTrue
-        $script:Root.FindName('dhcp_query').Text = '10.0.1.11'
-        Start-DhcpSearch
+        Set-TestSearch '10.0.2.23'
+        $note = $script:Root.FindName('dhcp_find_note')
         $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Lecture des serveurs…' -Because 'the list is still to come'
-        # The list in, the servers not yet: not « Aucun bail ne contient… », which isn't known.
+        $note.Text | Should -BeExactly 'Lecture des serveurs…'
+        # The list in, the servers not yet: not « Aucune étendue… », which isn't known.
         $env:REPERE_FAKEAD_DHCP_DELAY = '1'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         while ($watch.Elapsed.TotalSeconds -lt 30 -and $script:DhcpPage.ListReading) { Start-Sleep -Milliseconds 50; Complete-BackgroundRead }
         $script:DhcpPage.ListReading | Should -BeFalse
         Get-DhcpServerCache 'dhcp-01.demo.local' | Should -BeNullOrEmpty
-        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Recherche dans les étendues…'
+        $note.Text | Should -BeExactly 'Lecture des serveurs…'
         Wait-DhcpPage
-        $script:DhcpPage.Leases.Rows[0].IPAddress | Should -Be '10.0.1.11'
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Nord – Postes'
+        $note.Text | Should -BeExactly 'DHCP-03 n''a pas pu être lu.'
+        @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes } | Where-Object { Get-DhcpScopeRead $_ } | ForEach-Object Name) | Should -Be 'Nord – Postes' -Because 'the pair''s first scope isn''t chosen, and read for nothing, while the address''s may still come'
     }
 
     It 'Says why the grid is empty when no server checked could be read' {
@@ -1481,32 +1311,51 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucune étendue lisible : la raison est à gauche.'
     }
 
-    It 'A search with no hit says where it looked, and clearing the box goes back to the scope' {
+    It 'A computer''s name finds nothing in the rail, which says so, reads nothing and leaves the scope shown' {
         Enter-DhcpPage
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = 'zzz-introuvable'
-        Start-DhcpSearch
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive 'search-calls.log'
+        Set-TestSearch 'ord-01'
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_empty').Visibility | Should -Be 'Visible'
-        $script:Root.FindName('dhcp_empty_text').Text | Should -Match '^Aucun bail ne contient « zzz-introuvable » sur DHCP-01'
+        Test-Path $env:REPERE_FAKEAD_DHCP_LOG | Should -BeFalse -Because 'no server is asked anything'
+        @(Get-RailShown).Count | Should -Be 0 -Because 'ORD-01 is a lease of the scope shown, which the filter finds'
+        $note = $script:Root.FindName('dhcp_find_note')
+        $note.Visibility | Should -Be 'Visible'
+        $note.Text | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « ord-01 ». DHCP-03 n''a pas pu être lu.'
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
+        @(Get-RowName).Count | Should -Be 17
         Clear-DhcpSearch
         $script:DhcpPage.Query | Should -Be ''
-        $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
-        @($script:DhcpPage.Leases.Rows).Count | Should -Be 17
+        $note.Visibility | Should -Be 'Collapsed'
+        @(Get-RailShown).Count | Should -Be 9
     }
 
-    It 'Clicking a scope during a search ends the search and the filter, and shows that scope' {
+    It 'Clicking a scope during a search shows it without the filter, and keeps the search' {
         Enter-DhcpPage
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
+        Set-TestSearch 'wi-fi'
         $script:Root.FindName('dhcp_filter').Text = 'xyz'
-        Wait-DhcpPage
         Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
-        $script:DhcpPage.Query | Should -Be ''
-        $script:Root.FindName('dhcp_query').Text | Should -Be ''
-        $script:Root.FindName('dhcp_filter').Text | Should -Be ''
+        Wait-DhcpPage
         $script:DhcpPage.Selected | Should -Be 'dhcp-01.demo.local|10.0.4.0'
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Wi-Fi invités'
+        $script:Root.FindName('dhcp_filter').Text | Should -Be ''
+        $script:Root.FindName('dhcp_query').Text | Should -Be 'wi-fi'
+        Get-RailShown | Should -Be 'DHCP-01 ⇄ DHCP-02', '  Wi-Fi invités', 'DHCP-NORD', '  Nord – Wi-Fi'
+    }
+
+    It 'After Actualiser, a scope chosen since an address was searched is still the one shown' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        Set-TestSearch '10.0.12.5'
+        Wait-DhcpPage
+        Clear-DhcpSearch
+        Set-TestSearch '10.0.1.11'
+        Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+        Wait-DhcpPage
+        Invoke-DhcpRefresh
+        Wait-DhcpPage
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Imprimantes'
     }
 
     It 'Filters the rows with the box, and the count says how many of how many' {
@@ -1534,9 +1383,9 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_add').Visibility | Should -Be 'Visible'
         @(Get-DhcpPickGroup | ForEach-Object Label) | Should -Be 'DHCP-01 ⇄ DHCP-02'
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
+        Set-TestSearch '10.0.1.11'
         Wait-DhcpPage
+        $script:Root.FindName('dhcp_find_note').Text | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 10.0.1.11. DHCP-03 n''a pas pu être lu.'
         $calls = if (Test-Path $env:REPERE_FAKEAD_DHCP_LOG) { Get-Content $env:REPERE_FAKEAD_DHCP_LOG -Raw } else { '' }
         $calls | Should -Not -Match 'dhcp-0[12]' -Because 'nothing is asked of a server removed, not even by a search'
         $calls | Should -Match 'dhcp-nord'
@@ -2058,6 +1907,8 @@ Describe 'The page end to end, on the fake servers' {
     }
 
     It 'Fits in the narrowest window: the filter box and the buttons end within the page, none cut at its right edge' {
+        Enter-DhcpPage
+        Wait-DhcpPage
         # Get-MainMinWidth's, without the Domaine list, less the page's margins, which come from the theme, not loaded here.
         $width = 1122 - 32
         $script:Root.Measure([System.Windows.Size]::new($width, 700))
@@ -2158,8 +2009,7 @@ Describe 'The page end to end, on the fake servers' {
         Enter-DhcpPage
         Wait-DhcpPage
         $script:DhcpPage.Shown = $false
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
+        Set-TestSearch '10.0.12.5'
         @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0
         $script:DhcpPage.Shown = $true
         Enter-DhcpPage
@@ -2167,12 +2017,13 @@ Describe 'The page end to end, on the fake servers' {
         Wait-DhcpPage
     }
 
-    It 'Reads each server one at a time: never two reads of a server at once, search and Actualiser included' {
+    It 'Reads each server one at a time: never two reads of a server at once, a scope chosen and Actualiser included' {
         Enter-DhcpPage
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
-        $script:DhcpPage.Query | Should -Be 'ord'
+        # Several scopes read, which Actualiser reads again.
+        $keys = 'dhcp-01.demo.local|10.0.4.0', 'dhcp-01.demo.local|10.0.8.0', 'dhcp-nord.nord.demo.local|10.0.2.0', 'dhcp-nord.nord.demo.local|10.0.22.0'
+        foreach ($key in $keys) { Select-DhcpScope $key; Wait-DhcpPage }
+        Invoke-DhcpRefresh
         $worst = 0
         $seen = 0
         $refreshed = $false
@@ -2183,15 +2034,16 @@ Describe 'The page end to end, on the fake servers' {
             $reads = @($script:BackgroundReadList | Where-Object { $_.Context -is [hashtable] -and $_.Context.ContainsKey('Target') })
             $seen = [Math]::Max($seen, $reads.Count)
             foreach ($group in @($reads | Group-Object { $_.Context.Target })) { $worst = [Math]::Max($worst, $group.Count) }
-            # Actualiser midway, while reads of the search are under way.
-            if (-not $refreshed -and @($reads | Where-Object { $_.Context.Kind -eq 'Scope' }).Count) { $refreshed = $true; Invoke-DhcpRefresh }
+            # A scope chosen and Actualiser again midway, while the first one's reads are under way.
+            if (-not $refreshed -and @($reads | Where-Object { $_.Context.Kind -eq 'Scope' }).Count) { $refreshed = $true; Select-DhcpScope 'dhcp-01.demo.local|10.0.12.0'; Invoke-DhcpRefresh }
             if ($refreshed -and -not $script:DhcpPage.ListReading -and $script:DhcpPage.Servers.Count -and -not @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count -and -not $script:BackgroundReadList.Count) { break }
         }
-        $refreshed | Should -BeTrue -Because 'the search had scopes to read'
+        $refreshed | Should -BeTrue -Because 'Actualiser had scopes to read'
         $seen | Should -BeGreaterThan 1 -Because 'the servers are read side by side'
         $worst | Should -Be 1 -Because 'never two reads of one server under way at once'
         Wait-DhcpPage
-        $script:DhcpPage.Model.Result.Read | Should -Be $script:DhcpPage.Model.Result.Total
+        $read = @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes } | Where-Object { Get-DhcpScopeRead $_ } | ForEach-Object { Get-DhcpScopeKey $_ })
+        foreach ($key in $keys + 'dhcp-01.demo.local|10.0.12.0') { $read | Should -Contain $key }
     }
 
     It 'Keeps a pair''s scope chosen and read once when the partner that sorts first answers after the other' {
@@ -2230,56 +2082,28 @@ Describe 'The page end to end, on the fake servers' {
         $buttons[0].FindName('scope_count').Text | Should -Match '^\d+ %$'
     }
 
-    It 'A search that finds nothing says so when a scope could not be read' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0' -Problem 'accès refusé')
-        $script:Root.FindName('dhcp_query').Text = 'zzz-introuvable'
-        Start-DhcpSearch
-        Wait-DhcpPage
-        $script:DhcpPage.Model.Result.Failed.Count | Should -Be 1
-        # DHCP-03 refuses this account: it was not looked in, and it is said apart.
-        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucun bail ne contient « zzz-introuvable » sur DHCP-01, DHCP-02 et DHCP-NORD. DHCP-03 n''a pas pu être lu. 1 étendue n''a pas pu être lue.'
-        Set-DhcpMode 'Reservations'
-        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucune réservation ne contient « zzz-introuvable » sur DHCP-01, DHCP-02 et DHCP-NORD. DHCP-03 n''a pas pu être lu. 1 étendue n''a pas pu être lue.'
-        $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^Dans les \d+ étendues de DHCP-01, DHCP-02 et DHCP-NORD$' -Because 'the server that failed has no scope in the count'
-    }
-
-    It 'A search of servers that all failed says nothing was looked in, and no lease was missing' {
+    It 'A search of servers that all failed names them, and the grid says no scope could be read' {
         Enter-DhcpPage
         Wait-DhcpPage
         $env:REPERE_FAKEAD_DHCP_DENIED = 'dhcp-01,dhcp-02,dhcp-03,dhcp-nord'
         Invoke-DhcpRefresh
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = 'zzz-introuvable'
-        Start-DhcpSearch
+        Set-TestSearch 'zzz-introuvable'
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucun serveur ajouté n''a pu être lu : la raison est à gauche.'
-        $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^Dans aucune étendue de DHCP-01, DHCP-02, DHCP-03 et DHCP-NORD$'
-        $script:Root.FindName('dhcp_count').Text | Should -Match 'étendues lues : 0 sur 0$' -Because 'no time is said: nothing was read'
+        $script:Root.FindName('dhcp_find_note').Text | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « zzz-introuvable ». DHCP-01, DHCP-02, DHCP-03 et DHCP-NORD n''ont pas pu être lus.'
+        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucune étendue lisible : la raison est à gauche.'
+        $script:Root.FindName('dhcp_count').Text | Should -BeExactly '' -Because 'no time is said: nothing was read'
         $script:Root.FindName('dhcp_rail_footer').Text | Should -BeExactly '' -Because 'a read that failed gave nothing to say « Lu à » of'
     }
 
-    It 'A whole address outside every scope says no scope holds it' {
+    It 'A whole address outside every scope says no scope holds it, and leaves the scope shown' {
         Enter-DhcpPage
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = '192.168.250.7'
-        Start-DhcpSearch
+        Set-TestSearch '192.168.250.7'
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.250.7. DHCP-03 n''a pas pu être lu.'
-        $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^Dans aucune étendue de '
-    }
-
-    It 'A search says how many scopes could not be read and when they were read, with hits too' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0' -Problem 'accès refusé')
-        $script:Root.FindName('dhcp_query').Text = 'ORD-01'
-        Start-DhcpSearch
-        Wait-DhcpPage
-        @($script:DhcpPage.Leases.Rows).Count | Should -BeGreaterThan 0
-        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux? · étendues lues : \d+ sur \d+, dont 1 illisible · lu à \d\d:\d\d$'
-        $script:Root.FindName('dhcp_empty').Visibility | Should -Be 'Collapsed'
+        $script:Root.FindName('dhcp_find_note').Text | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.250.7. DHCP-03 n''a pas pu être lu.'
+        @(Get-RailShown).Count | Should -Be 0
+        $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
     }
 
     It 'A second Actualiser before the first one is back keeps the scopes the first had to read again' {
@@ -2351,10 +2175,9 @@ Describe 'The page end to end, on the fake servers' {
         Set-DhcpMode 'Reservations'
         $time.Text | Should -Be '' -Because 'Réservations'
         & $mark
-        $script:Root.FindName('dhcp_query').Text = 'ord'
-        Start-DhcpSearch
+        Set-TestSearch '10.0.1.11'
         Wait-DhcpPage
-        $time.Text | Should -Be '' -Because 'a search'
+        $time.Text | Should -Be '' -Because 'an address, whose scope is another one'
         & $mark
         Invoke-DhcpRefresh
         $time.Text | Should -Be '' -Because 'Actualiser'
@@ -2363,14 +2186,14 @@ Describe 'The page end to end, on the fake servers' {
     }
 
     It 'Filters a long list after a pause: 1,000 rows or more wait for the filter''s timer' {
+        $env:REPERE_FAKEAD_DHCP_LEASES = '1500'
         Enter-DhcpPage
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = '10.0'
-        Start-DhcpSearch
+        Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
         Wait-DhcpPage
         $all = @($script:DhcpPage.Leases.Rows).Count
-        $all | Should -BeGreaterThan 1000
-        $script:Root.FindName('dhcp_filter').Text = 'ord-01'
+        $all | Should -Be 1500
+        $script:Root.FindName('dhcp_filter').Text = 'poste-0001'
         $script:DhcpPage.FilterTimer.IsEnabled | Should -BeTrue -Because 'a long list is not filtered at each key'
         @($script:DhcpPage.Leases.View).Count | Should -Be $all -Because 'not yet'
         # The timer's tick, run on the dispatcher as the window does.
@@ -2382,10 +2205,10 @@ Describe 'The page end to end, on the fake servers' {
         [System.Windows.Threading.Dispatcher]::PushFrame($frame)
         $script:DhcpPage.FilterTimer.IsEnabled | Should -BeFalse
         $kept = @($script:DhcpPage.Leases.View | ForEach-Object Name)
-        $kept | Should -Contain 'ORD-01'
-        @($kept | Where-Object { $_ -notmatch 'ord-01' }).Count | Should -Be 0
-        $kept.Count | Should -BeLessThan $all
-        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux? sur .+ · étendues lues : '
+        $kept | Should -Contain 'POSTE-00010'
+        @($kept | Where-Object { $_ -notmatch 'poste-0001' }).Count | Should -Be 0
+        $kept.Count | Should -BeLessThan 11
+        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux sur 1\D?500 · Grand site · lu à '
         $script:Root.FindName('dhcp_filter').Text = ''
         $script:DhcpPage.FilterTimer.Stop()
     }
@@ -2402,22 +2225,6 @@ Describe 'The page end to end, on the fake servers' {
         $rows[0].'Adresse IP' | Should -Be '10.0.1.18'
         $rows[0].Nom | Should -Match '^ORD-08'
         $script:Root.FindName('dhcpr_time').Text | Should -Be '· 1 ligne exportée'
-    }
-
-    It 'Exports a search: named after the search, with Serveur and Étendue' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        $script:Root.FindName('dhcp_query').Text = 'ord-0'
-        Start-DhcpSearch
-        Wait-DhcpPage
-        $rows = Invoke-TestExport
-        $script:DhcpPage.Leases.Export.FileName | Should -Match '^Repere_dhcp_baux_recherche-ord-0_\{0:yyyy-MM-dd\}\.csv$'
-        $script:DhcpPage.Leases.Export.Title | Should -Be 'Exporter les baux : recherche « ord-0 »'
-        $rows.Count | Should -Be @($script:DhcpPage.Leases.Rows).Count
-        $rows.Count | Should -BeGreaterThan 3
-        @($rows[0].PSObject.Properties.Name) | Should -Contain 'Serveur'
-        @($rows[0].PSObject.Properties.Name) | Should -Contain 'Étendue'
-        @($rows | Where-Object { $_.Étendue -eq 'Postes' }).Count | Should -BeGreaterThan 0
     }
 
     It 'Exports a name that starts with = behind an apostrophe' {
@@ -2465,110 +2272,6 @@ Describe 'A failover scope has one key, whichever partner it was read from' {
     }
 }
 
-Describe 'Select-DhcpMatch keeps the rows Test-DhcpMatch keeps, in the same order' {
-    BeforeAll {
-        $macs = '00-15-5d-0a-12-01', '00:15:5D:0A:12:02', '0015.5d0a.1203', 'aa-bb-cc-00-11-22', '5d0a12ff0001', 'AA-BB-CC-DD-EE-FF', '00-15-5d-10-00-01'
-        $script:MatchLeases = @(foreach ($i in 1..70) {
-                $address = "10.0.$(($i % 5) + 1).$(10 + $i)"
-                $name = switch ($i % 6) { 0 { "poste-$i.demo.local" } 1 { "ORD-$i" } 2 { "phone-ord-$i" } 3 { $null } 4 { "Imprimante-$i" } default { "tablette-$i.nord.demo.local" } }
-                New-TestLeaseRow $address $name $macs[$i % $macs.Count]
-            })
-        $script:MatchReservations = @(foreach ($i in 1..30) {
-                ConvertTo-DhcpReservationRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse("10.0.1.$(100 + $i)"); ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); ClientId = $macs[$i % $macs.Count]; Name = "res-$i.demo.local"; Description = 'Réservée' }) 'dhcp-01.demo.local' 'Postes' ($i % 2 -eq 0)
-            })
-        $script:Needles = '10.0.1.11', '10.0.1.', '10.0.', '10.0.1.1', '10', '10.', '1.1', '0a:12:02', '0A-12-03', '00:15:5d', '0015.5d', '00155d', '0015.5d0a', 'aa-bb', 'aabb', 'AA:BB:CC', 'a', '5', 'f', 'ord-1', 'ORD', 'poste', 'phone-ord', 'res-1', 'réservée', 'zzz-rien', '', '   ', ' ord ', 'DHCP-01', 'nord.demo', '10.0.1.101', '10.0.1.200', '1001', '0.1', 'ff:00:01', '12 03'
-    }
-
-    It 'Gives the same leases and reservations for every needle' {
-        foreach ($rows in $script:MatchLeases, $script:MatchReservations) {
-            foreach ($needle in $script:Needles) {
-                $expected = @($rows | Where-Object { Test-DhcpMatch $_ $needle })
-                $actual = @((Select-DhcpMatch $rows $needle))
-                $actual.Count | Should -Be $expected.Count -Because "'$needle' keeps $($expected.Count) rows"
-                for ($i = 0; $i -lt $expected.Count; $i++) { [object]::ReferenceEquals($actual[$i], $expected[$i]) | Should -BeTrue -Because "'$needle': row $i is the same row" }
-            }
-        }
-    }
-
-    It 'Is an array in every case: none, one or many rows, and no rows to look in' {
-        (Select-DhcpMatch $script:MatchLeases 'zzz-rien').GetType().Name | Should -Be 'Object[]'
-        (Select-DhcpMatch $script:MatchLeases 'zzz-rien').Count | Should -Be 0
-        (Select-DhcpMatch $script:MatchLeases '10.0.2.11').Count | Should -Be 1
-        (Select-DhcpMatch $null 'ord').Count | Should -Be 0
-        (Select-DhcpMatch @() '').Count | Should -Be 0
-        (Select-DhcpMatch $script:MatchLeases '').Count | Should -Be $script:MatchLeases.Count
-    }
-}
-
-Describe 'A search that found nothing says when scopes could not be read' {
-    BeforeAll {
-        function New-SearchEmptyState([hashtable]$Change) {
-            $state = @{ Mode = 'Leases'; Searching = $true; Query = 'xyz'; Names = @('DHCP-01', 'DHCP-02'); FailedServers = @(); Searched = 6; Scope = $null; Read = $null; Filtered = $false; Waiting = $false; Added = $true; Reading = $false; Failed = $false; FailedScopes = 0 }
-            foreach ($key in $Change.Keys) { $state[$key] = $Change[$key] }
-            [pscustomobject]$state
-        }
-    }
-
-    It 'Adds a sentence for one scope or several, for leases and reservations alike' {
-        Get-DhcpEmptyText (New-SearchEmptyState @{ FailedScopes = 1 }) | Should -BeExactly 'Aucun bail ne contient « xyz » sur DHCP-01 et DHCP-02. 1 étendue n''a pas pu être lue.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ FailedScopes = 3 }) | Should -BeExactly 'Aucun bail ne contient « xyz » sur DHCP-01 et DHCP-02. 3 étendues n''ont pas pu être lues.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ FailedScopes = 2; Mode = 'Reservations' }) | Should -BeExactly 'Aucune réservation ne contient « xyz » sur DHCP-01 et DHCP-02. 2 étendues n''ont pas pu être lues.'
-    }
-
-    It 'Says nothing more when every scope was read, or while the search goes on' {
-        Get-DhcpEmptyText (New-SearchEmptyState @{}) | Should -BeExactly 'Aucun bail ne contient « xyz » sur DHCP-01 et DHCP-02.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ FailedScopes = 2; Waiting = $true }) | Should -BeExactly 'Recherche dans les étendues…'
-    }
-
-    It 'Names the servers read, and says apart the ones that could not be read' {
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Names = @('DHCP-01', 'DHCP-02'); FailedServers = @('DHCP-03') }) | Should -BeExactly 'Aucun bail ne contient « xyz » sur DHCP-01 et DHCP-02. DHCP-03 n''a pas pu être lu.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Names = @('DHCP-01'); FailedServers = @('DHCP-02', 'DHCP-03'); Mode = 'Reservations' }) | Should -BeExactly 'Aucune réservation ne contient « xyz » sur DHCP-01. DHCP-02 et DHCP-03 n''ont pas pu être lus.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Names = @('DHCP-01'); FailedServers = @('DHCP-03'); FailedScopes = 2 }) | Should -BeExactly 'Aucun bail ne contient « xyz » sur DHCP-01. DHCP-03 n''a pas pu être lu. 2 étendues n''ont pas pu être lues.'
-    }
-
-    It 'Says nothing was searched when every server checked failed, and no « Aucun bail »' {
-        $text = Get-DhcpEmptyText (New-SearchEmptyState @{ Names = @(); FailedServers = @('DHCP-01', 'DHCP-03'); Searched = 0 })
-        $text | Should -BeExactly 'Aucun serveur ajouté n''a pu être lu : la raison est à gauche.'
-        $text | Should -Not -Match 'Aucun bail'
-    }
-
-    It 'A whole address that no scope can hold says so, not that no lease has it' {
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0 }) | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.50.7.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0; Mode = 'Reservations' }) | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.50.7.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '192.168.50.7'; Searched = 0; FailedServers = @('DHCP-03') }) | Should -BeExactly 'Aucune étendue des serveurs ajoutés ne contient 192.168.50.7. DHCP-03 n''a pas pu être lu.'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '10.0.1.9'; Searched = 1 }) | Should -BeExactly 'Aucun bail ne contient « 10.0.1.9 » sur DHCP-01 et DHCP-02.' -Because 'a scope held it and had no lease'
-        Get-DhcpEmptyText (New-SearchEmptyState @{ Query = '10.0.1'; Searched = 0 }) | Should -Match '^Aucun bail ne contient' -Because 'part of an address is looked for in every scope'
-    }
-
-    It 'Says the read time of the oldest read that gave rows, and none when nothing did' {
-        $one = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
-        $two = New-TestScopeRow 'dhcp-01.demo.local' '10.0.2.0' 'Wi-Fi'
-        $three = New-TestScopeRow 'dhcp-01.demo.local' '10.0.3.0' 'Serveurs'
-        $reads = @{
-            '10.0.1.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0'
-            '10.0.2.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.2.0'
-            '10.0.3.0' = New-TestScopeRead 'dhcp-01.demo.local' '10.0.3.0' -Problem 'accès refusé'
-        }
-        $reads['10.0.1.0'].ReadAt = [datetime]'2026-12-10 09:30'
-        $reads['10.0.2.0'].ReadAt = [datetime]'2026-12-10 09:02'
-        $reads['10.0.3.0'].ReadAt = [datetime]'2026-12-10 08:00'
-        $groups = @(New-TestGroup @('dhcp-01.demo.local') @($one, $two, $three))
-        $result = Get-DhcpSearchResult $groups (Get-TestAll $groups) 'xyz' { param($scope) $reads["$($scope.ScopeId)"] }
-        $result.ReadAt | Should -Be ([datetime]'2026-12-10 09:02') -Because 'the failed read gave no rows, and the oldest of the others is the one the rows are as of'
-        $none = Get-DhcpSearchResult $groups (Get-TestAll $groups) 'xyz' { $null }
-        $none.ReadAt | Should -BeNullOrEmpty
-    }
-
-    It 'Counts a failed scope as read and as failed' {
-        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
-        $unreadable = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'accès refusé'
-        $result = Get-DhcpSearchResult @(New-TestGroup @('dhcp-01.demo.local') @($scope)) @('dhcp-01.demo.local') 'xyz' { param($scope) if ($scope) { $unreadable } }
-        $result.Failed | Should -Be 'dhcp-01.demo.local|10.0.1.0'
-        $result.Read | Should -Be 1
-        $result.Total | Should -Be 1
-    }
-}
-
 Describe 'Actualiser and the queue, as the page keeps them' {
     BeforeAll {
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage ([System.Windows.Controls.ContentControl]::new()) }
@@ -2593,7 +2296,7 @@ Describe 'Actualiser and the queue, as the page keeps them' {
     It 'Invoke-DhcpQueue handles each item''s start failure on its own' {
         $page = $script:DhcpPage
         $page.Added = @('dhcp-a.demo.local', 'dhcp-b.demo.local', 'dhcp-c.demo.local')
-        foreach ($name in 'a', 'b', 'c') { $null = Add-DhcpQueueItem $page.Queue @{ Key = "scope|$name"; Kind = 'Scope'; Target = "dhcp-$name.demo.local"; Why = 'Search'; Epoch = $page.Epoch } }
+        foreach ($name in 'a', 'b', 'c') { $null = Add-DhcpQueueItem $page.Queue @{ Key = "scope|$name"; Kind = 'Scope'; Target = "dhcp-$name.demo.local"; Why = 'Plan'; Epoch = $page.Epoch } }
         $script:Started = [System.Collections.Generic.List[string]]::new()
         Mock Start-DhcpItemRead { $script:Started.Add($Item.Key); if ($Item.Key -ne 'scope|c') { throw 'start' } }
         Mock Complete-DhcpRead { Complete-DhcpQueueItem $script:DhcpPage.Queue $Item; if ($Item.Key -eq 'scope|a') { throw 'complete' } }
@@ -2603,13 +2306,13 @@ Describe 'Actualiser and the queue, as the page keeps them' {
         $page.Queue.Servers['dhcp-c.demo.local'].Running.Key | Should -Be 'scope|c'
     }
 
-    It 'A second Actualiser keeps the scopes the first had queued or started, not those a search or the choice asked for' {
+    It 'A second Actualiser keeps the scopes the first had queued or started, not those the choice asked for' {
         $page = $script:DhcpPage
         Mock Start-DhcpLoad {}
         $scopes = foreach ($id in '10.0.1.0', '10.0.2.0', '10.0.3.0', '10.0.4.0') { New-TestScopeRow 'dhcp-01.demo.local' $id "Étendue $id" }
         Request-DhcpScope $scopes[0] 'Plan'
         Request-DhcpScope $scopes[1] 'Plan'
-        Request-DhcpScope $scopes[2] 'Search'
+        Request-DhcpScope $scopes[2] 'Select'
         Request-DhcpScope $scopes[3] 'Select'
         $null = Get-DhcpQueueStart $page.Queue
         $page.Queue.Servers['dhcp-01.demo.local'].Running.Key | Should -Be 'scope|dhcp-01.demo.local|10.0.1.0' -Because 'the first of the line runs, the others wait'
@@ -2632,7 +2335,7 @@ Describe 'Actualiser and the queue, as the page keeps them' {
     It 'Invoke-DhcpQueue does not nest when starts fail one after the other: hundreds of failures, a flat stack, one redraw' {
         $page = $script:DhcpPage
         $page.Added = @('dhcp-big.demo.local')
-        foreach ($i in 1..400) { $null = Add-DhcpQueueItem $page.Queue @{ Key = "scope|big|$i"; Kind = 'Scope'; Target = 'dhcp-big.demo.local'; Why = 'Search'; Epoch = $page.Epoch } }
+        foreach ($i in 1..400) { $null = Add-DhcpQueueItem $page.Queue @{ Key = "scope|big|$i"; Kind = 'Scope'; Target = 'dhcp-big.demo.local'; Why = 'Plan'; Epoch = $page.Epoch } }
         $script:Depth = 0
         $script:Done = 0
         $script:Views = 0
@@ -2659,7 +2362,7 @@ Describe 'Actualiser and the queue, as the page keeps them' {
 
     It 'Invoke-DhcpQueue is free again after a start throws out of it' {
         $page = $script:DhcpPage
-        $null = Add-DhcpQueueItem $page.Queue @{ Key = 'scope|x|1'; Kind = 'Scope'; Target = 'dhcp-x.demo.local'; Why = 'Search'; Epoch = $page.Epoch }
+        $null = Add-DhcpQueueItem $page.Queue @{ Key = 'scope|x|1'; Kind = 'Scope'; Target = 'dhcp-x.demo.local'; Why = 'Plan'; Epoch = $page.Epoch }
         Mock Get-DhcpQueueStart { throw 'queue' }
         { Invoke-DhcpQueue } | Should -Throw 'queue'
         $page.InQueue | Should -BeFalse
@@ -2735,6 +2438,25 @@ Describe 'Actualiser and the queue, as the page keeps them' {
         $escape.Handled | Should -BeFalse
         foreach ($timer in $page.SearchTimer, $page.FilterTimer) { $timer.Stop() }
     }
+
+    It 'Invoke-DhcpKey: Échap in the filter box clears it first, and leaves the search' {
+        $page = $script:DhcpPage
+        # The box with the keys: a window that isn't shown has none to give.
+        $box = [pscustomobject]@{ Text = 'xyz'; IsKeyboardFocusWithin = $true }
+        $box | Add-Member -MemberType ScriptMethod -Name Clear -Value { $this.Text = '' }
+        $real = $page.Root
+        $page.Query = 'postes'
+        $page.Root = [pscustomobject]@{}
+        $page.Root | Add-Member -MemberType ScriptMethod -Name FindName -Value { param($name) if ($name -eq 'dhcp_filter') { $box } else { $real.FindName($name) } }.GetNewClosure()
+        try {
+            $escape = [pscustomobject]@{ Key = 'Escape'; Handled = $false }
+            Invoke-DhcpKey $escape
+        }
+        finally { $page.Root = $real }
+        $escape.Handled | Should -BeTrue
+        $box.Text | Should -Be ''
+        $page.Query | Should -Be 'postes'
+    }
 }
 
 Describe 'The rail for the keyboard, a screen reader and a large site' {
@@ -2750,7 +2472,6 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
             $page.Servers = @($Groups | ForEach-Object { $_.Servers } | ForEach-Object { [pscustomobject]@{ Name = $_ } })
             $page.Groups = $Groups
             $page.Query = $Query
-            $page.SearchMemo = @{ Query = $Query; ByScope = @{} }
             $page.ReadVersion++
         }
     }
@@ -2812,53 +2533,46 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         $script:DhcpPage.SearchTimer.Stop()
     }
 
-    It 'During a search, does not dim a scope whose name or prefix holds the text, hits or not' {
-        $postes = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
-        $wifi = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Bât-B Wi-Fi'
-        $old = New-TestScopeRow 'dhcp-01.demo.local' '10.0.9.0' 'Vieux'
-        $group = New-TestGroup @('dhcp-01.demo.local') @($postes, $wifi, $old)
-        $hits = @{ (Get-DhcpScopeKey $postes) = 0; (Get-DhcpScopeKey $wifi) = 0; (Get-DhcpScopeKey $old) = 0 }
-        $byName = @((Get-DhcpRailView @($group) @($group.Servers) '' $true $hits @() 'bât-b').Scopes)
-        @($byName | ForEach-Object Match) | Should -Be $false, $true, $false
-        @($byName | ForEach-Object Dim) | Should -Be $true, $false, $true
-        $byPrefix = @((Get-DhcpRailView @($group) @($group.Servers) '' $true $hits @() '10.0.9').Scopes)
-        @($byPrefix | ForEach-Object Dim) | Should -Be $true, $true, $false
-        @((Get-DhcpRailView @($group) @($group.Servers) '' $true $hits @() 'zzz').Scopes | ForEach-Object Dim) | Should -Be $true, $true, $true
-        @((Get-DhcpRailView @($group) @($group.Servers) '' $false $hits @() 'bât-b').Scopes | ForEach-Object Match) | Should -Be $false, $false, $false
-    }
-
-    It 'Scrolls the rail to the first scope that holds the text once for the search, without a read' {
+    It 'The arrows go over what a search leaves in sight only' {
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $b = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
-        Set-TestRail @((New-TestGroup @('dhcp-01.demo.local') @($a, $b))) 'wi-fi'
+        $c = New-TestScopeRow 'dhcp-02.demo.local' '10.0.5.0' 'Salles'
+        $d = New-TestScopeRow 'dhcp-03.demo.local' '10.0.6.0' 'Wi-Fi interne'
+        Set-TestRail @((New-TestGroup @('dhcp-01.demo.local') @($a, $b)), (New-TestGroup @('dhcp-02.demo.local') @($c)), (New-TestGroup @('dhcp-03.demo.local') @($d))) 'wi-fi'
         Update-DhcpRail
-        $script:DhcpPage.RailFind | Should -BeExactly 'wi-fi'
-        @($script:DhcpPage.Queue.Servers.Values | ForEach-Object { $_.Pending.Count } | Where-Object { $_ }).Count | Should -Be 0
-        # Another text with no scope to show leaves it as it was; the end of the search clears it.
-        $script:DhcpPage.Query = 'zzz'
-        Update-DhcpRail
-        $script:DhcpPage.RailFind | Should -BeExactly 'wi-fi'
-        $script:DhcpPage.Query = ''
-        Update-DhcpRail
-        $script:DhcpPage.RailFind | Should -BeExactly ''
+        $rail = $script:Root.FindName('dhcp_rail')
+        $names = @($rail.Children | ForEach-Object { Get-DhcpBlockElement $_ } | ForEach-Object { Get-Speech $_ })
+        $names | Should -Be 'Retirer DHCP-01', 'Wi-Fi invités, 10.0.4.0/24, remplie à 25 %', 'Retirer DHCP-03', 'Wi-Fi interne, 10.0.6.0/24, remplie à 25 %'
+        Get-Speech (Get-DhcpRailNext $rail $script:DhcpPage.RailItems[(Get-DhcpScopeKey $b)] 1) | Should -Be 'Retirer DHCP-03' -Because 'DHCP-02 is hidden'
     }
 
-    It 'Says why a scope could not be read, at full strength, and keeps it from the dimmed ones' {
+    It 'Entrée in the search box shows the first scope found, unless the one shown is among them, and gives its rows the keys' {
+        Mock Set-DhcpResultFocus {}
+        Mock Update-DhcpWork {}
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
         $b = New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
-        Set-TestRail @((New-TestGroup @('dhcp-01.demo.local') @($a, $b))) 'zzz'
-        Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @() @() 'accès refusé')
-        Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.4.0' @((New-TestLeaseRow '10.0.4.11' 'zzz-01' '00-15-5d-0a-12-01')))
-        Update-DhcpRail
-        $buttons = @(Get-RailButton)
-        $buttons[0].FindName('scope_count').Text | Should -Be '!'
-        $buttons[0].Opacity | Should -Be 1
-        $buttons[0].ToolTip | Should -Be 'Étendue illisible : accès refusé'
-        $buttons[1].ToolTip | Should -BeNullOrEmpty
-        Get-Speech $buttons[0] | Should -Be 'Postes, 10.0.1.0/24, Étendue illisible : accès refusé'
+        $c = New-TestScopeRow 'dhcp-01.demo.local' '10.0.5.0' 'Wi-Fi interne'
+        Set-TestRail @((New-TestGroup @('dhcp-01.demo.local') @($a, $b, $c)))
+        $page = $script:DhcpPage
+        $page.Selected = Get-DhcpScopeKey $a
+        $search = { param($text) $script:Root.FindName('dhcp_query').Text = $text; Start-DhcpSearch; Open-DhcpFound }
+        & $search 'wi-fi'
+        $page.Selected | Should -Be (Get-DhcpScopeKey $b)
+        $page.Query | Should -Be 'wi-fi' -Because 'the others found stay in sight'
+        Should -Invoke Set-DhcpResultFocus -Times 1 -Exactly
+        Select-DhcpScope (Get-DhcpScopeKey $c)
+        Open-DhcpFound
+        $page.Selected | Should -Be (Get-DhcpScopeKey $c) -Because 'it was found too'
+        Should -Invoke Set-DhcpResultFocus -Times 2 -Exactly
+        & $search 'zzz'
+        $page.Selected | Should -Be (Get-DhcpScopeKey $c)
+        Should -Invoke Set-DhcpResultFocus -Times 2 -Exactly -Because 'with nothing found, the keys stay in the box'
+        & $search ''
+        Should -Invoke Set-DhcpResultFocus -Times 3 -Exactly
+        $page.SearchTimer.Stop()
     }
 
-    It 'Gives each scope a name a screen reader can use: prefix, how full or its hits, and whether it is chosen' {
+    It 'Gives each scope a name a screen reader can use: prefix, how full, and whether it is chosen' {
         $a = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 40
         $off = New-TestScopeRow 'dhcp-01.demo.local' '10.0.9.0' 'Vieux' '' 0 $false
         Set-TestRail @((New-TestGroup @('dhcp-01.demo.local') @($a, $off)))
@@ -2867,16 +2581,10 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         $buttons = @(Get-RailButton)
         Get-Speech $buttons[0] | Should -Be 'Postes, 10.0.1.0/24, remplie à 40 %, choisie'
         Get-Speech $buttons[1] | Should -Be 'Vieux, 10.0.9.0/24, inactive'
-        # A search: waiting for the read, then the hits.
-        $script:DhcpPage.Query = 'zzz'
-        $script:DhcpPage.SearchMemo = @{ Query = 'zzz'; ByScope = @{} }
-        $script:DhcpPage.ReadVersion++
+        # A search changes nothing of what they say.
+        $script:DhcpPage.Query = 'postes'
         Update-DhcpRail
-        Get-Speech $buttons[0] | Should -Be 'Postes, 10.0.1.0/24, pas encore lue'
-        Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @((New-TestLeaseRow '10.0.1.11' 'zzz-01' '00-15-5d-0a-12-01')))
-        $script:DhcpPage.ReadVersion++
-        Update-DhcpRail
-        Get-Speech $buttons[0] | Should -Be 'Postes, 10.0.1.0/24, 1 résultat'
+        Get-Speech $buttons[0] | Should -Be 'Postes, 10.0.1.0/24, remplie à 40 %, choisie'
     }
 
     It 'Gives a server''s Retirer its name, and as help what is under it: its domain, « basculement », what went wrong' {
@@ -3020,7 +2728,7 @@ Describe 'Servers that share a first label, and a hub with several partners' {
         Get-DhcpDistinctName 'dhcp-01.demo.local' @() | Should -Be 'DHCP-01'
     }
 
-    It 'A server down while its failover partner answered is neither named as searched nor as failed: the pair was searched' {
+    It 'A search doesn''t name as unread a server down whose failover partner answered: the pair''s scopes are known' {
         $page = $script:DhcpPage
         $page.Servers = @('dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
         $page.Saved = @($page.Servers.Name)
@@ -3029,12 +2737,13 @@ Describe 'Servers that share a first label, and a hub with several partners' {
         $two.Failover = @([pscustomobject]@{ Name = 'pair'; Partner = 'dhcp-01.demo.local'; ScopeIds = @(); Mode = 'LoadBalance'; State = 'Normal' })
         Set-DhcpServerCache $two
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-03.demo.local' 'accès refusé (Utilisateurs DHCP)')
+        $page.Query = 'zzz'
+        $note = { Update-DhcpRail; $page.Root.FindName('dhcp_find_note').Text }
         Update-DhcpGroup
-        @(Get-DhcpAddedName) | Should -Be 'DHCP-02'
-        @(Get-DhcpAddedName -Failed) | Should -Be 'DHCP-03' -Because 'DHCP-03 has no partner that answered'
+        & $note | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « zzz ». DHCP-03 n''a pas pu être lu.' -Because 'DHCP-03 has no partner that answered'
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-02.demo.local' 'le serveur ne répond pas')
         Update-DhcpGroup
-        @(Get-DhcpAddedName -Failed) | Should -Be 'DHCP-01', 'DHCP-02', 'DHCP-03' -Because 'a pair whose two servers failed wasn''t searched'
+        & $note | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « zzz ». DHCP-01, DHCP-02 et DHCP-03 n''ont pas pu être lus.' -Because 'of a pair whose two servers failed, nothing is known'
     }
     It 'Labels a pair with ⇄ and a hub with its partners with commas' {
         Get-DhcpGroupLabel @('dhcp-01.demo.local', 'dhcp-02.demo.local') | Should -Be 'DHCP-01 ⇄ DHCP-02'
@@ -3049,7 +2758,9 @@ Describe 'Servers that share a first label, and a hub with several partners' {
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-01.nord.demo.local' 'hors service')
         Update-DhcpGroup
         @($page.Groups | ForEach-Object Label) | Should -Be 'dhcp-01.demo.local', 'dhcp-01.nord.demo.local'
-        @(Get-DhcpAddedName -Failed) | Should -Be 'dhcp-01.demo.local', 'dhcp-01.nord.demo.local'
+        $page.Query = 'zzz'
+        Update-DhcpRail
+        $page.Root.FindName('dhcp_find_note').Text | Should -BeLike '*. dhcp-01.demo.local et dhcp-01.nord.demo.local n''ont pas pu être lus.'
         $hub = New-DhcpServerRead 'hub.demo.local'
         $hub.Failover = @([pscustomobject]@{ Name = 'a'; Partner = 'br1.demo.local'; ScopeIds = @(); Mode = 'LoadBalance'; State = 'Normal' }, [pscustomobject]@{ Name = 'b'; Partner = 'br2.demo.local'; ScopeIds = @(); Mode = 'LoadBalance'; State = 'Normal' })
         $page.Servers = @([pscustomobject]@{ Name = 'hub.demo.local' }, [pscustomobject]@{ Name = 'br1.demo.local' }, [pscustomobject]@{ Name = 'br2.demo.local' })
@@ -3175,18 +2886,28 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
         [Math]::Round((Get-TestTop (Get-TestScope 2 14)) + (Get-TestScope 2 14).ActualHeight, 3) | Should -BeLessOrEqual ([Math]::Round($script:Scroll.ViewportHeight, 3))
     }
 
-    It 'Shows a search''s match below its server''s header, in a rail just built' {
+    It 'A search starts the rail at the first scope found, and its end brings back the scope chosen' {
         $page = $script:DhcpPage
-        $page.Query = 'Étendue 2-1'
-        $page.SearchMemo = @{ Query = $page.Query; ByScope = @{} }
-        $page.ReadVersion++
-        $page.RailKey = ''
+        Mock Update-DhcpWork {}
+        $page.Selected = 'dhcp-03.demo.local|10.3.10.0'
         Set-TestScroll $script:Scroll.ScrollableHeight
-        Update-DhcpRail
+        $script:Root.FindName('dhcp_query').Text = 'Étendue 2-1'
+        Start-DhcpSearch
         Update-TestLayout
-        $page.RailFind | Should -BeExactly 'Étendue 2-1'
-        (Get-TestTop (Get-TestScope 1 0)) | Should -BeGreaterOrEqual (Get-TestHeader 1).ActualHeight
-        (Get-TestTop (Get-TestScope 1 0)) | Should -BeLessThan $script:Scroll.ViewportHeight
+        $script:Scroll.VerticalOffset | Should -Be 0
+        @($script:Rail.Children | ForEach-Object Visibility) | Should -Be 'Collapsed', 'Visible', 'Collapsed'
+        # 2-1, then 2-10 to 2-15.
+        @(Get-DhcpFoundScope).Count | Should -Be 7
+        $page.RailPinned | Should -BeNullOrEmpty -Because 'the servers hidden above aren''t scrolled past'
+        Get-TestTop (Get-TestScope 1 0) | Should -BeGreaterOrEqual (Get-TestHeader 1).ActualHeight
+        Get-TestTop (Get-TestScope 1 0) | Should -BeLessThan $script:Scroll.ViewportHeight
+        Clear-DhcpSearch
+        Update-TestLayout
+        $chosen = Get-TestScope 2 9
+        $chosen.CommandParameter | Should -Be $page.Selected
+        Get-TestTop $chosen | Should -BeGreaterOrEqual (Get-TestHeader 2).ActualHeight
+        [Math]::Round((Get-TestTop $chosen) + $chosen.ActualHeight, 3) | Should -BeLessOrEqual ([Math]::Round($script:Scroll.ViewportHeight, 3))
+        $page.SearchTimer.Stop()
     }
 
     It 'Goes up and down in the rail''s order, whatever is held at the top' {
