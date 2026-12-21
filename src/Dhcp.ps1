@@ -17,7 +17,7 @@
 #
 # The rows the page shows (Get-DhcpServerList's servers, scope, lease and reservation rows, Merge-DhcpServerScope's groups)
 # are plain objects with the properties plans\DHCP-PLAN.md §5 lists, made by the pure functions below, which the unit tests
-# check. What was read stays in memory ($script:DhcpCache) until Actualiser clears it.
+# check. What was read stays in memory ($script:DhcpCache) until Tout actualiser clears it.
 #
 # Read-DhcpComputer is the only read that isn't DHCP's: it looks the computer of a lease up in AD, on the search runspaces.
 # Dot-sourced by the main script, after Sccm.ps1.
@@ -42,16 +42,16 @@ $script:DhcpFindSeconds = 30
 $script:DhcpReadRunspaces = 4
 
 # What's been read, by server (its name, lower case): Server is the server read, Scopes the scope reads by ScopeId. Failed
-# reads are kept too, so a scope that can't be read isn't asked for again and again; Actualiser clears them.
+# reads are kept too, so a scope that can't be read isn't asked for again and again; Tout actualiser clears them.
 $script:DhcpCache = @{}
 # The servers authorized in AD, as Get-DhcpServerList gave them (its result object, Problem included): read once, by
-# whichever of the DHCP tab and Propriétés' Réseau card asks first, and kept for the other. Actualiser reads it again.
+# whichever of the DHCP tab and Propriétés' Réseau card asks first, and kept for the other. Tout actualiser reads it again.
 $script:DhcpServerList = $null
 # The servers that failed to give the Réseau card a lease (Find-DhcpLease's Problem), by name (lower case): Problem and At,
 # when. A server that failed isn't asked again by the next Propriétés before DhcpRetrySeconds (Get-DhcpRecentFailure):
-# one that doesn't answer makes each card wait for Windows to give up on it, about 21 seconds. Actualiser clears them.
+# one that doesn't answer makes each card wait for Windows to give up on it, about 21 seconds. Tout actualiser clears them.
 $script:DhcpFindFailure = @{}
-# How many times Actualiser cleared every cache (Clear-DhcpCache without a server): a card read that started before a
+# How many times Tout actualiser cleared every cache (Clear-DhcpCache without a server): a card read that started before a
 # clear doesn't write what it learned back into the new caches (Get-ComputerDhcpCacheMark).
 $script:DhcpCacheGeneration = 0
 # How long a failure is taken as the answer before it's asked again, in seconds: a server's for the card, and the list of
@@ -114,7 +114,7 @@ function Get-DhcpModuleProblem {
 }
 
 function Reset-DhcpModuleCheck {
-    # Forgets when the module was last looked for, so that the next Get-DhcpModuleProblem looks at once: Actualiser on the
+    # Forgets when the module was last looked for, so that the next Get-DhcpModuleProblem looks at once: Tout actualiser on the
     # DHCP tab, for whoever just installed the DHCP tools (a script variable is set in the one file that owns it).
     $script:DhcpModuleCheckedAt = [datetime]::MinValue
 }
@@ -196,7 +196,7 @@ function Get-DhcpReadFunction {
     # The functions a read needs on its runspace, as Start-BackgroundRead's -Functions: the reads themselves (the command
     # given is shipped with them) and what they call.
     'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Test-DhcpDnsName', 'ConvertTo-DhcpNoFqdnEntry', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'New-DhcpServerRead', 'New-DhcpScopeRead',
-    'ConvertTo-DhcpScopeRow', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
+    'ConvertTo-DhcpScopeRow', 'ConvertTo-DhcpScopeFigure', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
     'ConvertTo-DhcpMacKey', 'ConvertTo-DhcpAddressKey', 'Get-DhcpStateText', 'Get-DhcpShortName', 'Get-DhcpLookupName', 'ConvertTo-DhcpShownName', 'Get-DhcpFailureReason',
     'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
     'ConvertTo-DhcpLeaseRowList', 'Get-DhcpHostDomain'
@@ -563,8 +563,9 @@ function New-DhcpServerRead([string]$Server, [string]$Problem = '') {
 }
 
 function New-DhcpScopeRead([string]$Server, [string]$ScopeId, [string]$Problem = '') {
-    # A scope read as Read-DhcpScope gives it: nothing read yet, and why if it's a failure.
-    [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Leases = @(); Reservations = @(); Problem = $Problem; ReadAt = [datetime]::Now }
+    # A scope read as Read-DhcpScope gives it: nothing read yet, and why if it's a failure. Figures stays $null unless the
+    # read was asked for them.
+    [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Leases = @(); Reservations = @(); Figures = $null; Problem = $Problem; ReadAt = [datetime]::Now }
 }
 
 function Get-DhcpStatisticValue($Statistics, [string]$Name, [string]$BaseName) {
@@ -578,19 +579,13 @@ function Get-DhcpStatisticValue($Statistics, [string]$Name, [string]$BaseName) {
     }
 }
 
-function ConvertTo-DhcpScopeRow {
-    # A scope as the page lists it: the scope Get-DhcpServerv4Scope gives and its statistics (Get-DhcpServerv4ScopeStatistics,
-    # $null for one the server gave none: nothing used, nothing free), on $Server, with the server it's in failover with
-    # ($Partner, '' when it isn't). InUse is the server's AddressesInUse, which already counts every reservation (in use or
-    # not) with the Active, Declined and Expired leases, and Free its AddressesFree (the range less the exclusions and less
-    # InUse). Percent is the server's own figure (PercentageInUse: InUse / (InUse + Free), reservations counted in InUse),
-    # rounded; worked out the same way when the server gave none. A scope without a name is called by its ScopeId. Its name
-    # and description are set by whoever runs the server: neutralized and cut as a host name is (ConvertTo-DhcpShownName).
-    param($Scope, $Statistics, [string]$Server, [string]$Partner = '')
-    $scopeId = ConvertTo-DhcpShownName "$($Scope.ScopeId)" 45
-    $scopeName = ConvertTo-DhcpShownName "$($Scope.Name)".Trim()
-    $bits = 0
-    foreach ($byte in [System.Net.IPAddress]::Parse("$($Scope.SubnetMask)").GetAddressBytes()) { $bits += [Convert]::ToString($byte, 2).Replace('0', '').Length }
+function ConvertTo-DhcpScopeFigure($Statistics) {
+    # How full a scope is, from its statistics (Get-DhcpServerv4ScopeStatistics, $null for one the server gave none: nothing
+    # used, nothing free): InUse, Free, Reserved and Percent, as the scope's row has them. InUse is the server's
+    # AddressesInUse, which already counts every reservation (in use or not) with the Active, Declined and Expired leases,
+    # and Free its AddressesFree (the range less the exclusions and less InUse). Percent is the server's own figure
+    # (PercentageInUse: InUse / (InUse + Free), reservations counted in InUse), rounded; worked out the same way when the
+    # server gave none.
     $inUse = if ($Statistics) { [int](Get-DhcpStatisticValue $Statistics 'InUse' 'AddressesInUse') } else { 0 }
     $free = if ($Statistics) { [int](Get-DhcpStatisticValue $Statistics 'Free' 'AddressesFree') } else { 0 }
     $reserved = if ($Statistics) { [int](Get-DhcpStatisticValue $Statistics 'Reserved' 'ReservedAddress') } else { 0 }
@@ -598,6 +593,20 @@ function ConvertTo-DhcpScopeRow {
     $percent = if ($null -ne $given) { [double]$given }
                elseif ($inUse + $free -gt 0) { 100.0 * $inUse / ($inUse + $free) }
                else { 0 }
+    [pscustomobject]@{ InUse = $inUse; Free = $free; Reserved = $reserved; Percent = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round($percent))) }
+}
+
+function ConvertTo-DhcpScopeRow {
+    # A scope as the page lists it: the scope Get-DhcpServerv4Scope gives and its figures, from its statistics
+    # (ConvertTo-DhcpScopeFigure), on $Server, with the server it's in failover with ($Partner, '' when it isn't). A scope
+    # without a name is called by its ScopeId. Its name and description are set by whoever runs the server: neutralized and
+    # cut as a host name is (ConvertTo-DhcpShownName).
+    param($Scope, $Statistics, [string]$Server, [string]$Partner = '')
+    $scopeId = ConvertTo-DhcpShownName "$($Scope.ScopeId)" 45
+    $scopeName = ConvertTo-DhcpShownName "$($Scope.Name)".Trim()
+    $bits = 0
+    foreach ($byte in [System.Net.IPAddress]::Parse("$($Scope.SubnetMask)").GetAddressBytes()) { $bits += [Convert]::ToString($byte, 2).Replace('0', '').Length }
+    $figures = ConvertTo-DhcpScopeFigure $Statistics
     $duration = [timespan]$Scope.LeaseDuration
     [pscustomobject]@{
         Server        = $Server
@@ -612,10 +621,10 @@ function ConvertTo-DhcpScopeRow {
         LeaseDuration = $duration
         DurationText  = Format-DhcpDuration $duration
         Active        = "$($Scope.State)" -eq 'Active'
-        InUse         = $inUse
-        Free          = $free
-        Reserved      = $reserved
-        Percent       = [int][Math]::Min(100, [Math]::Max(0, [Math]::Round($percent)))
+        InUse         = $figures.InUse
+        Free          = $figures.Free
+        Reserved      = $figures.Reserved
+        Percent       = $figures.Percent
         Description   = ConvertTo-DhcpShownName "$($Scope.Description)"
     }
 }
@@ -955,14 +964,17 @@ function Read-DhcpScope {
     # One scope's leases (all of them, -AllLeases: expired ones too) and reservations: Leases and Reservations as rows, in the
     # order the server gives them, Problem ('' or why). An InactiveReservation entry isn't a lease, so it's no row of
     # Leases: it only shows, as « Libre », under its reservation; a reservation is « Utilisée » when its address has an
-    # ActiveReservation lease. $ScopeName only goes into the rows (ScopeName). The rows are made inside the try, as
-    # Read-DhcpServer's are (« réponse illisible du serveur » for a value that can't be read). On a DHCP runspace, with
-    # $Server its DNS name.
-    param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$ScopeId, [string]$ScopeName = '')
+    # ActiveReservation lease. $ScopeName only goes into the rows (ScopeName). With $Figures, the scope's statistics are
+    # asked too, as Figures (ConvertTo-DhcpScopeFigure): a scope read again on its own (F5) brings its figures up to date
+    # without the server's other scopes. A [bool], not a switch, as Start-BackgroundRead gives arguments by position. The
+    # rows are made inside the try, as Read-DhcpServer's are (« réponse illisible du serveur » for a value that can't be
+    # read). On a DHCP runspace, with $Server its DNS name.
+    param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$ScopeId, [string]$ScopeName = '', [bool]$Figures = $false)
     $read = New-DhcpScopeRead $Server $ScopeId
     $stage = ''
     try {
         Import-DhcpModule
+        $statistics = @(if ($Figures) { Get-DhcpServerv4ScopeStatistics -ComputerName $Server -ScopeId $ScopeId -ErrorAction Stop })
         $leases = @(Get-DhcpServerv4Lease -ComputerName $Server -ScopeId $ScopeId -AllLeases -ErrorAction Stop)
         $reservations = @(Get-DhcpServerv4Reservation -ComputerName $Server -ScopeId $ScopeId -ErrorAction Stop)
         $stage = 'rows'
@@ -976,6 +988,7 @@ function Read-DhcpScope {
         }
         $leaseRows = @(ConvertTo-DhcpLeaseRowList $given.ToArray() $Server $ScopeName $now)
         $reservationRows = @($reservations | ForEach-Object { ConvertTo-DhcpReservationRow $_ $Server $ScopeName $used.Contains("$($_.IPAddress)") })
+        $figure = if ($Figures) { ConvertTo-DhcpScopeFigure $(if ($statistics.Count) { $statistics[0] }) }
     }
     catch {
         if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
@@ -984,6 +997,7 @@ function Read-DhcpScope {
     }
     $read.Leases = $leaseRows
     $read.Reservations = $reservationRows
+    $read.Figures = $figure
     $read.ReadAt = $now
     $read
 }
@@ -1033,6 +1047,20 @@ function Get-DhcpServerCache([string]$Server) {
     if ($entry) { $entry.Server }
 }
 
+function Set-DhcpScopeFigure([string]$Server, [string]$ScopeId, $Figures) {
+    # A scope's new figures (ConvertTo-DhcpScopeFigure's) in its server's read as it was kept, which the rail is made from:
+    # its row is replaced by a copy that has them. A copy, as the rows are shared with the groups already drawn, which must
+    # still say what they were drawn from. Nothing for a server that isn't kept or whose read failed.
+    $read = Get-DhcpServerCache $Server
+    if (-not $read -or $read.Problem) { return }
+    $read.Scopes = @(foreach ($scope in $read.Scopes) {
+            if ($scope.ScopeId -ne $ScopeId) { $scope; continue }
+            $copy = $scope.PSObject.Copy()
+            foreach ($name in 'InUse', 'Free', 'Reserved', 'Percent') { $copy.$name = $Figures.$name }
+            $copy
+        })
+}
+
 function Set-DhcpScopeCache($Read) {
     # Keeps a scope read (Read-DhcpScope's, failed or not).
     (Get-DhcpCacheEntry $Read.Server -Create).Scopes[[string]$Read.ScopeId] = $Read
@@ -1045,14 +1073,14 @@ function Get-DhcpScopeCache([string]$Server, [string]$ScopeId) {
 }
 
 function Get-DhcpCachedScopeId([string]$Server) {
-    # The scopes of a server whose leases were read, in address order: what Actualiser reads again after the scopes.
+    # The scopes of a server whose leases were read, in address order: what Tout actualiser reads again after the scopes.
     $entry = Get-DhcpCacheEntry $Server
     if ($entry) { @($entry.Scopes.Keys | Sort-Object { ConvertTo-DhcpAddressKey $_ }) } else { @() }
 }
 
 function Clear-DhcpCache([string]$Server) {
-    # Actualiser: what was kept of a server (its read and its scopes'), or of every server without one named, and then the
-    # list of servers too, which Actualiser reads again from AD. One server's refresh leaves the list as it is.
+    # Tout actualiser: what was kept of a server (its read and its scopes'), or of every server without one named, and then the
+    # list of servers too, which Tout actualiser reads again from AD. One server's refresh leaves the list as it is.
     if ($Server) { $script:DhcpCache.Remove($Server.ToLowerInvariant()) }
     else { $script:DhcpCache.Clear(); $script:DhcpServerList = $null; $script:DhcpFindFailure = @{}; $script:DhcpCacheGeneration++ }
 }
@@ -1060,7 +1088,7 @@ function Clear-DhcpCache([string]$Server) {
 function Test-DhcpListRetry($List, [datetime]$Now = [datetime]::Now) {
     # Whether a list of servers that was kept is read again rather than taken as it is: one that couldn't be read, kept for
     # DhcpRetrySeconds or more. Without it, the Réseau card, left out while the list says it couldn't be read, would stay
-    # so until Actualiser on the DHCP tab.
+    # so until Tout actualiser on the DHCP tab.
     [bool]($List -and $List.Problem -and ($Now - [datetime]$List.ReadAt).TotalSeconds -ge $script:DhcpRetrySeconds)
 }
 
@@ -1094,7 +1122,7 @@ function Set-DhcpServerListCache($List) {
 }
 
 function Get-DhcpServerListCache {
-    # The list of servers kept, or $null when none has been read (or Actualiser cleared it).
+    # The list of servers kept, or $null when none has been read (or Tout actualiser cleared it).
     $script:DhcpServerList
 }
 

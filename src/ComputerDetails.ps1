@@ -599,7 +599,7 @@ function Get-ComputerDhcpAdded {
 }
 
 function Get-ComputerDhcpCacheMark {
-    # What tells that the DHCP tab's Actualiser cleared the caches (Clear-DhcpCache) since: how many full clears there
+    # What tells that the DHCP tab's Tout actualiser cleared the caches (Clear-DhcpCache) since: how many full clears there
     # were (DhcpCacheGeneration), compared by value (Test-ComputerDhcpCacheMark).
     Get-Variable -Name DhcpCacheGeneration -Scope Script -ValueOnly -ErrorAction Ignore
 }
@@ -975,7 +975,7 @@ function Complete-ComputerDhcpRead {
     if ($state['Closed']) { return }
     $state.DhcpReading = $false
     if ($result -and -not $problem -and -not $timedOut) {
-        # A read that began before the DHCP tab's Actualiser cleared the caches (Clear-DhcpCache) doesn't write what it
+        # A read that began before the DHCP tab's Tout actualiser cleared the caches (Clear-DhcpCache) doesn't write what it
         # knew back: its card is shown, but the old list and the old failures aren't kept over the new ones.
         if (Test-ComputerDhcpCacheMark $state['DhcpMark']) {
             if ($result.ServerList) { Set-DhcpServerListCache $result.ServerList }

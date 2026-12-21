@@ -1271,7 +1271,9 @@
         @('Un nom, une adresse IP ou une adresse MAC, dans l''étendue affichée', 'A name, an IP address or a MAC address, in the scope shown'),
         @('Effacer la recherche', 'Clear the search'),
         @('Effacer la recherche (Échap)', 'Clear the search (Esc)'),
-        @('Lire de nouveau les serveurs ajoutés (F5)', 'Read the servers added again (F5)'),
+        @('Lire de nouveau les serveurs ajoutés (Ctrl+F5)', 'Read the servers added again (Ctrl+F5)'),
+        @('Tout actualiser', 'Refresh all'),
+        @('Lire de nouveau cette étendue (F5)', 'Read this scope again (F5)'),
         @('Ouvrir l''ordinateur', 'Open computer'),
         @('Les Propriétés de l''ordinateur de ce nom dans l''AD (double-clic)', 'The Properties of the computer of that name in AD (double-click)'),
         @('✖ {0} : aucun ordinateur de ce nom dans l''AD', '✖ {0}: no computer of that name in AD'),
@@ -1850,6 +1852,7 @@
         # SettingsWindow.ps1: Paramètres › Raccourcis
         @('Déplacer une action d''Accès rapide, en haut du clic droit', 'Move a Quick access action, at the top of the right-click menu'),
         @('Copier les adresses IP sélectionnées', 'Copy the selected IP addresses'),
+        @('Lire de nouveau l''étendue affichée', 'Read the scope shown again'),
         @('Effacer la recherche, puis le filtre', 'Clear the search, then the filter'),
         # Said in the console (Write-Host), by every file
         @('Lecture en arrière-plan : {0}', 'Background read: {0}'),
