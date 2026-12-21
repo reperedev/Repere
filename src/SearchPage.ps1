@@ -22,7 +22,8 @@
 #   Export        Exporter's Title and FileName; its Fields and Last, what the columns write (Get-ExportField).
 #   Setting, Hidden, Columns   its columns (Initialize-PageColumn).
 #   FilterSpecs   what its columns' filters read (a script block giving Initialize-ColumnFilter's Specs), and
-#                 ColumnFilter, its filters once made (ColumnFilter.ps1).
+#                 ColumnFilter, its filters once made (ColumnFilter.ps1); RowFilter, the view's predicate from them, set
+#                 on the view only while something filters (Set-PageViewFilter).
 # Dot-sourced by the main script, after Theme.ps1 (Expand-Icon, Save-Appearance) and before UserPage.ps1 and
 # GroupPage.ps1; uses the main script's search runspaces ($searchPool), domains and dialogs, and ComputerPage.ps1's row
 # builder.
@@ -800,11 +801,12 @@ function Add-SearchTimingCell($Table, [string]$Text, [int]$Row, [int]$Column) {
 function New-SearchTimingTip($Table) {
     # Get-SearchTimingTable's table, drawn: the columns' names muted, a line above the grid's time. A long domain name
     # wraps at its dots rather than widening the tooltip. Wider than Fluent's 320 at most: the columns would leave the
-    # names hardly any room.
+    # names hardly any room. Extra: lines under the grid's, a name and a time (the DHCP tab's AD lookup), if the table has any.
     $grid = [System.Windows.Controls.Grid]::new()
     $columns = 1 + $Table.Columns.Count
+    $extra = @(if ($Table.PSObject.Properties['Extra']) { $Table.Extra })
     for ($i = 0; $i -lt $columns; $i++) { $grid.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]@{ Width = [System.Windows.GridLength]::Auto }) }
-    for ($i = 0; $i -lt $Table.Domains.Count + 3; $i++) { $grid.RowDefinitions.Add([System.Windows.Controls.RowDefinition]@{ Height = [System.Windows.GridLength]::Auto }) }
+    for ($i = 0; $i -lt $Table.Domains.Count + 3 + $extra.Count; $i++) { $grid.RowDefinitions.Add([System.Windows.Controls.RowDefinition]@{ Height = [System.Windows.GridLength]::Auto }) }
     for ($i = 0; $i -lt $Table.Columns.Count; $i++) {
         $header = Add-SearchTimingCell $grid $Table.Columns[$i] 0 ($i + 1)
         $header.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.Muted')
@@ -827,6 +829,10 @@ function New-SearchTimingTip($Table) {
     $null = $grid.Children.Add($line)
     $null = Add-SearchTimingCell $grid (Tr 'Grille') ($row + 1) 0
     $null = Add-SearchTimingCell $grid $Table.Grid ($row + 1) 1
+    for ($i = 0; $i -lt $extra.Count; $i++) {
+        $null = Add-SearchTimingCell $grid $extra[$i].Name ($row + 2 + $i) 0
+        $null = Add-SearchTimingCell $grid $extra[$i].Text ($row + 2 + $i) 1
+    }
     $tip = [System.Windows.Controls.ToolTip]::new()
     $tip.MaxWidth = 640
     $tip.Content = $grid
@@ -1268,7 +1274,8 @@ function Initialize-PageColumn($Page) {
     # The column filters, in the same menu, then the view's filter.
     $Page.ColumnFilter = Initialize-ColumnFilter -Grid $grid -Prefix "$($prefix)_" -Specs (& $Page.FilterSpecs) -Toggle $Page.Root.FindName("$($prefix)_column_filters") `
         -Menu $columns.Menu -Setting $Page.SearchSetting -Holder $Page -QueryKey 'Filter' -OnChange { param($state) Update-PageFilter $state.Holder }
-    $Page.View.Filter = New-RowFilter $Page.ColumnFilter
+    $Page.RowFilter = New-RowFilter $Page.ColumnFilter
+    $null = Set-PageViewFilter $Page
     $button = $Page.Root.FindName("$($prefix)_columns")
     $button.ContextMenu = $columns.Menu
     $button.Add_Click({ param($control) Open-ButtonMenu $control })
@@ -1369,14 +1376,20 @@ function Set-PageColumnLayout($Page, $Layout) {
 }
 
 function Update-PageColumn($Page) {
-    # Shows the columns chosen and ticks them in the menu. Domaine only shows after a search of several domains.
+    # Shows the columns chosen and ticks them in the menu. Domaine only shows after a search of several domains. A page
+    # with a Forced script block (the DHCP page's) has columns that show whatever was chosen while it says so, Serveur and
+    # Étendue in a search's results: they're ticked and can't be unticked meanwhile.
     $columns = $Page.Columns
+    $forced = if ($Page['Forced']) { @(& $Page.Forced) } else { @() }
     $columns.Updating = $true
     try {
         foreach ($key in $columns.ByKey.Keys) {
-            $shown = $key -eq 'Name' -or ($columns.Shown[$key] -and ($key -ne 'Domain' -or $Page.MultiDomain))
+            $shown = $key -eq 'Name' -or $key -in $forced -or ($columns.Shown[$key] -and ($key -ne 'Domain' -or $Page.MultiDomain))
             $columns.ByKey[$key].Visibility = if ($shown) { 'Visible' } else { 'Collapsed' }
-            if ($columns.Items.Contains($key)) { $columns.Items[$key].IsChecked = [bool]$columns.Shown[$key] }
+            if ($columns.Items.Contains($key)) {
+                $columns.Items[$key].IsChecked = [bool]$columns.Shown[$key] -or $key -in $forced
+                $columns.Items[$key].IsEnabled = $key -notin $forced
+            }
         }
     }
     finally { $columns.Updating = $false }
@@ -1384,8 +1397,21 @@ function Update-PageColumn($Page) {
     if (Sync-ColumnFilter $Page.ColumnFilter) { Update-PageFilter $Page }
 }
 
+function Set-PageViewFilter($Page) {
+    # The view's predicate (RowFilter, New-RowFilter's) only while the filter box or a column filter narrows the rows: a view
+    # with one runs it on every row at each refresh, 70 ms at 56,000 rows (a DHCP scope) to let them all through. $true
+    # when it changed: the view has filtered its rows again then, and needs no refresh.
+    $state = $Page['ColumnFilter']
+    if (-not $state -or -not $Page['RowFilter']) { return $false }
+    $wanted = if ($state.Holder[$state.QueryKey] -or @($state.List).Count) { $Page.RowFilter }
+    if ([object]::ReferenceEquals($Page.View.Filter, $wanted)) { return $false }
+    $Page.View.Filter = $wanted
+    $true
+}
+
 function Update-PageFilter($Page) {
-    # The rows the filter box and the column filters let through, and their count.
-    $Page.View.Refresh()
-    Update-PageCount $Page
+    # The rows the filter box and the column filters let through, and their count: a page with a Count function (the DHCP
+    # page's, whose count says the scope it is in) gives its own.
+    if (-not (Set-PageViewFilter $Page)) { $Page.View.Refresh() }
+    if ($Page['Count']) { & $Page.Count $Page } else { Update-PageCount $Page }
 }

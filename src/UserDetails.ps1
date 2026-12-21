@@ -2535,7 +2535,9 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
     $State.Title.Text = $State.Row.Name
     $State.Body.Content = New-DetailMessage (Tr 'Lecture…')
     & $State.Update $State
-    $root.FindName("$($Prefix)_refresh").Add_Click({ param($button) $state = [System.Windows.Window]::GetWindow($button).Tag; $state.NoticeAfterRead = Tr 'Relu.'; & $state.Update $state })
+    # Refresh: Actualiser and F5 say it to Update, for a window that reads more than AD (the computer's Réseau (DHCP) card:
+    # Update-ComputerDetail). The user and group windows never read it: the key is harmless there.
+    $root.FindName("$($Prefix)_refresh").Add_Click({ param($button) $state = [System.Windows.Window]::GetWindow($button).Tag; $state.NoticeAfterRead = Tr 'Relu.'; $state.Refresh = $true; & $state.Update $state })
     $root.FindName("$($Prefix)_copy").Add_Click({
         param($button)
         $state = [System.Windows.Window]::GetWindow($button).Tag
@@ -2555,10 +2557,10 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
             Show-DetailNotice $state (Tr 'Recherche lancée dans Ordinateurs.')
         })
     }
-    # F5 reads it again; Échap cancels a card's edit first (Undo-UserCardEdit), then closes it.
+    # F5 reads it again; Échap cancels a card's edit first (Undo-UserCardEdit), then closes it. F5 sets Refresh as Actualiser does (harmless on the windows that never read it).
     $window.Add_KeyDown({
         param($control, $e)
-        if ($e.Key -eq [System.Windows.Input.Key]::F5) { $e.Handled = $true; $control.Tag.NoticeAfterRead = Tr 'Relu.'; & $control.Tag.Update $control.Tag }
+        if ($e.Key -eq [System.Windows.Input.Key]::F5) { $e.Handled = $true; $control.Tag.NoticeAfterRead = Tr 'Relu.'; $control.Tag.Refresh = $true; & $control.Tag.Update $control.Tag }
         elseif ($e.Key -eq [System.Windows.Input.Key]::Escape) {
             $e.Handled = $true
             if (-not (Undo-UserCardEdit $control.Tag)) { $control.Close() }

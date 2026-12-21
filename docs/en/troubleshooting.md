@@ -71,6 +71,91 @@ For users, **Delete from AD…** leaves out the account Repère runs as, the dom
 **Next name: "Couldn't check SCCM"**
 The SCCM site isn't set, the Configuration Manager console is missing on this computer, or your account can't read SCCM. The reason is shown; **Settings › SCCM › Test** helps find which. The names offered then come from AD alone.
 
+## DHCP
+
+What the **DHCP** page and the **Network (DHCP)** card in Properties say. The rights and the tools: see [Administration](administration.md#dhcp). After a fix, read again with **Refresh** on the page, or F5 in Properties for the card; otherwise Repère reads again by itself after 5 minutes (a list of servers that couldn't be read, or a server that failed the card). `tools\Test-DhcpRead.ps1` shows, server by server, what each answers: the error kinds and their codes.
+
+**"DhcpServer module not found: install the RSAT DHCP Server tools."**
+The DHCP page says it in place of the servers, and the Network (DHCP) card doesn't show. Install the RSAT DHCP Server tools (`Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`), then click **Refresh**.
+
+**"the DhcpServer module won't load: …"**
+The tools are there, but PowerShell couldn't load the module; the reason follows. Reinstall the RSAT DHCP Server tools, and try `Import-Module DhcpServer` in PowerShell 7 to see the whole error.
+
+**"access denied (DHCP Users)"**
+The server refuses your account the read. Ask to be a member of that server's *DHCP Users* group, then sign in to Windows again: a group you were added to counts only from the next session. If you're already a member, see [Administration](administration.md#dhcp). The page says it under the server's name, the card as *DHCP-03: access denied (DHCP Users)*.
+
+**"the server isn't answering"**
+Repère couldn't reach the server: it's off or off the network, its name isn't in DNS, or a firewall blocks RPC between your computer and it (TCP 135 and the dynamic RPC ports, as for the DHCP console; Repère doesn't use WinRM for DHCP). An address that doesn't answer takes about twenty seconds to fail. Check with `Get-DhcpServerv4Scope -ComputerName SERVER-NAME` from your computer, then click **Refresh**; the other servers show anyway.
+
+**"the DHCP Server service isn't running"**
+The server answers, but its *DHCP Server* service is stopped: start it on that server, then click **Refresh**.
+
+**"error N: …"**
+Another error, with its code and the server's first sentence. `tools\Test-DhcpRead.ps1` shows the whole error.
+
+**"the server's answer couldn't be read"**
+The server answered, but a value in its answer couldn't be read (a scope without a valid address, for example). `tools\Test-DhcpRead.ps1` shows which.
+
+**"another computer answered to this name: its address in the DNS is probably stale"**
+For a DHCP server, the DNS record of its name points to another computer. Fix it in DNS: see [Acting on a computer](#acting-on-a-computer).
+
+**"no answer within 30 seconds" (or 60, or 120)**
+A server is too slow: Repère set that read aside (30 seconds for the list of servers, 60 for a server, 120 for a scope; for the card, 10 seconds of DNS plus 30 per server added, hence *Not read: no answer within 70 seconds*). The other reads go on. Try again with **Refresh**; `tools\Test-DhcpRead.ps1` measures the times on your site.
+
+**"No DHCP server is authorized in AD."**
+The page finds no server to read: the list comes from AD, which authorizes none. Authorize the server in the DHCP console. As long as that's so, the Network (DHCP) card doesn't show.
+
+**"… AD entries without a FQDN, never read" below the servers**
+AD authorizes this server under an IP address or a short name (*dhcpold*) rather than its full DNS name: `netsh dhcp add server` and `Add-DhcpServerInDC` accept either. Repère never queries it, for the page or the card: querying it would send your credentials to whoever holds the address, or to the machine that answers to the short name on the network. **Show all** names them, with a short name's addresses in brackets. The same line is under the list in **Add servers…**, where these servers can't be added. Most often it's the entry of a server retired long ago: remove it. Otherwise, authorize the server under its FQDN in the DHCP console (or `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`), remove the old entry (`Remove-DhcpServerInDC`), then click **Refresh**. When no entry has a FQDN, the page says so instead of the servers: **"No DHCP server has a FQDN in AD: …"**.
+
+**"No server added: add one on the left."**
+Repère asks only the servers added, and there are none. Click **Add servers…**; until one is added, the Network (DHCP) card doesn't appear in Properties.
+
+**"Server list can't be read: …"**
+AD didn't give the list of DHCP servers; the reason follows. Fix it, then click **Refresh**: otherwise Repère reads again after 5 minutes.
+
+**"AD location not read: …" under the grid**
+Repère couldn't read that domain's AD: the leases' AD location stays empty. **Refresh** tries again.
+
+**"Scope can't be read: …"**
+Reading this scope failed; the reason follows, one of those on this page.
+
+**"No scope can be read: the reason is on the left."**
+No scope of the servers added could be read; the reason is under the server's name, in the list on the left, and it's one of those on this page.
+
+**"No server added could be read: the reason is on the left."**
+A search that could read none of the servers added: nothing was searched. The reason is under each server's name, in the list on the left.
+
+**"1 scope couldn't be read." or "N scopes couldn't be read."**
+Added to a search that finds nothing: the text searched for may be in those scopes. In the list on the left they carry a **!**; **Refresh** reads them again.
+
+**"DHCP-03 couldn't be read."**
+Added to a search that finds nothing: that server didn't answer, so its list wasn't searched. Its reason is under its name, on the left. A failover server whose partner answered isn't named: its scopes were searched on the partner.
+
+**A line "DHCP-02: …" under two servers in failover**
+One of the two answered and its scopes show; the line says why the other didn't, with one of the reasons on this page.
+
+**The Network (DHCP) card: "No scope on the servers added holds …"**
+The address is in no scope of the servers added, so nobody was asked: a static address, a VPN, or a server not added or not authorized in AD.
+
+**The Network (DHCP) card: "No lease for … on the DHCP servers added"**
+No server added has a lease for the address DNS gives the computer: the lease expired and was removed, the address is fixed, the server that gave it isn't added, or the address in DNS is out of date. Under the line, the servers that couldn't answer, with their reason: a lease may be there.
+
+**The Network (DHCP) card: "No IPv4 address in DNS for …"**
+DNS gives no IPv4 address for the computer's name, or doesn't answer: the reason, when there is one, follows the colon. A computer that's been off for a long time may have no record any more. **This computer has no DNS name**: the card has no name to ask DNS.
+
+**The Network (DHCP) card: "DNS gives … for …: an old record?"**
+The lease for this address is under another host name: the address was given to another computer, and this computer's DNS record is out of date. Fix it in DNS. **Name in DHCP** gives the lease's name.
+
+**The Network (DHCP) card: "Address declined by a client: an address conflict?"**
+The lease for this address is *Declined*: a client found the address already in use, often this computer with a fixed address. Look for who else has that address; DNS isn't the cause.
+
+**The Network (DHCP) card: "Not read: …"**
+The read failed; the reason follows, one of those on this page.
+
+**The Network (DHCP) card isn't there**
+It's left out on purpose when the DhcpServer module is missing, when no server is added on the DHCP page, or when AD authorizes no DHCP server or can't give the list. Open the **DHCP** page (Ctrl+4): it says which of these it is.
+
 ## Settings
 
 **"parametres.json" can't be read**

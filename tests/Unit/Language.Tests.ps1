@@ -269,6 +269,15 @@ Describe 'Every text shown has its English' {
     }
 }
 
+Describe 'Every shortcut a menu shows has its English' {
+    It '<Name>' -ForEach $script:ShownFiles {
+        # ConvertTo-LocalXaml leaves the InputGestureText attribute as it is, most being the same in both languages (Ctrl+C,
+        # F2). One with a key that has a French name (Maj, Entrée, Suppr) goes between tags, which it translates.
+        $written = [regex]::Matches([System.IO.File]::ReadAllText($Path), '\sInputGestureText="([^"]*)"') | ForEach-Object { $_.Groups[1].Value }
+        @($written | Where-Object { $_ -cnotmatch '^((Ctrl|Alt)\+)*([A-Z0-9]|F\d+)$' }) | Should -BeNullOrEmpty -Because 'it stays in French: write <MenuItem.InputGestureText>…</MenuItem.InputGestureText>'
+    }
+}
+
 Describe 'PCSpecs.ps1 run on its own' {
     It 'Is in the language chosen in Paramètres, and saves nothing: <Language>' -ForEach @(
         @{ Language = 'en'; Expected = 'Specifications of'; Other = 'Caractéristiques de' }

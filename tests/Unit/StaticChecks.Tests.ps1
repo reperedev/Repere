@@ -27,6 +27,31 @@ BeforeAll {
     # Parameters overwritten under another case and accepted, each a « Function:variable »: none (the four found when
     # these checks came were renamed: Show-Dialog's $cancelIsDefault, Get-DetailCardXaml's $note, $count and $footer).
     $script:OverwrittenParameters = @()
+
+    # What a screen reader can't say yet, from before these checks: how many in each file. A new one fails, and so does a
+    # number left as it was once some are fixed: lower it with them, until the file leaves the list.
+    $script:UnnamedButtons = @{
+        'BitLockerDialog.ps1' = 2
+        'ComputerDetails.ps1' = 14
+        'GroupCompare.ps1' = 2
+        'GroupDetails.ps1' = 2
+        'GroupPage.ps1' = 7
+        'GroupsDialog.ps1' = 1
+        'LapsDialog.ps1' = 1
+        'NextName.ps1' = 1
+        'Repere - Recherche PC AD par description.ps1' = 19
+        'RestartDialog.ps1' = 1
+        'ShadowSession.ps1' = 1
+        'SpecsWindow.ps1' = 4
+        'Theme.ps1' = 1
+        'UserDetails.ps1' = 14
+        'UserPage.ps1' = 14
+    }
+    $script:UnnamedColumns = @{
+        'GroupPage.ps1' = 1
+        'Repere - Recherche PC AD par description.ps1' = 6
+        'UserPage.ps1' = 4
+    }
 }
 
 Describe 'The checks, on samples of the mistakes' {
@@ -103,13 +128,45 @@ Describe 'The checks, on samples of the mistakes' {
            Expected = "Sample.ps1:2: a button's Tag is its corner radius; put what its click needs in CommandParameter" }
         @{ Case = 'FindName of a button, set at once'; Code = "`$shown.FindName('user_new_password_copy').Tag = `$Password"
            Expected = "Sample.ps1:1: a button's Tag is its corner radius; put what its click needs in CommandParameter" }
+        @{ Case = 'a button read from XAML'; Code = "`$remove = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon '<Button>{{icon:x}}</Button>'))`n`$remove.Tag = `$id"
+           Expected = "Sample.ps1:2: a button's Tag is its corner radius; put what its click needs in CommandParameter" }
         @{ Case = 'its CommandParameter'; Code = '$button.CommandParameter = $i'; Expected = $null }
         @{ Case = 'a menu item'; Code = "`$copy = [System.Windows.Controls.MenuItem]::new()`n`$copy.Tag = `$box"; Expected = $null }
         @{ Case = 'a check box found by name'; Code = "`$box = `$body.FindName(`"bitlocker_key_`$i`")`n`$box.Tag = `$row"; Expected = $null }
     ) {
         Find-ButtonTagData (ConvertTo-ParsedScript 'Sample.ps1' $Code) | Should -Be $Expected
     }
-}
+
+    It 'Find-UnnamedIconButton: <Case>' -ForEach @(
+        @{ Case = 'an icon and a text'; Code = "`$xaml = @'`n<Button x:Name=`"go`" ToolTip=`"a > b`">`n  <StackPanel>{{icon:x}}<TextBlock Text=`"Go`"/></StackPanel>`n</Button>`n'@"
+           Expected = 'Sample.ps1:2: the button go has an icon and no name for a screen reader; give it AutomationProperties.Name' }
+        @{ Case = 'a name'; Code = "`$xaml = '<ToggleButton x:Name=`"go`" AutomationProperties.Name=`"Go`">{{icon:x}}</ToggleButton>'"; Expected = $null }
+        @{ Case = 'a text alone'; Code = "`$xaml = '<Button x:Name=`"go`"><TextBlock Text=`"Go`"/></Button><Button Content=`"No`"/>'"; Expected = $null }
+        @{ Case = 'named by SetName, by its x:Name'; Code = "`$xaml = '<Button x:Name=`"go`">{{icon:x}}</Button>'`n[System.Windows.Automation.AutomationProperties]::SetName(`$root.FindName('go'), 'Go')"; Expected = $null }
+        @{ Case = 'named by SetName, by its variable'; Code = "`$go = [System.Windows.Markup.XamlReader]::Parse('<Button>{{icon:x}}</Button>')`n[System.Windows.Automation.AutomationProperties]::SetName(`$go, 'Go')"; Expected = $null }
+        @{ Case = 'named by a …SpokenName function'; Code = "`$xaml = '<Button x:Name=`"go`">{{icon:x}}</Button>'`nfunction Set-PageSpokenName { foreach (`$id in 'go') { } }"; Expected = $null }
+    ) {
+        Find-UnnamedIconButton (ConvertTo-ParsedScript 'Sample.ps1' $Code) | Should -Be $Expected
+    }
+
+    It 'Find-UnnamedTemplateColumn: <Case>' -ForEach @(
+        @{ Case = 'no name'; Code = "`$xaml = '<DataGridTemplateColumn Header=`"Nom`"><DataGridTemplateColumn.CellTemplate/></DataGridTemplateColumn>'"
+           Expected = 'Sample.ps1:1: the cells of the column « Nom » have no name for a screen reader; set AutomationProperties.Name in its CellStyle' }
+        @{ Case = 'a name in its CellStyle'; Code = "`$xaml = '<DataGridTemplateColumn Header=`"Nom`"><DataGridTemplateColumn.CellStyle><Style><Setter Property=`"AutomationProperties.Name`" Value=`"{Binding Name}`"/></Style></DataGridTemplateColumn.CellStyle></DataGridTemplateColumn>'"; Expected = $null }
+        @{ Case = 'DhcpPage.ps1''s marker'; Code = "`$xaml = '<DataGridTemplateColumn Header=`"Nom`"><!--@CELL:Name@--></DataGridTemplateColumn>'"; Expected = $null }
+    ) {
+        Find-UnnamedTemplateColumn (ConvertTo-ParsedScript 'Sample.ps1' $Code) | Should -Be $Expected
+    }
+
+    It 'Find-RadioButtonClick: <Case>' -ForEach @(
+        @{ Case = 'found by name'; Code = "`$root.FindName('one').Add_Click({ })"; Expected = "Sample.ps1:2: a radio button's Click isn't raised by a screen reader or the arrow keys; use Add_Checked" }
+        @{ Case = 'by a variable'; Code = "`$one = `$root.FindName('one')`n`$one.Add_Click({ })"; Expected = "Sample.ps1:3: a radio button's Click isn't raised by a screen reader or the arrow keys; use Add_Checked" }
+        @{ Case = 'in a foreach of names'; Code = "foreach (`$id in 'one', 'two') { `$root.FindName(`$id).Add_Click({ }) }"; Expected = "Sample.ps1:2: a radio button's Click isn't raised by a screen reader or the arrow keys; use Add_Checked" }
+        @{ Case = 'its Checked'; Code = "`$root.FindName('one').Add_Checked({ })"; Expected = $null }
+        @{ Case = 'another button''s Click'; Code = "`$root.FindName('go').Add_Click({ })"; Expected = $null }
+    ) {
+        Find-RadioButtonClick (ConvertTo-ParsedScript 'Sample.ps1' "`$xaml = '<RadioButton x:Name=`"one`"/>'`n$Code") | Should -Be $Expected
+    }}
 
 Describe "The repo's files: encoding" {
     It '<Name> has one UTF-8 byte order mark and CRLF line endings' -ForEach $script:SourceFiles {
@@ -148,6 +205,20 @@ Describe "The repo's files: parameters" {
 
     It '<Name> keeps no data in a button''s Tag, its corner radius' -ForEach @($script:SourceFiles | Where-Object { $_.Path -notlike '*.psd1' }) {
         Find-ButtonTagData (Get-ParsedScript $Path) | Should -BeNullOrEmpty
+    }
+
+    It '<Name> hangs nothing on a radio button''s Click' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\*.ps1' }) {
+        Find-RadioButtonClick (Get-ParsedScript $Path) | Should -BeNullOrEmpty
+    }
+
+    It '<Name> has no more buttons without a name for a screen reader' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\*.ps1' }) {
+        $found = @(Find-UnnamedIconButton (Get-ParsedScript $Path))
+        $found.Count | Should -Be ([int]$script:UnnamedButtons[(Split-Path $Path -Leaf)]) -Because "these have none: $($found -join ' // ')"
+    }
+
+    It '<Name> has no more grid columns without a name for a screen reader' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\*.ps1' }) {
+        $found = @(Find-UnnamedTemplateColumn (Get-ParsedScript $Path))
+        $found.Count | Should -Be ([int]$script:UnnamedColumns[(Split-Path $Path -Leaf)]) -Because "these have none: $($found -join ' // ')"
     }
 
     # The UI tests' variables (Get-TestHook) count with the fake AD only: a file that read one itself would honour it on a

@@ -47,6 +47,7 @@ Repère needs no more rights than the console: each action works if your account
 | Users: delete from AD | *Delete* on these accounts, or *Delete User objects* on their OU; and *Delete subtree* for an account that holds objects (ActiveSync devices…). See [Deleting users](#deleting-users). |
 | Remote tools, Specifications, Restart | to be an administrator of the computer. Specifications and Remote PowerShell use WinRM, or DCOM. |
 | Next name with SCCM, Specifications read from SCCM | the Configuration Manager console on the computer Repère runs on, and read access to SCCM. |
+| DHCP, Network (DHCP) card | the RSAT DHCP Server tools on the computer Repère runs on, and the *DHCP Users* group on each server to read. See [DHCP](#dhcp). |
 
 ### WinRM
 
@@ -68,6 +69,19 @@ Restoring a deleted account takes more than deleting it: by default, only domain
 
 On the domain controller, each delete leaves event 4726 (*A user account was deleted*) in the Security log, and 5141 (*A directory service object was deleted*) when directory service changes auditing is on. The record Repère saves before each delete isn't an audit log: see the [guide](guide.md#delete-from-ad).
 
+### DHCP
+
+The **DHCP** page and the **Network (DHCP)** card in Properties read the servers with the *DhcpServer* PowerShell module. Repère changes nothing on the servers.
+
+- **Tools**: on the technician's computer, the RSAT DHCP Server tools, which provide the module: `Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`. Nothing to install on the servers.
+- **Rights**: reading is enough. The technician's account must be a member of the *DHCP Users* group on each server to read. Whether that's enough depends on the site: see the probe, below.
+- **Network**: the module reads the servers remotely over RPC, as the DHCP console does, not over WinRM: it calls the DHCP WMI provider on the technician's own computer (which comes with the RSAT tools), which calls the server. The firewall must let RPC through from the computer to each DHCP server (TCP 135 and the dynamic RPC ports). To check, run `Get-DhcpServerv4Scope -ComputerName SERVER-NAME` from the computer.
+- **Servers**: those AD authorizes as DHCP servers. A server that isn't there doesn't show.
+- **Load**: on demand only, nothing in the background or at intervals. On the page, one read at a time per server (the Properties card reads apart, with reads of its own), the servers side by side (four at most), and what was read is kept until **Refresh** (or F5 in Properties, for the card). A list of servers that couldn't be read is read again after 5 minutes, and a server that failed the card isn't asked again for 5 minutes. Each server of a failover pair gives its scopes (three small calls each); only a scope's leases and reservations are read through one of the two: the first by name that answers, the other only if it fails. Lease names are looked up in AD, 50 a query and per domain.
+- **Choice**: the servers added are kept in `parametres.json`, under `DhcpAdded`; a server new in AD is read only once added. When AD authorizes only one or two, they're all read.
+
+Check the read on site before you rely on it. `tools\Test-DhcpRead.ps1` is a single file, to copy to the computer and run as the technician: `pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1`. It only reads. It says how the module loads, what each authorized server answers (or its refusal), how long each read takes and which time limits would suit. It prints no server, address or name: numbers, durations and error codes, which can be pasted in a ticket. Read the output before you paste it. `-Server` reads one server only.
+
 ## Where Repère keeps its settings
 
 In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its own:
@@ -75,7 +89,7 @@ In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its 
 | File | Holds |
 |---|---|
 | `apparence.json` | the mode, the theme and your themes, the font, the text size, the density |
-| `parametres.json` | **Move to**, the SCCM site, the language, and the last version started, to show **What's new** once per update |
+| `parametres.json` | **Move to**, the SCCM site, the language, the DHCP servers added (`DhcpAdded`), and the last version started, to show **What's new** once per update |
 | `recherche.json` | the domain, the search type and the recent searches |
 | `redemarrage.json` | the delay and message of **Restart…** |
 | `motdepasse.json` | the password choice, how many words a generated password has, and the default password, encrypted for your Windows account |
@@ -100,4 +114,5 @@ The repository also holds what the zip doesn't:
 - `tests`: the unit tests (Pester) and the UI tests (`Test-RepereUI.ps1`);
 - `tests\Test-Changed.ps1`: runs only the unit tests of the files changed on the branch, and names the UI sessions that go through them (`-UI` runs them too). `tests\TestMap.psd1` says which tests go with each file;
 - `tests\Capture-Docs.ps1`: takes this documentation's screenshots again, in French and in English (`-Language en`);
+- `tools\Test-DhcpRead.ps1`: the DHCP read probe described above, tried on a sample DhcpServer module (`src\FakeAD\FakeDhcp.psm1`);
 - `tools\New-RepereRelease.ps1`: builds a release's zip and its notes, taken from the [changelog](../../CHANGELOG.md), in French. The version must also be in [CHANGELOG.en.md](../../CHANGELOG.en.md), which **What's new** shows in English.
