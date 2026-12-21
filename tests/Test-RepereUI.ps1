@@ -7425,7 +7425,7 @@ function Test-DhcpPage {
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp' }
     }
 
-    Invoke-Check 'DHCP: the scope Postes lists its leases and the counts, with the computer AD has for each' {
+    Invoke-Check 'DHCP: the scope Postes lists its leases and the counts' {
         param($problems)
         $grid = Find-Control 'dhcp_grid'
         # Every row counts, but only those in sight are there to read (virtualization).
@@ -7434,7 +7434,6 @@ function Test-DhcpPage {
         if ($total -ne 17) { $problems.Add("$total rows: $($rows[0..2] -join ' // ')") }
         $ord = @($rows | Where-Object { $_ -match '\| ORD-01 \|' })[0]
         if (-not $ord -or $ord -notmatch '10\.0\.1\.11' -or $ord -notmatch '00-15-5D-0A-12-01') { $problems.Add("ORD-01's row: $ord") }
-        if ($ord -and $ord -notmatch 'Postes') { $problems.Add("ORD-01's AD location isn't there: $ord") }
         $count = (Find-Control 'dhcp_count').Current.Name
         # Either of the pair: the one that answered first gave the rows.
         if ($count -notmatch '^17 baux · Postes · lu à \d\d:\d\d sur DHCP-0[12]$') { $problems.Add("the count says '$count'") }
@@ -7469,7 +7468,7 @@ function Test-DhcpPage {
         if (-not (Find-ShownControl 'dhcp_grid')) { $problems.Add('Baux does not bring the leases back') }
     }
 
-    Invoke-Check 'DHCP: Propriétés opens from a lease AD has a computer for, and not from one it has none for' {
+    Invoke-Check 'DHCP: Ouvrir l''ordinateur looks up the computer of a lease, and opens its Propriétés' {
         param($problems)
         Select-DhcpRow 'ORD-01'
         $null = Wait-Until { (Find-Control 'dhcp_open').Current.IsEnabled } 3 150

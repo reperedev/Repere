@@ -35,6 +35,7 @@ BeforeAll {
     $script:PageShown = ''
     function ConvertTo-Visibility([bool]$Visible) { if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed } }
     function Show-ActionNotice([string]$Title, [string]$Text, [string]$Details) { $script:Notices.Add($Text) }
+    function Show-ActionReport([string[]]$Lines, [string]$Title) { $script:Notices.Add("$Title | $($Lines -join ' / ')") }
     function Show-Page([string]$Name) { $script:PageShown = $Name }
     function Show-ComputerDetail($Computer, $Owner, $Icon) { $script:Opened.Add($Computer) }
     function Open-ButtonMenu($Button) {}
@@ -64,19 +65,16 @@ BeforeAll {
         $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Saved = @($script:AllServers); $page.Added = @($script:AllServers); $page.ChoiceRead = $false
         $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.Typed = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false
-        $page.Leases.NameRows = $null; $page.Reservations.NameRows = $null
-        $page.ADCache = @{}; $page.ADPending.Clear(); $page.ADProblems = @(); $page.ADBusy = $false; $page.ADWanted = $false
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFind = ''; $page.RailFocus = $null
         $page.SearchMemo = @{ Query = ''; ByScope = @{} }
-        $page.RowsAt = [datetime]::MinValue; $page.Timing = $null
-        if ($page.RowTimer) { $page.RowTimer.Stop() }
+        $page.RowsAt = [datetime]::MinValue; $page.ViewAt = [long]0; $page.Timing = $null
+        foreach ($timer in $page.RowTimer, $page.ViewTimer) { if ($timer) { $timer.Stop() } }
         if ($page.Root) {
             $page.Root.FindName('dhcp_query').Clear()
             $page.Root.FindName('dhcp_filter').Clear()
             # The toggle and the grid too, when the test before left them on Réservations: Mode alone, set above, doesn't change them.
             if ($page.Root.FindName('dhcp_mode_reservations').IsChecked) { $page.Mode = 'Reservations' }
             Set-DhcpMode 'Leases'
-            Update-DhcpADNote
             # Clearing the boxes started the pauses before a search and a filter: not wanted.
             foreach ($timer in $page.SearchTimer, $page.FilterTimer) { $timer.Stop() }
             Update-PageColumn $page.Leases
@@ -86,14 +84,16 @@ BeforeAll {
     }
 
     function Wait-DhcpPage([int]$Seconds = 60) {
-        # Until nothing is being read or asked of AD (the timer of the real window does what this loop does).
+        # Until nothing is being read (the timers of the real window do what this does: the reads that ended, and the redraw
+        # that was put off while others were still to come).
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         do {
             Start-Sleep -Milliseconds 100
             Complete-BackgroundRead
-        } while ($watch.Elapsed.TotalSeconds -lt $Seconds -and ($script:DhcpPage.ListReading -or @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count -or $script:DhcpPage.ADPending.Count -or $script:BackgroundReadList.Count))
+        } while ($watch.Elapsed.TotalSeconds -lt $Seconds -and ($script:DhcpPage.ListReading -or @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count -or $script:BackgroundReadList.Count))
         Start-Sleep -Milliseconds 100
         Complete-BackgroundRead
+        if ($script:DhcpPage.ViewTimer -and $script:DhcpPage.ViewTimer.IsEnabled) { Update-DhcpViewLate }
     }
 
     function New-TestLeaseRow([string]$Address, [string]$HostName, [string]$ClientId, [string]$State = 'Active', $Expires = $script:Now.AddDays(3), [string]$Server = 'dhcp-01.demo.local', [string]$ScopeName = 'Postes') {
@@ -130,11 +130,11 @@ BeforeAll {
 
 AfterAll {
     # The page's timers (the search's pause, the filter's) stopped: a later file's tests pump the dispatcher, which would tick them.
-    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer) { if ($timer) { $timer.Stop() } }
+    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
     # A tick already queued when its timer stopped still runs once the dispatcher is pumped, by whichever file does it next, in
     # its own state: it runs here, where the page is.
     [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
-    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer) { if ($timer) { $timer.Stop() } }
+    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.RowTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
     foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
     Clear-DhcpCache
     Remove-Module FakeDhcp -Force -ErrorAction Ignore
@@ -611,14 +611,6 @@ Describe 'Baux and Réservations keep their own filtering up to date, and what A
         Wait-DhcpPage
     }
 
-    It 'Looks for no name in an empty grid, and raises no error for it (strict mode lists those that are caught too)' {
-        $pending = [System.Collections.Generic.HashSet[string]]::new()
-        $before = $Error.Count
-        (Get-DhcpNameRow @()).Count | Should -Be 0
-        @(Get-DhcpADName @() @{} $pending).Count | Should -Be 0
-        $Error.Count | Should -Be $before
-    }
-
     It 'An exact address reads only the scope that can hold it, and a name reads them all' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -823,84 +815,89 @@ Describe 'The grid''s rows during a search: at most once a second, at once other
     }
 }
 
-Describe 'AD''s names in the rows' {
-    BeforeEach { $script:Rows = @((New-TestLeaseRow '10.0.1.11' 'ord-01.demo.local' '00-15-5d-0a-12-01'), (New-TestLeaseRow '10.0.1.12' 'ORD-01' '00-15-5d-0a-12-02'), (New-TestLeaseRow '10.0.1.13' '' '00-15-5d-0a-12-03'), (New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04')) }
+Describe 'The page drawn again as a search''s scopes come in: at most four times a second' {
+    BeforeAll {
+        if (-not $script:DhcpPage.Root) { Initialize-DhcpPage ([System.Windows.Controls.ContentControl]::new()) }
+        function Start-TestScopeRead([int]$Count, [string]$Query = 'ord') {
+            # $Count scopes of one server in line, the first being read, the page's state set by hand; their items.
+            $page = $script:DhcpPage
+            $page.Added = @('dhcp-01.demo.local')
+            $page.Servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local' })
+            $page.Query = $Query
+            $script:Views = 0
+            foreach ($i in 1..$Count) {
+                $item = @{ Key = "scope|dhcp-01.demo.local|10.0.$i.0"; Kind = 'Scope'; Target = 'dhcp-01.demo.local'; Why = 'Search'; Epoch = $page.Epoch; Server = 'dhcp-01.demo.local'; ScopeId = "10.0.$i.0"; ScopeName = "Etendue-$i"; Partner = '' }
+                $null = Add-DhcpQueueItem $page.Queue $item
+                $item
+            }
+            $null = Get-DhcpQueueStart $page.Queue
+        }
+        function Complete-TestScopeRead($Item) { Complete-DhcpRead $Item (New-TestScopeRead 'dhcp-01.demo.local' $Item.ScopeId) $null $false }
+        function Set-TestJustDrawn {
+            # As if the page was drawn just now, however slow this machine is: 10 seconds ahead.
+            $script:DhcpPage.ViewAt = [System.Diagnostics.Stopwatch]::GetTimestamp() + 10 * [System.Diagnostics.Stopwatch]::Frequency
+        }
+    }
+    BeforeEach {
+        Reset-DhcpPage
+        $script:Works = 0
+        Mock Start-DhcpItemRead {}
+        Mock Update-DhcpWork { $script:Works++ }
+        Mock Update-DhcpGroup {}
+        # What Update-DhcpView does of the pace, without drawing.
+        Mock Update-DhcpView { $script:Views++; $script:DhcpPage.ViewTimer.Stop(); $script:DhcpPage.ViewAt = [System.Diagnostics.Stopwatch]::GetTimestamp() }
+    }
+    AfterEach { Reset-DhcpPage }
 
-    It 'Asks for each name once whatever its case, and never for a lease with no name' {
-        $names = @(Get-DhcpADName $script:Rows @{} ([System.Collections.Generic.HashSet[string]]::new()))
-        $names.Count | Should -Be 2 -Because 'a bare ORD-01 is asked for in the DHCP server''s domain, which makes it ord-01.demo.local'
-        $names | Should -Contain 'ord-04.demo.local'
-        @($names | Where-Object { $_ -eq 'ord-01.demo.local' }).Count | Should -Be 1
+    It 'Starts the server''s next read, and works out what''s to read again for a server''s read only' {
+        $items = @(Start-TestScopeRead 3)
+        Complete-TestScopeRead $items[0]
+        $script:Works | Should -Be 0 -Because 'a scope''s read gives nothing more to read'
+        $script:DhcpPage.Queue.Servers['dhcp-01.demo.local'].Running.Key | Should -Be $items[1].Key
+        Should -Invoke Start-DhcpItemRead -Times 1 -Exactly
+        Complete-DhcpRead @{ Key = 'server|dhcp-02.demo.local'; Kind = 'Server'; Target = 'dhcp-02.demo.local'; Why = 'Server'; Epoch = $script:DhcpPage.Epoch } (New-DhcpServerRead 'dhcp-02.demo.local' '') $null $false
+        $script:Works | Should -Be 1 -Because 'its scopes may be ones to read'
     }
 
-    It 'Asks for a bare name in the domain of the server that gave it, so the same name on two domains is two names' {
-        $north = New-TestLeaseRow '10.5.1.20' 'ORD-01' '00-15-5d-0a-12-20' 'Active' $script:Now.AddDays(3) 'dhcp-nord.nord.demo.local'
-        $names = @(Get-DhcpADName @($script:Rows[1], $north) @{} ([System.Collections.Generic.HashSet[string]]::new()))
-        $names.Count | Should -Be 2
-        $names | Should -Contain 'ORD-01.nord.demo.local'
+    It 'Draws the first arrival at once, leaves those that follow to the timer, and draws the last at once' {
+        $items = @(Start-TestScopeRead 4)
+        Complete-TestScopeRead $items[0]
+        $script:Views | Should -Be 1
+        Set-TestJustDrawn
+        Complete-TestScopeRead $items[1]
+        Complete-TestScopeRead $items[2]
+        $script:Views | Should -Be 1 -Because 'it was drawn a moment ago and a scope is still to come'
+        $script:DhcpPage.ViewTimer.IsEnabled | Should -BeTrue
+        Complete-TestScopeRead $items[3]
+        $script:Views | Should -Be 2 -Because 'nothing more is to come'
+        $script:DhcpPage.ViewTimer.IsEnabled | Should -BeFalse
     }
 
-    It 'Leaves out the names AD answered and those it is being asked, whatever their case' {
-        $pending = [System.Collections.Generic.HashSet[string]]::new()
-        $null = $pending.Add('ORD-04.demo.local')
-        $names = @(Get-DhcpADName $script:Rows @{ 'ord-01.demo.local' = @{} } $pending)
-        $names.Count | Should -Be 0
-        $pending.Clear()
-        $names = @(Get-DhcpADName $script:Rows @{} $pending)
-        $names.Count | Should -Be 2
-        $null = $pending.Add('ord-04.demo.local')
-        @(Get-DhcpADName $script:Rows @{} $pending) | Should -Be 'ord-01.demo.local'
+    It 'Draws again a quarter of a second after the last time, and with the timer' {
+        $items = @(Start-TestScopeRead 4)
+        $script:DhcpPage.ViewAt = [System.Diagnostics.Stopwatch]::GetTimestamp() - [long]([System.Diagnostics.Stopwatch]::Frequency * 0.25)
+        Complete-TestScopeRead $items[0]
+        $script:Views | Should -Be 1
+        Set-TestJustDrawn
+        Complete-TestScopeRead $items[1]
+        $script:DhcpPage.ViewTimer.IsEnabled | Should -BeTrue
+        Update-DhcpViewLate
+        $script:Views | Should -Be 2
+        $script:DhcpPage.ViewTimer.IsEnabled | Should -BeFalse
     }
 
-    It 'Works out the name of a row that has no LookupName (a hand-made one), as Get-DhcpRowName does' {
-        $row = [pscustomobject]@{ Name = 'ORD-09'; HostName = 'ord-09'; ADKind = '' }
-        @(Get-DhcpADName @($row, $script:Rows[0]) @{} ([System.Collections.Generic.HashSet[string]]::new())).Count | Should -Be 2
-        @(Get-DhcpADName @() @{} ([System.Collections.Generic.HashSet[string]]::new())).Count | Should -Be 0
+    It 'Draws the scope shown at once, whatever else is being read' {
+        $items = @(Start-TestScopeRead 4 '')
+        $script:DhcpPage.Selected = 'dhcp-01.demo.local|10.0.2.0'
+        Set-TestJustDrawn
+        Complete-TestScopeRead $items[0]
+        $script:Views | Should -Be 0 -Because 'another scope, which Actualiser reads again'
+        Complete-TestScopeRead $items[1]
+        $script:Views | Should -Be 1
     }
+}
 
-    It 'Indexes the rows to look up by name, whatever its case, and leaves out those looked up and those with no name' {
-        $script:Rows[3].ADKind = 'Absent'
-        $index = Get-DhcpNameRow $script:Rows
-        $index.Count | Should -Be 1
-        $index['ORD-01.DEMO.LOCAL'].Count | Should -Be 2
-        $index.ContainsKey('ord-04.demo.local') | Should -BeFalse
-    }
-
-    It 'Fills the rows from the answers, in the Text the filters read too, and says how many' {
-        $cache = @{ 'ord-01.demo.local' = [pscustomobject]@{ Name = 'ord-01.demo.local'; ADKind = 'Found'; ADText = 'Postes › Accueil'; ADComputer = [pscustomobject]@{ Name = 'ORD-01' } } }
-        Set-DhcpADMatch (Get-DhcpNameRow $script:Rows) $cache | Should -Be 2 -Because 'both rows are the one name'
-        $script:Rows[0].ADKind | Should -Be 'Found'
-        $script:Rows[0].ADText | Should -Be 'Postes › Accueil'
-        $script:Rows[0].ADComputer.Name | Should -Be 'ORD-01'
-        $script:Rows[0].Text | Should -Match 'postes › accueil'
-        foreach ($row in $script:Rows) { $row.Text | Should -BeExactly (Get-DhcpRowText $row) -Because 'adding the location to the Text is what working it out again gives' }
-        $script:Rows[1].ADKind | Should -Be 'Found'
-        $script:Rows[3].ADKind | Should -Be '' -Because 'its name is not the one answered'
-    }
-
-    It 'Fills only the rows of the names named, when it is told which AD has just answered' {
-        $found = { param($n) [pscustomobject]@{ Name = $n; ADKind = 'Found'; ADText = "où $n"; ADComputer = $null } }
-        $cache = @{ 'ord-01.demo.local' = (& $found 'ord-01.demo.local'); 'ord-04.demo.local' = (& $found 'ord-04.demo.local') }
-        $index = Get-DhcpNameRow $script:Rows
-        Set-DhcpADMatch $index $cache ([string[]]@('ORD-04.demo.local')) | Should -Be 1
-        $script:Rows[3].ADKind | Should -Be 'Found'
-        $script:Rows[0].ADKind | Should -Be '' -Because 'AD hasn''t just answered for it'
-        Set-DhcpADMatch $index $cache ([string[]]@()) | Should -Be 0
-        Set-DhcpADMatch $index $cache | Should -Be 2 -Because 'with no names named, every name on show that AD answered is filled'
-    }
-
-    It 'Does not touch a row already looked up, nor one with no name to look up' {
-        $script:Rows[0].ADKind = 'Absent'
-        $script:Rows[0].ADText = 'Absent d''AD'
-        $cache = @{ 'ord-01.demo.local' = [pscustomobject]@{ Name = 'x'; ADKind = 'Found'; ADText = 'ailleurs'; ADComputer = $null } }
-        Set-DhcpADMatch (Get-DhcpNameRow $script:Rows) $cache | Should -Be 1
-        $script:Rows[0].ADText | Should -Be 'Absent d''AD'
-        $script:Rows[1].ADText | Should -Be 'ailleurs'
-        $script:Rows[2].ADKind | Should -Be 'None'
-        Set-DhcpADMatch (Get-DhcpNameRow $script:Rows) @{} | Should -Be 0
-        Set-DhcpADMatch $null $cache | Should -Be 0
-    }
-
+Describe 'What the grid needs of a row' {
     It 'Has in a row from the builder what the grid needs: its Text, and Late and Never for the Expire column' {
         $past = New-TestLeaseRow '10.0.1.20' 'vieux' '00-15-5d-0a-12-20' 'Expired' $script:Now.AddDays(-30)
         $never = New-TestLeaseRow '10.0.1.21' 'fixe' '00-15-5d-0a-12-21' 'ActiveReservation' $null
@@ -995,7 +992,7 @@ Describe 'The page built offscreen' {
         'dhcp_main', 'dhcp_message', 'dhcp_message_text', 'dhcp_message_refresh', 'dhcp_query', 'dhcp_query_clear', 'dhcp_rail', 'dhcp_rail_footer', 'dhcp_refresh',
         'dhcp_title', 'dhcp_subtitle', 'dhcp_selection', 'dhcp_strip', 'dhcp_strip_leases', 'dhcp_strip_reserved', 'dhcp_strip_free', 'dhcp_strip_percent',
         'dhcp_mode_leases', 'dhcp_mode_reservations', 'dhcp_open', 'dhcp_copy', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters',
-        'dhcp_filter', 'dhcp_grid', 'dhcpr_grid', 'dhcp_empty', 'dhcp_empty_text', 'dhcp_count', 'dhcp_time', 'dhcpr_time', 'dhcp_ad_note',
+        'dhcp_filter', 'dhcp_grid', 'dhcpr_grid', 'dhcp_empty', 'dhcp_empty_text', 'dhcp_count', 'dhcp_time', 'dhcpr_time',
         'dhcp_menu_open', 'dhcp_menu_copy_ip', 'dhcp_menu_copy_mac', 'dhcp_menu_copy_name', 'dhcp_menu_copy_rows',
         'dhcpr_menu_open', 'dhcpr_menu_copy_ip', 'dhcpr_menu_copy_mac', 'dhcpr_menu_copy_name', 'dhcpr_menu_copy_rows'
     ) { $script:Root.FindName($_) | Should -Not -BeNullOrEmpty -Because "$_ is named in the page" }
@@ -1006,18 +1003,18 @@ Describe 'The page built offscreen' {
 
     It 'Has the leases'' columns, Serveur and Étendue and the hidden ones apart' {
         $headers = @($script:Root.FindName('dhcp_grid').Columns | ForEach-Object { [string]$_.Header })
-        $headers | Should -Be 'État', 'Nom', 'Adresse IP', 'Adresse MAC', 'Expire', "Nom d'hôte", 'Description', 'Emplacement AD', 'Serveur', 'Étendue'
+        $headers | Should -Be 'État', 'Nom', 'Adresse IP', 'Adresse MAC', 'Expire', "Nom d'hôte", 'Description', 'Serveur', 'Étendue'
         $keys = $script:DhcpPage.Leases.Columns.ByKey.Keys
-        @($keys) | Should -Be 'StateText', 'Name', 'AddressKey', 'MacKey', 'Expires', 'HostName', 'Description', 'ADText', 'Server', 'ScopeName'
+        @($keys) | Should -Be 'StateText', 'Name', 'AddressKey', 'MacKey', 'Expires', 'HostName', 'Description', 'Server', 'ScopeName'
         $shown = @($script:DhcpPage.Leases.Columns.Shown.Keys | Where-Object { $script:DhcpPage.Leases.Columns.Shown[$_] } | Sort-Object)
-        $shown | Should -Be 'AddressKey', 'ADText', 'Expires', 'MacKey', 'Name', 'StateText' -Because 'AD is shown by default, the rest on request'
+        $shown | Should -Be 'AddressKey', 'Expires', 'MacKey', 'Name', 'StateText' -Because 'the rest is on request'
     }
 
     It 'Has the reservations'' columns' {
         $headers = @($script:Root.FindName('dhcpr_grid').Columns | ForEach-Object { [string]$_.Header })
-        $headers | Should -Be 'État', 'Nom', 'Adresse IP', 'Adresse MAC', 'Description', 'Emplacement AD', 'Serveur', 'Étendue'
+        $headers | Should -Be 'État', 'Nom', 'Adresse IP', 'Adresse MAC', 'Description', 'Serveur', 'Étendue'
         $shown = @($script:DhcpPage.Reservations.Columns.Shown.Keys | Where-Object { $script:DhcpPage.Reservations.Columns.Shown[$_] } | Sort-Object)
-        $shown | Should -Be 'AddressKey', 'ADText', 'Description', 'MacKey', 'Name', 'StateText'
+        $shown | Should -Be 'AddressKey', 'Description', 'MacKey', 'Name', 'StateText'
     }
 
     It 'Sorts the addresses by their key, not as text' {
@@ -1205,46 +1202,40 @@ Describe 'The search time: where it went' {
         @(Get-DhcpTimingServer $script:TimingGroups (Get-TestAll $script:TimingGroups) $failed '' $script:PostesKey @{})[0].Failed | Should -BeTrue
     }
 
-    It 'Get-DhcpTimingTable: the other pages'' table, with DHCP, Étendues and the rows of the grid shown, and AD once it''s done' {
+    It 'Get-DhcpTimingTable: the other pages'' table, with DHCP, Étendues and the rows of the grid shown' {
         $timing = @{
-            Grid = 85; AD = 56; ADCount = 1
+            Grid = 85
             Servers = @(
                 [pscustomobject]@{ Name = 'DHCP-01 ⇄ DHCP-02'; At = 120; Scopes = 4; Leases = 12; Reservations = 1; Failed = $false }
                 [pscustomobject]@{ Name = 'DHCP-03'; At = $null; Scopes = 0; Leases = 0; Reservations = 0; Failed = $true }
                 [pscustomobject]@{ Name = 'DHCP-NORD'; At = $null; Scopes = 2; Leases = 3; Reservations = 0; Failed = $false }
             )
         }
-        $table = Get-DhcpTimingTable $timing 'Leases' $true
+        $table = Get-DhcpTimingTable $timing 'Leases'
         $table.Columns | Should -Be 'DHCP', 'Étendues', 'Baux'
         $table.Domains[0].Cells | Should -Be '120 ms', '4', '12'
         $table.Domains[1].Cells | Should -Be 'illisible', '0', '0'
         $table.Domains[2].Cells | Should -Be 'en mémoire', '2', '3'
         $table.Grid | Should -Be '85 ms'
-        $table.Extra[0].Name | Should -Be 'Emplacement AD'
-        $table.Extra[0].Text | Should -Be '56 ms'
         $table.Lines | Should -Be @(
             'DHCP-01 ⇄ DHCP-02 : DHCP 120 ms, étendues : 4, baux : 12'
             'DHCP-03 : DHCP illisible, étendues : 0, baux : 0'
             'DHCP-NORD : DHCP en mémoire, étendues : 2, baux : 3'
             'Grille : 85 ms'
-            'Emplacement AD : 56 ms'
         )
-        $reservations = Get-DhcpTimingTable $timing 'Reservations' $false
+        $reservations = Get-DhcpTimingTable $timing 'Reservations'
         $reservations.Columns[2] | Should -Be 'Réservations'
         $reservations.Domains[0].Cells[2] | Should -Be '1'
-        @($reservations.Extra).Count | Should -Be 0 -Because 'AD''s lookup is still under way'
         $reservations.Lines[-1] | Should -Be 'Grille : 85 ms'
         $reservations.Lines[0] | Should -Be 'DHCP-01 ⇄ DHCP-02 : DHCP 120 ms, étendues : 4, réservations : 1'
-        $timing.ADCount = 0
-        @((Get-DhcpTimingTable $timing 'Leases' $true).Extra).Count | Should -Be 0 -Because 'AD wasn''t asked'
     }
 
-    It 'New-SearchTimingTip draws the extra lines under the grid''s' {
-        $table = Get-DhcpTimingTable @{ Grid = 85; AD = 56; ADCount = 1; Servers = @([pscustomobject]@{ Name = 'DHCP-03'; At = 10; Scopes = 1; Leases = 1; Reservations = 0; Failed = $false }) } 'Leases' $true
+    It 'New-SearchTimingTip draws it, the grid''s time last' {
+        $table = Get-DhcpTimingTable @{ Grid = 85; Servers = @([pscustomobject]@{ Name = 'DHCP-03'; At = 10; Scopes = 1; Leases = 1; Reservations = 0; Failed = $false }) } 'Leases'
         $grid = (New-SearchTimingTip $table).Content
         $texts = @($grid.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] } | ForEach-Object Text)
-        $texts[-2..-1] | Should -Be 'Emplacement AD', '56 ms'
-        $grid.RowDefinitions.Count | Should -Be 5 -Because 'the header, the line, the rule, the grid and AD'
+        $texts[-2..-1] | Should -Be 'Grille', '85 ms'
+        $grid.RowDefinitions.Count | Should -Be 4 -Because 'the header, the line, the rule and the grid'
     }
 }
 
@@ -1322,7 +1313,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_count').Text | Should -BeExactly 'Wi-Fi invités'
     }
 
-    It 'Reads the scope chosen once, and shows its leases with their AD location, the strip and the counts' {
+    It 'Reads the scope chosen once, and shows its leases, the strip and the counts' {
         Enter-DhcpPage
         Wait-DhcpPage
         @(Get-RowName).Count | Should -Be 17
@@ -1336,52 +1327,23 @@ Describe 'The page end to end, on the fake servers' {
         $from = if ($read.PSObject.Properties['From']) { $read.From } else { $read.Server }
         $from | Should -BeIn 'dhcp-01.demo.local', 'dhcp-02.demo.local'
         $script:Root.FindName('dhcp_count').Text | Should -BeExactly "17 baux · Postes · lu à $($read.ReadAt.ToString('HH:mm')) sur $(Get-DhcpShortName $from)"
-        $rows = @($script:DhcpPage.Leases.Rows)
-        $ord = @($rows | Where-Object { $_.Name -eq 'ORD-01' })[0]
-        $ord.ADKind | Should -Be 'Found'
-        $ord.ADText | Should -BeExactly 'demo.local/Postes'
-        $ord.ADComputer.DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
-        @($rows | Where-Object { $_.ADKind -eq '' }).Count | Should -Be 0 -Because 'AD has answered for every name'
+        @($script:DhcpPage.Leases.Rows | Where-Object { $_.Name -eq 'ORD-01' })[0].IPAddress | Should -Be '10.0.1.11'
     }
 
-    It 'Asks AD on the search runspaces, once for all the names, and not again for names it answered' {
+    It 'Asks AD nothing about the rows: not for a scope, Baux, Réservations, a search nor Actualiser' {
         $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'ad-calls.log'
-        $calls = { if (Test-Path $env:REPERE_FAKEAD_LOG) { @(Get-Content $env:REPERE_FAKEAD_LOG | ConvertFrom-Json | Where-Object Command -EQ 'Get-ADComputer').Count } else { 0 } }
         Enter-DhcpPage
         Wait-DhcpPage
-        $script:DhcpPage.ADCache.ContainsKey('ord-01.demo.local') | Should -BeTrue -Because 'the cache finds a name whatever its case'
-        $script:DhcpPage.ADCache.ContainsKey('ORD-01.DEMO.LOCAL') | Should -BeTrue
-        $before = & $calls
-        $before | Should -BeGreaterThan 0
-        $before | Should -BeLessOrEqual 2 -Because 'one query for each domain, for every name at once'
-        $names = $script:DhcpPage.ADCache.Count
         Set-DhcpMode 'Reservations'
-        Wait-DhcpPage
         Set-DhcpMode 'Leases'
+        $script:Root.FindName('dhcp_query').Text = 'ord'
+        Start-DhcpSearch
         Wait-DhcpPage
-        & $calls | Should -Be $before -Because 'the names were answered: Baux and Réservations ask nothing'
-        $script:DhcpPage.ADCache.Count | Should -Be $names
-        $script:DhcpPage.ADPending.Count | Should -Be 0
-    }
-
-    It 'Fills the rows of both grids when AD answers, whichever is shown: Baux, Réservations, Baux before it does' {
-        $env:REPERE_FAKEAD_SLOW = 'demo.local=1500'
-        try {
-            Enter-DhcpPage
-            $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            while (-not @($script:DhcpPage.Leases.Rows).Count -and $watch.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 50; Complete-BackgroundRead }
-            @($script:DhcpPage.Leases.Rows).Count | Should -Be 17
-            $script:DhcpPage.ADBusy | Should -BeTrue -Because 'the lookup of the leases'' names is still under way'
-            Set-DhcpMode 'Reservations'
-            Wait-DhcpPage
-            Set-DhcpMode 'Leases'
-            Wait-DhcpPage
-        }
-        finally { Remove-Item Env:\REPERE_FAKEAD_SLOW -ErrorAction Ignore }
-        @($script:DhcpPage.Leases.Rows | Where-Object { $_.ADKind -eq '' -and $_.LookupName }).Count | Should -Be 0 -Because 'AD answered while the reservations were shown'
-        @($script:DhcpPage.Reservations.Rows | Where-Object { $_.ADKind -eq '' -and $_.LookupName }).Count | Should -Be 0 -Because 'their names were asked when they came on show'
-        @($script:DhcpPage.Leases.Rows | Where-Object { $_.Name -eq 'ORD-01' })[0].ADKind | Should -Be 'Found'
-        $script:DhcpPage.ADPending.Count | Should -Be 0
+        @($script:DhcpPage.Leases.Rows).Count | Should -BeGreaterThan 3
+        Invoke-DhcpRefresh
+        Wait-DhcpPage
+        $calls = @(if (Test-Path $env:REPERE_FAKEAD_LOG) { Get-Content $env:REPERE_FAKEAD_LOG | ConvertFrom-Json | Where-Object Command -EQ 'Get-ADComputer' })
+        $calls.Count | Should -Be 0
     }
 
     It 'Shows the reservations of the scope with Baux and Réservations' {
@@ -1444,8 +1406,7 @@ Describe 'The page end to end, on the fake servers' {
         $time.ToolTip | Should -BeOfType [System.Windows.Controls.ToolTip]
         $lines = & $help $time
         $lines[0] | Should -Match "^DHCP-01 ⇄ DHCP-02 : DHCP $ms, étendues : 1, baux : 17$" -Because 'the scope chosen, read after its servers'
-        $lines[-2] | Should -Match "^Grille : $ms$"
-        $lines[-1] | Should -Match "^Emplacement AD : $ms$" -Because 'AD answered for the leases'' names'
+        $lines[-1] | Should -Match "^Grille : $ms$"
         # A whole address: the scope that can hold it was read already, the refused server is said, Nord isn't looked in.
         $script:Root.FindName('dhcp_query').Text = '10.0.1.11'
         Start-DhcpSearch
@@ -1453,7 +1414,7 @@ Describe 'The page end to end, on the fake servers' {
         $time.Text | Should -Match "^· en $ms$"
         $lines = & $help $time
         $lines[0..1] | Should -Be 'DHCP-01 ⇄ DHCP-02 : DHCP en mémoire, étendues : 1, baux : 1', 'DHCP-03 : DHCP illisible, étendues : 0, baux : 0'
-        $lines.Count | Should -Be 3 -Because 'the name found was already known to AD: no lookup, no AD line'
+        $lines.Count | Should -Be 3 -Because 'the two groups, then the grid'
         # Any other text: every scope, those not read yet are read for it.
         $script:Root.FindName('dhcp_query').Text = 'ord'
         Start-DhcpSearch
@@ -1760,24 +1721,64 @@ Describe 'The page end to end, on the fake servers' {
         @($script:Root.FindName('dhcp_rail').Children[0].Children[0].Children | Where-Object { $_ -is [System.Windows.Controls.Button] }).Count | Should -Be 0 -Because 'no Retirer'
         Get-RailScope | Should -Contain 'Wi-Fi invités'
     }
-    It 'Opens the computer behind a row AD has, and only that one' {
+
+    It 'Ouvrir l''ordinateur looks up the computer of the row selected, that one only, and opens it' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'ad-open.log'
+        $grid = $script:Root.FindName('dhcp_grid')
+        $rows = $script:DhcpPage.Leases.Rows
+        $grid.SelectedItem = @($rows | Where-Object { $_.Name -eq 'ORD-01' })[0]
+        foreach ($name in 'dhcp_open', 'dhcp_menu_open') { $script:Root.FindName($name).IsEnabled | Should -BeTrue -Because $name }
+        Open-DhcpComputer
+        # Asked again before AD has answered (a double-click, then the button): one lookup, one window.
+        Open-DhcpComputer
+        $script:Opened.Count | Should -Be 0 -Because 'the window stays usable while AD is asked'
+        Wait-DhcpPage
+        $script:Opened.Count | Should -Be 1
+        $script:Opened[0].DistinguishedName | Should -BeExactly 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+        $calls = @(Get-Content $env:REPERE_FAKEAD_LOG | ConvertFrom-Json | Where-Object Command -EQ 'Get-ADComputer')
+        $calls.Count | Should -Be 1
+        $calls[0].Filter | Should -BeExactly 'Name -eq ''ord-01'' -or SamAccountName -eq ''ord-01$'''
+        # Without a name, or with several rows or none: nothing to look up.
+        $grid.SelectedItem = @($rows | Where-Object { -not $_.LookupName })[0]
+        $script:Root.FindName('dhcp_open').IsEnabled | Should -BeFalse
+        Open-DhcpComputer
+        $grid.SelectedItems.Clear()
+        $script:Root.FindName('dhcp_selection').Text | Should -Be 'Aucune sélection'
+        foreach ($row in $rows[0..1]) { $null = $grid.SelectedItems.Add($row) }
+        $script:Root.FindName('dhcp_open').IsEnabled | Should -BeFalse
+        Open-DhcpComputer
+        Wait-DhcpPage
+        $script:Opened.Count | Should -Be 1
+    }
+
+    It 'Ouvrir l''ordinateur says so when AD has no computer of that name, and why when AD can''t be asked' {
         Enter-DhcpPage
         Wait-DhcpPage
         $grid = $script:Root.FindName('dhcp_grid')
-        $withAD = @($script:DhcpPage.Leases.Rows | Where-Object { $_.ADComputer })[0]
-        $without = @($script:DhcpPage.Leases.Rows | Where-Object { -not $_.ADComputer })[0]
-        $grid.SelectedItem = $withAD
-        $script:Root.FindName('dhcp_open').IsEnabled | Should -BeTrue
-        $script:Root.FindName('dhcp_menu_open').IsEnabled | Should -BeTrue
+        $row = @($script:DhcpPage.Leases.Rows | Where-Object { $_.Name -eq 'ORD-01' })[0]
+        $row.Name = 'LAPTOP-3F9K2'
+        $row.LookupName = 'laptop-3f9k2.demo.local'
+        $grid.SelectedItem = $row
         Open-DhcpComputer
-        $script:Opened.Count | Should -Be 1
-        $script:Opened[0] | Should -Be $withAD.ADComputer
-        $grid.SelectedItem = $without
-        $script:Root.FindName('dhcp_open').IsEnabled | Should -BeFalse
+        Wait-DhcpPage
+        $script:Notices[-1] | Should -BeExactly '✖ LAPTOP-3F9K2 : aucun ordinateur de ce nom dans l''AD'
+        $row.Name = 'ORD-01'
+        $row.LookupName = 'ord-01.demo.local'
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        try {
+            Open-DhcpComputer
+            Wait-DhcpPage
+        }
+        finally { Remove-Item Env:\REPERE_FAKEAD_UNREACHABLE -ErrorAction Ignore }
+        $script:Notices[-1] | Should -Match '^Ouvrir l''ordinateur \| ✖ ORD-01 : .+'
+        $script:Notices[-1] | Should -Not -Match 'aucun ordinateur' -Because 'AD didn''t say it has none'
+        $script:Opened.Count | Should -Be 0
+        # And it can be asked again.
         Open-DhcpComputer
+        Wait-DhcpPage
         $script:Opened.Count | Should -Be 1
-        $grid.SelectedItems.Clear()
-        $script:Root.FindName('dhcp_selection').Text | Should -Be 'Aucune sélection'
     }
 
     It 'Copies the address, the MAC and the name of the rows selected, one a line, and says so' {
@@ -1818,7 +1819,7 @@ Describe 'The page end to end, on the fake servers' {
         @(Get-Clipboard) | Should -BeExactly ' =1+1' -Because 'a leading space: Excel takes it as text'
     }
 
-    It 'Exports what is shown, named after the scope, with the address as shown and the AD location' {
+    It 'Exports what is shown, named after the scope, with the address as shown' {
         Enter-DhcpPage
         Wait-DhcpPage
         $env:REPERE_FAKEAD = '1'
@@ -1833,7 +1834,6 @@ Describe 'The page end to end, on the fake servers' {
             $rows.Count | Should -Be 17
             $rows[0].PSObject.Properties.Name | Should -Contain 'Adresse IP'
             $rows[0].'Adresse IP' | Should -Match '^10\.0\.1\.\d+$'
-            $rows[0].PSObject.Properties.Name | Should -Contain 'Emplacement AD'
             $rows[0].PSObject.Properties.Name | Should -Not -Contain 'Serveur' -Because 'a column hidden stays out of the file'
             # Expire as a date, as the other pages export theirs; empty for the reserved computer's lease, which never ends.
             @($rows | Where-Object { $_.Expire -notmatch '^(\d{4}-\d\d-\d\d \d\d:\d\d)?$' }).Count | Should -Be 0
@@ -1991,16 +1991,6 @@ Describe 'The page end to end, on the fake servers' {
         (Get-DhcpServerCache 'dhcp-01.demo.local').Problem | Should -BeExactly ''
     }
 
-    It 'An answer of AD from before Actualiser leaves the names asked since as they are' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        $null = $script:DhcpPage.ADPending.Add('ord-99')
-        Complete-DhcpADLookup @{ Epoch = $script:DhcpPage.Epoch - 1; Names = @('ORD-99') } $null 'x' $false
-        $script:DhcpPage.ADPending.Contains('ord-99') | Should -BeTrue
-        $script:DhcpPage.ADCache.ContainsKey('ord-99') | Should -BeFalse
-        $script:DhcpPage.ADPending.Clear()
-    }
-
     It 'A server that ran out of time is a failed read, cached, and its group says why' {
         Enter-DhcpPage
         Wait-DhcpPage
@@ -2011,22 +2001,6 @@ Describe 'The page end to end, on the fake servers' {
         (Get-DhcpServerCache 'dhcp-nord.nord.demo.local').Problem | Should -Match 'pas de réponse en 60 secondes'
         $group = @($script:DhcpPage.Groups | Where-Object { $_.Label -eq 'DHCP-NORD' })[0]
         $group.Problem | Should -Match 'pas de réponse en 60 secondes'
-    }
-
-    It 'Says AD''s problems in a short line under the grid and does not ask the same names again' {
-        Enter-DhcpPage
-        Wait-DhcpPage
-        $names = @('inconnu-1.demo.local')
-        $null = $script:DhcpPage.ADPending.Add('inconnu-1.demo.local')
-        Complete-DhcpADLookup @{ Epoch = $script:DhcpPage.Epoch; Names = $names; Seconds = 30 } ([pscustomobject]@{ Matches = @(); Problems = @('nord.demo.local : refusé'); ReadAt = [datetime]::Now }) $null $false
-        $note = $script:Root.FindName('dhcp_ad_note')
-        $note.Visibility | Should -Be 'Visible'
-        $note.Text | Should -Be 'Emplacement AD non lu : nord.demo.local : refusé'
-        $script:DhcpPage.ADProblems = @('a : refusé', 'b : pas de réponse')
-        Update-DhcpADNote
-        $note.Text | Should -Be 'Emplacement AD non lu : a : refusé ; b : pas de réponse'
-        $script:DhcpPage.ADCache['inconnu-1.demo.local'].ADKind | Should -Be 'Unread'
-        $script:DhcpPage.ADPending.Count | Should -Be 0
     }
 
     It 'Has nothing to read for a server list that cannot be read, and says why' {
@@ -2424,7 +2398,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:DhcpPage.Reservations.Export.FileName | Should -Match '^Repere_dhcp_reservations_Postes_\{0:yyyy-MM-dd\}\.csv$'
         $script:DhcpPage.Reservations.Export.Title | Should -Be 'Exporter les réservations : Postes'
         $rows.Count | Should -Be 1
-        @($rows[0].PSObject.Properties.Name) | Should -Be 'État', 'Nom', 'Adresse IP', 'Adresse MAC', 'Description', 'Emplacement AD'
+        @($rows[0].PSObject.Properties.Name) | Should -Be 'État', 'Nom', 'Adresse IP', 'Adresse MAC', 'Description'
         $rows[0].'Adresse IP' | Should -Be '10.0.1.18'
         $rows[0].Nom | Should -Match '^ORD-08'
         $script:Root.FindName('dhcpr_time').Text | Should -Be '· 1 ligne exportée'
@@ -2595,7 +2569,7 @@ Describe 'A search that found nothing says when scopes could not be read' {
     }
 }
 
-Describe 'Actualiser, the queue and AD''s lookups, as the page keeps them' {
+Describe 'Actualiser and the queue, as the page keeps them' {
     BeforeAll {
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage ([System.Windows.Controls.ContentControl]::new()) }
         $script:Root = $script:DhcpPage.Root
@@ -2627,31 +2601,6 @@ Describe 'Actualiser, the queue and AD''s lookups, as the page keeps them' {
         @($script:Started) | Should -Be 'scope|a', 'scope|b', 'scope|c' -Because 'the failure of the first leaves the others started'
         foreach ($name in 'a', 'b') { $page.Queue.Servers["dhcp-$name.demo.local"].Running | Should -BeNullOrEmpty -Because "dhcp-$name is not left running" }
         $page.Queue.Servers['dhcp-c.demo.local'].Running.Key | Should -Be 'scope|c'
-    }
-
-    It 'Asks AD for one lookup at a time, remembers another is wanted, and asks for the rows shown when the first ends' {
-        $page = $script:DhcpPage
-        $script:Lookups = [System.Collections.Generic.List[object]]::new()
-        Mock Start-BackgroundRead { $script:Lookups.Add(@{ Arguments = $Arguments; Context = $Context; Timeout = $Timeout }) } -ParameterFilter { $Command -eq 'Read-DhcpADMatch' }
-        $first = New-TestLeaseRow '10.0.1.11' 'ord-31.demo.local' '00-15-5d-0a-12-31'
-        $second = New-TestLeaseRow '10.0.1.12' 'ord-32.demo.local' '00-15-5d-0a-12-32'
-        Start-DhcpADLookup @($first)
-        $script:Lookups.Count | Should -Be 1
-        $page.ADBusy | Should -BeTrue
-        Start-DhcpADLookup @($first, $second)
-        $script:Lookups.Count | Should -Be 1 -Because 'one is under way'
-        $page.ADWanted | Should -BeTrue
-        $page.ADPending.Contains('ord-32.demo.local') | Should -BeFalse
-        # The rows shown when the first ends are the second's.
-        $page.Leases.Rows.Add($second)
-        Complete-DhcpADLookup $script:Lookups[0].Context ([pscustomobject]@{ Matches = @(); Problems = @(); ReadAt = [datetime]::Now }) $null $false
-        $script:Lookups.Count | Should -Be 2
-        @($script:Lookups[1].Arguments[0]) | Should -Be 'ord-32.demo.local' -Because 'the names AD answered or was asked are left out'
-        $page.ADWanted | Should -BeFalse
-        # Nothing wanted meanwhile: nothing more is asked when it ends.
-        Complete-DhcpADLookup $script:Lookups[1].Context ([pscustomobject]@{ Matches = @(); Problems = @(); ReadAt = [datetime]::Now }) $null $false
-        $script:Lookups.Count | Should -Be 2
-        $page.ADBusy | Should -BeFalse
     }
 
     It 'A second Actualiser keeps the scopes the first had queued or started, not those a search or the choice asked for' {
@@ -2728,39 +2677,6 @@ Describe 'Actualiser, the queue and AD''s lookups, as the page keeps them' {
         $page.InQueue = $false
         Update-DhcpView
         Should -Invoke Update-DhcpRail -Times 1
-    }
-
-    It 'Actualiser forgets the lookup under way and the one wanted' {
-        $page = $script:DhcpPage
-        $page.ADBusy = $true
-        $page.ADWanted = $true
-        Invoke-DhcpRefresh
-        $page.ADBusy | Should -BeFalse
-        $page.ADWanted | Should -BeFalse
-        Wait-DhcpPage
-    }
-
-    It 'The time a lookup is given is the one in its Context, and the time-out says it' {
-        $page = $script:DhcpPage
-        $script:Lookups = [System.Collections.Generic.List[object]]::new()
-        Mock Start-BackgroundRead { $script:Lookups.Add(@{ Context = $Context; Timeout = $Timeout }) } -ParameterFilter { $Command -eq 'Read-DhcpADMatch' }
-        $row = New-TestLeaseRow '10.0.1.11' 'ord-33.demo.local' '00-15-5d-0a-12-33'
-        Start-DhcpADLookup @($row)
-        $script:Lookups[0].Context.Seconds | Should -Be $script:Lookups[0].Timeout
-        $context = @{ Epoch = $page.Epoch; Names = @('ord-33.demo.local'); Seconds = 77 }
-        Complete-DhcpADLookup $context $null 'x' $true
-        $page.ADProblems | Should -Contain 'pas de réponse en 77 secondes'
-        $page.ADCache['ord-33.demo.local'].ADKind | Should -Be 'Unread'
-    }
-
-    It 'A lookup that fails says why, and ends the one under way' {
-        $page = $script:DhcpPage
-        $null = $page.ADPending.Add('ord-34.demo.local')
-        $page.ADBusy = $true
-        Complete-DhcpADLookup @{ Epoch = $page.Epoch; Names = @('ord-34.demo.local'); Seconds = 30 } $null 'accès refusé' $false
-        $page.ADProblems | Should -Contain (ConvertTo-FrenchError 'accès refusé')
-        $page.ADBusy | Should -BeFalse
-        $page.ADPending.Count | Should -Be 0
     }
 
     It 'A scope''s read changes no group: Update-DhcpGroup runs for a server''s read only' {
@@ -2989,24 +2905,6 @@ Describe 'The rail for the keyboard, a screen reader and a large site' {
         $outline = 'Background="\{DynamicResource R\.Control\}" BorderBrush="\{DynamicResource R\.Border\}" BorderThickness="1"'
         $script:DhcpScopeItemXaml | Should -Match "Margin=`"0,5,0,4`" ClipToBounds=`"True`" $outline"
         $script:DhcpPageXamlTemplate | Should -Match "CornerRadius=`"5`" ClipToBounds=`"True`" $outline"
-    }
-
-    It 'Says on the Emplacement AD header that the match is by the name the device gave itself, on both grids, with the funnel kept' {
-        # The funnel's style is based on the column's own, so the tooltip is looked for down the chain.
-        function Get-HeaderTip($Style) {
-            while ($Style) {
-                $setter = $Style.Setters | Where-Object { $_.Property -eq [System.Windows.FrameworkElement]::ToolTipProperty } | Select-Object -First 1
-                if ($setter) { return $setter.Value }
-                $Style = $Style.BasedOn
-            }
-        }
-        foreach ($name in 'dhcp_grid', 'dhcpr_grid') {
-            $grid = $script:Root.FindName($name)
-            $ad = @($grid.Columns | Where-Object { $_.SortMemberPath -eq 'ADText' })[0]
-            Get-HeaderTip $ad.HeaderStyle | Should -Be 'Cherché d''après le nom que l''appareil s''est donné'
-            @($ad.HeaderStyle.Setters | Where-Object { $_.Property -eq [System.Windows.FrameworkElement]::TagProperty } | ForEach-Object Value) | Should -Be 'Filter' -Because 'the funnel is still there'
-            Get-HeaderTip (@($grid.Columns | Where-Object { $_.SortMemberPath -ne 'ADText' })[0]).HeaderStyle | Should -BeNullOrEmpty
-        }
     }
 
     It 'Has a tooltip on the Actualiser of the message, as the rail''s has' {

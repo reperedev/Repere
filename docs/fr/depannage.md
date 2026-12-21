@@ -114,9 +114,6 @@ Repère n'interroge que les serveurs ajoutés, et il n'y en a aucun. Cliquez **A
 **« Liste des serveurs illisible : … »**
 L'AD n'a pas donné la liste des serveurs DHCP ; la raison suit. Corrigez-la, puis cliquez **Actualiser** : sinon Repère relit après 5 minutes.
 
-**« Emplacement AD non lu : … » sous la grille**
-Repère n'a pas pu lire l'AD de ce domaine : l'Emplacement AD des baux reste vide. **Actualiser** réessaie.
-
 **« Étendue illisible : … »**
 La lecture de cette étendue a échoué ; la raison suit, l'une de celles de cette page.
 

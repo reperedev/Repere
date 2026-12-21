@@ -300,13 +300,11 @@ $script:Captures = [ordered]@{
         Close-UserDetail $details
     }
     'dhcp'             = {
-        # The DHCP page: the scope Postes, its leases with their AD location, ORD-01's selected.
+        # The DHCP page: the scope Postes, its leases, ORD-01's selected.
         Invoke-Element (Find-Control 'tab_dhcp')
         $null = Wait-Until { Find-DhcpRailItem 'Nord – Postes' 'Button' } 20 200
         Select-DhcpScopeButton 'Postes'
         $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -match ' · Postes · ' } 15 200
-        # AD's locations come after the leases.
-        Start-Sleep -Seconds 2
         Select-DhcpRow 'ORD-01'
         Save-Screenshot 'dhcp'
     }}

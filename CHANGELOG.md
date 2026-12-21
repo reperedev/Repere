@@ -8,8 +8,7 @@
   - La liste des serveurs s'élargit en glissant son bord droit, et garde sa largeur d'une fois à l'autre.
   - Les serveurs que l'AD autorise sous une adresse IP ou un nom court sont comptés sous la liste des serveurs et sous celle d'**Ajouter des serveurs…** (**Tout afficher** les nomme) : Repère ne les interroge jamais. Le dépannage dit comment les autoriser sous leur FQDN.
   - Quand la liste des serveurs défile, le serveur dont vous parcourez les étendues reste affiché en haut.
-  - Les baux et les réservations ont une colonne **Emplacement AD**, affichée par défaut (**Colonnes** la masque) : l'OU de l'ordinateur de ce nom (précédée de son domaine quand la forêt en a plusieurs), avec **Désactivé**, ou **Absent d'AD**.
-  - **Ouvrir l'ordinateur**, ou un double-clic, ouvre ses **Propriétés**. **Copier**, **Exporter**, **Colonnes**, **Filtres** et **Filtrer les résultats** marchent comme sur les autres pages.
+  - **Ouvrir l'ordinateur**, ou un double-clic, cherche dans l'AD l'ordinateur de ce nom et ouvre ses **Propriétés**. **Copier**, **Exporter**, **Colonnes**, **Filtres** et **Filtrer les résultats** marchent comme sur les autres pages.
 - **Une recherche trouve une adresse IP, une adresse MAC (avec ou sans séparateurs) ou un nom** dans les serveurs ajoutés. Une adresse IP complète ne lit que les étendues qui peuvent la contenir. Son temps suit le nombre de résultats, comme sur les autres pages ; son info-bulle dit quand chaque serveur a répondu.
 - **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. **Voir dans DHCP** cherche cette adresse dans la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
 - **Repère ne fait que lire, et seulement quand vous le demandez** : rien en arrière-plan ni à intervalles réguliers, et ce qui est lu est gardé jusqu'à **Actualiser** (F5).

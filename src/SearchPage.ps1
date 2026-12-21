@@ -801,12 +801,11 @@ function Add-SearchTimingCell($Table, [string]$Text, [int]$Row, [int]$Column) {
 function New-SearchTimingTip($Table) {
     # Get-SearchTimingTable's table, drawn: the columns' names muted, a line above the grid's time. A long domain name
     # wraps at its dots rather than widening the tooltip. Wider than Fluent's 320 at most: the columns would leave the
-    # names hardly any room. Extra: lines under the grid's, a name and a time (the DHCP tab's AD lookup), if the table has any.
+    # names hardly any room.
     $grid = [System.Windows.Controls.Grid]::new()
     $columns = 1 + $Table.Columns.Count
-    $extra = @(if ($Table.PSObject.Properties['Extra']) { $Table.Extra })
     for ($i = 0; $i -lt $columns; $i++) { $grid.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]@{ Width = [System.Windows.GridLength]::Auto }) }
-    for ($i = 0; $i -lt $Table.Domains.Count + 3 + $extra.Count; $i++) { $grid.RowDefinitions.Add([System.Windows.Controls.RowDefinition]@{ Height = [System.Windows.GridLength]::Auto }) }
+    for ($i = 0; $i -lt $Table.Domains.Count + 3; $i++) { $grid.RowDefinitions.Add([System.Windows.Controls.RowDefinition]@{ Height = [System.Windows.GridLength]::Auto }) }
     for ($i = 0; $i -lt $Table.Columns.Count; $i++) {
         $header = Add-SearchTimingCell $grid $Table.Columns[$i] 0 ($i + 1)
         $header.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.Muted')
@@ -829,10 +828,6 @@ function New-SearchTimingTip($Table) {
     $null = $grid.Children.Add($line)
     $null = Add-SearchTimingCell $grid (Tr 'Grille') ($row + 1) 0
     $null = Add-SearchTimingCell $grid $Table.Grid ($row + 1) 1
-    for ($i = 0; $i -lt $extra.Count; $i++) {
-        $null = Add-SearchTimingCell $grid $extra[$i].Name ($row + 2 + $i) 0
-        $null = Add-SearchTimingCell $grid $extra[$i].Text ($row + 2 + $i) 1
-    }
     $tip = [System.Windows.Controls.ToolTip]::new()
     $tip.MaxWidth = 640
     $tip.Content = $grid
