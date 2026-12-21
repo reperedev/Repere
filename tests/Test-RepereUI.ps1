@@ -7648,6 +7648,39 @@ function Test-DhcpNoFqdn {
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-sans-fqdn' }
     }
 
+    Invoke-Check 'DHCP: the server whose scopes are scrolled stays at the top of the rail, and ↑ goes to the scope before, not to its Retirer' {
+        param($problems)
+        # With the note open, the rail is too short for its servers: scrolled to its end, the pair's first scopes are out of sight.
+        $rail = Find-Control 'dhcp_rail_scroll'
+        $scroll = $rail.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        $none = [System.Windows.Automation.ScrollPattern]::NoScroll
+        $top = $rail.Current.BoundingRectangle.Top
+        $place = { param($name) (Find-DhcpRailItem $name 'Button').Current.BoundingRectangle }
+        $pair = 'Retirer DHCP-01 ⇄ DHCP-02'
+        $before = & $place $pair
+        $scroll.SetScrollPercent($none, 100)
+        $null = Wait-Until { (& $place 'Postes').Top -lt $top } 3 100
+        $first = & $place 'Postes'
+        if ($first.Bottom -gt $top) { $problems.Add('Postes is still in sight once the rail is scrolled: the check proves nothing') }
+        $held = & $place $pair
+        if ($held.Top -lt $top -or $held.Top -gt $before.Top) { $problems.Add("the pair's Retirer is $([Math]::Round($held.Top - $top)) px from the top of the rail once scrolled, $([Math]::Round($before.Top - $top)) before") }
+        $next = & $place 'Retirer DHCP-03'
+        if ($next.Top -lt $held.Bottom) { $problems.Add("DHCP-03's header is over the pair's") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-serveur-en-haut' }
+        # Imprimantes comes just under the header: the scope before it is behind the header, whose Retirer is nearer.
+        (Find-DhcpRailItem 'Imprimantes' 'Button').SetFocus()
+        Start-Sleep -Milliseconds 200
+        if ((& $place 'Wi-Fi invités').Top -ge $held.Bottom) { $problems.Add('Wi-Fi invités is in sight before ↑: the check proves nothing') }
+        Send-Key 0x26
+        $focused = $AE::FocusedElement
+        if ($focused.Current.Name -notlike 'Wi-Fi invités, *') { $problems.Add("↑ from Imprimantes goes to '$($focused.Current.Name)'") }
+        if ((& $place 'Wi-Fi invités').Top -lt (& $place $pair).Bottom) { $problems.Add('↑ leaves Wi-Fi invités behind the header') }
+        # Back at the top, as the next check has it.
+        $scroll.SetScrollPercent($none, 0)
+        $null = Wait-Until { (& $place $pair).Top -eq $before.Top } 3 100
+        if ((& $place $pair).Top -ne $before.Top) { $problems.Add("scrolled back, the pair's Retirer isn't where it was") }
+    }
+
     Invoke-Check 'DHCP: a search scrolls the rail to the first scope that matches, with the note open' {
         param($problems)
         # In sight between the search box and the note, by their places: WPF's IsOffscreen doesn't say what a scroll hides.

@@ -213,7 +213,7 @@ Repère n'interroge que les serveurs ajoutés : un site qui en a beaucoup n'est 
 - Un serveur qui ne répond pas dit pourquoi sous son nom : voir [Dépannage](depannage.md#dhcp).
 - **… entrées de l'AD sans FQDN, jamais lues**, sous les serveurs : l'AD autorise ces serveurs sous une adresse IP ou un nom court. Repère ne les interroge pas. **Tout afficher** les nomme, et le [dépannage](depannage.md#dhcp) dit comment les corriger.
 
-Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Un **!** marque une étendue illisible. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées.
+Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Un **!** marque une étendue illisible. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées. Quand la liste défile, le serveur dont vous parcourez les étendues reste affiché en haut.
 
 ### Baux et réservations
 

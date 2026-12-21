@@ -3071,3 +3071,157 @@ Describe 'Servers that share a first label, and a hub with several partners' {
         $page.Groups[0].Sub | Should -Be 'basculement'
     }
 }
+
+Describe 'The server whose scopes are scrolled stays named at the top of the rail' {
+    BeforeAll {
+        $script:PinHost = [System.Windows.Controls.ContentControl]::new()
+        if (-not $script:DhcpPage.Root) { Initialize-DhcpPage $script:PinHost }
+        $script:Root = $script:DhcpPage.Root
+        $script:Rail = $script:Root.FindName('dhcp_rail')
+        $script:Scroll = $script:Root.FindName('dhcp_rail_scroll')
+
+        function Update-TestLayout {
+            $size = [System.Windows.Size]::new(1200, 700)
+            $script:Root.Measure($size)
+            $script:Root.Arrange([System.Windows.Rect]::new($size))
+            $script:Root.UpdateLayout()
+        }
+        function Set-TestScroll([double]$Offset) {
+            $script:Scroll.ScrollToVerticalOffset($Offset)
+            Update-TestLayout
+            $script:Scroll.VerticalOffset | Should -Be $Offset
+        }
+        function Get-TestTop($Element) {
+            # Where it shows: from the top of what the rail's scroll leaves in sight.
+            $Element.TranslatePoint([System.Windows.Point]::new(0, 0), $script:Scroll).Y
+        }
+        function Get-TestHeader([int]$Index) { $script:Rail.Children[$Index].Children[0] }
+        function Get-TestScope([int]$Block, [int]$Index) { @($script:Rail.Children[$Block].Children | Where-Object { $_ -is [System.Windows.Controls.Button] })[$Index] }
+        function Get-TestBlockTop([int]$Index) { [System.Windows.Media.VisualTreeHelper]::GetOffset($script:Rail.Children[$Index]).Y }
+    }
+    BeforeEach {
+        Reset-DhcpPage
+        # Three servers (not a small site: each has its Retirer) of 15 scopes: far more than the rail shows.
+        $page = $script:DhcpPage
+        $page.Groups = @(foreach ($n in 1..3) {
+                New-TestGroup @("dhcp-0$n.demo.local") @(foreach ($i in 1..15) { New-TestScopeRow "dhcp-0$n.demo.local" "10.$n.$i.0" "Étendue $n-$i" })
+            })
+        $page.Servers = @($page.Groups | ForEach-Object { [pscustomobject]@{ Name = $_.Servers[0] } })
+        $page.Added = @($page.Servers | ForEach-Object Name)
+        $page.ReadVersion++
+        $page.RailKey = ''
+        $script:Scroll.ScrollToVerticalOffset(0)
+        Update-DhcpRail
+        Update-TestLayout
+    }
+    AfterAll {
+        $script:Scroll.ScrollToVerticalOffset(0)
+        Reset-DhcpPage
+    }
+
+    It 'Leaves every header in its place while nothing is scrolled' {
+        $script:DhcpPage.RailPinned | Should -BeNullOrEmpty
+        foreach ($i in 0..2) {
+            Get-TestTop (Get-TestHeader $i) | Should -Be (Get-TestBlockTop $i)
+            (Get-TestHeader $i).Tag.Visibility | Should -Be 'Collapsed'
+        }
+    }
+
+    It 'Holds the header of the server scrolled at the top, over its scopes, and no other' {
+        Set-TestScroll 300
+        Get-TestTop (Get-TestHeader 0) | Should -Be 0
+        (Get-TestHeader 0).Tag.Visibility | Should -Be 'Visible'
+        Get-TestTop (Get-TestHeader 1) | Should -Be ((Get-TestBlockTop 1) - 300)
+        [System.Windows.Controls.Panel]::GetZIndex((Get-TestHeader 0)) | Should -Be 1
+        # The card's own background (no theme is loaded here): the scopes don't show through.
+        $script:Root.Resources['R.Surface'] = [System.Windows.Media.Brushes]::Beige
+        try { (Get-TestHeader 0).Background | Should -Be ([System.Windows.Media.Brushes]::Beige) } finally { $script:Root.Resources.Remove('R.Surface') }
+        (Get-TestHeader 0).ActualWidth | Should -Be (Get-TestScope 0 0).ActualWidth
+        # The next server: its own, and the first one's back where it was.
+        $offset = [Math]::Round((Get-TestBlockTop 1) + 200)
+        Set-TestScroll $offset
+        Get-TestTop (Get-TestHeader 1) | Should -Be 0
+        Get-TestTop (Get-TestHeader 0) | Should -Be ((Get-TestBlockTop 0) - $offset)
+        (Get-TestHeader 0).Tag.Visibility | Should -Be 'Collapsed'
+        Set-TestScroll 0
+        $script:DhcpPage.RailPinned | Should -BeNullOrEmpty
+        Get-TestTop (Get-TestHeader 1) | Should -Be (Get-TestBlockTop 1)
+    }
+
+    It 'Is pushed out by the next server, never over it' {
+        $offset = [Math]::Round((Get-TestBlockTop 1) - 20)
+        Set-TestScroll $offset
+        $header = Get-TestHeader 0
+        $top = Get-TestTop $header
+        $top | Should -BeLessThan 0
+        $top + $header.ActualHeight | Should -BeLessOrEqual (Get-TestTop (Get-TestHeader 1))
+    }
+
+    It 'Holds the new header of a block built again while it is scrolled' {
+        Set-TestScroll 300
+        $old = Get-TestHeader 0
+        # Same scopes, the same height: the scroll itself doesn't change.
+        $script:DhcpPage.Groups[0].Sub = 'autre.local'
+        Update-DhcpRail
+        Update-TestLayout
+        $new = Get-TestHeader 0
+        [object]::ReferenceEquals($new, $old) | Should -BeFalse
+        Get-TestTop $new | Should -Be 0
+        [object]::ReferenceEquals($script:DhcpPage.RailPinned, $new) | Should -BeTrue
+    }
+
+    It 'Brings a scope into view below the header, not under it, and leaves one in sight where it is' {
+        Set-TestScroll 500
+        (Get-TestScope 0 3).BringIntoView()
+        Update-TestLayout
+        Get-TestTop (Get-TestHeader 0) | Should -Be 0
+        [Math]::Round((Get-TestTop (Get-TestScope 0 3)) - (Get-TestHeader 0).ActualHeight, 3) | Should -Be 0
+        $offset = $script:Scroll.VerticalOffset
+        (Get-TestScope 0 4).BringIntoView()
+        Update-TestLayout
+        $script:Scroll.VerticalOffset | Should -Be $offset
+        # Down the rail: at the bottom, as before.
+        (Get-TestScope 2 14).BringIntoView()
+        Update-TestLayout
+        [Math]::Round((Get-TestTop (Get-TestScope 2 14)) + (Get-TestScope 2 14).ActualHeight, 3) | Should -BeLessOrEqual ([Math]::Round($script:Scroll.ViewportHeight, 3))
+    }
+
+    It 'Shows a search''s match below its server''s header, in a rail just built' {
+        $page = $script:DhcpPage
+        $page.Query = 'Étendue 2-1'
+        $page.SearchMemo = @{ Query = $page.Query; ByScope = @{} }
+        $page.ReadVersion++
+        $page.RailKey = ''
+        Set-TestScroll $script:Scroll.ScrollableHeight
+        Update-DhcpRail
+        Update-TestLayout
+        $page.RailFind | Should -BeExactly 'Étendue 2-1'
+        (Get-TestTop (Get-TestScope 1 0)) | Should -BeGreaterOrEqual (Get-TestHeader 1).ActualHeight
+        (Get-TestTop (Get-TestScope 1 0)) | Should -BeLessThan $script:Scroll.ViewportHeight
+    }
+
+    It 'Goes up and down in the rail''s order, whatever is held at the top' {
+        Set-TestScroll 300
+        $first = @(Get-DhcpBlockElement $script:Rail.Children[0])
+        $second = @(Get-DhcpBlockElement $script:Rail.Children[1])
+        foreach ($i in 1..15) {
+            [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $first[$i] -1), $first[$i - 1]) | Should -BeTrue
+            [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $first[$i - 1] 1), $first[$i]) | Should -BeTrue
+        }
+        # From a server to the next, by its Retirer; none past the ends, nor from elsewhere.
+        [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $first[15] 1), $second[0]) | Should -BeTrue
+        [object]::ReferenceEquals((Get-DhcpRailNext $script:Rail $second[0] -1), $first[15]) | Should -BeTrue
+        Get-DhcpRailNext $script:Rail $first[0] -1 | Should -BeNullOrEmpty
+        Get-DhcpRailNext $script:Rail (Get-TestScope 2 14) 1 | Should -BeNullOrEmpty
+        Get-DhcpRailNext $script:Rail $script:Root.FindName('dhcp_query') 1 | Should -BeNullOrEmpty
+    }
+
+    It 'Leaves a server with no scope to scroll away' {
+        $script:DhcpPage.Groups = @(New-TestGroup @('dhcp-01.demo.local') @() 'injoignable') + @($script:DhcpPage.Groups[1, 2])
+        Update-DhcpRail
+        Update-TestLayout
+        Set-TestScroll 15
+        $script:DhcpPage.RailPinned | Should -BeNullOrEmpty
+        Get-TestTop (Get-TestHeader 0) | Should -Be ((Get-TestBlockTop 0) - 15)
+    }
+}
