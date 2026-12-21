@@ -985,7 +985,7 @@ $windowXaml = @'
                  not the computer's: in Accès rapide it sits by Bureau à distance, whose monitor it would look like. -->
             <ContextMenu>
               <MenuItem x:Name="menu_group_ad" Header="Active Directory" HeaderTemplate="{StaticResource Menu.GroupHeader}"><MenuItem.Icon>{{icon:user}}</MenuItem.Icon>
-                <MenuItem x:Name="menu_properties" Header="Propriétés…" InputGestureText="Alt+Entrée" FontWeight="{DynamicResource R.FontWeightStrong}"><MenuItem.Icon>{{icon:info}}</MenuItem.Icon></MenuItem>
+                <MenuItem x:Name="menu_properties" Header="Propriétés…" FontWeight="{DynamicResource R.FontWeightStrong}"><MenuItem.InputGestureText>Alt+Entrée</MenuItem.InputGestureText><MenuItem.Icon>{{icon:info}}</MenuItem.Icon></MenuItem>
                 <Separator />
                 <MenuItem x:Name="menu_edit_description" Header="Modifier la description…" InputGestureText="F2"><MenuItem.Icon>{{icon:pencil}}</MenuItem.Icon></MenuItem>
                 <MenuItem x:Name="menu_move" Header="Déplacer vers…"><MenuItem.Icon>{{icon:move}}</MenuItem.Icon></MenuItem>
