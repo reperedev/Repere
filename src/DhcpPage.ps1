@@ -326,7 +326,7 @@ $script:DhcpPageXamlTemplate = @'
         </Grid>
       </Border>
 
-      <Grid Margin="16,0,16,0">
+      <Grid Margin="{DynamicResource R.ActionRowMargin}">
         <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
         <!-- The rail: the search, the servers with their scopes, and when they were read. -->
@@ -368,14 +368,18 @@ $script:DhcpPageXamlTemplate = @'
         </Border>
 
         <DockPanel Grid.Column="2">
-          <!-- The scope's name (or the search), what it holds, and the selection. -->
+          <!-- The scope's name (or the search), what it holds, and the selection with what can be done to it. -->
           <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel>
               <TextBlock x:Name="dhcp_title" FontSize="18" FontWeight="{DynamicResource R.FontWeightTitle}" TextTrimming="CharacterEllipsis"/>
               <TextBlock x:Name="dhcp_subtitle" Style="{StaticResource Txt.Muted}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
-            <TextBlock x:Name="dhcp_selection" Grid.Column="1" Style="{StaticResource Txt.Muted}" VerticalAlignment="Top" Margin="12,6,0,0" Text="Aucune sélection"/>
+            <TextBlock x:Name="dhcp_selection" Grid.Column="1" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="12,0,0,0" Text="Aucune sélection"/>
+            <Button x:Name="dhcp_open" Grid.Column="2" Height="{DynamicResource R.ControlHeight}" Margin="12,0,0,0" IsEnabled="False" ToolTip="Les Propriétés de l'ordinateur de cette ligne (double-clic)" ToolTipService.ShowOnDisabled="True">
+              <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ouvrir l'ordinateur" Margin="8,0,0,0"/></StackPanel>
+            </Button>
+            <Button x:Name="dhcp_copy" Grid.Column="3" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'adresse IP (Ctrl+C)" AutomationProperties.Name="Copier l'adresse IP">{{icon:copy}}</Button>
           </Grid>
 
           <!-- How full the scope is: leases, reservations, what's free. Not for a search, nor for a scope turned off. -->
@@ -407,7 +411,8 @@ $script:DhcpPageXamlTemplate = @'
 
           <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+              <!-- The filter box gives way when the window is narrow; past its MaxWidth, the gap before the buttons grows. -->
+              <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1000*" MaxWidth="230"/>
             </Grid.ColumnDefinitions>
             <!-- Baux or Réservations: each says how many it holds (the hits of a search). -->
             <Border BorderBrush="{DynamicResource R.Border}" BorderThickness="1" CornerRadius="6" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0">
@@ -416,11 +421,7 @@ $script:DhcpPageXamlTemplate = @'
                 <RadioButton x:Name="dhcp_mode_reservations" GroupName="dhcp_mode" Style="{StaticResource Toggle.Seg}" Tag="0,5,5,0" Padding="14,0" Content="Réservations"/>
               </StackPanel>
             </Border>
-            <Button x:Name="dhcp_open" Grid.Column="1" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Les Propriétés de l'ordinateur de cette ligne (double-clic)" ToolTipService.ShowOnDisabled="True">
-              <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ouvrir l'ordinateur" Margin="8,0,0,0"/></StackPanel>
-            </Button>
-            <StackPanel Grid.Column="3" Orientation="Horizontal">
-              <Button x:Name="dhcp_copy" Style="{StaticResource Btn.Icon}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Copier l'adresse IP (Ctrl+C)" AutomationProperties.Name="Copier l'adresse IP">{{icon:copy}}</Button>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
               <Button x:Name="dhcp_export" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les lignes affichées en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
                 <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
               </Button>
@@ -436,14 +437,14 @@ $script:DhcpPageXamlTemplate = @'
               <ToggleButton x:Name="dhcpr_column_filters" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
                 <StackPanel Orientation="Horizontal">{{icon:filter}}<TextBlock x:Name="dhcpr_column_filters_text" Text="Filtres" Margin="8,0,0,0"/></StackPanel>
               </ToggleButton>
-              <Border Style="{StaticResource Field}" Width="230" Height="{DynamicResource R.ControlHeight}">
-                <Grid>
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                  <Border Margin="11,0,2,0" TextElement.Foreground="{DynamicResource R.Muted}">{{icon:filter:14}}</Border>
-                  <TextBox x:Name="dhcp_filter" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="Filtrer les résultats"/>
-                </Grid>
-              </Border>
             </StackPanel>
+            <Border Grid.Column="3" Style="{StaticResource Field}" Height="{DynamicResource R.ControlHeight}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Border Margin="11,0,2,0" TextElement.Foreground="{DynamicResource R.Muted}">{{icon:filter:14}}</Border>
+                <TextBox x:Name="dhcp_filter" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="Filtrer les résultats"/>
+              </Grid>
+            </Border>
           </Grid>
 
           <Border Style="{StaticResource Card}" Margin="0,0,0,10">

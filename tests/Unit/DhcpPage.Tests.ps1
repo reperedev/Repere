@@ -2083,6 +2083,21 @@ Describe 'The page end to end, on the fake servers' {
         $panel.Visibility | Should -Be 'Collapsed'
     }
 
+    It 'Fits in the narrowest window: the filter box and the buttons end within the page, none cut at its right edge' {
+        # Get-MainMinWidth's, without the Domaine list, less the page's margins, which come from the theme, not loaded here.
+        $width = 1122 - 32
+        $script:Root.Measure([System.Windows.Size]::new($width, 700))
+        $script:Root.Arrange([System.Windows.Rect]::new(0, 0, $width, 700))
+        $script:Root.UpdateLayout()
+        $getRight = { param($control) $control.TransformToAncestor($script:Root).Transform([System.Windows.Point]::new($control.ActualWidth, 0)).X }
+        $edge = & $getRight $script:Root.FindName('dhcp_empty').Parent
+        foreach ($id in 'dhcp_filter', 'dhcp_column_filters', 'dhcp_open', 'dhcp_copy') {
+            $control = $script:Root.FindName($id)
+            $control.ActualWidth | Should -BeGreaterThan 30 -Because "$id shows"
+            & $getRight $control | Should -BeLessOrEqual ($edge + 1) -Because "$id ends where the grid does, or before"
+        }
+        $script:Root.FindName('dhcp_filter').ActualWidth | Should -BeGreaterThan 150 -Because 'its placeholder shows whole'
+    }
     It 'Says every button by its text, and every column''s cells by the text they show, to a screen reader' {
         $name = { param($element) [System.Windows.Automation.AutomationProperties]::GetName($element) }
         & $name $script:Root.FindName('dhcp_add') | Should -BeExactly 'Ajouter des serveurs…'

@@ -154,7 +154,7 @@ The lease for this address is *Declined*: a client found the address already in 
 The read failed; the reason follows, one of those on this page.
 
 **The Network (DHCP) card isn't there**
-It's left out on purpose when the DhcpServer module is missing, or when AD authorizes no DHCP server or can't give the list. See the first messages above.
+It's left out on purpose when the DhcpServer module is missing, when no server is added on the DHCP page, or when AD authorizes no DHCP server or can't give the list. Open the **DHCP** page (Ctrl+4): it says which of these it is.
 
 ## Settings
 

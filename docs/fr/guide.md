@@ -15,6 +15,10 @@
   - [Supprimer de l'AD](#supprimer-de-lad)
 - [Groupes](#groupes)
 - [DHCP](#dhcp)
+  - [Serveurs et étendues](#serveurs-et-étendues)
+  - [Baux et réservations](#baux-et-réservations)
+  - [Trouver une adresse ou un appareil](#trouver-une-adresse-ou-un-appareil)
+  - [Ce que Repère lit, et quand](#ce-que-repère-lit-et-quand)
   - [La carte Réseau (DHCP)](#la-carte-réseau-dhcp)
 - [Paramètres](#paramètres)
 - [Raccourcis clavier](#raccourcis-clavier)
@@ -189,25 +193,88 @@ Cherchez par nom ou par description, ou trouvez les groupes **Sans membres**. **
 
 La page **DHCP** (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point une étendue est pleine. Elle lit les serveurs DHCP et ne change rien sur eux.
 
-<!-- Capture à ajouter : la page DHCP, une étendue ouverte (images/dhcp.png) -->
+![La page DHCP : les serveurs ajoutés et leurs étendues à gauche, les baux de l'étendue Postes à droite](images/dhcp.png)
 
-**À gauche**, les serveurs DHCP que vous avez ajoutés : **Ajouter des serveurs…** propose ceux que l'AD autorise, et **×** en retire un. Repère n'interroge que les serveurs ajoutés : un site qui en a beaucoup n'est pas lu en entier d'un coup. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus, sans rien à ajouter. Deux serveurs en basculement ne font qu'une entrée (**DHCP-01 ⇄ DHCP-02**) dès que l'un d'eux a été lu. Sous chaque serveur, ses étendues IPv4 (les étendues DHCPv6 et de multidiffusion ne sont pas montrées), avec le pourcentage d'adresses utilisées (la barre devient rouge à partir de 90 %) et **inactive** pour une étendue désactivée. Un serveur qui ne répond pas dit pourquoi sous son nom. Vos serveurs sont gardés d'une fois à l'autre.
+Pour commencer :
 
-**À droite**, l'étendue choisie : sa plage, la durée de ses baux, et ses baux, réservations et adresses libres. **Baux** et **Réservations** changent de liste. Un bail a un **État** (**Actif**, **Réservé**, **Expiré**, **Refusé** ou **Offert**), un **Nom**, une **Adresse IP**, une **Adresse MAC**, un **Expire** et un **Emplacement AD** : l'OU de l'ordinateur de ce nom dans l'AD (précédée de son domaine quand la forêt en a plusieurs), avec **· Désactivé** s'il l'est, ou **Absent d'AD**. Repère cherche l'ordinateur par le nom d'hôte du bail (d'abord dans le domaine du serveur DHCP), et par son compte : un ordinateur renommé dans l'AD seulement est trouvé. La colonne suit le nom que l'appareil s'est donné : un appareil peut emprunter le nom d'un autre ordinateur, et l'**Emplacement AD** ne prouve donc pas son identité. L'emplacement reste vide pour un bail sans nom utilisable (aucun, ou le **BAD_ADDRESS** d'une adresse refusée), et quand l'AD ne répond pas : la barre sous la grille le dit (**Emplacement AD non lu : …**). **Colonnes** masque l'**Emplacement AD**, qui s'affiche par défaut, et ajoute **Nom d'hôte**, **Description**, **Serveur** et **Étendue**. Une réservation est **Utilisée** ou **Libre**.
+1. **Ajouter des serveurs…**, à gauche, et choisissez ceux que vous voulez lire.
+2. Cliquez sur une étendue pour voir ses baux, ou tapez une adresse IP, une adresse MAC ou un nom dans le champ de recherche.
 
-**Chercher** : tapez une adresse IP, une adresse MAC (avec ou sans séparateurs) ou un nom dans le champ en haut à gauche (Ctrl+F), puis Entrée, ou attendez un instant (au moins 2 caractères). Repère cherche dans les serveurs ajoutés. Une adresse IP complète ne trouve que cette adresse, et ne lit que les étendues qui peuvent la contenir ; tout autre texte, comme un début d'adresse, est cherché dans toutes les étendues, lues au fur et à mesure. Les résultats ajoutent le **Serveur** et l'**Étendue**. Les étendues dont le nom ou le préfixe contient le texte ressortent à gauche, et la liste défile jusqu'à la première. Échap efface la recherche.
+Il faut les outils RSAT du serveur DHCP sur votre ordinateur, et le droit de lire chaque serveur : voir [Administration](administration.md#dhcp).
 
-Sur une ligne, **Ouvrir l'ordinateur** (ou un double-clic) ouvre les **Propriétés** de l'ordinateur, quand l'AD le connaît. Le clic droit propose aussi **Copier** : l'adresse IP (Ctrl+C), l'adresse MAC, le nom ou les lignes (Ctrl+Maj+C). **Exporter** enregistre en CSV les lignes affichées, **Filtrer les résultats** garde celles qui contiennent un texte, et **Filtres** filtre une colonne. Un export liste l'adresse MAC et le nom de chaque appareil : gardez-le là où seule votre équipe peut le lire.
+### Serveurs et étendues
 
-Rien ne se lit en arrière-plan ni à intervalles réguliers. Repère lit les serveurs ajoutés à l'ouverture de la page et les baux d'une étendue quand vous la choisissez ; il garde ce qu'il a lu jusqu'à **Actualiser** (ou F5), qui relit la liste des serveurs, les serveurs ajoutés et les étendues déjà lues. Les droits et les outils qu'il faut : voir [Administration](administration.md#dhcp).
+Repère n'interroge que les serveurs ajoutés : un site qui en a beaucoup n'est pas lu en entier d'un coup. Vos serveurs sont gardés d'une fois à l'autre.
+
+- **Ajouter des serveurs…** propose ceux que l'AD autorise ; **×** en retire un. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus, sans rien à ajouter.
+- Deux serveurs en basculement ne font qu'une entrée (**DHCP-01 ⇄ DHCP-02**) dès que l'un d'eux a été lu.
+- Un serveur qui ne répond pas dit pourquoi sous son nom : voir [Dépannage](depannage.md#dhcp).
+- **… entrées de l'AD sans FQDN, jamais lues**, sous les serveurs : l'AD autorise ces serveurs sous une adresse IP ou un nom court. Repère ne les interroge pas. **Tout afficher** les nomme, et le [dépannage](depannage.md#dhcp) dit comment les corriger.
+
+Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Un **!** marque une étendue illisible. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées.
+
+### Baux et réservations
+
+L'étendue choisie montre sa plage, la durée de ses baux, et ses baux, réservations et adresses libres. **Baux** et **Réservations** changent de liste.
+
+| Colonne | Ce qu'elle dit |
+|---|---|
+| **État** | Un bail est **Actif**, **Réservé**, **Expiré**, **Refusé** (un appareil a trouvé l'adresse déjà prise) ou **Offert**. Une réservation est **Utilisée** ou **Libre**. |
+| **Nom** | Le nom que l'appareil s'est donné |
+| **Adresse IP**, **Adresse MAC** | |
+| **Expire** | Quand le bail se termine |
+| **Emplacement AD** | L'OU de l'ordinateur de ce nom (précédée de son domaine quand la forêt en a plusieurs), avec **· Désactivé** s'il l'est, ou **Absent d'AD** |
+
+**Colonnes** masque l'**Emplacement AD** et ajoute **Nom d'hôte**, **Description**, **Serveur** et **Étendue**.
+
+Repère cherche l'ordinateur par le nom d'hôte du bail (d'abord dans le domaine du serveur DHCP), et par son compte : un ordinateur renommé dans l'AD seulement est trouvé. L'**Emplacement AD** reste vide pour un bail sans nom utilisable (aucun, ou le **BAD_ADDRESS** d'une adresse refusée), et quand l'AD ne répond pas : la barre sous la grille le dit (**Emplacement AD non lu : …**).
+
+> **L'Emplacement AD ne prouve pas l'identité d'un appareil.** Il suit le nom que l'appareil s'est donné, et un appareil peut emprunter le nom d'un autre ordinateur.
+
+Sur une ligne :
+
+- **Ouvrir l'ordinateur**, ou un double-clic, ouvre les **Propriétés** de l'ordinateur, quand l'AD le connaît.
+- Le clic droit propose aussi **Copier** : l'adresse IP (Ctrl+C), l'adresse MAC, le nom ou les lignes (Ctrl+Maj+C).
+
+**Filtrer les résultats** garde les lignes qui contiennent un texte, et **Filtres** filtre une colonne. **Exporter** enregistre en CSV les lignes affichées. Un export liste l'adresse MAC et le nom de chaque appareil : gardez-le là où seule votre équipe peut le lire.
+
+### Trouver une adresse ou un appareil
+
+Tapez dans le champ en haut à gauche (Ctrl+F), puis Entrée, ou attendez un instant (au moins 2 caractères). Repère cherche dans les serveurs ajoutés ; Échap efface la recherche.
+
+| Vous tapez | Repère cherche |
+|---|---|
+| une adresse IP complète, `10.0.1.14` | cette adresse seulement, dans les étendues qui peuvent la contenir : c'est le plus rapide |
+| une adresse MAC ou une partie, `00-15-5D` ou `00155d` | avec ou sans séparateurs, dans toutes les étendues |
+| un nom ou un début d'adresse, `ORD` ou `10.0.1.` | dans toutes les étendues |
+
+Les étendues sont lues au fur et à mesure, et la barre sous la grille dit combien l'ont été. Les résultats ajoutent le **Serveur** et l'**Étendue**. À gauche, les étendues dont le nom ou le préfixe contient le texte ressortent, et la liste défile jusqu'à la première.
+
+### Ce que Repère lit, et quand
+
+Rien ne se lit en arrière-plan ni à intervalles réguliers.
+
+- **À l'ouverture de la page** : les serveurs ajoutés et leurs étendues.
+- **Quand vous choisissez une étendue** : ses baux et ses réservations. Leur nombre ne s'affiche qu'une fois l'étendue lue.
+- **Avec Actualiser** (F5) : la liste des serveurs, les serveurs ajoutés et les étendues déjà lues. D'ici là, Repère garde ce qu'il a lu ; l'heure de la lecture est sous la grille.
 
 ### La carte Réseau (DHCP)
 
-Les **Propriétés** d'un ordinateur ont une carte **Réseau (DHCP)**, après **Connexion** : le bail de cet ordinateur. Repère prend l'adresse IPv4 que le DNS donne pour le nom DNS de l'ordinateur (la première, s'il y en a plusieurs), la cherche dans les serveurs ajoutés (sans interroger ceux dont les étendues connues ne peuvent pas la contenir) et s'arrête au premier bail trouvé. La carte montre l'**Adresse IP** (`10.0.1.14 · bail actif`), l'**Adresse MAC**, le **Serveur**, l'**Étendue**, le **Bail** (`expire dans 6 jours`) et la **Réservation**.
+Les **Propriétés** d'un ordinateur ont une carte **Réseau (DHCP)**, après **Connexion** : le bail de cet ordinateur.
 
-Si le nom d'hôte du bail n'est pas celui de l'ordinateur, la carte ajoute **Nom dans DHCP** avec *Le DNS donne … pour … : un ancien enregistrement ?* : l'adresse du DNS est sans doute celle d'un autre ordinateur. **Voir dans DHCP** ouvre la page DHCP et y cherche cette adresse.
+![La carte Réseau (DHCP) dans les Propriétés de ORD-01](images/dhcp-carte.png)
 
-La carte se lit à l'ouverture des **Propriétés** et quand vous les relisez (F5). Elle n'apparaît pas quand les outils RSAT du serveur DHCP manquent, quand aucun serveur n'est ajouté sur la page DHCP, ou quand l'AD n'autorise aucun serveur DHCP ou n'en donne pas la liste : sans DHCP, aucune fenêtre ne montre d'échec. Une liste de serveurs illisible est relue après 5 minutes, et un serveur qui a échoué n'est pas redemandé par les Propriétés suivantes avant 5 minutes, sauf par F5 ou par **Actualiser** sur la page DHCP. Les messages de la carte : voir [Dépannage](depannage.md#dhcp).
+Repère prend l'adresse IPv4 que le DNS donne pour le nom DNS de l'ordinateur (la première, s'il y en a plusieurs), la cherche dans les serveurs ajoutés (sans interroger ceux dont les étendues connues ne peuvent pas la contenir) et s'arrête au premier bail trouvé. **Voir dans DHCP** ouvre la page DHCP et y cherche cette adresse.
+
+Si le nom d'hôte du bail n'est pas celui de l'ordinateur, la carte ajoute **Nom dans DHCP** avec *Le DNS donne … pour … : un ancien enregistrement ?* : l'adresse du DNS est sans doute celle d'un autre ordinateur.
+
+La carte se lit à l'ouverture des **Propriétés** et quand vous les relisez (F5). Sans DHCP, aucune fenêtre ne montre d'échec : la carte n'apparaît pas quand
+
+- les outils RSAT du serveur DHCP manquent ;
+- aucun serveur n'est ajouté sur la page DHCP ;
+- l'AD n'autorise aucun serveur DHCP, ou n'en donne pas la liste.
+
+Une liste de serveurs illisible est relue après 5 minutes, et un serveur qui a échoué n'est pas redemandé par les Propriétés suivantes avant 5 minutes, sauf par F5 ou par **Actualiser** sur la page DHCP. Les messages de la carte : voir [Dépannage](depannage.md#dhcp).
 
 ## Paramètres
 
@@ -253,6 +320,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | | Échap | Arrêter la lecture, puis fermer la fenêtre |
 | Utilisateurs | Suppr | Supprimer de l'AD… (avec confirmation) |
 | DHCP | Ctrl+F | Aller au champ de recherche |
+| | ↓ ↑ (liste des serveurs) | Parcourir les étendues ; Entrée ouvre celle choisie |
 | | Ctrl+C | Copier les adresses IP sélectionnées |
 | | F5 | Actualiser |
 | | Échap | Effacer la recherche, puis le filtre |

@@ -154,7 +154,7 @@ Le bail de cette adresse est *Refusé* : un client a trouvé l'adresse déjà ut
 La lecture a échoué ; la raison suit, l'une de celles de cette page.
 
 **La carte Réseau (DHCP) n'apparaît pas**
-Elle manque exprès quand le module DhcpServer manque, ou quand l'AD n'autorise aucun serveur DHCP ou n'en donne pas la liste. Voir les premiers messages ci-dessus.
+Elle manque exprès quand le module DhcpServer manque, quand aucun serveur n'est ajouté sur la page DHCP, ou quand l'AD n'autorise aucun serveur DHCP ou n'en donne pas la liste. Ouvrez la page **DHCP** (Ctrl+4) : elle dit laquelle de ces raisons est la bonne.
 
 ## Paramètres
 

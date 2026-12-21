@@ -15,6 +15,10 @@
   - [Delete from AD](#delete-from-ad)
 - [Groups](#groups)
 - [DHCP](#dhcp)
+  - [Servers and scopes](#servers-and-scopes)
+  - [Leases and reservations](#leases-and-reservations)
+  - [Finding an address or a device](#finding-an-address-or-a-device)
+  - [What Repère reads, and when](#what-repère-reads-and-when)
   - [The Network (DHCP) card](#the-network-dhcp-card)
 - [Settings](#settings)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -191,25 +195,88 @@ Search by name or description, or find the groups with **No members**. **Propert
 
 The **DHCP** page (Ctrl+4) says which computer has an IP address, and how full a scope is. It reads the DHCP servers and changes nothing on them.
 
-<!-- Screenshot to add: the DHCP page, one scope open (images/dhcp.png) -->
+![The DHCP page: the servers added and their scopes on the left, the leases of the scope Postes on the right](images/dhcp.png)
 
-**On the left**, the DHCP servers you added: **Add servers…** offers those AD authorizes, and **×** removes one. Repère asks only the servers added: a site with many isn't read all at once. When AD authorizes only one or two, they're all read, with nothing to add. Two servers in failover are one entry (**DHCP-01 ⇄ DHCP-02**) once either has been read. Under each server, its IPv4 scopes (DHCPv6 and multicast scopes aren't shown), with the percentage of addresses in use (the bar turns red from 90%) and **inactive** for a scope that's turned off. A server that doesn't answer says why under its name. Your servers are kept from one session to the next.
+To start:
 
-**On the right**, the chosen scope: its range, its lease duration, and its leases, reservations and free addresses. **Leases** and **Reservations** switch the list. A lease has a **Status** (**Active**, **Reserved**, **Expired**, **Declined** or **Offered**), a **Name**, an **IP address**, a **MAC address**, an **Expires** and an **AD location**: the OU of the computer of that name in AD (after its domain when the forest has several), with **· Disabled** if it is, or **Not in AD**. Repère looks the computer up by the lease's host name (in the DHCP server's domain first) and by its account: a computer renamed in AD only is found. The column follows the name the device gave itself: a device can borrow another computer's name, so the **AD location** isn't proof of the device's identity. The location stays empty for a lease with no usable name (none, or a declined address's **BAD_ADDRESS**), and when AD doesn't answer: the bar under the grid says so (**AD location not read: …**). **Columns** hides the **AD location**, which shows by default, and adds **Host name**, **Description**, **Server** and **Scope**. A reservation is **In use** or **Free**.
+1. **Add servers…**, on the left, and choose the ones you want to read.
+2. Click a scope to see its leases, or type an IP address, a MAC address or a name in the search box.
 
-**Searching**: type an IP address, a MAC address (with or without separators) or a name in the box at the top left (Ctrl+F), then Enter, or wait a moment (at least 2 characters). Repère searches the servers added. A full IP address finds that address only, and reads only the scopes that can hold it; any other text, such as the start of an address, is searched in every scope, read as the search goes. The results add the **Server** and the **Scope**. The scopes whose name or prefix holds the text stand out on the left, and the list scrolls to the first one. Esc clears the search.
+You need the RSAT DHCP Server tools on your computer, and the right to read each server: see [Administration](administration.md#dhcp).
 
-On a row, **Open computer** (or a double-click) opens the computer's **Properties**, when AD knows it. Right-click also offers **Copy**: the IP address (Ctrl+C), the MAC address, the name or the rows (Ctrl+Shift+C). **Export** saves the rows shown as CSV, **Filter results** keeps those that contain a text, and **Filters** filters a column. An export lists each device's MAC address and name: keep it where only your team can read it.
+### Servers and scopes
 
-Nothing is read in the background or at regular intervals. Repère reads the servers added when the page opens, and a scope's leases when you choose it; it keeps what it read until **Refresh** (or F5), which reads again the list of servers, the servers added and the scopes already read. The tools and rights it needs: see [Administration](administration.md#dhcp).
+Repère asks only the servers added: a site with many isn't read all at once. Your servers are kept from one session to the next.
+
+- **Add servers…** offers those AD authorizes; **×** removes one. When AD authorizes only one or two, they're all read, with nothing to add.
+- Two servers in failover are one entry (**DHCP-01 ⇄ DHCP-02**) once either has been read.
+- A server that doesn't answer says why under its name: see [Troubleshooting](troubleshooting.md#dhcp).
+- **… AD entries without a FQDN, never read**, below the servers: AD authorizes these servers under an IP address or a short name. Repère doesn't ask them. **Show all** names them, and [Troubleshooting](troubleshooting.md#dhcp) says how to fix them.
+
+Under each server, its IPv4 scopes, with the percentage of addresses in use. The bar turns red from 90%, and a scope that's turned off is marked **inactive**. A **!** marks a scope that can't be read. DHCPv6 and multicast scopes aren't shown.
+
+### Leases and reservations
+
+The chosen scope shows its range, its lease duration, and its leases, reservations and free addresses. **Leases** and **Reservations** switch the list.
+
+| Column | What it says |
+|---|---|
+| **Status** | A lease is **Active**, **Reserved**, **Expired**, **Declined** (a device found the address already in use) or **Offered**. A reservation is **In use** or **Free**. |
+| **Name** | The name the device gave itself |
+| **IP address**, **MAC address** | |
+| **Expires** | When the lease ends |
+| **AD location** | The OU of the computer of that name (after its domain when the forest has several), with **· Disabled** if it is, or **Not in AD** |
+
+**Columns** hides the **AD location** and adds **Host name**, **Description**, **Server** and **Scope**.
+
+Repère looks the computer up by the lease's host name (in the DHCP server's domain first) and by its account: a computer renamed in AD only is found. The **AD location** stays empty for a lease with no usable name (none, or a declined address's **BAD_ADDRESS**), and when AD doesn't answer: the bar under the grid says so (**AD location not read: …**).
+
+> **The AD location isn't proof of a device's identity.** It follows the name the device gave itself, and a device can borrow another computer's name.
+
+On a row:
+
+- **Open computer**, or a double-click, opens the computer's **Properties**, when AD knows it.
+- Right-click also offers **Copy**: the IP address (Ctrl+C), the MAC address, the name or the rows (Ctrl+Shift+C).
+
+**Filter results** keeps the rows that contain a text, and **Filters** filters a column. **Export** saves the rows shown as CSV. An export lists each device's MAC address and name: keep it where only your team can read it.
+
+### Finding an address or a device
+
+Type in the box at the top left (Ctrl+F), then Enter, or wait a moment (at least 2 characters). Repère searches the servers added; Esc clears the search.
+
+| You type | Repère searches |
+|---|---|
+| a full IP address, `10.0.1.14` | for that address only, in the scopes that can hold it: the fastest |
+| a MAC address or part of one, `00-15-5D` or `00155d` | with or without separators, in every scope |
+| a name or the start of an address, `ORD` or `10.0.1.` | in every scope |
+
+Scopes are read as the search goes, and the bar under the grid says how many have been. The results add the **Server** and the **Scope**. On the left, the scopes whose name or prefix holds the text stand out, and the list scrolls to the first one.
+
+### What Repère reads, and when
+
+Nothing is read in the background or at regular intervals.
+
+- **When the page opens**: the servers added and their scopes.
+- **When you choose a scope**: its leases and reservations. How many there are shows only once the scope is read.
+- **With Refresh** (F5): the list of servers, the servers added and the scopes already read. Until then, Repère keeps what it read; the time it was read is under the grid.
 
 ### The Network (DHCP) card
 
-A computer's **Properties** have a **Network (DHCP)** card, after **Connection**: that computer's lease. Repère takes the IPv4 address DNS gives for the computer's DNS name (the first, if there are several), looks for it in the servers added (not asking those whose known scopes can't hold it) and stops at the first lease found. The card shows the **IP address** (`10.0.1.14 · active lease`), the **MAC address**, the **Server**, the **Scope**, the **Lease** (`expires in 6 days`) and the **Reservation**.
+A computer's **Properties** have a **Network (DHCP)** card, after **Connection**: that computer's lease.
 
-If the lease's host name isn't the computer's, the card adds **Name in DHCP** with *DNS gives … for …: an old record?*: the address in DNS probably belongs to another computer now. **Show in DHCP** opens the DHCP page and searches that address.
+![The Network (DHCP) card in ORD-01's Properties](images/dhcp-carte.png)
 
-The card is read when the **Properties** open and when you read them again (F5). It isn't there when the RSAT DHCP Server tools are missing, when no server is added on the DHCP page, or when AD authorizes no DHCP server or can't give the list: without DHCP, no window shows a failure. A list of servers that couldn't be read is read again after 5 minutes, and a server that failed isn't asked again by the next Properties for 5 minutes, unless by F5 or by **Refresh** on the DHCP page. The card's messages: see [Troubleshooting](troubleshooting.md#dhcp).
+Repère takes the IPv4 address DNS gives for the computer's DNS name (the first, if there are several), looks for it in the servers added (not asking those whose known scopes can't hold it) and stops at the first lease found. **Show in DHCP** opens the DHCP page and searches that address.
+
+If the lease's host name isn't the computer's, the card adds **Name in DHCP** with *DNS gives … for …: an old record?*: the address in DNS probably belongs to another computer now.
+
+The card is read when the **Properties** open and when you read them again (F5). Without DHCP, no window shows a failure: the card isn't there when
+
+- the RSAT DHCP Server tools are missing;
+- no server is added on the DHCP page;
+- AD authorizes no DHCP server, or can't give the list.
+
+A list of servers that couldn't be read is read again after 5 minutes, and a server that failed isn't asked again by the next Properties for 5 minutes, unless by F5 or by **Refresh** on the DHCP page. The card's messages: see [Troubleshooting](troubleshooting.md#dhcp).
 
 ## Settings
 
@@ -255,6 +322,7 @@ Under the version number, **What's new** shows what the version brought. That wi
 | | Esc | Stop reading, then close the window |
 | Users | Del | Delete from AD… (with confirmation) |
 | DHCP | Ctrl+F | Go to the search box |
+| | ↓ ↑ (list of servers) | Go through the scopes; Enter opens the chosen one |
 | | Ctrl+C | Copy the selected IP addresses |
 | | F5 | Refresh |
 | | Esc | Clear the search, then the filter |
