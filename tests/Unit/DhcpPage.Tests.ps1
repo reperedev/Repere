@@ -3045,27 +3045,30 @@ Describe 'The width of the rail' {
         $script:RailColumn.Width = [System.Windows.GridLength]::new(300)
     }
 
-    It 'Opens at 300, or as it was left, never under its least' {
+    It 'Opens at 300, or as it was left, within its bounds' {
         Get-DhcpRailWidth | Should -Be 300
         $script:Appearance.DhcpRailWidth = 420.0
         Get-DhcpRailWidth | Should -Be 420
         $script:Appearance.DhcpRailWidth = 12.0
         Get-DhcpRailWidth | Should -Be 220
+        $script:Appearance.DhcpRailWidth = 5000.0
+        Get-DhcpRailWidth | Should -Be 600
     }
 
-    It 'Leaves the other side its room, and keeps its own least in a window too narrow for both' {
+    It 'Goes to 600 at most, leaves the other side its room, and keeps its own least in a window too narrow for both' {
+        Get-DhcpRailLimit 3840 | Should -Be 600
         Get-DhcpRailLimit 1090 | Should -Be 434
         Get-DhcpRailLimit 500 | Should -Be 220
     }
 
-    It 'Follows its edge, between its least and the room there is' {
+    It 'Follows its edge, between 220 and 600' {
         $script:RailColumn.ActualWidth | Should -Be 300
         Move-TestSplitter 100
         $script:RailColumn.ActualWidth | Should -Be 400
         Move-TestSplitter -5000
         $script:RailColumn.ActualWidth | Should -Be 220
         Move-TestSplitter 5000
-        $script:RailColumn.ActualWidth | Should -Be (Get-DhcpRailLimit $script:Root.FindName('dhcp_body').ActualWidth)
+        $script:RailColumn.ActualWidth | Should -Be 600
     }
 
     It 'Gives way in a narrower window, and has its width back in a wider one' {

@@ -110,9 +110,9 @@ $script:DhcpPage = @{
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
 
-# The rail's width: Default until it's changed, never under Least; Right is what the other side keeps whatever the window's
+# The rail's width: Default until it's changed, never under Least nor over Most; Right is what the other side keeps whatever the window's
 # width (its buttons in the widest font, and a filter box still usable), Gap the space between the two, where its edge is dragged.
-$script:DhcpRailSize = @{ Default = 300.0; Least = 220.0; Right = 640.0; Gap = 16.0 }
+$script:DhcpRailSize = @{ Default = 300.0; Least = 220.0; Most = 600.0; Right = 640.0; Gap = 16.0 }
 
 # A grid (Get-DhcpGridXaml gives each its prefix: dhcp for the leases, dhcpr for the reservations). Their columns' keys are
 # their SortMemberPath, which Initialize-PageColumn keeps the layout by. The state's chip is bound to the state's raw value
@@ -2615,14 +2615,14 @@ function Show-DhcpSearch([string]$Text) {
 }
 
 function Get-DhcpRailWidth {
-    # The rail's width as it was left (apparence.json), at least its least; the default without one.
+    # The rail's width as it was left (apparence.json), within its bounds; the default without one.
     $saved = $script:Appearance.DhcpRailWidth
-    if ($saved) { [Math]::Max($script:DhcpRailSize.Least, $saved) } else { $script:DhcpRailSize.Default }
+    if ($saved) { [Math]::Clamp($saved, $script:DhcpRailSize.Least, $script:DhcpRailSize.Most) } else { $script:DhcpRailSize.Default }
 }
 
 function Get-DhcpRailLimit([double]$Width) {
-    # The most the rail may take of the $Width it shares with the other side.
-    [Math]::Max($script:DhcpRailSize.Least, $Width - $script:DhcpRailSize.Gap - $script:DhcpRailSize.Right)
+    # The most the rail may take of the $Width it shares with the other side: Most, or less when that side needs the room.
+    [Math]::Clamp($Width - $script:DhcpRailSize.Gap - $script:DhcpRailSize.Right, $script:DhcpRailSize.Least, $script:DhcpRailSize.Most)
 }
 
 function Initialize-DhcpRailSize($Root) {
