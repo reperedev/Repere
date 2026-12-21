@@ -100,7 +100,7 @@ In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its 
 
 Deleting a file while Repère is closed puts its part back to the defaults. A file that can't be read is kept as it is, and set aside as `.illisible` at the next save.
 
-Next to them, the `Suppressions` folder keeps the record of each user deleted from AD, one JSON file per account: see the [guide](guide.md#delete-from-ad).
+Next to them, the `Suppressions` folder keeps the record of each user deleted from AD, one JSON file per account. They hold personal data: those over a year old are deleted at the next deletion. If you remove Repère from a computer, delete this folder too. See the [guide](guide.md#delete-from-ad).
 
 ## Updates
 

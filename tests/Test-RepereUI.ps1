@@ -5694,7 +5694,7 @@ function Test-UserRemoval {
         foreach ($expected in "Supprimer Julie Bertrand de l'AD ?*", '*Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant 180 jours*',
                               '*Julie Bertrand (jbertrand) · demo.local · Utilisateurs*', '*⚠ Encore actif, dernière connexion le*',
                               '*⚠ Boîte aux lettres Exchange*', '*⚠ Synchronisé avec Entra ID*', '*Supprimés avec lui : ExchangeActiveSyncDevices*',
-                              '*Repere\Suppressions*') {
+                              '*Repere\Suppressions. Les fiches de plus d''un an sont effacées.*') {
             if ($text -notlike $expected) { $problems.Add("the confirmation doesn't say '$expected': '$text'") }
         }
         # Annuler is the default: Entrée closes it, and nothing is deleted.
@@ -5777,6 +5777,10 @@ function Test-UserRemoval {
         $dialog = Wait-Dialog "Supprimer de l'AD"
         $heading = (Get-DialogText $dialog)
         if (-not $heading.StartsWith("Supprimer $hostile de l'AD ?")) { $problems.Add("the heading reads: '$heading'") }
+        # A record over a year old, which goes with this delete.
+        $folder = New-Item -ItemType Directory -Force -Path (Join-Path $testAppData 'Repere\Suppressions')
+        $old = Join-Path $folder '2020-01-31_120000_ancien_demo.local.json'
+        Set-Content -LiteralPath $old -Value '{}'
         Close-Dialog $dialog 'dialog_ok'
         if (-not (Wait-UserRowGone $hostile)) { $problems.Add("the deleted account's row is still on the page") }
         $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -in $changes } | ForEach-Object { "$($_.Command) $($_.Identity)" })
@@ -5784,6 +5788,8 @@ function Test-UserRemoval {
         $records = @(Get-ChildItem (Join-Path $testAppData 'Repere\Suppressions') -Filter '*_piege_demo.local.json' -ErrorAction Ignore)
         if ($records.Count -ne 1) { $problems.Add("$($records.Count) records saved for piege") }
         elseif ((Get-Content -LiteralPath $records[0].FullName -Raw | ConvertFrom-Json).SID -ne 'S-1-5-21-1111-2222-3333-1312') { $problems.Add("the record's SID isn't piege's") }
+        for ($i = 0; $i -lt 25 -and (Test-Path -LiteralPath $old); $i++) { Start-Sleep -Milliseconds 200 }
+        if (Test-Path -LiteralPath $old) { $problems.Add('the record over a year old is still there') }
         if (Test-ReportShown) { $problems.Add('a report opened for a delete that went well'); Close-OpenDialog }
     }
 

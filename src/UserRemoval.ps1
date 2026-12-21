@@ -264,11 +264,26 @@ function Save-UserRemovalRecord($User, [string]$Server, [string]$Folder) {
     }
     $null = New-Item -ItemType Directory -Path $Folder -Force -ErrorAction Stop
     $login = [string]$record.SamAccountName -replace '[\\/:*?"<>|]', '_'
-    $base = '{0:yyyy-MM-dd_HHmmss}_{1}_{2}' -f (Get-Date), $login, (Get-DomainOfDN $record.DistinguishedName)
+    # The date by which Remove-OldUserRemovalRecord finds it: the Gregorian calendar's, whatever Windows' region.
+    $when = (Get-Date).ToString('yyyy-MM-dd_HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
+    $base = '{0}_{1}_{2}' -f $when, $login, (Get-DomainOfDN $record.DistinguishedName)
     $path = Join-Path $Folder "$base.json"
     for ($n = 2; Test-Path -LiteralPath $path; $n++) { $path = Join-Path $Folder "$base-$n.json" }
     [System.IO.File]::WriteAllText($path, ($record | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($true))
     $path
+}
+
+function Remove-OldUserRemovalRecord([string]$Folder) {
+    # The records over a year old, removed from $Folder: they hold personal data, which isn't kept for good, and a year
+    # is longer than AD usually keeps a deleted account (180 days). By the date in the name (Save-UserRemovalRecord),
+    # which a copy or a synced profile doesn't change. A file named otherwise stays; one that can't be removed waits for
+    # the next time, and is no error: the accounts are deleted already.
+    $limit = (Get-Date).AddYears(-1).ToString('yyyy-MM-dd_HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
+    foreach ($file in @(Get-ChildItem -LiteralPath $Folder -Filter '*.json' -File -ErrorAction Ignore)) {
+        if ($file.Name -match '^(20\d\d-\d\d-\d\d_\d{6})_.+\.json$' -and [string]::CompareOrdinal($Matches[1], $limit) -lt 0) {
+            Remove-Item -LiteralPath $file.FullName -ErrorAction Ignore
+        }
+    }
 }
 
 function Test-UserNotFound($Exception) {
@@ -332,7 +347,7 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
 function Invoke-UserRemoval($Rows, [string]$Folder) {
     # On a search runspace (Start-ADWrite): each account deleted on the DC its Propriétés read from (Invoke-UserChange),
     # one that fails not stopping the others. Each one's outcome as it goes (Add-WriteProgress, by index): Problem
-    # ($null when deleted), Children, Record, Unconfirmed.
+    # ($null when deleted), Children, Record, Unconfirmed. Then the old records go (Remove-OldUserRemovalRecord).
     $Rows = @($Rows)
     for ($i = 0; $i -lt $Rows.Count; $i++) {
         $row = $Rows[$i]
@@ -344,6 +359,7 @@ function Invoke-UserRemoval($Rows, [string]$Folder) {
         catch { @{ Problem = $_.Exception.Message } }
         Add-WriteProgress $i $result
     }
+    Remove-OldUserRemovalRecord $Folder
 }
 
 function Get-UserRemovalReadFunction {
@@ -416,7 +432,7 @@ function Show-UserRemovalConfirmation($Context, $Read, [string]$Problem) {
     $parts = @(
         Get-UserRecoveryText $Read.Recoveries
         if ($facts.Count -gt 1) { Get-UserRemovalSummary $facts }
-        (Tr 'Avant chaque suppression, Repère enregistre la fiche du compte (SID, groupes, responsable, dossiers) dans {0}.') -f $script:UserRemovalFolder
+        (Tr 'Avant chaque suppression, Repère enregistre la fiche du compte (SID, groupes, responsable, dossiers) dans {0}. Les fiches de plus d''un an sont effacées.') -f $script:UserRemovalFolder
         if ($skipped.Count) { (Tr 'Laissés de côté : {0}.') -f $skip.Shown }
     ) | Where-Object { $_ }
     $ordered = @($facts | Where-Object { @($_.Flags).Count }) + @($facts | Where-Object { -not @($_.Flags).Count })
@@ -441,7 +457,7 @@ function Start-UserRemovalWrite($Rows, $Detail, [System.Windows.Window]$Owner) {
     $keys = @($Rows | ForEach-Object { Get-UserWriteKey 'Remove' $_ })
     $notice = '{0} {1}' -f $title, ($keys -join ' ')
     $window = Get-UserRemovalOwner $Detail $Owner
-    $functions = 'Remove-UserFromAD', 'Get-UserRemovalRefusal', 'Save-UserRemovalRecord', 'Test-UserNotFound', 'Get-ADEntryValue', 'Test-SelfAccount', 'Get-DomainOfDN', 'Test-GroupRefusal'
+    $functions = 'Remove-UserFromAD', 'Get-UserRemovalRefusal', 'Save-UserRemovalRecord', 'Remove-OldUserRemovalRecord', 'Test-UserNotFound', 'Get-ADEntryValue', 'Test-SelfAccount', 'Get-DomainOfDN', 'Test-GroupRefusal'
     $started = Start-ADWrite -Keys $keys -Command 'Invoke-UserRemoval' -Arguments @(@(ConvertTo-WriteUser $Rows), $script:UserRemovalFolder) -Functions $functions `
         -Count $Rows.Count -Window $window -Variables @{ Self = $script:Self; UserNotLeaf = $script:UserNotLeaf } `
         -Context @{ Rows = $Rows; Title = $title; Notice = $notice; Detail = $Detail; Owner = $Owner } -OnDone {
