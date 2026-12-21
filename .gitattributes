@@ -1,0 +1,2 @@
+# sh reads the hooks: LF, even where Git checks files out with CRLF.
+.githooks/* text eol=lf

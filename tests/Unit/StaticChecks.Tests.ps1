@@ -72,6 +72,12 @@ Describe 'The checks, on samples of the mistakes' {
         Find-DuplicateFunction $one | Should -BeNullOrEmpty
     }
 
+    It 'Find-FakeParameterGap: a parameter the fake command doesn''t have' {
+        $fake = ConvertTo-ParsedScript 'Fake.psm1' 'function Get-CimInstance { [CmdletBinding()] param([string]$ClassName) }'
+        $code = ConvertTo-ParsedScript 'Sample.ps1' "Get-CimInstance -ClassName A -ErrorAction Stop`nGet-CimInstance A -Property B`nGet-Other -Property C"
+        Find-FakeParameterGap $fake $code | Should -BeExactly 'Sample.ps1:2: Get-CimInstance -Property, which Fake.psm1''s doesn''t have'
+    }
+
     It 'Find-ScriptVariableClash: $script:BackgroundTimer replaced by $backgroundTimer of another file' {
         $background = ConvertTo-ParsedScript 'Background.ps1' '$script:BackgroundTimer = [System.Windows.Threading.DispatcherTimer]::new()'
         $main = ConvertTo-ParsedScript 'Main.ps1' "if (`$true) {`n    `$backgroundTimer = [System.Windows.Threading.DispatcherTimer]::new()`n}"
@@ -171,6 +177,12 @@ Describe 'The checks, on samples of the mistakes' {
 Describe "The repo's files: encoding" {
     It '<Name> has one UTF-8 byte order mark and CRLF line endings' -ForEach $script:SourceFiles {
         Find-EncodingProblem $Name ([System.IO.File]::ReadAllBytes($Path)) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The fakes of the tests' {
+    It '<Name> takes every parameter Repère gives its commands' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\FakeAD\*.psm1' }) {
+        Find-FakeParameterGap (Get-ParsedScript $Path) $script:SharedScripts | Should -BeNullOrEmpty
     }
 }
 

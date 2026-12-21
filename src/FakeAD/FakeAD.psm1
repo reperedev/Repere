@@ -1993,8 +1993,8 @@ function Remove-CimSession {
 
 function Get-CimInstance {
     # Reads a fake computer's classes through a fake session. Filter: one  Property = value  or  Property LIKE 'text%'
-    # clause. A class given as text fails with that text (access denied, not supported). Without a fake session, the
-    # real cmdlet.
+    # clause. Property is accepted, and every property given all the same. A class given as text fails with that text
+    # (access denied, not supported). Without a fake session, the real cmdlet.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [CmdletBinding()]
     param(
@@ -2003,6 +2003,7 @@ function Get-CimInstance {
         [string]$ClassName,
         [string]$Namespace,
         [string]$Filter,
+        [string[]]$Property,
         [int]$OperationTimeoutSec
     )
 
