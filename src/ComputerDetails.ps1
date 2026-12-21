@@ -992,12 +992,13 @@ function Complete-ComputerDhcpRead {
 }
 
 function Show-ComputerDhcpSearch($State) {
-    # Voir dans DHCP: the DHCP tab, searching the computer's address (DhcpPage.ps1's Show-DhcpSearch), over which this
-    # window stays, as Ordinateurs de l'utilisateur's search runs under a user's.
+    # Voir dans DHCP: the DHCP tab, searching the computer's address, on the server whose lease the card shows (DhcpPage.ps1's
+    # Show-DhcpSearch), over which this window stays, as Ordinateurs de l'utilisateur's search runs under a user's.
     $dhcp = $State['Dhcp']
     $address = if ($dhcp -and $dhcp.Result) { [string]$dhcp.Result.Address }
     if (-not $address -or -not (Get-Command Show-DhcpSearch -ErrorAction SilentlyContinue)) { return }
-    Show-DhcpSearch $address
+    $found = @($dhcp.Result.Answers | Where-Object { $_.Lease })
+    Show-DhcpSearch $address $(if ($found.Count) { [string]$found[0].Server })
     Show-DetailNotice $State (Tr 'Recherche lancée dans DHCP.')
 }
 

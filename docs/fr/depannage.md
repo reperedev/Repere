@@ -120,14 +120,14 @@ La lecture de cette étendue a échoué ; la raison suit, l'une de celles de cet
 **« Aucune étendue lisible : la raison est à gauche. »**
 Aucune étendue des serveurs ajoutés n'a pu être lue ; la raison est sous le nom du serveur, dans la liste de gauche, et c'est l'une de celles de cette page.
 
-**« Aucun serveur ajouté n'a pu être lu : la raison est à gauche. »**
-Une recherche qui n'a pu lire aucun des serveurs ajoutés : rien n'a été cherché. La raison est sous le nom de chaque serveur, dans la liste de gauche.
+**« Aucune étendue ni aucun serveur ajouté ne contient « … ». »**
+La recherche de gauche ne trouve que des étendues et des serveurs. Pour un ordinateur ou une adresse MAC, ouvrez son étendue, puis tapez dans **Filtrer les résultats**, à droite.
 
-**« 1 étendue n'a pas pu être lue. » ou « N étendues n'ont pas pu être lues. »**
-Ajouté à une recherche qui ne trouve rien : le texte cherché peut se trouver dans ces étendues. Dans la liste de gauche, elles portent un **!** ; **Actualiser** les relit.
+**« Aucune étendue des serveurs ajoutés ne contient 10.0.9.20. »**, sous le champ de recherche
+L'adresse n'est dans aucune étendue lue. Si elle devrait l'être, ajoutez le serveur qui a son étendue (**Ajouter des serveurs…**).
 
 **« DHCP-03 n'a pas pu être lu. »**
-Ajouté à une recherche qui ne trouve rien : ce serveur ajouté n'a pas répondu, donc sa liste n'a pas été cherchée. Sa raison est sous son nom, à gauche. Un serveur en basculement dont le partenaire a répondu n'est pas nommé : ses étendues ont été cherchées chez le partenaire.
+Dit sous le champ de recherche : ce serveur ajouté n'a pas pu être lu, donc la recherche ne connaît pas ses étendues. Effacez la recherche : la raison est sous son nom, à gauche. Un serveur en basculement dont le partenaire a répondu n'est pas nommé : le partenaire a donné ses étendues.
 
 **Une ligne « DHCP-02 : … » sous deux serveurs en basculement**
 L'un des deux a répondu et ses étendues s'affichent ; la ligne dit pourquoi l'autre n'a pas répondu, avec l'une des raisons de cette page.

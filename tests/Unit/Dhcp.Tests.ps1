@@ -344,85 +344,9 @@ Describe 'The rows' {
     }
 }
 
-Describe 'What a search matches' {
+Describe 'Which scope an address is in' {
     BeforeEach { Reset-Dhcp }
     AfterEach { Reset-Dhcp }
-    BeforeAll {
-        $script:Lease = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.1.11' -ClientId '00-15-5d-0a-12-01' -HostName 'ord-01.demo.local') 's'
-        $script:Reservation = ConvertTo-DhcpReservationRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.8.11'); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = '00-17-c8-3a-5e-0b'; Name = 'IMP-ACCUEIL'; Description = ''; Type = 'Dhcp' }) 's' '' $true
-    }
-
-    It 'A MAC, with <Case> or none: <Text>' -ForEach @(
-        @{ Case = 'dashes'; Text = '00-15-5D-0A-12-01' }, @{ Case = 'colons'; Text = '00:15:5d:0a:12:01' }, @{ Case = 'dots'; Text = '0015.5d0a.1201' }, @{ Case = 'dots in fours (Cisco)'; Text = '0015.5d0a' }
-        @{ Case = 'no separator'; Text = '00155d0a1201' }, @{ Case = 'spaces'; Text = '00 15 5d' }, @{ Case = 'a part, capitals'; Text = '5D:0A' }, @{ Case = 'a part from the middle'; Text = 'a1201' }
-    ) {
-        Test-DhcpMatch $script:Lease $Text | Should -BeTrue
-    }
-
-    It 'A MAC of another computer, or one digit of it, isn''t' {
-        Test-DhcpMatch $script:Lease '00-15-5d-0a-12-02' | Should -BeFalse
-        Test-DhcpMatch $script:Lease '5' | Should -BeFalse
-        Test-DhcpMatch $script:Lease 'zz' | Should -BeFalse
-    }
-
-    It 'A dotted-decimal fragment is an IP search: « <Text> » doesn''t find a MAC that holds its digits' -ForEach @(
-        @{ Text = '10.0.1' }, @{ Text = '10.0.1.' }, @{ Text = ' 10.0.1 ' }
-    ) {
-        # MAC 00-10-01-aa-bb-cc holds 1001, which « 10.0.1 » is once its dots are gone; its address, 10.0.2.5, isn't in 10.0.1.
-        $other = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.2.5' -ClientId '00-10-01-aa-bb-cc' -HostName 'pc-x.demo.local') 's'
-        $other.MacKey | Should -BeLike '*1001*'
-        Test-DhcpMatch $other $Text | Should -BeFalse
-        Test-DhcpMatch $script:Lease $Text | Should -BeTrue
-    }
-
-    It 'What isn''t a dotted-decimal fragment still goes through the MAC: letters, or parts of four digits' {
-        $other = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.2.5' -ClientId '00-15-5d-0a-ee-01' -HostName 'pc-x.demo.local') 's'
-        Test-DhcpMatch $other '0015.5d0a' | Should -BeTrue
-        Test-DhcpMatch $other '0015.5d' | Should -BeTrue
-        $digits = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.2.5' -ClientId '00-15-12-34-ee-01' -HostName 'pc-x.demo.local') 's'
-        Test-DhcpMatch $digits '0015.1234' | Should -BeTrue
-        Test-DhcpMatch $digits '10.0.1' | Should -BeFalse
-    }
-
-    It 'An IP address, whole or in part' {
-        Test-DhcpMatch $script:Lease '10.0.1.11' | Should -BeTrue
-        Test-DhcpMatch $script:Lease ' 10.0.1.11 ' | Should -BeTrue
-        Test-DhcpMatch $script:Lease '10.0.1.' | Should -BeTrue
-        Test-DhcpMatch $script:Lease '1.11' | Should -BeTrue
-        Test-DhcpMatch $script:Lease '10.0.2' | Should -BeFalse
-    }
-
-    It 'A whole address is that one only, not the addresses it begins: <Address>' -ForEach @(
-        @{ Address = '10.0.1.110' }, @{ Address = '10.0.1.119' }, @{ Address = '110.0.1.11' }
-    ) {
-        # Voir dans DHCP searches 10.0.1.11: 10.0.1.110 holds its text, but is another machine.
-        $other = ConvertTo-DhcpLeaseRow (New-TestLease -Address $Address -ClientId '00-15-5d-0a-ee-01' -HostName 'pc-x.demo.local') 's'
-        Test-DhcpMatch $other '10.0.1.11' | Should -BeFalse
-        Test-DhcpMatch $other '10.0.1.1' | Should -BeFalse
-        Test-DhcpMatch $other '10.0.1.' | Should -BeTrue -Because 'a part of an address is still looked for in the text'
-    }
-
-    It 'A whole address isn''t looked for in the name or the MAC' {
-        $named = ConvertTo-DhcpLeaseRow (New-TestLease -Address '10.0.2.5' -ClientId '00-15-5d-0a-ee-01' -HostName 'srv-10.0.1.11.demo.local') 's'
-        Test-DhcpMatch $named '10.0.1.11' | Should -BeFalse
-        Test-DhcpMatch $named '10.0.1' | Should -BeTrue -Because 'a part is, as before'
-    }
-
-    It 'A name or a host name, whatever the case, in part' {
-        Test-DhcpMatch $script:Lease 'ORD-01' | Should -BeTrue
-        Test-DhcpMatch $script:Lease 'ord-' | Should -BeTrue
-        Test-DhcpMatch $script:Lease 'DEMO.LOCAL' | Should -BeTrue
-        Test-DhcpMatch $script:Lease 'ord-02' | Should -BeFalse
-        Test-DhcpMatch $script:Reservation 'imp-acc' | Should -BeTrue
-        Test-DhcpMatch $script:Reservation '3A:5E' | Should -BeTrue
-        Test-DhcpMatch $script:Reservation '10.0.8' | Should -BeTrue
-    }
-
-    It 'Text around it doesn''t count, no text matches all' {
-        Test-DhcpMatch $script:Lease '  ORD-01  ' | Should -BeTrue
-        Test-DhcpMatch $script:Lease '' | Should -BeTrue
-        Test-DhcpMatch $script:Lease '   ' | Should -BeTrue
-    }
 
     It 'An address is in the scope whose subnet holds it' {
         $scope = ConvertTo-DhcpScopeRow (New-TestScope '10.0.4.0') $null 's'
@@ -1231,10 +1155,7 @@ Describe 'A server and a scope read through the fake module' {
         $free.Name | Should -BeExactly 'IMP-ARCHIVE'
         $free.StateText | Should -BeExactly 'Libre'
         ($read.Reservations | Where-Object Name -EQ 'IMP-ACCUEIL').StateText | Should -BeExactly 'Utilisée'
-        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Leases', 'Reservations', 'Index', 'Problem', 'ReadAt'
-        # What a search looks in, made on the read's runspace (New-DhcpSearchIndex): a start for each row.
-        $read.Index.Leases.SearchText.Starts.Count | Should -Be @($read.Leases).Count
-        $read.Index.Reservations.MacKey.Starts.Count | Should -Be @($read.Reservations).Count
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Leases', 'Reservations', 'Problem', 'ReadAt'
     }
 
     It 'Postes: the reserved computer is used, its lease never ends; the expired one says when' {
@@ -1251,12 +1172,12 @@ Describe 'A server and a scope read through the fake module' {
         @($read.Leases | Where-Object LookupName -EQ '').Count | Should -Be 3 -Because 'the leases without a name, and the declined one'
     }
 
-    It 'A scope read the page can search: a MAC with colons finds one lease, and a part of an address several' {
+    It 'A scope read the page can filter: a MAC without separators finds one lease, and a part of an address several' {
         $read = Read-DhcpScope 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
         $read.Leases.Count | Should -Be 980
         $mac = $read.Leases[123].MAC
-        @($read.Leases | Where-Object { Test-DhcpMatch $_ $mac.Replace('-', ':').ToLowerInvariant() }).Count | Should -Be 1
-        @($read.Leases | Where-Object { Test-DhcpMatch $_ '10.0.5.' }).Count | Should -BeGreaterThan 200
+        @($read.Leases | Where-Object { $_.Text.Contains($mac.Replace('-', '').ToLowerInvariant()) }).Count | Should -Be 1
+        @($read.Leases | Where-Object { $_.Text.Contains('10.0.5.') }).Count | Should -BeGreaterThan 200
     }
 
     It 'A scope that fails says why; one that isn''t on that server too' {

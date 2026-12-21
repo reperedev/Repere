@@ -1,37 +1,40 @@
 ﻿# DHCP: the main window's fourth page (its tab in the title bar). The DHCP servers authorized in AD, their scopes and what
 # each holds (leases, reservations), read only, to answer « which machine has this address? » without leaving Repère.
 #
-# On the left, a rail: a search box (an IP, a MAC or a name, in every server added), then a block for each server added,
-# or for the servers in failover with each other (one entry for the pair), which lists its scopes, each with how full it
-# is, and Ajouter des serveurs…, which picks others among those AD authorizes: a site with many servers isn't read all at
-# once. A site with one or two has them all, with nothing to add (Test-DhcpSmallSite). On the right, the scope chosen (or the search's results): its figures, a Baux / Réservations choice, the
-# actions and the grid. Ouvrir l'ordinateur looks a row's name up in AD, that one only, and opens its Propriétés
-# (ComputerDetails.ps1).
+# On the left, a rail: a search box (a scope's name, an IP address or a server), then a block for each server added, or for
+# the servers in failover with each other (one entry for the pair), which lists its scopes, each with how full it is, and
+# Ajouter des serveurs…, which picks others among those AD authorizes: a site with many servers isn't read all at once. A
+# site with one or two has them all, with nothing to add (Test-DhcpSmallSite). On the right, the scope chosen: its figures, a
+# Baux / Réservations choice, the actions and the grid. Ouvrir l'ordinateur looks a row's name up in AD, that one only, and
+# opens its Propriétés (ComputerDetails.ps1).
 #
 # What's shown is always worked out from what was read (Dhcp.ps1's cache, DhcpPage's own state): every read, when it ends,
 # only adds to the cache and draws the page again (Update-DhcpView), so a late answer can't put the page in a state it
-# isn't in. What's still to read is worked out the same way (Update-DhcpWork): the servers added and not read, the scope
-# chosen, and with a search each scope not read yet. It's put in a queue by server (New-DhcpQueue): one read at a time for a
-# server, the servers side by side, and nothing is asked of a server that was removed meanwhile. Nothing reads by itself:
-# no timer, only what was asked on this tab (Actualiser, a server added, a scope, a search).
+# isn't in. What's still to read is worked out the same way (Update-DhcpWork): the servers added and not read, and the scope
+# chosen. It's put in a queue by server (New-DhcpQueue): one read at a time for a server, the servers side by side, and
+# nothing is asked of a server that was removed meanwhile. Nothing reads by itself: no timer, only what was asked on this
+# tab (Actualiser, a server added, a scope).
 #
-# Its search box, Ctrl+F, F5, Échap and Ctrl+C are the pages' (SearchPage.ps1's keys), but not its LDAP search: the search
-# here matches what was read (Test-DhcpMatch). The rail's edge is dragged to widen or narrow it (Initialize-DhcpRailSize).
+# The search narrows the rail to the scopes and the servers that have the text (Get-DhcpRailView), from what was read of the
+# servers: it reads no lease. A full address also shows the scope that holds it (Set-DhcpAddressScope). A lease is looked for
+# on the right, in the scope shown, with Filtrer les résultats (ConvertTo-DhcpFilterText).
+#
+# Ctrl+F, F5, Échap and Ctrl+C are the pages' keys (SearchPage.ps1's). The rail's edge is dragged to widen or narrow it
+# (Initialize-DhcpRailSize).
 # The two grids (leases and reservations have different columns) are each a page hashtable as SearchPage.ps1 describes them,
 # so that their columns (shown or hidden, moved, resized, kept), their column filters, Exporter and Copier les lignes are
-# SearchPage's own; the search, the count and the empty grid are not.
+# SearchPage's own; the count and the empty grid are not.
 # Dot-sourced by the main script, after GroupPage.ps1; uses Dhcp.ps1's reads and ComputerDetails.ps1's Propriétés.
 #
 # Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
 
 # The two grids as pages (SearchPage.ps1's keys): the leases' (control names dhcp_…) and the reservations' (dhcpr_…). Their
-# Hidden columns are those shown on request (Colonnes): Serveur and Étendue show on their own in a search's results (Forced).
+# Hidden columns are those shown on request (Colonnes).
 # The filter box is the page's, one for both, and its text is each one's Filter. Count is what draws the count and the empty
 # grid, which here also says the scope.
 $script:DhcpLeasePage = @{
     Root = $null; Prefix = 'dhcp'; Rows = $null; View = $null; Filter = ''; MultiDomain = $false; Errors = $null
     Setting = 'DhcpLeaseColumns'; SearchSetting = 'DhcpLeases'; Hidden = 'HostName', 'Description', 'Server', 'ScopeName'
-    Forced = { if ($script:DhcpPage.Query) { 'Server', 'ScopeName' } }
     Count = 'Update-DhcpCount'
     # Expire as a date, as the other pages export theirs: « dans 6 jours » is only true the day it's read. Empty for a lease
     # that never ends (a reservation's), as a password that never expires is.
@@ -49,7 +52,6 @@ $script:DhcpLeasePage = @{
 $script:DhcpReservationPage = @{
     Root = $null; Prefix = 'dhcpr'; Rows = $null; View = $null; Filter = ''; MultiDomain = $false; Errors = $null
     Setting = 'DhcpReservationColumns'; SearchSetting = 'DhcpReservations'; Hidden = 'Server', 'ScopeName'
-    Forced = { if ($script:DhcpPage.Query) { 'Server', 'ScopeName' } }
     Count = 'Update-DhcpCount'
     Export = @{ Title = (Tr 'Exporter les réservations'); FileName = (Tr 'Repere_dhcp_reservations_{0:yyyy-MM-dd}.csv')
                 Fields = @{ AddressKey = @{ Value = 'IPAddress' }; MacKey = @{ Value = 'MAC' } }; Last = @() }
@@ -69,7 +71,10 @@ $script:DhcpReservationPage = @{
 #   ChoiceRead             Saved was read from parametres.json (the first load): from then on the page's own is the choice,
 #                          even when saving it failed, and Actualiser doesn't read the file again.
 #   Groups, Selected       the rail's groups (Merge-DhcpServerScope's) and the scope chosen (Get-DhcpScopeKey).
-#   Query, Typed           the search under way (trimmed) and the box's text, which becomes the query after a pause.
+#   Query                  what the rail is searched for: the box's text (trimmed), after a pause in the typing.
+#   FoundFor, LeaseOf      the full address whose scope was shown (Set-DhcpAddressScope: once for a search, so that the scope
+#                          chosen since stays), and the one Voir dans DHCP asked the lease of (Show-DhcpSearch), with the
+#                          server that has it (LeaseAt), until its scope is shown.
 #   Queue, Epoch, Plan     the reads to make (New-DhcpQueue); the count of Actualiser's, a read of an earlier one is dropped;
 #                          what Actualiser reads again (Get-DhcpRefreshPlan).
 #   ReadVersion, Model, RailKey      what changed since the rows were worked out (Get-DhcpViewRow keeps them while it
@@ -77,22 +82,15 @@ $script:DhcpReservationPage = @{
 #                          nothing again.
 #   RailBlocks, RailOrder  each group's block of the rail by its Id (Key: its structure, Block, Scopes: their keys), and the
 #                          groups' order: a group whose structure didn't change keeps its block (Update-DhcpRail).
-#   RailItems, RailState   the rail's scope buttons by key, and what each shows (a change of hits, of the scope chosen or of
+#   RailItems, RailState   the rail's scope buttons by key, and what each shows (a search, a change of the scope chosen or of
 #                          a percent updates the button in place); ScopeWords, the words they're read out with (Get-DhcpScopeWord).
 #   RailFocus              what had the keys in the rail when Actualiser emptied it (Get-DhcpRailFocus's), until it's back in it
 #                          (Restore-DhcpRailFocus).
-#   RailFind               the search for which the rail has scrolled to the first scope whose name or prefix holds the text, so a
-#                          scope that arrives later doesn't move the rail under the hand that is scrolling it.
 #   RailPinned             the header of the server whose scopes are scrolled, held at the top of the rail (Update-DhcpRailPin).
-#   SearchMemo             what each scope's read matched for the query (Get-DhcpSearchResult's Memo): a scope that arrives
-#                          is matched once, not with all the others at each arrival; Gave and Kept, the rows on which the reads' index gave up\r
-#                          for it or didn't.
 #   SearchTimer, FilterTimer         the pause before a search starts; the one before a long list is filtered.
-#   RowsAt, RowTimer       when the grid's rows were last replaced, and the one-shot timer that brings the rows a search found
-#                          meanwhile (Test-DhcpRowRedraw).
 #   ViewAt, ViewTimer      when the page was last drawn whole (a Stopwatch timestamp), and the one-shot timer that draws it for the
-#                          scopes a search read meanwhile (Update-DhcpViewSoon).
-#   Timing                 how long the search or the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
+#                          scopes Actualiser read meanwhile (Update-DhcpViewSoon).
+#   Timing                 how long the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
 #   InQueue, QueueAgain, ViewAgain   Invoke-DhcpQueue is running (a start that fails is handled inside it, which asks for the
 #                          queue again: that only says another round is wanted), and a redraw asked meanwhile, made once it's done.
 #   SplitterFocus          what had the keys when the mouse took the rail's edge, which gets them back (Initialize-DhcpRailSize).
@@ -100,10 +98,10 @@ $script:DhcpReservationPage = @{
 $script:DhcpPage = @{
     Root = $null; Shown = $false; Started = $false; Mode = 'Leases'
     ModuleProblem = ''; ListProblem = ''; ListReading = $false; Servers = @(); NoFqdn = @(); Saved = @(); Added = @(); ChoiceRead = $false
-    Groups = @(); Selected = $null; Query = ''; Typed = ''
+    Groups = @(); Selected = $null; Query = ''; FoundFor = ''; LeaseOf = ''; LeaseAt = ''
     Queue = $null; Epoch = 0; Plan = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false
-    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFind = ''; RailFocus = $null; RailPinned = $null; ScopeWords = $null
-    SearchMemo = @{ Query = ''; ByScope = @{} }; SearchTimer = $null; FilterTimer = $null; RowsAt = [datetime]::MinValue; RowTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null
+    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; ScopeWords = $null
+    SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null
     SplitterFocus = $null
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
@@ -329,13 +327,15 @@ $script:DhcpPageXamlTemplate = @'
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Border Margin="12,0,2,0" TextElement.Foreground="{DynamicResource R.Accent}">{{icon:search:15}}</Border>
-                <TextBox x:Name="dhcp_query" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="IP, MAC ou nom, serveurs ajoutés"
-                         ToolTip="Une adresse IP, une adresse MAC ou un nom, dans les serveurs ajoutés (Ctrl+F)" AutomationProperties.Name="Chercher dans les serveurs DHCP ajoutés"/>
+                <TextBox x:Name="dhcp_query" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="Étendue, adresse IP ou serveur"
+                         ToolTip="Trouver une étendue par son nom, son serveur ou une adresse IP (Ctrl+F)" AutomationProperties.Name="Chercher une étendue ou un serveur DHCP"/>
                 <Button x:Name="dhcp_query_clear" Grid.Column="2" Style="{StaticResource Btn.Mini}" Margin="0,0,5,0" Visibility="Collapsed" ToolTip="Effacer la recherche (Échap)" AutomationProperties.Name="Effacer la recherche">
                   {{icon:x:14}}
                 </Button>
               </Grid>
             </Border>
+            <!-- What a search didn't find, or couldn't look in (Update-DhcpFindNote). -->
+            <TextBlock x:Name="dhcp_find_note" DockPanel.Dock="Top" Style="{StaticResource Txt.Muted}" FontSize="12" TextWrapping="Wrap" Margin="4,0,4,6" Visibility="Collapsed"/>
             <!-- Above the servers, out of their scroll: in sight however many there are. -->
             <Button x:Name="dhcp_add" DockPanel.Dock="Top" HorizontalAlignment="Left" Height="{DynamicResource R.ControlHeight}" Margin="0,2,0,8" Visibility="Collapsed"
                     ToolTip="Choisir d'autres serveurs DHCP de l'AD à lire">
@@ -376,7 +376,7 @@ $script:DhcpPageXamlTemplate = @'
         </GridSplitter>
 
         <DockPanel Grid.Column="2">
-          <!-- The scope's name (or the search), what it holds, and the selection with what can be done to it. -->
+          <!-- The scope's name, what it holds, and the selection with what can be done to it. -->
           <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel>
@@ -390,7 +390,7 @@ $script:DhcpPageXamlTemplate = @'
             <Button x:Name="dhcp_copy" Grid.Column="3" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'adresse IP (Ctrl+C)" AutomationProperties.Name="Copier l'adresse IP">{{icon:copy}}</Button>
           </Grid>
 
-          <!-- How full the scope is: leases, reservations, what's free. Not for a search, nor for a scope turned off. -->
+          <!-- How full the scope is: leases, reservations, what's free. Not for a scope turned off. -->
           <Border x:Name="dhcp_strip" DockPanel.Dock="Top" Style="{StaticResource Card}" Padding="14,10" Margin="0,0,0,10" Visibility="Collapsed">
             <StackPanel>
               <!-- The bar's track is the control's color with an outline: R.Border alone is as light as the fill in the high-contrast themes. -->
@@ -422,7 +422,7 @@ $script:DhcpPageXamlTemplate = @'
               <!-- The filter box gives way when the window is narrow; past its MaxWidth, the gap before the buttons grows. -->
               <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1000*" MaxWidth="230"/>
             </Grid.ColumnDefinitions>
-            <!-- Baux or Réservations: each says how many it holds (the hits of a search). -->
+            <!-- Baux or Réservations: each says how many the scope holds. -->
             <Border BorderBrush="{DynamicResource R.Border}" BorderThickness="1" CornerRadius="6" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0">
               <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="dhcp_mode_leases" GroupName="dhcp_mode" Style="{StaticResource Toggle.Seg}" Tag="5,0,0,5" Padding="14,0" IsChecked="True" Content="Baux"/>
@@ -450,7 +450,8 @@ $script:DhcpPageXamlTemplate = @'
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Border Margin="11,0,2,0" TextElement.Foreground="{DynamicResource R.Muted}">{{icon:filter:14}}</Border>
-                <TextBox x:Name="dhcp_filter" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="Filtrer les résultats"/>
+                <TextBox x:Name="dhcp_filter" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="Filtrer les résultats"
+                         ToolTip="Un nom, une adresse IP ou une adresse MAC, dans l'étendue affichée"/>
               </Grid>
             </Border>
           </Grid>
@@ -485,7 +486,7 @@ $script:DhcpPageXamlTemplate = @'
 $script:DhcpPageXaml = $script:DhcpPageXamlTemplate.Replace('<!--@GRIDS@-->', ((Get-DhcpGridXaml 'dhcp') + [Environment]::NewLine + (Get-DhcpGridXaml 'dhcpr'))).
     Replace('<!--@NOFQDN@-->', (Get-DhcpNoFqdnXaml 'dhcp_nofqdn'))
 
-# One scope of the rail, made for each (New-DhcpScopeItem): its name and how full it is (or its hits), the bar, its prefix.
+# One scope of the rail, made for each (New-DhcpScopeItem): its name and how full it is, the bar, its prefix.
 $script:DhcpScopeItemXaml = @'
 <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <StackPanel>
@@ -493,9 +494,6 @@ $script:DhcpScopeItemXaml = @'
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock x:Name="scope_name" FontWeight="{DynamicResource R.FontWeightStrong}" TextTrimming="CharacterEllipsis"/>
       <TextBlock x:Name="scope_count" Grid.Column="1" Margin="8,0,0,0" FontSize="12"/>
-      <Border x:Name="scope_hits" Grid.Column="1" Margin="8,0,0,0" CornerRadius="9" Padding="8,0" Visibility="Collapsed" Background="{DynamicResource R.Accent}">
-        <TextBlock x:Name="scope_hits_text" FontSize="12" FontWeight="{DynamicResource R.FontWeightStrong}" Foreground="{DynamicResource R.OnAccent}"/>
-      </Border>
     </Grid>
     <Border Height="7" CornerRadius="3.5" Margin="0,5,0,4" ClipToBounds="True" Background="{DynamicResource R.Control}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1">
       <Grid>
@@ -526,8 +524,8 @@ function Get-DhcpQueueSlot($Queue, [string]$Server) {
 }
 
 function Add-DhcpQueueItem {
-    # Queues a read ($Item: Key, which read it is; Target, the server it's asked of; Why, who asked: Select, Search, Plan),
-    # at the end of its server's line, or at the front (-Front: the scope the user just chose goes before the search's).
+    # Queues a read ($Item: Key, which read it is; Target, the server it's asked of; Why, who asked: Select, Plan),
+    # at the end of its server's line, or at the front (-Front: the scope the user just chose goes before Actualiser's).
     # Nothing is added when the read is already wanted, but -Front still brings a read that waits to the front. Returns
     # whether it was added.
     param($Queue, $Item, [switch]$Front)
@@ -572,17 +570,6 @@ function Complete-DhcpQueueItem {
     if (-not $KeepWanted) { $null = $Queue.Wanted.Remove($Item.Key) }
 }
 
-function Clear-DhcpQueuePending {
-    # The reads waiting that were asked for $Why (a search that was cleared), which no longer matter; those under way end.
-    param($Queue, [string]$Why)
-    foreach ($slot in $Queue.Servers.Values) {
-        foreach ($item in @($slot.Pending | Where-Object { $_.Why -eq $Why })) {
-            $null = $slot.Pending.Remove($item)
-            $null = $Queue.Wanted.Remove($item.Key)
-        }
-    }
-}
-
 function Get-DhcpQueueBusy {
     # The servers with a read running or waiting, in name order, as their names are.
     param($Queue)
@@ -609,7 +596,7 @@ function Get-DhcpScopeRead($Scope) {
 }
 
 function Get-DhcpAddedGroup {
-    # The groups with a server added: those whose scopes are listed, read and searched.
+    # The groups with a server added: those whose scopes are listed and read.
     param([object[]]$Groups = @(), [string[]]$Added = @())
     @($Groups | Where-Object { $group = $_; @($group.Servers | Where-Object { Test-DhcpAdded $_ $Added }).Count })
 }
@@ -691,192 +678,87 @@ function Get-DhcpStrip {
 }
 
 function Test-DhcpWholeAddress([string]$Query) {
-    # Whether a search text is a full IPv4 address (four parts): the one search that only looks in the scopes that can hold it.
+    # Whether a text is a full IPv4 address (four parts): the scope that holds it is looked for, and that lease alone.
     $text = "$Query".Trim()
     $ip = $null
     $text -match '^\d{1,3}(\.\d{1,3}){3}$' -and [System.Net.IPAddress]::TryParse($text, [ref]$ip) -and $ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork
 }
 
-function Test-DhcpSearchScope {
-    # Whether a search has to look in a scope. A full IPv4 address (four parts) can only be in the scopes whose subnet holds
-    # it, which is what « Voir dans DHCP » sends and the commonest search: the others are neither read nor counted. Any other
-    # text (a part of an address, a MAC, a name) is looked for in every scope.
-    param($Scope, [string]$Query)
-    if (Test-DhcpWholeAddress $Query) { return Test-DhcpInScope $Scope "$Query".Trim() }
-    $true
+function Test-DhcpFoundScope($Scope, [string]$Text) {
+    # Whether the rail's search finds a scope: a full IPv4 address, when its subnet holds it; any other text, in its name or
+    # its prefix. The start of an address is also looked for as the subnet it begins: 10.0.21 is in the /23 called 10.0.20.0.
+    if (Test-DhcpWholeAddress $Text) { return Test-DhcpInScope $Scope $Text }
+    foreach ($value in $Scope.Name, $Scope.Prefix) { if ("$value".Contains($Text, [System.StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    if ($Text -notmatch '^\d{1,3}(?:\.\d{1,3}){1,2}\.?$') { return $false }
+    $parts = @($Text.TrimEnd('.').Split('.'))
+    Test-DhcpInScope $Scope ((@($parts) + @('0') * (4 - $parts.Count)) -join '.')
 }
 
-function Select-DhcpMatch {
-    # The rows Test-DhcpMatch keeps, in their order, with the text worked out once and .NET calls only in the loop: a call
-    # of a function and its regexes for each row cost about 2 s for 100,000 leases on the window's thread, for every new
-    # text. Test-DhcpMatch (Dhcp.ps1) is the reference; what's different here is only the speed.
-    # $Index: the read's (New-DhcpSearchIndex, made on its runspace) for these rows: the text is then looked for in it,
-    # with String.IndexOf, and the rows found are the same, in the same order. Without one, a loop over the rows. $Hint, kept
-    # by the caller for one text, in rows: once the index gave up on most of them (200 rows at least, and four times more than
-    # it searched to the end), the next scopes go to the loop at once. A text in all of a few scopes keeps the index; counted
-    # in rows, as a scope's handful of reservations would otherwise weigh as much as its thousands of leases.
-    param([object[]]$Rows, [string]$Text, [hashtable]$Index, [hashtable]$Hint)
-    if (-not $Rows) { return , @() }
+function Test-DhcpFoundServer([string[]]$Servers, [string]$Text) {
+    # Whether the rail's search finds a group by one of its servers: the text is in the server's short name, or its whole name
+    # starts with it. Not in the domain alone, which every server of a site has: its scopes would all be found.
+    foreach ($server in $Servers) {
+        if ((Get-DhcpShortName $server).Contains($Text, [System.StringComparison]::OrdinalIgnoreCase) -or $server.StartsWith($Text, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    $false
+}
+
+function ConvertTo-DhcpFilterText([string]$Text) {
+    # What Filtrer les résultats looks for in a row's Text (Join-DhcpRowText), from what was typed. A full IPv4 address is that
+    # one and no other: with the spaces it has around it there, as 10.0.1.1 is also in 10.0.1.15. A MAC address, or its start,
+    # typed with : or spaces or as Cisco writes it (0015.5d0a) loses its separators: the Text has it without them. With
+    # dashes, it's in the Text as it is, and so may a name be (PC-10-20).
     $needle = "$Text".Trim().ToLowerInvariant()
-    if (-not $needle) { return , $Rows }
-    $whole = $needle -match '^\d{1,3}(?:\.\d{1,3}){3}$'
-    # Digits and dots are an address, never a MAC: no MAC key is looked for.
-    $ipLike = $needle -match '^\d{1,3}(?:\.\d{0,3})+$'
-    $key = ConvertTo-DhcpMacKey $needle
-    $mac = -not $whole -and -not $ipLike -and $key.Length -ge 2 -and $key -match '^[0-9a-f]+$'
-    if ($Index -and $Index['SearchText'] -and $Index.SearchText.Starts.Count -eq $Rows.Count -and -not ($Hint -and [int]$Hint['Gave'] -ge 200 -and [int]$Hint['Gave'] -gt 4 * [int]$Hint['Kept'])) {
-        # One part gives its rows in order, each once; the text's and the MAC's together are merged in order. Past a quarter
-        # of the rows, the loop is quicker (a hit costs three calls, a row one): the index gives up, and the loop does it.
-        $hits = [System.Collections.Generic.List[int]]::new()
-        $most = [Math]::Max(16, [int]($Rows.Count / 4))
-        $done = $true
-        # A whole IPv4 address is that address and no other: between two line breaks.
-        if ($whole) { $done = Add-DhcpIndexHit $Index.IPAddress "`n$needle`n" $hits $most 1 }
-        else {
-            $done = Add-DhcpIndexHit $Index.SearchText $needle $hits $most
-            if ($done -and $mac) {
-                $macHits = [System.Collections.Generic.List[int]]::new()
-                $done = Add-DhcpIndexHit $Index.MacKey $key $macHits $most
-                if ($macHits.Count) {
-                    $merged = [System.Collections.Generic.SortedSet[int]]::new($hits)
-                    $merged.UnionWith($macHits)
-                    $hits = [System.Collections.Generic.List[int]]::new($merged)
-                }
-            }
-        }
-        if ($done) {
-            if ($Hint) { $Hint.Kept = [int]$Hint['Kept'] + $Rows.Count }
-            $rowsFound = [object[]]::new($hits.Count)
-            $at = 0
-            foreach ($i in $hits) { $rowsFound[$at++] = $Rows[$i] }
-            return , $rowsFound
-        }
-        if ($Hint) { $Hint.Gave = [int]$Hint['Gave'] + $Rows.Count }
-    }
-    $found = [System.Collections.Generic.List[object]]::new()
-    if ($whole) {
-        foreach ($row in $Rows) { if ([string]::Equals([string]$row.IPAddress, $needle)) { $found.Add($row) } }
-        return , $found.ToArray()
-    }
-    foreach ($row in $Rows) { if ($row.SearchText.Contains($needle) -or ($mac -and $row.MacKey.Contains($key))) { $found.Add($row) } }
-    , $found.ToArray()
-}
-
-function Add-DhcpIndexHit([hashtable]$Part, [string]$Needle, $Hits, [int]$Most, [int]$Shift = 0) {
-    # The rows of an index's part (New-DhcpSearchIndex) whose value holds $Needle, each once, into $Hits: String.IndexOf,
-    # then the row by a binary search of where each starts, and on from the next row. $Shift: where the row's value starts in
-    # a match (1 for a needle that begins with the line break before it). $false once there are more than $Most: a loop over
-    # the rows is quicker then.
-    $joined = $Part.Joined
-    $starts = $Part.Starts
-    $position = $joined.IndexOf($Needle, [System.StringComparison]::Ordinal)
-    while ($position -ge 0) {
-        $row = [Array]::BinarySearch($starts, $position + $Shift)
-        if ($row -lt 0) { $row = (-bnot $row) - 1 }
-        $Hits.Add($row)
-        if ($Hits.Count -gt $Most) { return $false }
-        if ($row + 1 -ge $starts.Length) { break }
-        $position = $joined.IndexOf($Needle, $starts[$row + 1] - $Shift, [System.StringComparison]::Ordinal)
-    }
-    $true
-}
-
-function Get-DhcpSearchResult {
-    # What a search finds in the scopes read so far: the leases and the reservations that match the text (Test-DhcpMatch),
-    # in the rail's order; the hits of each scope, by its key (Hits.Leases, Hits.Reservations); the keys of those that
-    # couldn't be read (Failed) and why (Problems, by key); and how many of the scopes searched (Test-DhcpSearchScope) have
-    # been read (Read of Total): a scope that failed is read too, or the search would wait for it for good (Failed says
-    # which). ReadAt is when the oldest of the reads that gave rows was made (nothing when none did): what the rows say of
-    # expiry and of AD is as of then. $GetRead gives a scope's read, or nothing when it wasn't read: by default the cache's.
-    # $Memo (Query, ByScope) keeps what each read matched: a scope is matched again only when its read isn't the one in the
-    # memo, so a search that grows by a scope per read matches that scope, not all of them again. A memo made for another
-    # text is emptied.
-    param([object[]]$Groups = @(), [string[]]$Added = @(), [string]$Text = '',
-          [scriptblock]$GetRead = { param($Scope) Get-DhcpScopeRead $Scope }, [hashtable]$Memo)
-    if (-not $Memo) { $Memo = @{ Query = $Text; ByScope = @{} } }
-    if ($Memo.Query -cne $Text) { $Memo.Query = $Text; $Memo.ByScope = @{}; $Memo.Gave = 0; $Memo.Kept = 0 }
-    $leases = [System.Collections.Generic.List[object]]::new()
-    $reservations = [System.Collections.Generic.List[object]]::new()
-    $hits = @{ Leases = @{}; Reservations = @{} }
-    $failed = [System.Collections.Generic.List[string]]::new()
-    $problems = @{}
-    $read = 0
-    $total = 0
-    $oldest = $null
-    # Test-DhcpSearchScope's rule, with the text looked at once rather than for each of a thousand scopes.
-    $address = if (Test-DhcpWholeAddress $Text) { "$Text".Trim() } else { '' }
-    foreach ($group in Get-DhcpAddedGroup $Groups $Added) {
-        foreach ($scope in $group.Scopes) {
-            if ($address -and -not (Test-DhcpInScope $scope $address)) { continue }
-            $total++
-            $scopeRead = & $GetRead $scope
-            if (-not $scopeRead) { continue }
-            $read++
-            $key = Get-DhcpScopeKey $scope
-            if ($scopeRead.Problem) { $failed.Add($key); $problems[$key] = "$($scopeRead.Problem)"; continue }
-            if ($null -eq $oldest -or $scopeRead.ReadAt -lt $oldest) { $oldest = $scopeRead.ReadAt }
-            $entry = $Memo.ByScope[$key]
-            if (-not $entry -or -not [object]::ReferenceEquals($entry.Read, $scopeRead)) {
-                # The read's index (New-DhcpSearchIndex) when it has one: a read the page made itself (one that failed) has
-                # none, nor do the tests' own.
-                $index = if ($scopeRead.PSObject.Properties['Index'] -and $scopeRead.Index) { $scopeRead.Index } else { @{} }
-                $entry = @{
-                    Read         = $scopeRead
-                    Leases       = (Select-DhcpMatch $scopeRead.Leases $Text $index['Leases'] $Memo)
-                    Reservations = (Select-DhcpMatch $scopeRead.Reservations $Text $index['Reservations'] $Memo)
-                }
-                $Memo.ByScope[$key] = $entry
-            }
-            $leases.AddRange([object[]]$entry.Leases)
-            $hits.Leases[$key] = $entry.Leases.Count
-            $reservations.AddRange([object[]]$entry.Reservations)
-            $hits.Reservations[$key] = $entry.Reservations.Count
-        }
-    }
-    [pscustomobject]@{ Leases = $leases.ToArray(); Reservations = $reservations.ToArray(); Hits = $hits; Failed = $failed.ToArray(); Problems = $problems; Read = $read; Total = $total; ReadAt = $oldest }
+    if (Test-DhcpWholeAddress $needle) { return " $needle " }
+    if ($needle -match '^[0-9a-f]{2}(?:[: ][0-9a-f]{0,2})+$' -or $needle -match '^[0-9a-f]{4}(?:\.[0-9a-f]{0,4})+$') { return ConvertTo-DhcpMacKey $needle }
+    $needle
 }
 
 function Get-DhcpRailView {
-    # The rail as it's drawn, from the groups (Merge-DhcpServerScope's), the servers to read, the scope chosen's key, and,
-    # during a search ($Searching), the hits by scope key ($Hits: the current Baux or Réservations') and the keys of the scopes
-    # that couldn't be read ($Failed). Only the groups added are drawn (the others are in Ajouter des serveurs…). A group has
-    # its Id, Label, Sub (said as muted, or Warn when it has a problem), Failed, Removable (its Retirer: $Removable, not on a
-    # small site, where every server is read) and its Scopes: Key, Name, Prefix, Percent, Active, Selected, and what its right side says
-    # (Badge: Count for the percent or « inactive », Hits, Waiting while it's still to be read, Failed, with its Problem from
-    # $Problems, the reasons by key). A scope with no hit is Dim, unless its name or its prefix holds the text searched (Match:
-    # the search is of the leases, but what a technician types is often a scope's name, and the rail is where it shows), and
-    # not a scope that couldn't be read, which is no scope with nothing in it.
-    param([object[]]$Groups = @(), [string[]]$Added = @(), [string]$Selected = '', [bool]$Searching = $false,
-          [hashtable]$Hits = @{}, [string[]]$Failed = @(), [string]$Query = '', [hashtable]$Problems = @{}, [bool]$Removable = $true)
-    $needle = if ($Searching) { "$Query".Trim() } else { '' }
-    # Test-DhcpSearchScope's rule, with the text looked at once rather than for each scope.
-    $address = if ($Searching -and (Test-DhcpWholeAddress $Query)) { $needle } else { '' }
+    # The rail as it's drawn, from the groups (Merge-DhcpServerScope's), the servers to read, the scope chosen's key and the
+    # search's text. Only the groups added are drawn (the others are in Ajouter des serveurs…). A group has its Id, Label, Sub
+    # (said as muted, or Warn when it has a problem), Failed, Removable (its Retirer: $Removable, not on a small site, where
+    # every server is read) and its Scopes: Key, Name, Prefix, Percent, Active, Selected. Shown says what a search leaves in
+    # sight: the scopes it finds (Test-DhcpFoundScope) and their server, or a server it finds (Test-DhcpFoundServer) with all
+    # its scopes.
+    param([object[]]$Groups = @(), [string[]]$Added = @(), [string]$Selected = '', [string]$Query = '', [bool]$Removable = $true)
+    $text = "$Query".Trim()
     foreach ($group in $Groups) {
         if (-not @($group.Servers | Where-Object { Test-DhcpAdded $_ $Added }).Count) { continue }
+        $all = -not $text -or (Test-DhcpFoundServer $group.Servers $text)
+        $found = $all
         $scopes = @(foreach ($scope in $group.Scopes) {
                     $key = Get-DhcpScopeKey $scope
-                    $badge = 'Count'
-                    $hitCount = 0
-                    # A scope a full address can't be in isn't searched: dimmed, with its percent, no hits and no « … ».
-                    $searched = $Searching -and (-not $address -or (Test-DhcpInScope $scope $address))
-                    $match = [bool]$needle -and ("$($scope.Name)".IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or "$($scope.Prefix)".IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
-                    if ($searched) {
-                        if ($Failed -contains $key) { $badge = 'Failed' }
-                        elseif ($Hits.ContainsKey($key)) { $hitCount = [int]$Hits[$key]; $badge = 'Hits' }
-                        else { $badge = 'Waiting' }
-                    }
+                    $shown = $all -or (Test-DhcpFoundScope $scope $text)
+                    if ($shown) { $found = $true }
                     [pscustomobject]@{
                         Key = $key; Name = $scope.Name; Prefix = $scope.Prefix; Percent = [int]$scope.Percent; Active = [bool]$scope.Active
-                        Selected = (-not $Searching) -and $key -eq $Selected
-                        Badge = $badge; HitCount = $hitCount; Match = [bool]$match; Problem = $(if ($badge -eq 'Failed') { "$($Problems[$key])" } else { '' })
-                        Dim = $Searching -and -not $match -and (-not $searched -or ($badge -eq 'Hits' -and $hitCount -eq 0))
+                        Selected = $key -eq $Selected; Shown = $shown
                     }
                 })
         [pscustomobject]@{
             Id = $group.Id; Label = $group.Label; Sub = $group.Sub; Warn = [bool]$group.Problem; Failed = @($group.Failed)
-            Removable = $Removable; Scopes = $scopes
+            Removable = $Removable; Shown = $found; Scopes = $scopes
         }
     }
+}
+
+function Get-DhcpFindText {
+    # What's said under the search box, or nothing: that no server nor scope has the text ($Found: the rail shows one), once
+    # they're all read ($Reading), and which servers couldn't be read ($Failed, their names), whose scopes aren't known.
+    param([string]$Query, [bool]$Found, [bool]$Reading, [string[]]$Failed = @())
+    if (-not $Query) { return '' }
+    $names = @($Failed | Where-Object { $_ })
+    $said = @(
+        if (-not $Found) {
+            if ($Reading) { Tr 'Lecture des serveurs…' }
+            elseif (Test-DhcpWholeAddress $Query) { ((Tr 'Aucune étendue des serveurs ajoutés ne contient {0}') -f $Query) + '.' }
+            else { (Tr 'Aucune étendue ni aucun serveur ajouté ne contient « {0} ».') -f $Query }
+        }
+        if ($names.Count -eq 1) { (Tr '{0} n''a pas pu être lu.') -f $names[0] }
+        elseif ($names.Count) { (Tr '{0} n''ont pas pu être lus.') -f (Join-DhcpName $names) }
+    )
+    $said -join ' '
 }
 
 function Get-DhcpNoFqdnText {
@@ -924,14 +806,10 @@ function Register-DhcpNoFqdnMore($Panel) {
 }
 
 function Get-DhcpEmptyText {
-    # Why the grid has no row, in one line (or nothing when it has some). $State: Mode, Searching, Query, Names (the servers
-    # added), Scope (the scope chosen), Read (its read, or nothing when not read), Filtered (rows exist but the filter
-    # hides them), Waiting (reads still to come), Added (servers to read), and with no scope chosen: Reading (the list or a
-    # server added still to read), Failed (a server added couldn't be read, which its block in the rail says); and, for a
-    # search: Names (the servers added that weren't failed ones, which is where it looked), FailedServers (the short names of
-    # those that couldn't be read, said after « Aucun bail ne contient… »), Searched (how many scopes it looked in) and
-    # FailedScopes (how many of those couldn't be read, said after it too). With every server added failed nothing was
-    # looked in, and no « Aucun bail » is said.
+    # Why the grid has no row, in one line (or nothing when it has some). $State: Mode, Scope (the scope chosen), Read (its
+    # read, or nothing when not read), Filtered (rows exist but the filter hides them), Added (servers to read), and with no
+    # scope chosen: Reading (the list or a server added still to read), Failed (a server added couldn't be read, which its
+    # block in the rail says).
     param($State)
     $leases = $State.Mode -eq 'Leases'
     # No server added is said only once the list is in: before, there are none to add yet.
@@ -940,27 +818,6 @@ function Get-DhcpEmptyText {
         return Tr 'Aucun serveur ajouté : ajoutez-en un à gauche.'
     }
     if ($State.Filtered) { return Tr 'Rien ne correspond au filtre.' }
-    if ($State.Searching) {
-        if ($State.Waiting) { return Tr 'Recherche dans les étendues…' }
-        $failedServers = @($State.PSObject.Properties['FailedServers']?.Value | Where-Object { $_ })
-        if ($failedServers.Count -and -not @($State.Names).Count) { return Tr 'Aucun serveur ajouté n''a pu être lu : la raison est à gauche.' }
-        # A whole address that no scope of the servers read can hold: there are no leases to look in, which is the fact.
-        $searched = $State.PSObject.Properties['Searched']?.Value
-        $text = if ((Test-DhcpWholeAddress $State.Query) -and $null -ne $searched -and [int]$searched -eq 0) { ((Tr 'Aucune étendue des serveurs ajoutés ne contient {0}') -f $State.Query) + '.' }
-                else {
-                    $where = Join-DhcpName $State.Names
-                    if ($leases) { (Tr 'Aucun bail ne contient « {0} » sur {1}.') -f $State.Query, $where }
-                    else { (Tr 'Aucune réservation ne contient « {0} » sur {1}.') -f $State.Query, $where }
-                }
-        # A server or a scope that couldn't be read may hold what was looked for: the sentence above isn't the whole truth
-        # without these.
-        if ($failedServers.Count -eq 1) { $text += ' ' + ((Tr '{0} n''a pas pu être lu.') -f $failedServers[0]) }
-        elseif ($failedServers.Count -gt 1) { $text += ' ' + ((Tr '{0} n''ont pas pu être lus.') -f (Join-DhcpName $failedServers)) }
-        $unread = [int]$State.PSObject.Properties['FailedScopes']?.Value
-        if ($unread -eq 1) { $text += ' ' + (Tr '1 étendue n''a pas pu être lue.') }
-        elseif ($unread -gt 1) { $text += ' ' + ((Tr '{0} étendues n''ont pas pu être lues.') -f $unread) }
-        return $text
-    }
     # No scope chosen: the servers are still being read, or none of those read has a scope to show.
     if (-not $State.Scope) {
         if ($State.Reading) { return Tr 'Lecture des serveurs…' }
@@ -1054,9 +911,9 @@ function Request-DhcpScope($Scope, [string]$Why, [switch]$Front) {
 }
 
 function Update-DhcpWork {
-    # What's still to read, from what's known: the servers added and not read, the scopes Actualiser read before, the scope
-    # chosen, and with a search every scope of the servers added. Called after anything that changes it, when the tab is
-    # shown: a tab that isn't asks nothing new, though what's queued goes on.
+    # What's still to read, from what's known: the servers added and not read, the scopes Actualiser read before and the scope
+    # chosen. Called after anything that changes it, when the tab is shown: a tab that isn't asks nothing new, though what's
+    # queued goes on.
     $page = $script:DhcpPage
     if ($page.Shown -and -not $page.ModuleProblem -and -not $page.ListProblem -and -not $page.ListReading) {
         foreach ($server in Get-DhcpAddedServer $page.Servers $page.Added) {
@@ -1071,7 +928,6 @@ function Update-DhcpWork {
                     $page.Plan.Remove($key)
                     if (-not $cached) { Request-DhcpScope $scope 'Plan' }
                 }
-                if ($page.Query -and -not $cached -and (Test-DhcpSearchScope $scope $page.Query)) { Request-DhcpScope $scope 'Search' }
                 if ($key -eq $page.Selected -and -not $cached) { Request-DhcpScope $scope 'Select' -Front }
             }
         }
@@ -1182,7 +1038,7 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
             }
         }
         # When the read came in, for the timing's tooltip (Get-DhcpTimingServer): by the read's key, so that a scope Actualiser
-        # reads again in the background isn't one the search waited for. A scope handed to the failover partner isn't in yet.
+        # reads again in the background isn't one the scope shown waited for. A scope handed to the failover partner isn't in yet.
         if ($page.Timing -and -not $page.Timing.Done -and -not $keepWanted) { $page.Timing.Arrived[$Item.Key] = Get-DhcpTimingElapsed $page.Timing }
         $handled = $true
     }
@@ -1200,8 +1056,8 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
         return
     }
     # A scope's read changes no group and gives nothing more to read: only the server's next read starts. Update-DhcpWork
-    # would look at every scope again for nothing, at each scope's arrival, and so would a redraw for each: a search of 300
-    # scopes kept the window busy 13 seconds. ReadVersion, raised above, is what makes the view work out its rows again.
+    # would look at every scope again for nothing, at each scope's arrival, and so would a redraw for each: 300 scopes kept the
+    # window busy 13 seconds. ReadVersion, raised above, is what makes the view work out its rows again.
     Invoke-DhcpQueue
     Update-DhcpViewSoon $Item
 }
@@ -1211,8 +1067,9 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
 function Update-DhcpGroup {
     # The rail's groups from what was read (every server of AD's list that's in the cache, added or not, so that a pair
     # read once and removed is one entry of Ajouter des serveurs…), the servers to read (Added: those added, or every one on
-    # a small site, and the failover partner of a server added, as the pair is one entry), and the scope chosen: still
-    # there, else (once everything is read that could have it) the first scope of the first group added.
+    # a small site, and the failover partner of a server added, as the pair is one entry), and the scope chosen: the one that
+    # holds the address searched, when it comes in with a server just read, else the same if it's still there, else (once
+    # everything is read that could have it) the first scope of the first group added.
     $page = $script:DhcpPage
     $reads = @(foreach ($server in $page.Servers) { $read = Get-DhcpServerCache $server.Name; if ($read) { $read } })
     $groups = @(Merge-DhcpServerScope $reads $page.Servers)
@@ -1239,10 +1096,11 @@ function Update-DhcpGroup {
     $page.Added = $names.ToArray()
     $page.ReadVersion++
     $scopes = @(foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) { foreach ($scope in $group.Scopes) { Get-DhcpScopeKey $scope } })
-    if ($page.Selected -in $scopes) { return }
-    # Actualiser reads the servers again: the scope that was chosen is kept while the server it's in hasn't answered.
+    if ((Set-DhcpAddressScope) -or $page.Selected -in $scopes) { return }
+    # Actualiser reads the servers again: the scope that was chosen is kept while the server it's in hasn't answered. And with
+    # an address searched, none is chosen, and read for nothing, while the one that holds it may still come.
     $unread = @(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
-    if ($page.Selected -and ($page.ListReading -or $unread)) { return }
+    if (($page.Selected -or (Test-DhcpWholeAddress $page.Query)) -and ($page.ListReading -or $unread)) { return }
     $page.Selected = Get-DhcpDefaultScope
 }
 
@@ -1269,23 +1127,30 @@ function Get-DhcpSelectedScope {
     }
 }
 
-function Get-DhcpAddedName {
-    # The names, short, of the servers added: what the search says it looked in, which is those that could be read (or aren't
-    # yet) and not those that couldn't, which have no scope to look in; with -Failed, those that couldn't, which it says apart.
-    # Neither is a server that failed while its failover partner answered: the pair's scopes were searched through the
-    # partner (its group has no Problem), and the rail says under the pair why that one didn't answer.
-    param([switch]$Failed)
+function Set-DhcpAddressScope {
+    # A full address searched shows the scope that holds it, once for the search: the first, unless the one shown holds it too
+    # (two servers can share a subnet). Nothing until such a scope is known: it's looked for again as each server comes in
+    # (Update-DhcpGroup). The filter goes with the scope it was for, as with a scope clicked. With Voir dans DHCP, what's
+    # asked for is the address's lease: the scope is the one of the server that has it (LeaseAt), waited for while that
+    # server isn't read, and the filter is the address. Whether it was found now.
     $page = $script:DhcpPage
-    $covered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($group in @($page.Groups)) {
-        if ($group -and -not $group.Problem -and @($group.Servers).Count -gt 1) { $covered.UnionWith([string[]]@($group.Servers)) }
+    if ($page.FoundFor -ceq $page.Query -or -not (Test-DhcpWholeAddress $page.Query)) { return $false }
+    $scopes = @(foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) { foreach ($scope in $group.Scopes) { if (Test-DhcpInScope $scope $page.Query) { $scope } } })
+    $lease = $page.LeaseOf -ceq $page.Query
+    if ($lease -and $page.LeaseAt) {
+        $there = @($scopes | Where-Object { $_.Server -eq $page.LeaseAt -or $_.Partner -eq $page.LeaseAt })
+        if ($there.Count) { $scopes = $there }
+        elseif ((Test-DhcpAdded $page.LeaseAt $page.Added) -and -not (Get-DhcpServerCache $page.LeaseAt)) { return $false }
     }
-    @(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object {
-            $read = Get-DhcpServerCache $_.Name
-            $bad = [bool]($read -and $read.Problem)
-            if ($bad -and $covered.Contains("$($_.Name)")) { return $false }
-            $bad -eq [bool]$Failed
-        } | ForEach-Object { Get-DhcpDistinctName $_.Name $script:DhcpPage.Servers })
+    if (-not $scopes.Count) { return $false }
+    $page.FoundFor = $page.Query
+    $keys = @($scopes | ForEach-Object { Get-DhcpScopeKey $_ })
+    $changed = $page.Selected -notin $keys
+    if ($changed) { $page.Selected = $keys[0] }
+    $filter = $page.Root.FindName('dhcp_filter')
+    if ($lease) { $filter.Text = $page.Query; $page.LeaseOf = '' }
+    elseif ($changed -and $filter.Text) { $filter.Clear() }
+    $true
 }
 
 function Update-DhcpView {
@@ -1306,24 +1171,23 @@ function Update-DhcpView {
     $root.FindName('dhcp_message').Visibility = ConvertTo-Visibility ([bool]$message)
     $root.FindName('dhcp_main').Visibility = ConvertTo-Visibility (-not $message)
     if ($message) { $root.FindName('dhcp_message_text').Text = $message; return }
-    # Before the rail: it's where a search's matches are worked out first, and that's part of the time.
     Start-DhcpTiming
     Update-DhcpRail
     Set-DhcpNoFqdnNote $root.FindName('dhcp_nofqdn') $page.NoFqdn
     Update-DhcpGrid
     Update-DhcpFooter
-    # Taken once it's drawn, as RowsAt is: a page that takes long to draw leaves the window that long before the next.
+    # Taken once it's drawn: a page that takes long to draw leaves the window that long before the next.
     $page.ViewTimer.Stop()
     $page.ViewAt = [System.Diagnostics.Stopwatch]::GetTimestamp()
 }
 
 function Update-DhcpViewSoon($Item) {
     # The page drawn again after a scope's read ($Item): at once when it's the last one, or the scope shown, else at most
-    # four times a second. The rail alone goes over every scope, so with hundreds to read a redraw for each would leave
-    # the window no time for anything else. What came meanwhile is drawn by the timer.
+    # four times a second. The rail alone goes over every scope, so with many for Actualiser to read again, a redraw for each
+    # would leave the window no time for anything else. What came meanwhile is drawn by the timer.
     $page = $script:DhcpPage
     if (-not $page.Root) { return }
-    $shown = -not $page.Query -and $Item.Key -eq "scope|$($page.Selected)"
+    $shown = $Item.Key -eq "scope|$($page.Selected)"
     $left = 250 - [System.Diagnostics.Stopwatch]::GetElapsedTime([long]$page.ViewAt).TotalMilliseconds
     if ($shown -or $left -le 0 -or -not @(Get-DhcpQueueBusy $page.Queue).Count) { Update-DhcpView; return }
     if ($page.ViewTimer.IsEnabled) { return }
@@ -1340,8 +1204,8 @@ function Update-DhcpViewLate {
 function Get-DhcpRailStructure {
     # What decides whether a group's block of the rail is built again, one key per group in the rail's order: whether it
     # has its Retirer, what it says (Label, Sub, whether it's a problem, its Failed lines) and which scopes, in which order, with their
-    # names and prefixes. Hits, the scope chosen, percents and dimming aren't in it: they're updated in the buttons that exist
-    # (Update-DhcpScopeItem). Per group: a server's read changes its own group only, and only its block is built again.
+    # names and prefixes. The scope chosen, percents and what a search hides aren't in it: they're updated in the buttons that
+    # exist (Update-DhcpScopeItem). Per group: a server's read changes its own group only, and only its block is built again.
     param([object[]]$View = @())
     foreach ($group in $View) {
         $scopes = [string[]]@(foreach ($scope in $group.Scopes) { "$($scope.Key)|$($scope.Name)|$($scope.Prefix)" })
@@ -1409,50 +1273,36 @@ function Restore-DhcpRailFocus($Panel) {
 
 function Get-DhcpBlockElement($Block) {
     # What can take the keys in a block of the rail, in order: its Retirer (in the header's grid), then its scopes' buttons.
+    # Not what a search hides.
+    if ($Block.Visibility -ne 'Visible') { return }
     foreach ($child in $Block.Children) {
-        if ($child -is [System.Windows.Controls.Button]) { $child }
+        if ($child -is [System.Windows.Controls.Button]) { if ($child.Visibility -eq 'Visible') { $child } }
         elseif ($child -is [System.Windows.Controls.Grid]) { foreach ($inner in $child.Children) { if ($inner -is [System.Windows.Controls.Button]) { $inner } } }
     }
 }
 
-function Show-DhcpRailMatch($View) {
-    # During a search, the rail scrolled to the first scope whose name or prefix holds the text (Match), once for each search
-    # text: a scope that comes later, or a hit, doesn't move the rail again. It waits until there is one.
+function Update-DhcpFindNote([object[]]$View = @()) {
+    # The line under the search box (Get-DhcpFindText), from the rail as it's drawn. A server that couldn't be read is named
+    # when the search hides it: in sight, its block says why.
     $page = $script:DhcpPage
-    if (-not $page.Query) { $page.RailFind = ''; return }
-    if ($page.RailFind -ceq $page.Query) { return }
-    foreach ($group in $View) {
-        foreach ($scope in $group.Scopes) {
-            if (-not $scope.Match) { continue }
-            $item = $page.RailItems[$scope.Key]
-            if (-not $item) { return }
-            $page.RailFind = $page.Query
-            $item.BringIntoView()
-            return
-        }
-    }
+    $hidden = @($View | Where-Object { $_.Warn -and -not $_.Shown } | ForEach-Object { $_.Id })
+    $failed = @($page.Groups | Where-Object { $_.Id -in $hidden } | ForEach-Object { $_.Servers } | ForEach-Object { Get-DhcpDistinctName $_ $script:DhcpPage.Servers })
+    $text = Get-DhcpFindText $page.Query ([bool]@($View | Where-Object { $_.Shown }).Count) (Test-DhcpReadPending) $failed
+    $note = $page.Root.FindName('dhcp_find_note')
+    $note.Text = $text
+    $note.Visibility = ConvertTo-Visibility ([bool]$text)
 }
 
 function Update-DhcpRail {
-    # The rail: a group's block built again when its structure changed (its server added, read or failed, a scope
-    # more), the others kept, and the buttons kept updated in place. A search that grows by a scope at a time would otherwise
-    # parse a button's XAML for every scope at each one that arrives, and each server's read would build the whole rail again
-    # (2.3 s at 1,000 scopes). Building a block anew destroys the Retirer or scope that has the keys: the one that took its
-    # place gets them (a server removed with Space, a server's read arriving, Actualiser). RailKey '' builds every block anew.
+    # The rail: a group's block built again when its structure changed (its server added, read or failed, a scope more), the
+    # others kept, and the buttons kept updated in place, hidden or shown again by a search. Each text searched and each
+    # server's read would otherwise build the whole rail again (2.3 s at 1,000 scopes). Building a block anew destroys the
+    # Retirer or scope that has the keys: the one that took its place gets them (a server removed with Space, a server's read
+    # arriving, Actualiser). RailKey '' builds every block anew.
     $page = $script:DhcpPage
     $page.ScopeWords = Get-DhcpScopeWord
-    $searching = [bool]$page.Query
-    $hits = @{}
-    $failed = @()
-    $problems = @{}
-    if ($searching) {
-        $result = (Get-DhcpViewRow).Result
-        $hits = $result.Hits[$page.Mode]
-        $failed = $result.Failed
-        $problems = $result.Problems
-    }
     $small = Test-DhcpSmallSite $page.Servers
-    $view = @(Get-DhcpRailView $page.Groups $page.Added ([string]$page.Selected) $searching $hits $failed ([string]$page.Query) $problems (-not $small))
+    $view = @(Get-DhcpRailView $page.Groups $page.Added ([string]$page.Selected) ([string]$page.Query) (-not $small))
     # Ajouter des serveurs… while there's one to add: not on a small site, where they're all read.
     $page.Root.FindName('dhcp_add').Visibility = ConvertTo-Visibility (-not $small -and [bool]@(Get-DhcpPickGroup).Count)
     $keys = [string[]]@(Get-DhcpRailStructure $view)
@@ -1480,11 +1330,13 @@ function Update-DhcpRail {
             $kept = $old[$order[$i]]
             if ($kept -and $kept.Key -ceq $keys[$i]) {
                 $blocks[$order[$i]] = $kept
-                # Kept: its buttons say what changed since (hits, the scope chosen), as they would without a rebuild.
+                $kept.Block.Visibility = ConvertTo-Visibility $group.Shown
+                # Kept: its buttons say what changed since (the search, the scope chosen), as they would without a rebuild.
                 foreach ($scope in $group.Scopes) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
                 continue
             }
             $blocks[$order[$i]] = @{ Key = $keys[$i]; Block = (New-DhcpGroupBlock $group); Scopes = [string[]]@($group.Scopes | ForEach-Object { $_.Key }) }
+            $blocks[$order[$i]].Block.Visibility = ConvertTo-Visibility $group.Shown
             $built[$i] = $true
         }
         # Same groups in the same order: the changed blocks are put in their place, the others aren't touched (their buttons
@@ -1512,11 +1364,12 @@ function Update-DhcpRail {
     }
     else {
         foreach ($group in $view) {
+            $page.RailBlocks[[string]$group.Id].Block.Visibility = ConvertTo-Visibility $group.Shown
             foreach ($scope in $group.Scopes) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
         }
     }
     Restore-DhcpRailFocus $page.Root.FindName('dhcp_rail')
-    Show-DhcpRailMatch $view
+    Update-DhcpFindNote $view
 }
 
 function New-DhcpGroupBlock($Group) {
@@ -1598,6 +1451,8 @@ function Update-DhcpRailPin {
     $shift = 0.0
     if ($offset -gt 0) {
         foreach ($block in $page.Root.FindName('dhcp_rail').Children) {
+            # One a search hides still has the place it had.
+            if ($block.Visibility -ne 'Visible') { continue }
             $past = $offset - [System.Windows.Media.VisualTreeHelper]::GetOffset($block).Y
             if ($past -ge $block.ActualHeight) { continue }
             $header = $block.Children[0]
@@ -1646,7 +1501,8 @@ function Invoke-DhcpRailKey($Panel, $e) {
 }
 
 function Show-DhcpRailScope($Panel, $e) {
-    # A scope asked into view (the arrows, a search's match): with its server's header above it, which would otherwise cover it.
+    # A scope asked into view (the arrows, the one chosen once a search ends): with its server's header above it, which would
+    # otherwise cover it.
     $item = $e.TargetObject
     # Not the request made here, nor a Retirer's: its header is already in sight, or is where it's laid out.
     if (-not $e.TargetRect.IsEmpty -or $item -isnot [System.Windows.Controls.Button]) { return }
@@ -1661,9 +1517,9 @@ function Show-DhcpRailScope($Panel, $e) {
 }
 
 function New-DhcpScopeItem($Scope, [string]$GroupLabel) {
-    # A scope of the rail, a button: its name, « 84 % » (or its hits in a search), a bar as full as it is (in red from 90 %),
-    # its prefix; muted and « inactive » when it's off, dimmed when a search found nothing in it. What changes without the
-    # structure (Update-DhcpScopeItem) is set there; this gives the button what doesn't, and keeps it by key.
+    # A scope of the rail, a button: its name, « 84 % », a bar as full as it is (in red from 90 %), its prefix; muted and
+    # « inactive » when it's off, hidden when a search doesn't find it. What changes without the structure
+    # (Update-DhcpScopeItem) is set there; this gives the button what doesn't, and keeps it by key.
     $item = [System.Windows.Markup.XamlReader]::Parse($script:DhcpScopeItemXaml)
     $item.Style = $script:DhcpPage.Root.FindResource('Dhcp.Scope')
     $item.CommandParameter = $Scope.Key
@@ -1680,60 +1536,38 @@ function New-DhcpScopeItem($Scope, [string]$GroupLabel) {
 function Get-DhcpScopeWord {
     # The words of a scope button's speech, in this run's language: worked out once for a redraw of the rail (Update-DhcpRail
     # keeps them in ScopeWords), not by each of a thousand buttons.
-    @{
-        OneHit = Tr '1 résultat'; Hits = Tr '{0} résultats'; NoHit = Tr 'aucun résultat'; Waiting = Tr 'pas encore lue'
-        Failed = Tr 'Étendue illisible : {0}'; Unreadable = Tr 'illisible'; Full = Tr 'remplie à {0} %'; Off = Tr 'inactive'
-        Chosen = Tr 'choisie'
-    }
+    @{ Full = Tr 'remplie à {0} %'; Off = Tr 'inactive'; Chosen = Tr 'choisie' }
 }
 
 function Get-DhcpScopeSpeech($Scope, [hashtable]$Words) {
     # What a screen reader says of a scope's button: its name and prefix (two scopes can have the same name), then what the
-    # button shows, a bar and a badge that it can't read out: how full it is or « inactive », the hits, the wait or why the
-    # scope couldn't be read, and whether it's the one chosen. $Words: Get-DhcpScopeWord's, when the caller has them.
+    # button shows and can't read out: how full it is or « inactive », and whether it's the one chosen. $Words:
+    # Get-DhcpScopeWord's, when the caller has them.
     if (-not $Words) { $Words = Get-DhcpScopeWord }
-    $badge = $Scope.Badge
-    $state = if ($badge -eq 'Hits') { if ($Scope.HitCount) { Format-DhcpCount $Scope.HitCount $Words.OneHit $Words.Hits } else { $Words.NoHit } }
-             elseif ($badge -eq 'Waiting') { $Words.Waiting }
-             elseif ($badge -eq 'Failed') { if ($Scope.Problem) { $Words.Failed -f $Scope.Problem } else { $Words.Unreadable } }
-             elseif ($Scope.Active) { $Words.Full -f $Scope.Percent }
-             else { $Words.Off }
+    $state = if ($Scope.Active) { $Words.Full -f $Scope.Percent } else { $Words.Off }
     $text = "$($Scope.Name), $($Scope.Prefix), $state"
     if ($Scope.Selected) { $text += ', ' + $Words.Chosen }
     $text
 }
 
 function Update-DhcpScopeItem($Item, $Scope) {
-    # What a scope's button shows that can change while its place in the rail doesn't: chosen or not, the percent and its
-    # bar, « inactive », the hits, « … » or « ! » of a search (with the reason as its tooltip), dimmed, and what a screen reader
-    # says of it. Done only when it differs from what it showed.
+    # What a scope's button shows that can change while its place in the rail doesn't: whether a search leaves it in sight,
+    # chosen or not, the percent and its bar, « inactive », and what a screen reader says of it. Done only when it differs
+    # from what it showed.
     $page = $script:DhcpPage
-    $state = "$($Scope.Selected)|$($Scope.Badge)|$($Scope.HitCount)|$($Scope.Percent)|$($Scope.Active)|$($Scope.Dim)|$($Scope.Problem)"
+    $state = "$($Scope.Selected)|$($Scope.Shown)|$($Scope.Percent)|$($Scope.Active)"
     if ($page.RailState[$Scope.Key] -ceq $state) { return }
     $page.RailState[$Scope.Key] = $state
+    $Item.Visibility = ConvertTo-Visibility $Scope.Shown
     if ($Scope.Selected) { $Item.SetResourceReference([System.Windows.Controls.Control]::BackgroundProperty, 'R.Selection') }
     else { $Item.ClearValue([System.Windows.Controls.Control]::BackgroundProperty) }
-    $Item.Opacity = if ($Scope.Dim) { 0.45 } else { 1.0 }
     $words = $page.ScopeWords
     if (-not $words) { $words = Get-DhcpScopeWord }
     [System.Windows.Automation.AutomationProperties]::SetName($Item, (Get-DhcpScopeSpeech $Scope $words))
-    $Item.ToolTip = if ($Scope.Badge -eq 'Failed' -and $Scope.Problem) { $words.Failed -f $Scope.Problem }
-    $count = $Item.FindName('scope_count')
-    $hitBox = $Item.FindName('scope_hits')
     $full = $Scope.Percent -ge 90
-    $muted = 'R.Muted'
-    $hitBox.Visibility = 'Collapsed'
-    $count.Visibility = 'Visible'
-    switch ($Scope.Badge) {
-        'Hits' { $hitBox.Visibility = 'Visible'; $Item.FindName('scope_hits_text').Text = [string]$Scope.HitCount; $count.Visibility = 'Collapsed' }
-        'Waiting' { $count.Text = [string][char]0x2026; $muted = 'R.Faint' }
-        'Failed' { $count.Text = '!'; $muted = 'R.WarnText' }
-        default {
-            $count.Text = if ($Scope.Active) { (Tr '{0} %') -f $Scope.Percent } else { '' }
-            if ($full) { $muted = 'R.DangerText' }
-        }
-    }
-    $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, $muted)
+    $count = $Item.FindName('scope_count')
+    $count.Text = if ($Scope.Active) { (Tr '{0} %') -f $Scope.Percent } else { '' }
+    $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, $(if ($full) { 'R.DangerText' } else { 'R.Muted' }))
     $percent = if ($Scope.Active) { $Scope.Percent } else { 0 }
     $Item.FindName('scope_fill').Width = [System.Windows.GridLength]::new([Math]::Max(0.0001, $percent), 'Star')
     $Item.FindName('scope_rest').Width = [System.Windows.GridLength]::new([Math]::Max(0.0001, 100 - $percent), 'Star')
@@ -1751,53 +1585,29 @@ function Update-DhcpScopeItem($Item, $Scope) {
 }
 
 function Get-DhcpViewRow {
-    # What the grid shows for the mode: a search's matches, or the scope's leases or reservations once read. Also the figures
-    # the title, the count and the empty grid are made from (Result, Scope, Read). Kept until something read, chosen or
-    # searched changes (ReadVersion, which every change of groups and of boxes raises): a search is worked out once for a
-    # redraw, not by each part of it.
+    # What the grid shows for the mode: the scope's leases or reservations once read. Also the figures the title, the count and
+    # the empty grid are made from (Scope, Read). Kept until something read or chosen changes (ReadVersion, which every change
+    # of groups raises).
     $page = $script:DhcpPage
-    $modelKey = "$($page.Mode)|$($page.Query)|$($page.Selected)|$($page.ReadVersion)"
+    $modelKey = "$($page.Mode)|$($page.Selected)|$($page.ReadVersion)"
     if ($page.ModelKey -eq $modelKey) { return $page.Model }
-    $result = $null
-    $scope = $null
-    $read = $null
-    if ($page.Query) {
-        $result = Get-DhcpSearchResult $page.Groups $page.Added $page.Query -Memo $page.SearchMemo
-        $rows = if ($page.Mode -eq 'Leases') { $result.Leases } else { $result.Reservations }
-    }
-    else {
-        $scope = Get-DhcpSelectedScope
-        $read = if ($scope) { Get-DhcpScopeRead $scope }
-        $rows = if ($read -and -not $read.Problem) { if ($page.Mode -eq 'Leases') { $read.Leases } else { $read.Reservations } } else { @() }
-    }
-    $page.Model = [pscustomobject]@{ Rows = @($rows); Result = $result; Scope = $scope; Read = $read }
+    $scope = Get-DhcpSelectedScope
+    $read = if ($scope) { Get-DhcpScopeRead $scope }
+    $rows = if ($read -and -not $read.Problem) { if ($page.Mode -eq 'Leases') { $read.Leases } else { $read.Reservations } } else { @() }
+    $page.Model = [pscustomobject]@{ Rows = @($rows); Scope = $scope; Read = $read }
     $page.ModelKey = $modelKey
     $page.Model
 }
 
 function Update-DhcpGrid {
-    # The title, the figures, the toggle and the rows. The rows are replaced only when what they're made of changed (the
-    # mode, the search, the scope, something read): a read of another scope changes nothing here.
+    # The title, the figures, the toggle and the rows. The rows are replaced only when they changed (the mode, the scope, its
+    # read): a read of another scope changes nothing here.
     $page = $script:DhcpPage
     $root = $page.Root
     $model = Get-DhcpViewRow
-    $searching = [bool]$page.Query
-    $names = @(Get-DhcpAddedName)
     $title = $root.FindName('dhcp_title')
     $subtitle = $root.FindName('dhcp_subtitle')
-    if ($searching) {
-        $title.Text = (Tr 'Résultats pour « {0} »') -f $page.Query
-        # The scopes searched: all of them, or for a whole address those that can hold it (Test-DhcpSearchScope).
-        # The servers named are those that were read: one that failed has no scope in the count, and is said under the grid.
-        $searched = [int]$model.Result.Total
-        $failedNames = @(Get-DhcpAddedName -Failed)
-        $where = Join-DhcpName $(if ($names.Count) { $names } else { $failedNames })
-        $subtitle.Text = if (-not ($names.Count + $failedNames.Count)) { Tr 'Aucun serveur ajouté' }
-                         elseif ($searched -eq 0) { (Tr 'Dans aucune étendue de {0}') -f $where }
-                         elseif ($searched -eq 1) { (Tr 'Dans 1 étendue de {0}') -f $where }
-                         else { (Tr 'Dans les {0} étendues de {1}') -f $searched.ToString('N0', (Get-TextCulture)), $where }
-    }
-    elseif ($model.Scope) {
+    if ($model.Scope) {
         $scope = $model.Scope
         $title.Text = $scope.Name
         $servers = if ($scope.Partner) { "$(Get-DhcpDistinctName $scope.Server $script:DhcpPage.Servers) ⇄ $(Get-DhcpDistinctName $scope.Partner $script:DhcpPage.Servers)" } else { Get-DhcpDistinctName $scope.Server $script:DhcpPage.Servers }
@@ -1807,9 +1617,9 @@ function Update-DhcpGrid {
         $title.Text = 'DHCP'
         $subtitle.Text = ''
     }
-    # The strip: a scope's figures, which a search and a scope that's off don't have.
+    # The strip: a scope's figures, which one that's off doesn't have.
     $strip = $root.FindName('dhcp_strip')
-    if (-not $searching -and $model.Scope -and $model.Scope.Active) {
+    if ($model.Scope -and $model.Scope.Active) {
         $figures = Get-DhcpStrip $model.Scope
         $strip.Visibility = 'Visible'
         $root.FindName('dhcp_strip_col_leases').Width = [System.Windows.GridLength]::new($figures.LeaseShare, 'Star')
@@ -1821,49 +1631,20 @@ function Update-DhcpGrid {
         $root.FindName('dhcp_strip_percent').Text = $figures.PercentText
     }
     else { $strip.Visibility = 'Collapsed' }
-    # Baux (N) and Réservations (N): N is what a search found, or what the scope holds once read.
+    # Baux (N) and Réservations (N): N is what the scope holds, once read.
     $leasesCount = $null
     $reservationsCount = $null
-    if ($model.Result) { $leasesCount = @($model.Result.Leases).Count; $reservationsCount = @($model.Result.Reservations).Count }
-    elseif ($model.Read -and -not $model.Read.Problem) { $leasesCount = @($model.Read.Leases).Count; $reservationsCount = @($model.Read.Reservations).Count }
+    if ($model.Read -and -not $model.Read.Problem) { $leasesCount = @($model.Read.Leases).Count; $reservationsCount = @($model.Read.Reservations).Count }
     $root.FindName('dhcp_mode_leases').Content = if ($null -ne $leasesCount) { (Tr 'Baux ({0})') -f $leasesCount.ToString('N0', (Get-TextCulture)) } else { Tr 'Baux' }
     $root.FindName('dhcp_mode_reservations').Content = if ($null -ne $reservationsCount) { (Tr 'Réservations ({0})') -f $reservationsCount.ToString('N0', (Get-TextCulture)) } else { Tr 'Réservations' }
-    # The rows: while a search still has scopes to read, at most once a second (the rail, the counts and the footer follow
-    # more closely: Update-DhcpViewSoon), else at once. The time a redraw is made is taken when it's done: a redraw of 56,000
-    # rows takes seconds, and the second to wait is from its end (taken before, the next arrival would find it already past
-    # and redraw too, for every arrival).
-    $now = [datetime]::Now
-    $pending = $searching -and $model.Result.Read -lt $model.Result.Total
-    if (Test-DhcpRowRedraw $page.RowsAt $now $pending) {
-        $page.RowTimer.Stop()
-        if (-not (Test-DhcpSameRow $model.Rows (Get-DhcpPageActive).Rows)) {
-            $drawn = [System.Diagnostics.Stopwatch]::StartNew()
-            Set-DhcpRow $model.Rows
-            $page.RowsAt = [datetime]::Now
-            # The tooltip's Grille: the last redraw before the timing is done.
-            if ($page.Timing -and -not $page.Timing.Done) { $page.Timing.Grid = $drawn.ElapsedMilliseconds }
-        }
-    }
-    elseif (-not $page.RowTimer.IsEnabled) {
-        $page.RowTimer.Interval = [timespan]::FromMilliseconds([Math]::Max(50, 1000 - ($now - $page.RowsAt).TotalMilliseconds))
-        $page.RowTimer.Start()
+    if (-not (Test-DhcpSameRow $model.Rows (Get-DhcpPageActive).Rows)) {
+        $drawn = [System.Diagnostics.Stopwatch]::StartNew()
+        Set-DhcpRow $model.Rows
+        # The tooltip's Grille: the last redraw before the timing is done.
+        if ($page.Timing -and -not $page.Timing.Done) { $page.Timing.Grid = $drawn.ElapsedMilliseconds }
     }
     Update-DhcpCount (Get-DhcpPageActive)
     Complete-DhcpTiming $model
-}
-
-function Test-DhcpRowRedraw {
-    # Whether the grid's rows are replaced now: always, unless a search still has scopes to read ($Pending), when it's at most
-    # once a second ($LastAt: when they last were): a broad search holds thousands of rows, and replacing them at each of
-    # a hundred scopes' arrival would keep the window busy for the whole search. What's found meanwhile comes with the timer.
-    param([datetime]$LastAt, [datetime]$Now, [bool]$Pending)
-    -not $Pending -or ($Now - $LastAt).TotalMilliseconds -ge 1000
-}
-
-function Request-DhcpRowRedraw {
-    # The next Update-DhcpGrid replaces the rows whatever the pace: after what the user did (a query, Baux or Réservations,
-    # Actualiser, a box, a scope).
-    $script:DhcpPage.RowsAt = [datetime]::MinValue
 }
 
 function Clear-DhcpTime {
@@ -1878,16 +1659,15 @@ function Clear-DhcpTime {
     }
 }
 
-# ---- How long a search took. ----
-# As on the other pages, « en 1 234 ms » after the count, with where the time went in its tooltip. What's timed is a search
-# (from its start to when every scope it looks in has been read and its rows are shown) or a scope chosen (until its leases
-# are shown). The servers' reads queue one behind another, so each server's line says when its last read came in, counted
-# from the start, rather than how long its reads took: what the user waited for.
+# ---- How long a scope took to show. ----
+# As a search's time on the other pages, « en 1 234 ms » after the count, with where the time went in its tooltip: from when
+# the scope was chosen until its leases are shown. The servers' reads queue one behind another, so the server's line says when
+# its last read came in, counted from the start, rather than how long its reads took: what the user waited for.
 
 function New-DhcpTiming([string]$Key) {
-    # Key: what's timed, « search|text » or « scope|key » (Start-DhcpTiming), '' when it's not known yet. Arrived: when each
-    # read came in, by its queue key, in ms from the start. Total and Grid: the time, and the last redraw's. Servers: the
-    # tooltip's lines once it's done (Get-DhcpTimingServer).
+    # Key: the scope timed (Get-DhcpScopeKey's), '' when it's not known yet. Arrived: when each read came in, by its queue
+    # key, in ms from the start. Total and Grid: the time, and the last redraw's. Servers: the tooltip's lines once it's done
+    # (Get-DhcpTimingServer).
     @{
         Key = $Key; Start = [System.Diagnostics.Stopwatch]::GetTimestamp(); Arrived = @{}; Done = $false
         Total = [long]0; Grid = [long]0; Servers = @()
@@ -1900,12 +1680,12 @@ function Get-DhcpTimingElapsed($Timing) {
 }
 
 function Start-DhcpTiming {
-    # A new timing when what's shown changes (another search, another scope), or when the work starts again (-Again:
-    # Actualiser, a box ticked). One whose Key isn't known yet (the servers aren't read, no scope is chosen) takes the first
-    # it's given: the time a scope takes to show after the tab opens counts the servers' reads.
+    # A new timing when another scope is shown, or when the work starts again (-Again: Actualiser, a server added). One whose
+    # Key isn't known yet (the servers aren't read, no scope is chosen) takes the first it's given: the time a scope takes to
+    # show after the tab opens counts the servers' reads.
     param([switch]$Again)
     $page = $script:DhcpPage
-    $key = if ($page.Query) { "search|$($page.Query)" } elseif ($page.Selected) { "scope|$($page.Selected)" } else { '' }
+    $key = "$($page.Selected)"
     $timing = $page.Timing
     if ($Again -or -not $timing -or ($timing.Key -and $timing.Key -cne $key)) { $page.Timing = New-DhcpTiming $key }
     elseif (-not $timing.Key) { $timing.Key = $key }
@@ -1918,55 +1698,29 @@ function Test-DhcpReadPending {
 }
 
 function Complete-DhcpTiming($Model) {
-    # The timing ends once the rows it waited for are shown: a search's when every scope it looks in has been read (failed
-    # ones too) and no server added is still to come, a scope's when its read is in. Update-DhcpGrid calls it last, after
-    # the redraw.
+    # The timing ends once the rows it waited for are shown: the scope's read is in. Update-DhcpGrid calls it last, after the
+    # redraw.
     $page = $script:DhcpPage
     $timing = $page.Timing
-    if (-not $timing -or $timing.Done -or -not $timing.Key) { return }
-    if ($page.Query) {
-        if ((Test-DhcpReadPending) -or -not $Model.Result -or $Model.Result.Read -lt $Model.Result.Total) { return }
-    }
-    elseif (-not $Model.Read) { return }
+    if (-not $timing -or $timing.Done -or -not $timing.Key -or -not $Model.Read) { return }
     $timing.Done = $true
     $timing.Total = Get-DhcpTimingElapsed $timing
-    $timing.Servers = @(Get-DhcpTimingServer $page.Groups $page.Added $Model $page.Query $page.Selected $timing.Arrived)
+    $timing.Servers = @(Get-DhcpTimingServer $page.Groups $page.Added $Model.Read $page.Selected $timing.Arrived)
     Show-DhcpTiming
 }
 
 function Get-DhcpTimingServer {
-    # The tooltip's lines: one for each group of servers added that the search looked in (or the group of the scope shown),
-    # by its rail label. At: when the last of its reads the timing waited for came in (its scopes', its servers'), in ms from
-    # the start; nothing when everything was already read (« en mémoire »). Scopes: how many were searched. Leases and
-    # Reservations: the rows found. Failed: its server couldn't be read, or none of its scopes searched could.
-    param([object[]]$Groups = @(), [string[]]$Added = @(), $Model, [string]$Query = '', [string]$Selected = '', [hashtable]$Arrived = @{})
-    # Test-DhcpSearchScope's rule, with the text looked at once.
-    $address = if ($Query -and (Test-DhcpWholeAddress $Query)) { "$Query".Trim() } else { '' }
+    # The tooltip's line: the group of the scope shown ($Selected, its key), by its rail label. At: when the last of the reads
+    # the timing waited for came in (the scope's, its servers'), in ms from the start; nothing when everything was already read
+    # (« en mémoire »). Scopes: one. Leases and Reservations: the rows of its read ($Read). Failed: it couldn't be read.
+    param([object[]]$Groups = @(), [string[]]$Added = @(), $Read, [string]$Selected = '', [hashtable]$Arrived = @{})
     foreach ($group in Get-DhcpAddedGroup $Groups $Added) {
-        $keys = @(foreach ($scope in $group.Scopes) {
-                $key = Get-DhcpScopeKey $scope
-                if ($Query) { if (-not $address -or (Test-DhcpInScope $scope $address)) { $key } }
-                elseif ($key -eq $Selected) { $key }
-            })
-        if (-not $keys.Count -and -not ($Query -and $group.Problem)) { continue }
-        $leases = 0
-        $reservations = 0
-        $failed = 0
-        if ($Query) {
-            foreach ($key in $keys) {
-                if (@($Model.Result.Failed) -contains $key) { $failed++ }
-                $leases += [int]$Model.Result.Hits.Leases[$key]
-                $reservations += [int]$Model.Result.Hits.Reservations[$key]
-            }
-        }
-        elseif ($Model.Read.Problem) { $failed = 1 }
-        else { $leases = @($Model.Read.Leases).Count; $reservations = @($Model.Read.Reservations).Count }
-        $reads = @($keys | ForEach-Object { "scope|$_" }) + @($group.Servers | ForEach-Object { "server|$("$_".ToLowerInvariant())" })
-        $times = @(foreach ($read in $reads) { if ($Arrived.ContainsKey($read)) { [long]$Arrived[$read] } })
+        if (-not @($group.Scopes | Where-Object { (Get-DhcpScopeKey $_) -eq $Selected }).Count) { continue }
+        $reads = @("scope|$Selected") + @($group.Servers | ForEach-Object { "server|$("$_".ToLowerInvariant())" })
+        $times = @(foreach ($key in $reads) { if ($Arrived.ContainsKey($key)) { [long]$Arrived[$key] } })
         [pscustomobject]@{
             Name = $group.Label; At = $(if ($times.Count) { [long]($times | Measure-Object -Maximum).Maximum } else { $null })
-            Scopes = $keys.Count; Leases = $leases; Reservations = $reservations
-            Failed = [bool]$group.Problem -or ($keys.Count -gt 0 -and $failed -eq $keys.Count)
+            Scopes = 1; Leases = @($Read.Leases).Count; Reservations = @($Read.Reservations).Count; Failed = [bool]$Read.Problem
         }
     }
 }
@@ -2008,25 +1762,17 @@ function Show-DhcpTiming {
     Set-SearchTimingTip $time (Get-DhcpTimingTable $timing $page.Mode)
 }
 
-function Update-DhcpRowLate {
-    # The timer's tick, one second after a redraw was put off: the rows are replaced with what has been found since.
-    $page = $script:DhcpPage
-    $page.RowTimer.Stop()
-    Request-DhcpRowRedraw
-    Update-DhcpGrid
-}
-
 function Test-DhcpSameRow([object[]]$Rows, $Current) {
     # Whether the grid already has exactly these rows (the same objects, in the same order): a read that changes nothing of
     # what's shown then leaves the grid, its selection and its scroll alone. Done by .NET, which takes 3 ms for 56,000 rows
-    # where a PowerShell loop took 280 ms, at each arrival of a search.
+    # where a PowerShell loop took 280 ms.
     if ($Rows.Count -ne $Current.Count) { return $false }
     [System.Linq.Enumerable]::SequenceEqual([object[]]$Rows, [System.Collections.Generic.IEnumerable[object]]$Current, [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
 }
 
 function Set-DhcpRow([object[]]$Rows) {
     # Gives the grid shown its rows, all at once (Set-PageRow), with what the user had selected still selected and the grid
-    # scrolled where it was, so a search that grows doesn't throw the user back to the top. The rows come from Dhcp.ps1's
+    # scrolled where it was, so a read doesn't throw the user back to the top. The rows come from Dhcp.ps1's
     # builders with their Text and their Late and Never, so nothing is made for each row here.
     $page = $script:DhcpPage
     $active = Get-DhcpPageActive
@@ -2065,8 +1811,8 @@ function Set-DhcpGridScroll($Grid, [double]$Offset) {
 
 function Update-DhcpCount($Page) {
     # The count under the grid and why the grid is empty, from the rows shown (after the filter box and the column filters):
-    # « 17 baux · Postes · lu à 14:32 sur DHCP-01 », or a search's progress. Called by the page's own (Update-PageFilter's
-    # Count) and by Update-DhcpGrid.
+    # « 17 baux · Postes · lu à 14:32 sur DHCP-01 ». Called by the page's own (Update-PageFilter's Count) and by
+    # Update-DhcpGrid.
     $dhcp = $script:DhcpPage
     $root = $dhcp.Root
     if (-not $root -or -not [object]::ReferenceEquals($Page, (Get-DhcpPageActive))) { return }
@@ -2076,18 +1822,7 @@ function Update-DhcpCount($Page) {
     $text = if ($leases) { Format-DhcpCount $shown (Tr '1 bail') (Tr '{0} baux') } else { Format-DhcpCount $shown (Tr '1 réservation') (Tr '{0} réservations') }
     if ($shown -ne $total) { $text = (Tr '{0} sur {1}') -f $text, $total.ToString('N0', (Get-TextCulture)) }
     $model = Get-DhcpViewRow
-    if ($dhcp.Query) {
-        # Read counts the scopes that failed too (the search is done with them), so how many of them is said here: one hit
-        # must not make a search of scopes that couldn't be read look complete. The time is of the oldest read that gave rows:
-        # what they say of expiry is as of then.
-        $culture = Get-TextCulture
-        $text += ' · ' + ((Tr 'étendues lues : {0} sur {1}') -f $model.Result.Read.ToString('N0', $culture), $model.Result.Total.ToString('N0', $culture))
-        $unreadable = @($model.Result.Failed).Count
-        if ($unreadable -eq 1) { $text += Tr ', dont 1 illisible' }
-        elseif ($unreadable -gt 1) { $text += (Tr ', dont {0} illisibles') -f $unreadable.ToString('N0', $culture) }
-        if ($null -ne $model.Result.ReadAt) { $text += ' · ' + ((Tr 'lu à {0}') -f $model.Result.ReadAt.ToString('HH:mm')) }
-    }
-    elseif ($model.Scope) {
+    if ($model.Scope) {
         # A scope still being read, or that couldn't be, has no count: « 0 baux » would say it's empty.
         $known = $model.Read -and -not $model.Read.Problem
         $text = if ($known) { "$text · $($model.Scope.Name)" } else { $model.Scope.Name }
@@ -2098,23 +1833,16 @@ function Update-DhcpCount($Page) {
         }
     }
     else { $text = '' }
-    if ($dhcp.Typed.Length -eq 1 -and -not $dhcp.Query) { $text = @(@($text, (Tr 'Au moins 2 caractères pour chercher')) | Where-Object { $_ }) -join ' · ' }
     $root.FindName('dhcp_count').Text = $text
     $root.FindName('dhcp_export').IsEnabled = $shown -gt 0
     $empty = $root.FindName('dhcp_empty')
     $empty.Visibility = ConvertTo-Visibility (-not $shown)
     if (-not $shown) {
-        $checked = @(Get-DhcpAddedServer $dhcp.Servers $dhcp.Added)
-        # The list, or a server added, still to come: a search waits for their scopes too (Voir dans DHCP may open the
-        # tab before its servers are read), and no scope chosen yet is no scope at all only once they're in.
-        $reading = $dhcp.ListReading -or [bool]@($checked | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
-        $waiting = [bool]($dhcp.Query -and ($reading -or $model.Result.Read -lt $model.Result.Total))
+        # The list, or a server added, still to come: no scope chosen yet is no scope at all only once they're in.
         $state = [pscustomobject]@{
-            Mode = $dhcp.Mode; Searching = [bool]$dhcp.Query; Query = $dhcp.Query; Names = @(Get-DhcpAddedName); FailedServers = @(Get-DhcpAddedName -Failed)
-            Scope = $model.Scope; Read = $model.Read; Searched = $(if ($dhcp.Query) { [int]$model.Result.Total } else { 0 })
-            Filtered = $total -gt 0; Waiting = $waiting; Added = $checked.Count -gt 0; Reading = $reading
+            Mode = $dhcp.Mode; Scope = $model.Scope; Read = $model.Read; Filtered = $total -gt 0
+            Added = @(Get-DhcpAddedServer $dhcp.Servers $dhcp.Added).Count -gt 0; Reading = Test-DhcpReadPending
             Failed = [bool]@(Get-DhcpAddedGroup $dhcp.Groups $dhcp.Added | Where-Object { $_.Problem -or @($_.Failed).Count }).Count
-            FailedScopes = $(if ($dhcp.Query) { @($model.Result.Failed).Count } else { 0 })
         }
         $root.FindName('dhcp_empty_text').Text = Get-DhcpEmptyText $state
     }
@@ -2156,12 +1884,11 @@ function Update-DhcpAction {
 # ---- What the user does. ----
 
 function Select-DhcpScope([string]$Key) {
-    # A scope clicked in the rail. During a search it ends the search and the filter, and shows that scope, as the design
-    # has it: the scope clicked is what was meant.
+    # A scope clicked in the rail: it shows, without the filter, which was for the one before. The search stays, with the
+    # others it found, and an address's scope isn't looked for any more: one was chosen.
     $page = $script:DhcpPage
     $page.Selected = $Key
-    Request-DhcpRowRedraw
-    if ($page.Query) { Clear-DhcpSearch }
+    $page.FoundFor = $page.Query
     Start-DhcpTiming
     $filter = $page.Root.FindName('dhcp_filter')
     if ($filter.Text) { $filter.Clear() }
@@ -2177,8 +1904,7 @@ function Set-DhcpChoice([string[]]$Saved) {
     $page = $script:DhcpPage
     $page.Saved = @($Saved)
     $null = Save-DhcpServerChoice $page.Saved
-    Request-DhcpRowRedraw
-    # The search or the scope is timed again: what it waits for changed.
+    # The scope is timed again: what it waits for changed.
     Start-DhcpTiming -Again
     Update-DhcpGroup
     Update-DhcpWork
@@ -2310,7 +2036,6 @@ function Set-DhcpMode([string]$Mode) {
     $page = $script:DhcpPage
     if ($page.Mode -eq $Mode) { return }
     $page.Mode = $Mode
-    Request-DhcpRowRedraw
     Clear-DhcpTime
     $leases = $Mode -eq 'Leases'
     $root = $page.Root
@@ -2325,41 +2050,58 @@ function Set-DhcpMode([string]$Mode) {
     Update-DhcpView
     # The filter box set both pages' Filter, but only the one that was shown was refreshed: this one is now.
     Update-PageFilter (Get-DhcpPageActive)
-    # The same search's time, with this grid's rows in its tooltip.
+    # The same scope's time, with this grid's rows in its tooltip.
     Show-DhcpTiming
 }
 
 function Start-DhcpSearch {
-    # The search box's text becomes the search: what to read for it is queued (every scope of the servers added, or
-    # those that can hold a full address; a server's one at a time), and what's already read is searched at once. Under two
-    # characters, or empty, the text ends the search.
+    # The search box's text narrows the rail to the scopes and the servers that have it (Get-DhcpRailView), among what was
+    # read of the servers added; a full address also shows the scope that holds it. The rail starts at the first one found,
+    # and once the box is empty it's back whole, at the scope shown.
     $page = $script:DhcpPage
     $page.SearchTimer.Stop()
-    # A single character matches nearly every row of every scope: it isn't a search (the scope stays, the count says so).
-    $typed = "$($page.Root.FindName('dhcp_query').Text)".Trim()
-    $text = if ($typed.Length -ge 2) { $typed } else { '' }
-    $hint = ($typed.Length -eq 1) -ne ($page.Typed.Length -eq 1)
-    $page.Typed = $typed
-    if ($text -eq $page.Query) {
-        if ($hint) { Update-DhcpCount (Get-DhcpPageActive) }
-        return
-    }
+    $text = "$($page.Root.FindName('dhcp_query').Text)".Trim()
+    if ($text -ceq $page.Query) { return }
     $page.Query = $text
-    Request-DhcpRowRedraw
-    # What the earlier text queued and hasn't started is dropped first: Update-DhcpWork queues what this one needs (a full
-    # address that follows a name must not go on reading every scope).
-    Clear-DhcpQueuePending $page.Queue 'Search'
-    $page.SearchMemo = @{ Query = $text; ByScope = @{} }
-    # Serveur and Étendue show for a search's results, and go again with it.
-    Update-PageColumn $page.Leases
-    Update-PageColumn $page.Reservations
-    Start-DhcpTiming
-    Update-DhcpWork
+    $page.FoundFor = ''
+    if ($page.LeaseOf -cne $text) { $page.LeaseOf = '' }
+    if (Set-DhcpAddressScope) {
+        Start-DhcpTiming
+        $page.ReadVersion++
+        Update-DhcpWork
+    }
     Update-DhcpView
+    $scroll = $page.Root.FindName('dhcp_rail_scroll')
+    if ($text) { $scroll.ScrollToTop() }
+    elseif ($page.Selected -and $page.RailItems[$page.Selected]) {
+        # Laid out first: what the search hid has no place yet.
+        $scroll.UpdateLayout()
+        $page.RailItems[$page.Selected].BringIntoView()
+    }
+}
+
+function Get-DhcpFoundScope {
+    # The keys of the scopes in sight in the rail, in its order: with a search, those it found.
+    $page = $script:DhcpPage
+    foreach ($id in $page.RailOrder) {
+        foreach ($key in $page.RailBlocks[$id].Scopes) { if ($page.RailItems[$key].Visibility -eq 'Visible') { $key } }
+    }
+}
+
+function Open-DhcpFound {
+    # Entrée in the search box: the first scope found shows, unless the one shown is among them, and the keys go to its rows.
+    # With nothing found, they stay in the box.
+    $page = $script:DhcpPage
+    if ($page.Query) {
+        $found = @(Get-DhcpFoundScope)
+        if (-not $found.Count) { return }
+        if ($page.Selected -notin $found) { Select-DhcpScope $found[0] }
+    }
+    Set-DhcpResultFocus
 }
 
 function Set-DhcpResultFocus {
-    # Entrée in the search box: the keys go to the grid shown, as they do after a search on the other pages (Set-ResultFocus,
+    # The keys go from the search box to the grid shown, as they do after a search on the other pages (Set-ResultFocus,
     # which leaves them where they are when the box's text has changed since, or when the grid has no row yet: the reads
     # that come later don't take the keys from whoever is typing).
     $box = $script:DhcpPage.Root.FindName('dhcp_query')
@@ -2368,7 +2110,7 @@ function Set-DhcpResultFocus {
 }
 
 function Clear-DhcpSearch {
-    # × or Échap in the box: back to the scope chosen.
+    # × or Échap in the box: the whole rail again.
     $page = $script:DhcpPage
     $box = $page.Root.FindName('dhcp_query')
     $box.Clear()
@@ -2405,12 +2147,10 @@ function Invoke-DhcpRefresh {
     $page.Servers = @()
     $page.NoFqdn = @()
     $page.RailKey = ''
-    $page.SearchMemo = @{ Query = $page.Query; ByScope = @{} }
     # What's shown is the old model until the list comes back: the grid goes to its loading state, not the old rows that
     # copy and export would act on while the rail is empty.
     $page.ReadVersion++
     $page.ModelKey = ''
-    Request-DhcpRowRedraw
     Clear-DhcpTime
     Start-DhcpTiming -Again
     # Whoever just installed the DHCP tools can press Actualiser: the module is looked for again, not after the minute.
@@ -2420,7 +2160,7 @@ function Invoke-DhcpRefresh {
 
 function Open-DhcpComputer {
     # The Propriétés of the computer the row selected is for. Its name is looked up in AD now, that one only, and never with
-    # the rows: a broad search has thousands of names, which would keep AD and the window busy for a column.
+    # the rows: a scope can have thousands of names, which would keep AD and the window busy for a column.
     $selected = Get-PageSelection (Get-DhcpPageActive)
     if ($selected.Count -ne 1) { return }
     $name = Get-DhcpRowName $selected[0]
@@ -2460,15 +2200,15 @@ function Copy-DhcpText([string]$Property) {
 }
 
 function Export-DhcpRow {
-    # Exporter: the rows shown, as the other pages do (Export-PageRow), the file named after the scope or the search.
+    # Exporter: the rows shown, as the other pages do (Export-PageRow), the file named after the scope.
     $page = $script:DhcpPage
     $active = Get-DhcpPageActive
-    $scope = if (-not $page.Query) { Get-DhcpSelectedScope }
-    $part = if ($page.Query) { "$(Tr 'recherche')-$($page.Query)" } elseif ($scope) { $scope.Name } else { '' }
+    $scope = Get-DhcpSelectedScope
+    $part = if ($scope) { $scope.Name } else { '' }
     $part = ($part -replace '[^\p{L}\p{N}]+', '-').Trim('-')
     $leases = $page.Mode -eq 'Leases'
     $what = if ($leases) { Tr 'Exporter les baux' } else { Tr 'Exporter les réservations' }
-    $active.Export.Title = if ($page.Query) { (Tr '{0} : recherche « {1} »') -f $what, $page.Query } elseif ($part) { (Tr '{0} : {1}') -f $what, $scope.Name } else { $what }
+    $active.Export.Title = if ($part) { (Tr '{0} : {1}') -f $what, $scope.Name } else { $what }
     $stem = if ($leases) { Tr 'Repere_dhcp_baux_{0:yyyy-MM-dd}.csv' } else { Tr 'Repere_dhcp_reservations_{0:yyyy-MM-dd}.csv' }
     $active.Export.FileName = if ($part) { $stem.Replace('{0:yyyy-MM-dd}', "$part`_{0:yyyy-MM-dd}") } else { $stem }
     Export-PageRow $active
@@ -2480,8 +2220,8 @@ function Get-DhcpKeyModifier {
 }
 
 function Invoke-DhcpKey($e) {
-    # The window's keys while the tab shows: Ctrl+F the search box, F5 Actualiser, Échap ends the search, then the filter.
-    # (Ctrl+C and Ctrl+Maj+C are the grids'.)
+    # The window's keys while the tab shows: Ctrl+F the search box, F5 Actualiser, Échap ends the search, then the filter,
+    # which goes first when it's the box with the keys. (Ctrl+C and Ctrl+Maj+C are the grids'.)
     $page = $script:DhcpPage
     $root = $page.Root
     if ($e.Key -eq 'F' -and (Get-DhcpKeyModifier) -eq [System.Windows.Input.ModifierKeys]::Control) {
@@ -2496,14 +2236,15 @@ function Invoke-DhcpKey($e) {
     }
     elseif ($e.Key -eq 'Escape') {
         $filter = $root.FindName('dhcp_filter')
-        if ($page.Query -or $root.FindName('dhcp_query').Text) { Clear-DhcpSearch; $e.Handled = $true }
-        elseif ($filter.Text) { $filter.Clear(); $e.Handled = $true }
+        $searching = $page.Query -or $root.FindName('dhcp_query').Text
+        if ($filter.Text -and ($filter.IsKeyboardFocusWithin -or -not $searching)) { $filter.Clear(); $e.Handled = $true }
+        elseif ($searching) { Clear-DhcpSearch; $e.Handled = $true }
     }
 }
 
 function Enter-DhcpPage {
-    # The tab was chosen (Show-Page): the first time, the first read; after that, what's asked since (a box ticked, a search
-    # typed while it was hidden) is worked out again, which asks for nothing that's already read.
+    # The tab was chosen (Show-Page): the first time, the first read; after that, what's asked since (Actualiser, while it
+    # was hidden) is worked out again, which asks for nothing that's already read.
     $page = $script:DhcpPage
     if (-not $page.Started) {
         $page.Started = $true
@@ -2514,14 +2255,21 @@ function Enter-DhcpPage {
     Update-DhcpView
 }
 
-function Show-DhcpSearch([string]$Text) {
-    # The DHCP tab with $Text searched at once (the Propriétés card's « Rechercher dans DHCP »): the window comes to the front,
-    # and the search box holds the text.
+function Show-DhcpSearch([string]$Address, [string]$Server = '') {
+    # The DHCP tab with the lease of an address (the Propriétés card's « Voir dans DHCP »), which $Server has, when it's
+    # known: the window comes to the front, and the address searched shows its scope, on Baux, filtered on that address
+    # (Set-DhcpAddressScope, once the server is read). The search starts anew even when it's the last one's address, as another
+    # scope may have been chosen since.
     Show-Page 'dhcp'
     if ($script:win) { $null = $script:win.Activate() }
-    $box = $script:DhcpPage.Root.FindName('dhcp_query')
-    $box.Text = $Text
+    $page = $script:DhcpPage
+    Set-DhcpMode 'Leases'
+    $box = $page.Root.FindName('dhcp_query')
+    $box.Text = $Address
     $box.CaretIndex = $box.Text.Length
+    $page.LeaseOf = $Address
+    $page.LeaseAt = $Server
+    $page.Query = ''
     Start-DhcpSearch
 }
 
@@ -2598,8 +2346,6 @@ function Initialize-DhcpPage($HostControl) {
     $page.SearchTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.SearchTimer.Interval = [timespan]::FromMilliseconds(300)
     $page.SearchTimer.Add_Tick({ Start-DhcpSearch })
-    $page.RowTimer = [System.Windows.Threading.DispatcherTimer]::new()
-    $page.RowTimer.Add_Tick({ Update-DhcpRowLate })
     $page.ViewTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.ViewTimer.Add_Tick({ Update-DhcpViewLate })
     $page.FilterTimer = [System.Windows.Threading.DispatcherTimer]::new()
@@ -2650,7 +2396,7 @@ function Initialize-DhcpPage($HostControl) {
     })
     $query.Add_KeyDown({
         $e = $args[1]
-        if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Start-DhcpSearch; Set-DhcpResultFocus }
+        if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Start-DhcpSearch; Open-DhcpFound }
     })
     $query.Add_PreviewKeyDown({
         param($box, $e)
@@ -2661,7 +2407,7 @@ function Initialize-DhcpPage($HostControl) {
     $root.FindName('dhcp_filter').Add_TextChanged({
         param($box)
         $page = $script:DhcpPage
-        $text = "$($box.Text)".Trim().ToLowerInvariant()
+        $text = ConvertTo-DhcpFilterText $box.Text
         $page.Leases.Filter = $text
         $page.Reservations.Filter = $text
         $page.FilterTimer.Stop()

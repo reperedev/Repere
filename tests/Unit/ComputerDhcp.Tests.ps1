@@ -538,7 +538,7 @@ Describe 'The card in the window, filled in place' {
             $state
         }
         # The DHCP tab's search (DhcpPage.ps1), which the card's link calls: what it was asked for.
-        function Show-DhcpSearch([string]$Text) { $script:Searched = $Text }
+        function Show-DhcpSearch([string]$Address, [string]$Server) { $script:Searched = $Address; $script:SearchedAt = $Server }
         function Get-ShownText($State, [string]$Id) {
             $content = $State.Body.Content.FindName('computer_detail_dhcp_content').Content
             $control = $content.FindName("computer_detail_dhcp_$Id")
@@ -567,6 +567,7 @@ Describe 'The card in the window, filled in place' {
         $state.Body.Content.FindName('computer_detail_dhcp_open').IsEnabled | Should -BeTrue
         Show-ComputerDhcpSearch $state
         $script:Searched | Should -BeExactly '10.0.1.11'
+        $script:SearchedAt | Should -BeExactly 'dhcp-01.demo.local' -Because 'its lease is on that server'
         $script:Notice | Should -BeExactly 'Recherche lancée dans DHCP.'
     }
 

@@ -17,7 +17,7 @@
 - [DHCP](#dhcp)
   - [Serveurs et étendues](#serveurs-et-étendues)
   - [Baux et réservations](#baux-et-réservations)
-  - [Trouver une adresse ou un appareil](#trouver-une-adresse-ou-un-appareil)
+  - [Trouver une étendue ou un appareil](#trouver-une-étendue-ou-un-appareil)
   - [Ce que Repère lit, et quand](#ce-que-repère-lit-et-quand)
   - [La carte Réseau (DHCP)](#la-carte-réseau-dhcp)
 - [Paramètres](#paramètres)
@@ -200,7 +200,7 @@ La page **DHCP** (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point
 Pour commencer :
 
 1. **Ajouter des serveurs…**, à gauche, et choisissez ceux que vous voulez lire.
-2. Cliquez sur une étendue pour voir ses baux, ou tapez une adresse IP, une adresse MAC ou un nom dans le champ de recherche.
+2. Cliquez sur une étendue pour voir ses baux. Le champ de recherche la trouve par son nom, son serveur ou une adresse IP.
 
 Il faut les outils RSAT du serveur DHCP sur votre ordinateur, et le droit de lire chaque serveur : voir [Administration](administration.md#dhcp).
 
@@ -213,7 +213,7 @@ Repère n'interroge que les serveurs ajoutés : un site qui en a beaucoup n'est 
 - Un serveur qui ne répond pas dit pourquoi sous son nom : voir [Dépannage](depannage.md#dhcp).
 - **… entrées de l'AD sans FQDN, jamais lues**, sous les serveurs : l'AD autorise ces serveurs sous une adresse IP ou un nom court. Repère ne les interroge pas. **Tout afficher** les nomme, et le [dépannage](depannage.md#dhcp) dit comment les corriger.
 
-Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Un **!** marque une étendue illisible. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées. Quand la liste défile, le serveur dont vous parcourez les étendues reste affiché en haut.
+Sous chaque serveur, ses étendues IPv4, avec le pourcentage d'adresses utilisées. La barre devient rouge à partir de 90 %, et une étendue désactivée est marquée **inactive**. Les étendues DHCPv6 et de multidiffusion ne sont pas montrées. Quand la liste défile, le serveur dont vous parcourez les étendues reste affiché en haut.
 
 Glissez le bord droit de la liste pour l'élargir ou la réduire ; un double-clic lui rend sa largeur de départ. Repère garde la largeur choisie.
 
@@ -241,24 +241,24 @@ Repère cherche l'ordinateur par le nom d'hôte du bail (d'abord dans le domaine
 
 **Filtrer les résultats** garde les lignes qui contiennent un texte, et **Filtres** filtre une colonne. **Exporter** enregistre en CSV les lignes affichées. Un export liste l'adresse MAC et le nom de chaque appareil : gardez-le là où seule votre équipe peut le lire.
 
-### Trouver une adresse ou un appareil
+### Trouver une étendue ou un appareil
 
-Tapez dans le champ en haut à gauche (Ctrl+F), puis Entrée, ou attendez un instant (au moins 2 caractères). Repère cherche dans les serveurs ajoutés ; Échap efface la recherche.
+Le champ en haut à gauche (Ctrl+F) cherche une étendue ou un serveur parmi ceux ajoutés, pas dans les baux. La liste ne garde que ce qui est trouvé ; Échap la ramène en entier.
 
-| Vous tapez | Repère cherche |
+| Vous tapez | Repère montre |
 |---|---|
-| une adresse IP complète, `10.0.1.14` | cette adresse seulement, dans les étendues qui peuvent la contenir : c'est le plus rapide |
-| une adresse MAC ou une partie, `00-15-5D` ou `00155d` | avec ou sans séparateurs, dans toutes les étendues |
-| un nom ou un début d'adresse, `ORD` ou `10.0.1.` | dans toutes les étendues |
+| une adresse IP complète, `10.0.1.14` | l'étendue qui la contient, avec ses baux |
+| un nom d'étendue ou un début d'adresse, `Wi-Fi` ou `10.0.1` | les étendues trouvées ; Entrée ouvre la première |
+| un serveur, `DHCP-01` | toutes ses étendues |
 
-Les étendues sont lues au fur et à mesure, et la barre sous la grille dit combien l'ont été. Les résultats ajoutent le **Serveur** et l'**Étendue**. À gauche, les étendues dont le nom ou le préfixe contient le texte ressortent, et la liste défile jusqu'à la première.
+Pour trouver un appareil, ouvrez son étendue, puis tapez son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs) dans **Filtrer les résultats**, à droite. Une adresse IP complète ne garde que cette adresse. Si vous ne connaissez pas l'étendue d'un ordinateur, la [carte Réseau (DHCP)](#la-carte-réseau-dhcp) de ses **Propriétés** montre son bail.
 
 ### Ce que Repère lit, et quand
 
 Rien ne se lit en arrière-plan ni à intervalles réguliers.
 
 - **À l'ouverture de la page** : les serveurs ajoutés et leurs étendues.
-- **Quand vous choisissez une étendue** : ses baux et ses réservations. Leur nombre ne s'affiche qu'une fois l'étendue lue.
+- **Quand vous choisissez une étendue**, ou cherchez une adresse IP complète : les baux et les réservations de cette étendue. Leur nombre ne s'affiche qu'une fois l'étendue lue.
 - **Avec Actualiser** (F5) : la liste des serveurs, les serveurs ajoutés et les étendues déjà lues. D'ici là, Repère garde ce qu'il a lu ; l'heure de la lecture est sous la grille.
 
 ### La carte Réseau (DHCP)
@@ -267,7 +267,7 @@ Les **Propriétés** d'un ordinateur ont une carte **Réseau (DHCP)**, après **
 
 ![La carte Réseau (DHCP) dans les Propriétés de ORD-01](images/dhcp-carte.png)
 
-Repère prend l'adresse IPv4 que le DNS donne pour le nom DNS de l'ordinateur (la première, s'il y en a plusieurs), la cherche dans les serveurs ajoutés (sans interroger ceux dont les étendues connues ne peuvent pas la contenir) et s'arrête au premier bail trouvé. **Voir dans DHCP** ouvre la page DHCP et y cherche cette adresse.
+Repère prend l'adresse IPv4 que le DNS donne pour le nom DNS de l'ordinateur (la première, s'il y en a plusieurs), la cherche dans les serveurs ajoutés (sans interroger ceux dont les étendues connues ne peuvent pas la contenir) et s'arrête au premier bail trouvé. **Voir dans DHCP** ouvre la page DHCP sur ce bail : l'étendue qui contient l'adresse, filtrée sur elle.
 
 Si le nom d'hôte du bail n'est pas celui de l'ordinateur, la carte ajoute **Nom dans DHCP** avec *Le DNS donne … pour … : un ancien enregistrement ?* : l'adresse du DNS est sans doute celle d'un autre ordinateur.
 
@@ -323,10 +323,11 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | | Échap | Arrêter la lecture, puis fermer la fenêtre |
 | Utilisateurs | Suppr | Supprimer de l'AD… (avec confirmation) |
 | DHCP | Ctrl+F | Aller au champ de recherche |
+| | Entrée (champ de recherche) | Ouvrir la première étendue trouvée |
 | | ↓ ↑ (liste des serveurs) | Parcourir les étendues ; Entrée ouvre celle choisie |
 | | ← → (bord de la liste) | Changer la largeur de la liste |
 | | Ctrl+C | Copier les adresses IP sélectionnées |
 | | F5 | Actualiser |
-| | Échap | Effacer la recherche, puis le filtre |
+| | Échap | Effacer la recherche, puis le filtre (le filtre d'abord dans son champ) |
 | Propriétés | F5 | Lire de nouveau |
 | | Échap | Annuler la modification en cours, puis fermer la fenêtre |
