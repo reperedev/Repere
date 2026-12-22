@@ -222,7 +222,7 @@ Drag the right edge of the list to widen or narrow it; a double-click gives it i
 
 ### Leases and reservations
 
-The chosen scope shows its range, its lease duration, and its leases, reservations and free addresses. **Leases** and **Reservations** switch the list.
+The chosen scope shows its range, its lease duration and its addresses in use and free (**16 of 200 in use**, **184 free**), with a bar that turns red from 90%. Leases, reservations and declined addresses count as in use. When its failover isn't normal, the line under its name says so (**failover: partner down**, for example); that state is read with the server, so **Refresh all** reads it again. **Leases** and **Reservations** switch the list.
 
 | Column | What it says |
 |---|---|
@@ -254,7 +254,7 @@ The box at the top left (Ctrl+F) looks for a scope or a server among those added
 | a scope's name or the start of an address, `Wi-Fi` or `10.0.1` | the scopes found; Enter opens the first |
 | a server, `DHCP-01` | all its scopes |
 
-To find a device, open its scope, then type its name, its IP address or its MAC address (with or without separators) in **Filter results**, on the right. A full IP address keeps only that address. If you don't know a computer's scope, the [Network (DHCP) card](#the-network-dhcp-card) in its **Properties** shows its lease.
+To find a device, open its scope, then type its name, its IP address or its MAC address (with or without separators) in **Filter results**, on the right. A full IP address keeps only that address. If you typed it on the left and nothing is found, the button under the box (**Filter Postes for "ORD-01"**) looks for it in the scope shown. If you don't know a computer's scope, the [Network (DHCP) card](#the-network-dhcp-card) in its **Properties** shows its lease.
 
 ### What Repère reads, and when
 
@@ -262,7 +262,10 @@ Nothing is read in the background or at regular intervals.
 
 - **When the page opens**: the servers added and their scopes.
 - **When you choose a scope**, or search for a full IP address: that scope's leases and reservations. How many there are shows only once the scope is read.
-- **With Refresh** (F5): the list of servers, the servers added and the scopes already read. Until then, Repère keeps what it read; the time it was read is under the grid.
+- **With Refresh** (F5), beside the scope's name: the leases, reservations and addresses in use of the scope shown. The rows and the selection stay in place while it's read. With no scope shown, F5 reads everything.
+- **With Refresh all** (Ctrl+F5), at the bottom left: the list of servers, the servers added and the scopes already read.
+
+Until then, Repère keeps what it read. **Expires** and "read 5 min ago" move with the time without reading anything; the tooltip of "read" gives the date and time of the read. A filter on **Expires** moves too: a lease ticked under "in 14 h" leaves it once it says "in 13 h".
 
 ### The Network (DHCP) card
 
@@ -280,7 +283,7 @@ The card is read when the **Properties** open and when you read them again (F5).
 - no server is added on the DHCP page;
 - AD authorizes no DHCP server, or can't give the list.
 
-A list of servers that couldn't be read is read again after 5 minutes, and a server that failed isn't asked again by the next Properties for 5 minutes, unless by F5 or by **Refresh** on the DHCP page. The card's messages: see [Troubleshooting](troubleshooting.md#dhcp).
+A list of servers that couldn't be read is read again after 5 minutes, and a server that failed isn't asked again by the next Properties for 5 minutes, unless by F5 or by **Refresh all** on the DHCP page. The card's messages: see [Troubleshooting](troubleshooting.md#dhcp).
 
 ## Settings
 
@@ -330,7 +333,8 @@ Under the version number, **What's new** shows what the version brought. That wi
 | | ↓ ↑ (list of servers) | Go through the servers and the scopes; Enter opens the scope, or collapses the server |
 | | ← → (edge of the list) | Change the width of the list |
 | | Ctrl+C | Copy the selected IP addresses |
-| | F5 | Refresh |
+| | F5 | Read the scope shown again |
+| | Ctrl+F5 | Refresh all |
 | | Esc | Clear the search, then the filter (the filter first, in its own box) |
 | Properties | F5 | Read again |
 | | Esc | Cancel the edit in progress, then close the window |

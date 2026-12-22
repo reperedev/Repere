@@ -45,6 +45,8 @@
 #   Add-DhcpServerInDC take them (tried on a Windows Server 2022): 10.0.0.40 (an address as its name), dhcpold (a single
 #   label, stored in lower case, with two addresses: two entries) and 10.0.0.21, dhcp-01's address. Repère never asks them;
 #   no cmdlet here knows them. A number above 1 (40) adds that many more, 10.0.200.1 on, for a long list.
+# - $env:REPERE_FAKEAD_DHCP_FAILOVER: the state the pair's failover relationship is given in (PartnerDown,
+#   CommunicationInterrupted…), instead of Normal.
 
 # The servers authorized in AD (Get-DhcpServerInDC), and which scopes each has.
 $script:Servers = @(
@@ -387,7 +389,8 @@ function Get-DhcpServerv4Failover {
     if ($server -is [bool] -or $script:Pair -notcontains $server.Name) { return }
     $partner = $script:Pair | Where-Object { $_ -ne $server.Name }
     $relation = [pscustomobject]@{
-        Name = $script:Pair -join '-'; PartnerServer = $partner; Mode = 'LoadBalance'; State = 'Normal'; LoadBalancePercent = [uint32]50
+        Name = $script:Pair -join '-'; PartnerServer = $partner; Mode = 'LoadBalance'
+        State = $(if ($env:REPERE_FAKEAD_DHCP_FAILOVER) { $env:REPERE_FAKEAD_DHCP_FAILOVER } else { 'Normal' }); LoadBalancePercent = [uint32]50
         ServerRole = $null; ReservePercent = $null; MaxClientLeadTime = [timespan]::FromHours(1); AutoStateTransition = $true
         ScopeId = [System.Net.IPAddress[]]@(Get-FakeScopeList | Where-Object { $_.Servers -contains $server.Name } | ForEach-Object { [System.Net.IPAddress]::Parse($_.Id) })
     }

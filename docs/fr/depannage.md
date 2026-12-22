@@ -73,7 +73,7 @@ Le site SCCM n'est pas configuré, la console Configuration Manager manque sur c
 
 ## DHCP
 
-Ce que disent la page **DHCP** et la carte **Réseau (DHCP)** des Propriétés. Les droits et les outils : voir [Administration](administration.md#dhcp). Un échec se relit après correction avec **Actualiser** sur la page, ou F5 dans les Propriétés pour la carte ; sans cela, Repère relit de lui-même après 5 minutes (liste des serveurs illisible, ou serveur qui a échoué pour la carte). `tools\Test-DhcpRead.ps1` montre, serveur par serveur, ce que chacun répond : les sortes d'erreur et leurs codes.
+Ce que disent la page **DHCP** et la carte **Réseau (DHCP)** des Propriétés. Les droits et les outils : voir [Administration](administration.md#dhcp). Un échec se relit après correction avec **Tout actualiser** (Ctrl+F5) sur la page, ou F5 dans les Propriétés pour la carte ; sans cela, Repère relit de lui-même après 5 minutes (liste des serveurs illisible, ou serveur qui a échoué pour la carte). `tools\Test-DhcpRead.ps1` montre, serveur par serveur, ce que chacun répond : les sortes d'erreur et leurs codes.
 
 **« Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP. »**
 La page DHCP le dit à la place des serveurs, et la carte Réseau (DHCP) n'apparaît pas. Installez les outils RSAT du serveur DHCP (`Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`), puis cliquez **Actualiser**.
@@ -85,10 +85,10 @@ Les outils sont là, mais PowerShell n'a pas pu charger le module ; la raison su
 Le serveur refuse la lecture à votre compte. Demandez à être membre du groupe *Utilisateurs DHCP* de ce serveur, puis rouvrez votre session Windows : un groupe ajouté ne compte qu'à la session suivante. Si vous en êtes déjà membre, voir [Administration](administration.md#dhcp). La page le dit sous le nom du serveur, la carte sous la forme *DHCP-03 : accès refusé (Utilisateurs DHCP)*.
 
 **« le serveur ne répond pas »**
-Repère n'a pas pu joindre le serveur : il est éteint ou hors du réseau, son nom n'existe pas dans le DNS, ou un pare-feu bloque le RPC entre votre poste et lui (TCP 135 et les ports RPC dynamiques, comme pour la console DHCP ; Repère n'utilise pas WinRM pour le DHCP). Une adresse qui ne répond pas met une vingtaine de secondes à échouer. Vérifiez avec `Get-DhcpServerv4Scope -ComputerName NOM-DU-SERVEUR` depuis votre poste, puis cliquez **Actualiser** ; les autres serveurs s'affichent quand même.
+Repère n'a pas pu joindre le serveur : il est éteint ou hors du réseau, son nom n'existe pas dans le DNS, ou un pare-feu bloque le RPC entre votre poste et lui (TCP 135 et les ports RPC dynamiques, comme pour la console DHCP ; Repère n'utilise pas WinRM pour le DHCP). Une adresse qui ne répond pas met une vingtaine de secondes à échouer. Vérifiez avec `Get-DhcpServerv4Scope -ComputerName NOM-DU-SERVEUR` depuis votre poste, puis cliquez **Tout actualiser** ; les autres serveurs s'affichent quand même.
 
 **« le service Serveur DHCP n'est pas démarré »**
-Le serveur répond, mais son service *Serveur DHCP* est arrêté : démarrez-le sur ce serveur, puis cliquez **Actualiser**.
+Le serveur répond, mais son service *Serveur DHCP* est arrêté : démarrez-le sur ce serveur, puis cliquez **Tout actualiser**.
 
 **« erreur N : … »**
 Une autre erreur, avec son code et la première phrase du serveur. `tools\Test-DhcpRead.ps1` montre l'erreur entière.
@@ -100,13 +100,13 @@ Le serveur a répondu, mais une valeur de sa réponse n'a pas pu être lue (une 
 Pour un serveur DHCP, l'enregistrement DNS de son nom pointe vers un autre ordinateur. Corrigez-le dans le DNS : voir [En agissant sur un ordinateur](#en-agissant-sur-un-ordinateur).
 
 **« pas de réponse en 30 secondes » (ou 60, ou 120)**
-Un serveur est trop lent : Repère a laissé la lecture de côté (30 secondes pour la liste des serveurs, 60 pour un serveur, 120 pour une étendue ; pour la carte, 10 secondes de DNS plus 30 par serveur ajouté, d'où *Non lu : pas de réponse en 70 secondes*). Les autres lectures continuent. Réessayez avec **Actualiser** ; `tools\Test-DhcpRead.ps1` mesure les durées sur votre site.
+Un serveur est trop lent : Repère a laissé la lecture de côté (30 secondes pour la liste des serveurs, 60 pour un serveur, 120 pour une étendue ; pour la carte, 10 secondes de DNS plus 30 par serveur ajouté, d'où *Non lu : pas de réponse en 70 secondes*). Les autres lectures continuent. Réessayez avec **Tout actualiser** (Ctrl+F5) ; `tools\Test-DhcpRead.ps1` mesure les durées sur votre site.
 
 **« Aucun serveur DHCP n'est autorisé dans l'AD. »**
 La page ne trouve aucun serveur à lire : la liste vient de l'AD, qui n'en autorise aucun. Autorisez le serveur dans la console DHCP. Tant que c'est ainsi, la carte Réseau (DHCP) n'apparaît pas.
 
 **« … entrées de l'AD sans FQDN, jamais lues » sous les serveurs**
-L'AD autorise ce serveur sous une adresse IP ou un nom court (*dhcpold*) plutôt que son nom DNS complet : `netsh dhcp add server` et `Add-DhcpServerInDC` acceptent l'un et l'autre. Repère ne l'interroge jamais, ni pour la page ni pour la carte : l'interroger enverrait vos identifiants à qui détient l'adresse, ou au poste qui répond au nom court sur le réseau. **Tout afficher** les nomme, avec entre parenthèses les adresses d'un nom court. La même ligne est sous la liste d'**Ajouter ou retirer des serveurs…**, où ces serveurs ne peuvent pas être ajoutés. Le plus souvent, c'est l'entrée d'un serveur retiré depuis longtemps : retirez-la. Sinon, autorisez le serveur sous son FQDN dans la console DHCP (ou `Add-DhcpServerInDC -DnsName dhcp-01.domaine.local -IPAddress …`), retirez l'ancienne entrée (`Remove-DhcpServerInDC`), puis cliquez **Actualiser**. Quand aucune entrée n'a de FQDN, la page le dit à la place des serveurs : **« Aucun serveur DHCP n'a de FQDN dans l'AD : … »**.
+L'AD autorise ce serveur sous une adresse IP ou un nom court (*dhcpold*) plutôt que son nom DNS complet : `netsh dhcp add server` et `Add-DhcpServerInDC` acceptent l'un et l'autre. Repère ne l'interroge jamais, ni pour la page ni pour la carte : l'interroger enverrait vos identifiants à qui détient l'adresse, ou au poste qui répond au nom court sur le réseau. **Tout afficher** les nomme, avec entre parenthèses les adresses d'un nom court. La même ligne est sous la liste d'**Ajouter ou retirer des serveurs…**, où ces serveurs ne peuvent pas être ajoutés. Le plus souvent, c'est l'entrée d'un serveur retiré depuis longtemps : retirez-la. Sinon, autorisez le serveur sous son FQDN dans la console DHCP (ou `Add-DhcpServerInDC -DnsName dhcp-01.domaine.local -IPAddress …`), retirez l'ancienne entrée (`Remove-DhcpServerInDC`), puis cliquez **Tout actualiser**. Quand aucune entrée n'a de FQDN, la page le dit à la place des serveurs, avec un bouton **Actualiser** : **« Aucun serveur DHCP n'a de FQDN dans l'AD : … »**.
 
 **« Aucun serveur ajouté : ajoutez-en un à gauche. »**
 Repère n'interroge que les serveurs ajoutés, et il n'y en a aucun. Cliquez **Ajouter ou retirer des serveurs…** ; tant qu'aucun ne l'est, la carte Réseau (DHCP) n'apparaît pas dans les Propriétés.
@@ -115,13 +115,13 @@ Repère n'interroge que les serveurs ajoutés, et il n'y en a aucun. Cliquez **A
 L'AD n'a pas donné la liste des serveurs DHCP ; la raison suit. Corrigez-la, puis cliquez **Actualiser** : sinon Repère relit après 5 minutes.
 
 **« Étendue illisible : … »**
-La lecture de cette étendue a échoué ; la raison suit, l'une de celles de cette page.
+La lecture de cette étendue a échoué ; la raison suit, l'une de celles de cette page. Après correction, **Actualiser**, à côté du nom de l'étendue (F5), la relit seule.
 
 **« Aucune étendue lisible : la raison est à gauche. »**
 Aucune étendue des serveurs ajoutés n'a pu être lue ; la raison est sous le nom du serveur, dans la liste de gauche, et c'est l'une de celles de cette page.
 
 **« Aucune étendue ni aucun serveur ajouté ne contient « … ». »**
-La recherche de gauche ne trouve que des étendues et des serveurs. Pour un ordinateur ou une adresse MAC, ouvrez son étendue, puis tapez dans **Filtrer les résultats**, à droite.
+La recherche de gauche ne trouve que des étendues et des serveurs. Pour un ordinateur ou une adresse MAC, ouvrez son étendue, puis tapez dans **Filtrer les résultats**, à droite. Si une étendue est affichée, le bouton **Filtrer … sur « … »**, sous le champ, le fait pour vous.
 
 **« Aucune étendue des serveurs ajoutés ne contient 10.0.9.20. »**, sous le champ de recherche
 L'adresse n'est dans aucune étendue lue. Si elle devrait l'être, ajoutez le serveur qui a son étendue (**Ajouter ou retirer des serveurs…**).

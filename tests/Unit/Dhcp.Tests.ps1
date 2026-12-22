@@ -22,7 +22,7 @@ BeforeAll {
 
     function Reset-Dhcp {
         # As Repère starts: the fake server as it is by default, nothing kept, no module path (a test sets its own).
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN', 'FAILOVER') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         $env:REPERE_FAKEAD_LOG = $null
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
@@ -152,6 +152,52 @@ Describe 'When a lease ends' {
         finally { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
     }
 
+    It 'Format-DhcpAge: read <Case> is « <French> »' -ForEach @(
+        @{ Case = 'just now'; At = $script:Now; French = 'à l''instant'; English = 'just now' }
+        @{ Case = '59 s ago'; At = $script:Now.AddSeconds(-59); French = 'à l''instant'; English = 'just now' }
+        @{ Case = '60 s ago'; At = $script:Now.AddSeconds(-60); French = 'il y a 1 min'; English = '1 min ago' }
+        @{ Case = '23 h ago'; At = $script:Now.AddHours(-23); French = 'il y a 23 h'; English = '23 h ago' }
+        @{ Case = 'yesterday'; At = $script:Now.AddDays(-1); French = 'hier'; English = 'yesterday' }
+        @{ Case = '9 days ago'; At = $script:Now.AddDays(-9); French = 'il y a 9 jours'; English = '9 days ago' }
+        @{ Case = 'with a clock since set back'; At = $script:Now.AddHours(3); French = 'à l''instant'; English = 'just now' }
+    ) {
+        Format-DhcpAge $At $script:Now | Should -BeExactly $French
+        [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', (Read-TextTable (Join-Path $script:RepereSource 'Language.en.psd1')))
+        try { Format-DhcpAge $At $script:Now | Should -BeExactly $English }
+        finally { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
+    }
+
+    It 'Update-DhcpExpiry: <Case>' -ForEach @(
+        @{ Case = 'a lease that ends is past, its state as read'; Read = $script:Now; Expires = $script:Now.AddMinutes(1); Later = $script:Now.AddMinutes(2); Before = 'dans 1 min'; After = 'il y a 1 min'; Late = $true }
+        @{ Case = 'under a day, hours take the place of « demain »'; Read = $script:Now; Expires = $script:Now.AddHours(24).AddMinutes(5); Later = $script:Now.AddMinutes(10); Before = 'demain'; After = 'dans 23 h'; Late = $false }
+        @{ Case = 'days are counted anew after midnight'; Read = [datetime]'2026-12-10 23:50'; Expires = [datetime]'2026-12-12 01:00'; Later = [datetime]'2026-12-11 00:10'; Before = 'dans 2 jours'; After = 'demain'; Late = $false }
+    ) {
+        $row = ConvertTo-DhcpLeaseRow (New-TestLease -Expires $Expires) 'dhcp-01.demo.local' 'Postes' $Read
+        $row.ExpiresText | Should -BeExactly $Before
+        @(Update-DhcpExpiry @($row) $Read).Count | Should -Be 0 -Because 'nothing changed'
+        $changed = @(Update-DhcpExpiry @($row) $Later)
+        $changed.Count | Should -Be 1
+        [object]::ReferenceEquals($changed[0], $row) | Should -BeTrue
+        $row.ExpiresText | Should -BeExactly $After
+        $row.Late | Should -Be $Late
+        $row.State | Should -BeExactly 'Active'
+    }
+
+    It 'Update-DhcpExpiry leaves a lease without an end as it is' {
+        $row = ConvertTo-DhcpLeaseRow (New-TestLease -Expires $null) 'dhcp-01.demo.local' 'Postes' $script:Now
+        @(Update-DhcpExpiry @($row) $script:Now.AddDays(30)).Count | Should -Be 0
+        $row.ExpiresText | Should -BeExactly 'jamais'
+        $row.Late | Should -BeFalse
+        $row.Never | Should -BeTrue
+    }
+
+    It 'Update-DhcpExpiry says what Format-DhcpExpiry says, each minute from 3,000 before to 3,000 after' {
+        $rows = @(foreach ($minute in -3000..3000) { [pscustomobject]@{ Expires = $script:Now.AddMinutes($minute).AddSeconds(20); ExpiresText = ''; Late = $false } })
+        $null = Update-DhcpExpiry $rows $script:Now
+        $wrong = @($rows | Where-Object { $_.ExpiresText -cne (Format-DhcpExpiry $_.Expires $script:Now) -or $_.Late -ne ($_.Expires -lt $script:Now) })
+        $wrong.Count | Should -Be 0
+    }
+
     It 'Format-DhcpDuration: the largest unit that holds it whole' -ForEach @(
         @{ Duration = [timespan]::FromDays(8); Expected = '8 jours' }
         @{ Duration = [timespan]::FromDays(1); Expected = '1 jour' }
@@ -171,6 +217,15 @@ Describe 'When a lease ends' {
         @{ State = 'Quelque'; Expected = 'Quelque' }
     ) {
         Get-DhcpStateText $State | Should -BeExactly $Expected
+    }
+
+    It 'Get-DhcpFailoverText: nothing for Normal, words for the states to look at, else the server''s own word' -ForEach @(
+        @{ State = ''; Expected = '' }, @{ State = 'Normal'; Expected = '' }
+        @{ State = 'CommunicationInterrupted'; Expected = 'communication interrompue' }, @{ State = 'PartnerDown'; Expected = 'partenaire arrêté' }
+        @{ State = 'PotentialConflict'; Expected = 'conflit possible' }, @{ State = 'RecoverWait'; Expected = 'RecoverWait' }
+        @{ State = "Autre$([char]0x202E)"; Expected = "Autre$([char]0xFFFD)" }
+    ) {
+        Get-DhcpFailoverText $State | Should -BeExactly $Expected
     }
 }
 
@@ -194,6 +249,14 @@ Describe 'The rows' {
         @($row.InUse, $row.Free, $row.Reserved, $row.Percent) | Should -Be @(50, 150, 2, 25)
         $row.Description | Should -BeExactly 'Ordinateurs'
         $row.PSObject.Properties.Name | Should -Be 'Server', 'Partner', 'ScopeId', 'Name', 'Mask', 'Prefix', 'StartRange', 'EndRange', 'Range', 'LeaseDuration', 'DurationText', 'Active', 'InUse', 'Free', 'Reserved', 'Percent', 'Description'
+    }
+
+    It 'A scope''s figures from its statistics: InUse, Free, Reserved and Percent; all 0 without any' {
+        $figures = ConvertTo-DhcpScopeFigure (New-TestStatistic -InUse 30 -Free 90 -Percent $null)
+        $figures.PSObject.Properties.Name | Should -Be 'InUse', 'Free', 'Reserved', 'Percent'
+        @($figures.InUse, $figures.Free, $figures.Reserved, $figures.Percent) | Should -Be @(30, 90, 2, 25)
+        $none = ConvertTo-DhcpScopeFigure $null
+        @($none.InUse, $none.Free, $none.Reserved, $none.Percent) | Should -Be @(0, 0, 0, 0)
     }
 
     It 'A scope: the percentage is the server''s, rounded and kept in 0 to 100; worked out when it gave none; an inactive scope; no name' {
@@ -556,6 +619,29 @@ Describe 'The cache' {
         Get-DhcpServerListCache | Should -Be $list
         Clear-DhcpCache
         Get-DhcpServerListCache | Should -BeNullOrEmpty
+    }
+
+    It 'A scope''s new figures replace its row in its server''s read by a copy, and touch nothing else' {
+        $read = New-TestServerRead 'dhcp-01.demo.local' @('10.0.1.0', '10.0.4.0')
+        Set-DhcpServerCache $read
+        $before = @((Get-DhcpServerCache 'dhcp-01.demo.local').Scopes)
+        $figures = ConvertTo-DhcpScopeFigure (New-TestStatistic -InUse 180 -Free 20 -Reserved 3 -Percent 90)
+        Set-DhcpScopeFigure 'DHCP-01.demo.local' '10.0.1.0' $figures
+        $after = @((Get-DhcpServerCache 'dhcp-01.demo.local').Scopes)
+        @($after.ScopeId) | Should -Be '10.0.1.0', '10.0.4.0'
+        @($after[0].InUse, $after[0].Free, $after[0].Reserved, $after[0].Percent) | Should -Be @(180, 20, 3, 90)
+        $after[0].Name | Should -BeExactly 'Scope 10.0.1.0'
+        @($before[0].InUse, $before[0].Free, $before[0].Percent) | Should -Be @(50, 150, 25) -Because 'the rows drawn keep what they were drawn from'
+        [object]::ReferenceEquals($after[1], $before[1]) | Should -BeTrue
+    }
+
+    It 'New figures for a server that isn''t kept, or whose read failed, keep nothing' {
+        $figures = ConvertTo-DhcpScopeFigure (New-TestStatistic)
+        Set-DhcpScopeFigure 'dhcp-01.demo.local' '10.0.1.0' $figures
+        Get-DhcpServerCache 'dhcp-01.demo.local' | Should -BeNullOrEmpty
+        Set-DhcpServerCache (New-DhcpServerRead 'dhcp-02.demo.local' 'accès refusé')
+        Set-DhcpScopeFigure 'dhcp-02.demo.local' '10.0.1.0' $figures
+        @((Get-DhcpServerCache 'dhcp-02.demo.local').Scopes).Count | Should -Be 0
     }
 
     It 'Clearing a server leaves the others; clearing none leaves nothing' {
@@ -943,6 +1029,12 @@ Describe 'The fake DhcpServer module' {
         @(Get-DhcpServerv4Failover -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop).Count | Should -Be 0
     }
 
+    It 'REPERE_FAKEAD_DHCP_FAILOVER: the state both partners give, instead of Normal' {
+        $env:REPERE_FAKEAD_DHCP_FAILOVER = 'PartnerDown'
+        foreach ($server in 'dhcp-01.demo.local', 'dhcp-02.demo.local') { (Get-DhcpServerv4Failover -ComputerName $server).State | Should -BeExactly 'PartnerDown' }
+        @(Get-DhcpServerv4Failover -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop).Count | Should -Be 0
+    }
+
     It 'The errors are the real module''s: the id says the code, the CIM error has it, and a missing scope or address is its own' {
         $scope = Get-Failure { Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-01.demo.local -ScopeId 10.9.9.0 -ErrorAction Stop }
         $scope.FullyQualifiedErrorId | Should -BeExactly 'DHCP 20005,Get-DhcpServerv4ScopeStatistics'
@@ -1155,7 +1247,24 @@ Describe 'A server and a scope read through the fake module' {
         $free.Name | Should -BeExactly 'IMP-ARCHIVE'
         $free.StateText | Should -BeExactly 'Libre'
         ($read.Reservations | Where-Object Name -EQ 'IMP-ACCUEIL').StateText | Should -BeExactly 'Utilisée'
-        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Leases', 'Reservations', 'Problem', 'ReadAt'
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Leases', 'Reservations', 'Figures', 'Problem', 'ReadAt'
+        $read.Figures | Should -BeNullOrEmpty -Because 'they weren''t asked for'
+    }
+
+    It 'A scope asked with its figures: its statistics too, first, with its id; a failure of that call fails the read' {
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+        $read = Read-DhcpScope 'dhcp-01.demo.local' '10.0.1.0' 'Postes' $true
+        $read.Problem | Should -BeExactly ''
+        @($read.Figures.InUse, $read.Figures.Free, $read.Figures.Reserved, $read.Figures.Percent) | Should -Be @(16, 184, 1, 8)
+        @(Get-Content $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be @(
+            'Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0'
+            'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -AllLeases -ScopeId 10.0.1.0'
+            'Get-DhcpServerv4Reservation -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0')
+        Mock Get-DhcpServerv4ScopeStatistics { throw 'boom' }
+        $read = Read-DhcpScope 'dhcp-01.demo.local' '10.0.1.0' 'Postes' $true
+        $read.Problem | Should -Not -BeNullOrEmpty
+        @($read.Leases).Count | Should -Be 0
+        $read.Figures | Should -BeNullOrEmpty
     }
 
     It 'Postes: the reserved computer is used, its lease never ends; the expired one says when' {
