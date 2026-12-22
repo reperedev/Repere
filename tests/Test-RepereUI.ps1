@@ -7369,9 +7369,9 @@ function Find-DhcpRailItem([string]$Name, [string]$Type) {
 
 function Wait-DhcpRail {
     # Until the rail has its servers (the list and the servers are read in the background), then until nothing more is being
-    # read (the footer says « Lu à hh:mm »).
+    # read (the footer says how long ago the servers were: « Lu … »).
     $null = Wait-Until { Find-DhcpRailItem 'DHCP-01 ⇄ DHCP-02' 'Button' } 15 200
-    $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu à *' } 20 200
+    $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu *' } 20 200
 }
 
 function Select-DhcpScopeButton([string]$Name) {
@@ -7399,7 +7399,7 @@ function Search-Dhcp([string]$Text, [string]$Scope) {
     (Find-Control 'dhcp_query').SetFocus()
     Send-Key 0x0D
     $null = Wait-Until { (Find-Control 'dhcp_title').Current.Name -eq $Scope } 5 150
-    $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -like "* · $Scope · lu à *" } 15 200
+    $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -like "* · $Scope · lu * sur *" } 15 200
 }
 
 function Test-DhcpPage {
@@ -7436,7 +7436,7 @@ function Test-DhcpPage {
         if (-not $ord -or $ord -notmatch '10\.0\.1\.11' -or $ord -notmatch '00-15-5D-0A-12-01') { $problems.Add("ORD-01's row: $ord") }
         $count = (Find-Control 'dhcp_count').Current.Name
         # Either of the pair: the one that answered first gave the rows.
-        if ($count -notmatch '^17 baux · Postes · lu à \d\d:\d\d sur DHCP-0[12]$') { $problems.Add("the count says '$count'") }
+        if ($count -notmatch '^17 baux · Postes · lu (à l''instant|il y a \d+ min) sur DHCP-0[12]$') { $problems.Add("the count says '$count'") }
         $leases = (Find-Control 'dhcp_mode_leases').Current.Name
         $reservations = (Find-Control 'dhcp_mode_reservations').Current.Name
         if ($leases -ne 'Baux (17)' -or $reservations -ne 'Réservations (1)') { $problems.Add("the toggle says '$leases' and '$reservations'") }
@@ -7453,7 +7453,7 @@ function Test-DhcpPage {
             $bad = @($names | Where-Object { -not $_ -or $_ -match '@\{|^Item:' })
             if ($bad.Count) { $problems.Add("$($bad.Count) $class of $($names.Count) say: $($bad[0])") }
         }
-        foreach ($id in 'dhcp_refresh', 'dhcp_export', 'dhcp_columns', 'dhcp_column_filters') { if (-not (Find-Control $id).Current.Name) { $problems.Add("$id has no name") } }
+        foreach ($id in 'dhcp_refresh', 'dhcp_refresh_scope', 'dhcp_export', 'dhcp_columns', 'dhcp_column_filters') { if (-not (Find-Control $id).Current.Name) { $problems.Add("$id has no name") } }
     }
 
     Invoke-Check 'DHCP: Réservations shows the reservations of the scope, and Baux comes back' {
@@ -7482,7 +7482,7 @@ function Test-DhcpPage {
     Invoke-Check 'DHCP: Wi-Fi invités has about 980 leases, shown at once and still quick to filter' {
         param($problems)
         Select-DhcpScopeButton 'Wi-Fi invités'
-        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -match '^[\d  ]+ baux · Wi-Fi invités · lu à ' } 10 200
+        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -match '^[\d  ]+ baux · Wi-Fi invités · lu (à l''instant|il y a \d+ min) sur ' } 10 200
         $count = (Find-Control 'dhcp_count').Current.Name
         $number = [int](($count -split ' baux')[0] -replace '\D', '')
         if ($number -lt 900 -or $number -gt 1100) { $problems.Add("the count says '$count'") }
@@ -7591,17 +7591,39 @@ function Test-DhcpPage {
         if (@($saved.DhcpAdded).Count -ne 4) { $problems.Add("kept as added: $(@($saved.DhcpAdded) -join ', ')") }
     }
 
-    Invoke-Check 'DHCP: Actualiser reads the servers again, and the scope on show comes back' {
+    Invoke-Check 'DHCP: Tout actualiser reads the servers again, and the scope on show comes back' {
         param($problems)
         # Chosen again: the check before removed its server, which leaves the first scope of the next one chosen.
         Select-DhcpScopeButton 'Wi-Fi invités'
         Invoke-Element (Find-Control 'dhcp_refresh')
         $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lecture *' } 3 100
-        $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu à *' } 30 200
+        $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lu *' } 30 200
         $footer = (Find-Control 'dhcp_rail_footer').Current.Name
-        if ($footer -notmatch '^Lu à \d\d:\d\d$') { $problems.Add("the footer says '$footer'") }
+        if ($footer -notmatch '^Lu (à l''instant|il y a \d+ min)$') { $problems.Add("the footer says '$footer'") }
         $title = (Find-Control 'dhcp_title').Current.Name
-        if ($title -ne 'Wi-Fi invités') { $problems.Add("after Actualiser the title says '$title'") }
+        if ($title -ne 'Wi-Fi invités') { $problems.Add("after Tout actualiser the title says '$title'") }
+    }
+
+    Invoke-Check 'DHCP: F5 reads the scope shown alone, and the row selected stays so' {
+        param($problems)
+        Select-DhcpScopeButton 'Postes'
+        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -like '17 baux · Postes · lu *' } 10 200
+        Select-DhcpRow 'ORD-01'
+        $said = (Find-Control 'dhcp_selection').Current.Name
+        if ($said -ne 'ORD-01 sélectionné') { $problems.Add("before F5, the selection says '$said'") }
+        # Each call to the fake DhcpServer module is a line of its log: three new ones, all for Postes.
+        $before = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count
+        Send-Key 0x74
+        $null = Wait-Until { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count -ge $before + 3 -and (Find-Control 'dhcp_refresh_scope').Current.IsEnabled } 10 200
+        $calls = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8 | Select-Object -Skip $before)
+        $commands = @($calls | ForEach-Object { ($_ -split ' ')[0] }) -join ', '
+        if ($commands -ne 'Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation' -or @($calls | Where-Object { $_ -notmatch ' -ScopeId 10\.0\.1\.0$' }).Count) {
+            $problems.Add("F5 calls: $($calls -join ' // ')")
+        }
+        $title = (Find-Control 'dhcp_title').Current.Name
+        if ($title -ne 'Postes') { $problems.Add("after F5 the title says '$title'") }
+        $said = (Find-Control 'dhcp_selection').Current.Name
+        if ($said -ne 'ORD-01 sélectionné') { $problems.Add("after F5, the selection says '$said'") }
     }
 
     Invoke-Check 'DHCP: the tab is the page Repère opens on once it was the one shown at closing' {
@@ -7616,7 +7638,7 @@ function Test-DhcpPage {
 
 function Test-DhcpKeyboard {
     # The DHCP tab without a mouse: the rail's keys, then Ajouter ou retirer des serveurs…, with every server added as Start-App does.
-    Invoke-Check 'DHCP: the rail is one Tab stop, the arrows go through it, and F5 gives the keys back to the scope that had them' {
+    Invoke-Check 'DHCP: the rail is one Tab stop, the arrows go through it, and Ctrl+F5 gives the keys back to the scope that had them' {
         param($problems)
         $isRail = { param($element) $element.Current.AutomationId -match '^dhcp_(scope|server)_' }
         (Find-DhcpRailItem 'Postes' 'Button').SetFocus()
@@ -7627,12 +7649,12 @@ function Test-DhcpKeyboard {
         $focused = $AE::FocusedElement
         if (& $isRail $focused) { $problems.Add("Tab stays in the rail, on '$($focused.Current.Name)'") }
         (Find-DhcpRailItem 'Wi-Fi invités' 'Button').SetFocus()
-        Send-Key 0x74
+        Send-CtrlKey 0x74
         $null = Wait-Until { (Find-Control 'dhcp_rail_footer').Current.Name -like 'Lecture *' } 3 100
         Wait-DhcpRail
         $null = Wait-Until { $AE::FocusedElement.Current.Name -like 'Wi-Fi invités, *' } 3 150
         $focused = $AE::FocusedElement
-        if ($focused.Current.Name -notlike 'Wi-Fi invités, *') { $problems.Add("after F5 the keyboard is on '$($focused.Current.Name)' ($($focused.Current.AutomationId))") }
+        if ($focused.Current.Name -notlike 'Wi-Fi invités, *') { $problems.Add("after Ctrl+F5 the keyboard is on '$($focused.Current.Name)' ($($focused.Current.AutomationId))") }
     }
 
     Invoke-Check 'DHCP: a server is folded, removed, then added again, with the keyboard alone' {
@@ -11032,12 +11054,17 @@ try {
     }
 
     $sessionRun['DhcpPage'] = {
-        # DHCP: the tab, its rail of servers and scopes, a scope's leases and reservations, a search, the boxes, Actualiser and
-        # Propriétés of a lease's computer, from the fake DHCP servers and the fake AD as they start.
+        # DHCP: the tab, its rail of servers and scopes, a scope's leases and reservations, a search, the boxes, F5, Tout
+        # actualiser and Propriétés of a lease's computer, from the fake DHCP servers and the fake AD as they start. The fake
+        # DhcpServer module logs its calls, for the check of what F5 reads.
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path ([IO.Path]::GetTempPath()) "repere-dhcp-$PID.log"
+        Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction SilentlyContinue
         Start-App
         Test-DhcpPage
         Test-DhcpKeyboard
         Stop-App
+        Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction SilentlyContinue
+        $env:REPERE_FAKEAD_DHCP_LOG = $null
         # Then with entries in AD's list that aren't DNS names.
         $env:REPERE_FAKEAD_DHCP_NOFQDN = '40'
         try {

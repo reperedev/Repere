@@ -220,7 +220,7 @@ Glissez le bord droit de la liste pour l'élargir ou la réduire ; un double-cli
 
 ### Baux et réservations
 
-L'étendue choisie montre sa plage, la durée de ses baux, et ses baux, réservations et adresses libres. **Baux** et **Réservations** changent de liste.
+L'étendue choisie montre sa plage, la durée de ses baux et ses adresses utilisées et libres (**16 sur 200 utilisées**, **184 libres**), avec une barre rouge à partir de 90 %. Les baux, les réservations et les adresses refusées comptent parmi les utilisées. Quand son basculement n'est pas normal, la ligne sous son nom le dit (**basculement : partenaire arrêté**, par exemple) ; cet état se lit avec le serveur, donc **Tout actualiser** le relit. **Baux** et **Réservations** changent de liste.
 
 | Colonne | Ce qu'elle dit |
 |---|---|
@@ -252,7 +252,7 @@ Le champ en haut à gauche (Ctrl+F) cherche une étendue ou un serveur parmi ceu
 | un nom d'étendue ou un début d'adresse, `Wi-Fi` ou `10.0.1` | les étendues trouvées ; Entrée ouvre la première |
 | un serveur, `DHCP-01` | toutes ses étendues |
 
-Pour trouver un appareil, ouvrez son étendue, puis tapez son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs) dans **Filtrer les résultats**, à droite. Une adresse IP complète ne garde que cette adresse. Si vous ne connaissez pas l'étendue d'un ordinateur, la [carte Réseau (DHCP)](#la-carte-réseau-dhcp) de ses **Propriétés** montre son bail.
+Pour trouver un appareil, ouvrez son étendue, puis tapez son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs) dans **Filtrer les résultats**, à droite. Une adresse IP complète ne garde que cette adresse. Si vous l'avez tapé à gauche et que rien n'est trouvé, le bouton sous le champ (**Filtrer Postes sur « ORD-01 »**) le cherche dans l'étendue affichée. Si vous ne connaissez pas l'étendue d'un ordinateur, la [carte Réseau (DHCP)](#la-carte-réseau-dhcp) de ses **Propriétés** montre son bail.
 
 ### Ce que Repère lit, et quand
 
@@ -260,7 +260,10 @@ Rien ne se lit en arrière-plan ni à intervalles réguliers.
 
 - **À l'ouverture de la page** : les serveurs ajoutés et leurs étendues.
 - **Quand vous choisissez une étendue**, ou cherchez une adresse IP complète : les baux et les réservations de cette étendue. Leur nombre ne s'affiche qu'une fois l'étendue lue.
-- **Avec Actualiser** (F5) : la liste des serveurs, les serveurs ajoutés et les étendues déjà lues. D'ici là, Repère garde ce qu'il a lu ; l'heure de la lecture est sous la grille.
+- **Avec Actualiser** (F5), à côté du nom de l'étendue : les baux, les réservations et les adresses utilisées de l'étendue affichée. Les lignes et la sélection restent en place pendant la lecture. Sans étendue affichée, ou si son serveur n'a pas pu être lu, F5 relit tout.
+- **Avec Tout actualiser** (Ctrl+F5), en bas à gauche : la liste des serveurs, les serveurs ajoutés et les étendues déjà lues.
+
+D'ici là, Repère garde ce qu'il a lu. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire ; l'info-bulle de « lu » donne la date et l'heure de la lecture.
 
 ### La carte Réseau (DHCP)
 
@@ -278,7 +281,7 @@ La carte se lit à l'ouverture des **Propriétés** et quand vous les relisez (F
 - aucun serveur n'est ajouté sur la page DHCP ;
 - l'AD n'autorise aucun serveur DHCP, ou n'en donne pas la liste.
 
-Une liste de serveurs illisible est relue après 5 minutes, et un serveur qui a échoué n'est pas redemandé par les Propriétés suivantes avant 5 minutes, sauf par F5 ou par **Actualiser** sur la page DHCP. Les messages de la carte : voir [Dépannage](depannage.md#dhcp).
+Une liste de serveurs illisible est relue après 5 minutes, et un serveur qui a échoué n'est pas redemandé par les Propriétés suivantes avant 5 minutes, sauf par F5 ou par **Tout actualiser** sur la page DHCP. Les messages de la carte : voir [Dépannage](depannage.md#dhcp).
 
 ## Paramètres
 
@@ -328,7 +331,8 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 | | ↓ ↑ (liste des serveurs) | Parcourir les serveurs et les étendues ; Entrée ouvre l'étendue, ou replie le serveur |
 | | ← → (bord de la liste) | Changer la largeur de la liste |
 | | Ctrl+C | Copier les adresses IP sélectionnées |
-| | F5 | Actualiser |
+| | F5 | Lire de nouveau l'étendue affichée |
+| | Ctrl+F5 | Tout actualiser |
 | | Échap | Effacer la recherche, puis le filtre (le filtre d'abord dans son champ) |
 | Propriétés | F5 | Lire de nouveau |
 | | Échap | Annuler la modification en cours, puis fermer la fenêtre |
