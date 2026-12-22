@@ -1044,19 +1044,30 @@ function Read-DhcpScope {
 }
 
 function Find-DhcpLease {
-    # The lease of one address on one server (Propriétés' Réseau card, from the address the computer's DNS name gives): Lease
-    # is its row (ConvertTo-DhcpLeaseRow, whose ScopeName is empty) or $null when the server has none, and Problem says why
-    # it couldn't be asked ('' otherwise). Asked of each server that can have it (Test-DhcpInScope tells which, once
-    # the scopes are known); a failover partner has the same lease. A reservation without a lease isn't a lease. On a DHCP
-    # runspace.
+    # The lease of one address on one server (Propriétés' Réseau card, from the address the computer's DNS name gives, and
+    # the DHCP tab, for an address searched): Lease is its row (ConvertTo-DhcpLeaseRow, whose ScopeName is empty) or $null
+    # when the server has none, and Problem says why it couldn't be asked ('' otherwise). Asked of each server that can have
+    # it (Test-DhcpInScope tells which, once the scopes are known); a failover partner has the same lease. A reservation
+    # without a lease isn't a lease: the server's entry for it (InactiveReservation) is Reservation, $null otherwise, a row
+    # as a scope's reservations have (ConvertTo-DhcpReservationRow), so that the tab says it the same whichever read told it.
+    # The entry has no name of its own: the row's is its host name, '' when the server gives none. On a DHCP runspace.
     param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$Address)
-    $result = [pscustomobject]@{ Server = $Server; Address = $Address; Lease = $null; Problem = ''; ReadAt = [datetime]::Now }
+    $result = [pscustomobject]@{ Server = $Server; Address = $Address; Lease = $null; Reservation = $null; Problem = ''; ReadAt = [datetime]::Now }
     $ip = $null
     if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $result }
     try {
         Import-DhcpModule
-        $lease = @(Get-DhcpServerv4Lease -ComputerName $Server -IPAddress $Address -ErrorAction Stop) | Where-Object { "$($_.AddressState)" -ne 'InactiveReservation' } | Select-Object -First 1
+        $entries = @(Get-DhcpServerv4Lease -ComputerName $Server -IPAddress $Address -ErrorAction Stop)
+        $lease = $entries | Where-Object { "$($_.AddressState)" -ne 'InactiveReservation' } | Select-Object -First 1
         if ($lease) { $result.Lease = ConvertTo-DhcpLeaseRow $lease $Server }
+        else {
+            $entry = $entries | Select-Object -First 1
+            if ($entry) {
+                $result.Reservation = ConvertTo-DhcpReservationRow ([pscustomobject]@{
+                        IPAddress = $entry.IPAddress; ScopeId = $entry.ScopeId; ClientId = $entry.ClientId; Name = $entry.HostName; Description = $entry.Description
+                    }) $Server
+            }
+        }
     }
     catch {
         if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }

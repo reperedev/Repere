@@ -78,6 +78,11 @@ $script:DhcpReservationPage = @{
 #   FoundFor, LeaseOf      the full address whose scope was shown (Set-DhcpAddressScope: once for a search, so that the scope
 #                          chosen since stays), and the one Voir dans DHCP asked the lease of (Show-DhcpSearch), with the
 #                          server that has it (LeaseAt), until its scope is shown.
+#   Answer, AnswerScope    the address answered on its own ('' when none) and its scope's key: while that scope isn't read,
+#                          the address alone is asked (Request-DhcpFind).
+#   Find                   the last answer to that (Key, its queue key; Server, the one that answered; Lease, Reservation,
+#                          Problem, ReadAt), $null when there's none: forgotten when another address is asked, when the
+#                          scope's own read comes in without a problem and by Tout actualiser, so that no old answer comes back.
 #   Queue, Epoch, Plan     the reads to make (New-DhcpQueue); the count of Tout actualiser's, a read of an earlier one is dropped;
 #                          what Tout actualiser reads again (Get-DhcpRefreshPlan).
 #   Refreshing             the scopes F5 is reading again (Invoke-DhcpScopeRefresh), each one's row by its key, until its
@@ -109,6 +114,7 @@ $script:DhcpPage = @{
     Root = $null; Shown = $false; Started = $false; Mode = 'Leases'
     ModuleProblem = ''; ListProblem = ''; ListReading = $false; Servers = @(); NoFqdn = @(); Saved = @(); Added = @(); ChoiceRead = $false
     Groups = @(); Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
+    Answer = ''; AnswerScope = ''; Find = $null
     Queue = $null; Epoch = 0; Plan = @{}; Refreshing = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false; RowScope = @{}
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; ScopeWords = $null
     SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
@@ -642,7 +648,7 @@ function Add-DhcpQueueItem {
     if ($Queue.Wanted.Contains($Item.Key)) {
         if ($Front) {
             $waiting = @($slot.Pending | Where-Object { $_.Key -eq $Item.Key })
-            if ($waiting.Count) { $slot.Pending.Remove($waiting[0]); $slot.Pending.Insert(0, $waiting[0]) }
+            if ($waiting.Count) { $null = $slot.Pending.Remove($waiting[0]); $slot.Pending.Insert(0, $waiting[0]) }
         }
         return $false
     }
@@ -1039,16 +1045,51 @@ function Request-DhcpScope($Scope, [string]$Why, [switch]$Front, [switch]$Figure
     $null = Add-DhcpQueueItem $page.Queue $item -Front:$Front
 }
 
+function Get-DhcpFindKey {
+    # The queue key of the address answered, in its scope: what tells an answer is still the one asked.
+    $page = $script:DhcpPage
+    "find|$($page.AnswerScope)|$($page.Answer)"
+}
+
+function Request-DhcpFind($Scope) {
+    # The address answered asked on its own (Find-DhcpLease), so that who has it is said before the scope's leases are all
+    # in: at the front of the line of its scope's server (the partner is asked only if that one fails, as for a scope).
+    # $Scope: the address's scope when it's known and not read, else $null (no address to answer included), and nothing is
+    # asked. Either way, what isn't asked anymore is done with: another address's answer is forgotten, and a read that still
+    # waits is taken out of the lines, so that several addresses typed while a server is busy make one read of it, not one
+    # each, and none once the scope's own rows are in.
+    $page = $script:DhcpPage
+    $key = Get-DhcpFindKey
+    if ($page.Find -and $page.Find.Key -ne $key) { $page.Find = $null }
+    foreach ($slot in @($page.Queue.Servers.Values)) {
+        foreach ($item in @($slot.Pending)) {
+            if ($item.Kind -ne 'Find' -or ($Scope -and $item.Key -eq $key)) { continue }
+            $null = $slot.Pending.Remove($item)
+            $null = $page.Queue.Wanted.Remove($item.Key)
+        }
+    }
+    if (-not $Scope -or $page.Find) { return }
+    # A read of that very scope under way will say it. Not one from before the last Tout actualiser: its answer is dropped.
+    $reading = "scope|$($page.AnswerScope)"
+    if (@($page.Queue.Servers.Values | Where-Object { $_.Running -and $_.Running.Epoch -eq $page.Epoch -and $_.Running.Key -eq $reading }).Count) { return }
+    $item = @{
+        Key = $key; Kind = 'Find'; Target = $Scope.Server; Why = 'Answer'; Epoch = $page.Epoch
+        Server = $Scope.Server; ScopeId = $Scope.ScopeId; Address = $page.Answer; Partner = $Scope.Partner
+    }
+    $null = Add-DhcpQueueItem $page.Queue $item -Front
+}
+
 function Update-DhcpWork {
-    # What's still to read, from what's known: the servers added and not read, the scopes Tout actualiser read before and the scope
-    # chosen. Called after anything that changes it, when the tab is shown: a tab that isn't asks nothing new, though what's
-    # queued goes on.
+    # What's still to read, from what's known: the servers added and not read, the scopes Tout actualiser read before, the scope
+    # chosen and the address answered. Called after anything that changes it, when the tab is shown: a tab that isn't asks
+    # nothing new, though what's queued goes on.
     $page = $script:DhcpPage
     if ($page.Shown -and -not $page.ModuleProblem -and -not $page.ListProblem -and -not $page.ListReading) {
         foreach ($server in Get-DhcpAddedServer $page.Servers $page.Added) {
             if (-not (Get-DhcpServerCache $server.Name)) { Request-DhcpServer $server.Name }
         }
         $groups = @(Get-DhcpAddedGroup $page.Groups $page.Added)
+        $unreadAnswer = $null
         foreach ($group in $groups) {
             foreach ($scope in $group.Scopes) {
                 $key = Get-DhcpScopeKey $scope
@@ -1058,8 +1099,11 @@ function Update-DhcpWork {
                     if (-not $cached) { Request-DhcpScope $scope 'Plan' }
                 }
                 if ($key -eq $page.Selected -and -not $cached) { Request-DhcpScope $scope 'Select' -Front }
+                if ($key -eq $page.AnswerScope -and -not $cached) { $unreadAnswer = $scope }
             }
         }
+        # After the loop: at the front of its line, it goes before the scope's own read.
+        Request-DhcpFind $unreadAnswer
     }
     Invoke-DhcpQueue
 }
@@ -1103,15 +1147,53 @@ function Start-DhcpItemRead($Item) {
     if ($Item.Kind -eq 'Server') {
         Start-BackgroundRead -Command 'Read-DhcpServer' -Arguments @($Item.Target) -Timeout (Get-DhcpTimeout Server) @common
     }
+    elseif ($Item.Kind -eq 'Find') {
+        Start-BackgroundRead -Command 'Find-DhcpLease' -Arguments @($Item.Target, $Item.Address) -Timeout (Get-DhcpTimeout Find) @common
+    }
     else {
         Start-BackgroundRead -Command 'Read-DhcpScope' -Arguments @($Item.Target, $Item.ScopeId, $Item.ScopeName, [bool]$Item['Figures']) -Timeout (Get-DhcpTimeout Scope) @common
     }
 }
 
+function Resolve-DhcpFailover($Item, $Read) {
+    # What becomes of a read of a scope or of an address ($Read, failed or not) when its scope is in failover. One the server
+    # couldn't give is asked of the partner: $Item goes to the partner's line, still wanted, and nothing is returned. Else the
+    # read to keep, with both servers' reasons when both failed.
+    $page = $script:DhcpPage
+    # The partner has the same scope: asked at the front of its line, as the read isn't done yet. Not one that
+    # isn't to be read (removed, or not added yet while the two aren't known as a pair): it's never asked. Nor one
+    # AD doesn't authorize, which the failover may name by an address: the reads go only to the servers AD lists, by
+    # their DNS names, which Kerberos can vouch for. Nor one whose own read failed: asking a server that is down would
+    # make the user wait for the read's time limit.
+    $listed = @($page.Servers | Where-Object { "$($_.Name)" -eq $Item.Partner }).Count -gt 0
+    $partnerDown = $false
+    if ($Item.Partner) { $partnerRead = Get-DhcpServerCache $Item.Partner; $partnerDown = [bool]($partnerRead -and $partnerRead.Problem) }
+    if ($Read.Problem -and $Item.Partner -and $Item.Target -ne $Item.Partner -and $listed -and -not $partnerDown -and (Test-DhcpAdded $Item.Partner $page.Added)) {
+        $next = @{} + $Item
+        $next.Target = $Item.Partner
+        $next.Partner = ''
+        # Which one failed first and why, for the line that says it can't be read if the partner fails too.
+        $next.FirstServer = $Item.Target
+        $next.FirstProblem = $Read.Problem
+        (Get-DhcpQueueSlot $page.Queue $next.Target).Pending.Insert(0, $next)
+        return
+    }
+    # Both servers of a pair failed: each says why, unless it's the same reason.
+    if ($Read.Problem -and $Item['FirstProblem'] -and $Item.FirstProblem -ne $Read.Problem) {
+        $first = (Tr '{0} : {1}') -f (Get-DhcpDistinctName $Item.FirstServer $page.Servers), $Item.FirstProblem
+        $second = (Tr '{0} : {1}') -f (Get-DhcpDistinctName $Item.Target $page.Servers), $Read.Problem
+        $Read = $Read.PSObject.Copy()
+        $Read.Problem = $first + (Tr ' ; ') + $second
+    }
+    $Read
+}
+
 function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
-    # A server's or a scope's read came in: kept in the cache, failed ones too, so that nothing asks again until Tout actualiser.
-    # One that ran out of time is a failed read with its reason. A scope the server couldn't give is asked of its failover
-    # partner before it's said to have failed, and kept under the server the rail names, whichever answered. A read from
+    # A server's, a scope's or an address's read came in. A server's or a scope's is kept in the cache, failed ones too, so
+    # that nothing asks again until Tout actualiser; an address's is the page's Find while it's still the one asked, else
+    # it's dropped, and never enters the cache. One that ran out of time is a failed read with its reason. A scope or an
+    # address the server couldn't give is asked of its failover partner before it's said to have failed (Resolve-DhcpFailover),
+    # and a scope is kept under the server the rail names, whichever answered. A read from
     # before the last Tout actualiser is dropped: its cache is gone. It only frees its server in the new queue
     # (Invoke-DhcpRefresh kept it busy there), without forgetting the same read wanted again since. Whatever goes wrong
     # while the answer is handled, the item's server is freed (the finally), or its queue would wait for it forever.
@@ -1125,40 +1207,26 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
     $handled = $false
     $figures = $false
     try {
-        $seconds = if ($Item.Kind -eq 'Server') { Get-DhcpTimeout Server } else { Get-DhcpTimeout Scope }
-        $why = if ($TimedOut) { Get-DhcpTimeoutReason $seconds } else { ConvertTo-FrenchError "$Problem" }
+        $why = if ($TimedOut) { Get-DhcpTimeoutReason (Get-DhcpTimeout $Item.Kind) } else { ConvertTo-FrenchError "$Problem" }
         if ($Item.Kind -eq 'Server') {
             $read = if ($Result -and $Result.PSObject.Properties['Scopes']) { $Result } else { New-DhcpServerRead $Item.Target $why }
             Set-DhcpServerCache $read
         }
         else {
-            $read = if ($Result -and $Result.PSObject.Properties['Leases']) { $Result } else { New-DhcpScopeRead $Item.Target $Item.ScopeId $why }
-            # The partner has the same scope: asked at the front of its line, as the scope's read isn't done yet. Not one that
-            # isn't to be read (removed, or not added yet while the two aren't known as a pair): it's never asked. Nor one
-            # AD doesn't authorize, which the failover may name by an address: the reads go only to the servers AD lists, by
-            # their DNS names, which Kerberos can vouch for. Nor one whose own read failed: asking a server that is down would
-            # make the user wait for the scope's time limit.
-            $listed = @($page.Servers | Where-Object { "$($_.Name)" -eq $Item.Partner }).Count -gt 0
-            $partnerDown = $false
-            if ($Item.Partner) { $partnerRead = Get-DhcpServerCache $Item.Partner; $partnerDown = [bool]($partnerRead -and $partnerRead.Problem) }
-            if ($read.Problem -and $Item.Partner -and $Item.Target -ne $Item.Partner -and $listed -and -not $partnerDown -and (Test-DhcpAdded $Item.Partner $page.Added)) {
-                $next = @{} + $Item
-                $next.Target = $Item.Partner
-                $next.Partner = ''
-                # Which one failed first and why, for the line that says the scope can't be read if the partner fails too.
-                $next.FirstServer = $Item.Target
-                $next.FirstProblem = $read.Problem
-                $keepWanted = $true
-                (Get-DhcpQueueSlot $page.Queue $next.Target).Pending.Insert(0, $next)
+            $read = if ($Item.Kind -eq 'Find') {
+                if ($Result -and $Result.PSObject.Properties['Lease']) { $Result }
+                else { [pscustomobject]@{ Server = $Item.Target; Address = $Item.Address; Lease = $null; Reservation = $null; Problem = $why; ReadAt = [datetime]::Now } }
+            }
+            elseif ($Result -and $Result.PSObject.Properties['Leases']) { $Result }
+            else { New-DhcpScopeRead $Item.Target $Item.ScopeId $why }
+            $read = Resolve-DhcpFailover $Item $read
+            if (-not $read) { $keepWanted = $true }
+            elseif ($Item.Kind -eq 'Find') {
+                if ($Item.Key -eq (Get-DhcpFindKey)) {
+                    $page.Find = [pscustomobject]@{ Key = $Item.Key; Server = $read.Server; Lease = $read.Lease; Reservation = $read.Reservation; Problem = $read.Problem; ReadAt = $read.ReadAt }
+                }
             }
             else {
-                # Both servers of a pair failed: each says why, unless it's the same reason.
-                if ($read.Problem -and $Item['FirstProblem'] -and $Item.FirstProblem -ne $read.Problem) {
-                    $first = (Tr '{0} : {1}') -f (Get-DhcpDistinctName $Item.FirstServer $script:DhcpPage.Servers), $Item.FirstProblem
-                    $second = (Tr '{0} : {1}') -f (Get-DhcpDistinctName $Item.Target $script:DhcpPage.Servers), $read.Problem
-                    $read = $read.PSObject.Copy()
-                    $read.Problem = $first + (Tr ' ; ') + $second
-                }
                 # Under the server the scope is listed from, even when its partner gave the rows; From says which one did, for
                 # the count's « lu il y a 5 min sur DHCP-02 ».
                 if ($Item.Server -ne $read.Server) {
@@ -1168,6 +1236,8 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
                     Add-Member -InputObject $read -NotePropertyName From -NotePropertyValue $from -Force
                 }
                 Set-DhcpScopeCache $read
+                # The scope's rows say more than an address's answer, which would come back if F5 then failed.
+                if (-not $read.Problem -and $page.Find -and $page.Find.Key.StartsWith("find|$($Item.Key -replace '^scope\|')|", [System.StringComparison]::OrdinalIgnoreCase)) { $page.Find = $null }
                 # Read with the scope's figures (F5): the rail's rows take them, on the server and on its failover partner,
                 # which the rail may list the scope from. After the partner gave the answer, it's the server asked (Target).
                 if ($read.Figures) {
@@ -1192,6 +1262,12 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
         # The groups are made from the servers' reads (Merge-DhcpServerScope), and its scopes may be ones to read.
         Update-DhcpGroup
         Update-DhcpWork
+        Update-DhcpView
+        return
+    }
+    if ($Item.Kind -eq 'Find') {
+        # An answer the user waits for is drawn at once.
+        Invoke-DhcpQueue
         Update-DhcpView
         return
     }
@@ -2475,6 +2551,8 @@ function Invoke-DhcpRefresh {
     $page.Plan = $plan
     # What F5 was reading again is dropped with the rest, when it ends.
     $page.Refreshing.Clear()
+    # So is an address's answer: it's asked again once its scope is listed.
+    $page.Find = $null
     $page.Groups = @()
     $page.Servers = @()
     $page.NoFqdn = @()

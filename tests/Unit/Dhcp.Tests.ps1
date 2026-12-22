@@ -1303,9 +1303,11 @@ Describe 'A server and a scope read through the fake module' {
         $found.Lease.HostName | Should -BeExactly 'ord-06.demo.local'
         $found.Lease.Server | Should -BeExactly 'dhcp-01.demo.local'
         $found.Lease.ExpiresText | Should -Match '^dans [0-9]+ (jours|h)$'
-        $found.PSObject.Properties.Name | Should -Be 'Server', 'Address', 'Lease', 'Problem', 'ReadAt'
+        $found.PSObject.Properties.Name | Should -Be 'Server', 'Address', 'Lease', 'Reservation', 'Problem', 'ReadAt'
+        $found.Reservation | Should -BeNullOrEmpty
         $none = Find-DhcpLease 'dhcp-01.demo.local' '10.0.1.250'
         $none.Lease | Should -BeNullOrEmpty
+        $none.Reservation | Should -BeNullOrEmpty
         $none.Problem | Should -BeExactly ''
         (Find-DhcpLease 'dhcp-nord.nord.demo.local' '10.0.1.16').Lease | Should -BeNullOrEmpty
         (Find-DhcpLease 'dhcp-03.demo.local' '10.0.1.16').Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
@@ -1313,6 +1315,34 @@ Describe 'A server and a scope read through the fake module' {
         (Find-DhcpLease 'dhcp-01.demo.local' 'pas une adresse').Problem | Should -BeExactly ''
         # An unused reservation isn't a lease.
         (Find-DhcpLease 'dhcp-01.demo.local' '10.0.8.20').Lease | Should -BeNullOrEmpty
+    }
+
+    It 'The address of an unused reservation: no lease, and the reservation as a scope''s read has it' {
+        $found = Find-DhcpLease 'dhcp-01.demo.local' '10.0.8.20'
+        $found.Problem | Should -BeExactly ''
+        $found.Lease | Should -BeNullOrEmpty
+        $found.Reservation.IPAddress | Should -BeExactly '10.0.8.20'
+        $found.Reservation.ScopeId | Should -BeExactly '10.0.8.0'
+        $found.Reservation.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $found.Reservation.MAC | Should -BeExactly '00-17-C8-3A-5E-14'
+        $found.Reservation.InUse | Should -BeFalse
+        $listed = @((Read-DhcpScope 'dhcp-01.demo.local' '10.0.8.0').Reservations | Where-Object IPAddress -EQ '10.0.8.20')[0]
+        @($found.Reservation.PSObject.Properties.Name) | Should -Be @($listed.PSObject.Properties.Name)
+        # A reservation in use has its lease: that's what's given.
+        $used = Find-DhcpLease 'dhcp-01.demo.local' '10.0.8.11'
+        $used.Lease.State | Should -BeExactly 'ActiveReservation'
+        $used.Reservation | Should -BeNullOrEmpty
+    }
+
+    It 'The entry of an unused reservation: its host name and description are the row''s' {
+        Mock Get-DhcpServerv4Lease {
+            [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.8.20'); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = '00-17-c8-3a-5e-14'
+                HostName = 'imp-archive'; AddressState = 'InactiveReservation'; LeaseExpiryTime = $null; Description = 'Retirée du service' }
+        }
+        $row = (Find-DhcpLease 'dhcp-01.demo.local' '10.0.8.20').Reservation
+        $row.Name | Should -BeExactly 'imp-archive'
+        $row.Description | Should -BeExactly 'Retirée du service'
+        $row.LookupName | Should -BeExactly 'imp-archive.demo.local'
     }
 
     It 'A computer''s own address: its lease, or another computer''s when the DNS is stale' {
@@ -1384,6 +1414,16 @@ Describe 'The reads on their own runspaces' {
         $scope.Result.Reservations[0].Name | Should -BeExactly 'ord-08.demo.local'
         $lease.Result.Lease.HostName | Should -BeExactly 'ord-01.demo.local'
         $scope.Result.Leases[0].ExpiresText | Should -Match '^dans '
+    }
+
+    It 'The address of an unused reservation read there gives the reservation: its row''s functions are sent with it' {
+        $pool = Get-DhcpReadPool
+        $done = Start-TestRead 'Find-DhcpLease' @('dhcp-01.demo.local', '10.0.8.20') $pool
+        Wait-Read $done
+        $done.Problem | Should -BeNullOrEmpty
+        $done.Result.Problem | Should -BeExactly ''
+        $done.Result.Reservation.MAC | Should -BeExactly '00-17-C8-3A-5E-14'
+        $done.Result.Reservation.StateText | Should -BeExactly 'Libre'
     }
 
     It 'A refusing server and a missing module come back as the read''s Problem, not as an error' {

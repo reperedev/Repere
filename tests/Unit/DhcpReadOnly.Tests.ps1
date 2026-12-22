@@ -93,7 +93,7 @@ Describe 'DHCP is only read' {
     }
 
     It 'starts on a runspace only its own reads, by a constant name' {
-        $reads = 'Get-DhcpServerList', 'Read-DhcpServer', 'Read-DhcpScope', 'Read-DhcpComputer', 'Read-ComputerDhcp'
+        $reads = 'Get-DhcpServerList', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'Read-DhcpComputer', 'Read-ComputerDhcp'
         $found = foreach ($scope in $script:DhcpScopes) {
             foreach ($command in $scope.FindAll({ param($a) $a -is [CommandAst] -and $a.GetCommandName() -in 'Start-BackgroundRead', 'Start-WindowRead' }, $true)) {
                 $elements = $command.CommandElements

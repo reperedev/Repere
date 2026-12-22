@@ -70,6 +70,7 @@ BeforeAll {
         $page.Shown = $true; $page.Started = $false; $page.Mode = 'Leases'
         $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Saved = @($script:AllServers); $page.Added = @($script:AllServers); $page.ChoiceRead = $false
         $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.SearchFolded = @(); $page.FoundFor = ''; $page.LeaseOf = ''; $page.LeaseAt = ''
+        $page.Answer = ''; $page.AnswerScope = ''; $page.Find = $null
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
@@ -2938,6 +2939,331 @@ Describe 'The page end to end, on the fake servers' {
             $item = $script:DhcpPage.Queue.Servers['dhcp-01.demo.local'].Running
             { Complete-DhcpRead $item (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') $null $false } | Should -Throw 'boom'
             $script:DhcpPage.Refreshing.Count | Should -Be 0
+        }
+    }
+
+    Context 'One address asked on its own' {
+        BeforeAll {
+            function Start-TestLog { $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log" }
+            function Get-TestLog { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction Ignore) }
+            function Get-TestAddressRead {
+                # The addresses asked on their own, in order: « server address ».
+                @(Get-TestLog | Where-Object { $_ -like 'Get-DhcpServerv4Lease * -IPAddress *' } | ForEach-Object { $words = $_ -split ' '; "$($words[2]) $($words[4])" })
+            }
+            function Set-TestAnswer([string]$Address, [string]$ScopeKey = 'dhcp-01.demo.local|10.0.8.0') {
+                # As an address searched will be: what's answered is set, then what's still to read is asked for.
+                $script:DhcpPage.Answer = $Address
+                $script:DhcpPage.AnswerScope = $ScopeKey
+                Update-DhcpWork
+            }
+            function Get-TestFindWaiting { @($script:DhcpPage.Queue.Servers.Values | ForEach-Object { $_.Pending } | Where-Object { $_.Kind -eq 'Find' }) }
+            function Get-TestRunning([string]$Server = 'dhcp-01.demo.local') { $script:DhcpPage.Queue.Servers[$Server].Running }
+            function Assert-TestQueueDone {
+                $script:DhcpPage.Queue.Wanted.Count | Should -Be 0 -Because 'a key left wanted is never asked again'
+                @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0 -Because 'no server is left busy'
+            }
+        }
+        BeforeEach {
+            # The tab opened: the four servers read, and the first scope (Postes, on the pair) chosen and read.
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Start-TestLog
+        }
+
+        It 'Asks the address before the scope''s leases and reservations' {
+            $script:DhcpPage.Answer = '10.0.8.20'
+            $script:DhcpPage.AnswerScope = 'dhcp-01.demo.local|10.0.8.0'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+            Wait-DhcpPage
+            Get-TestLog | Should -Be @(
+                'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.8.20'
+                'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -AllLeases -ScopeId 10.0.8.0'
+                'Get-DhcpServerv4Reservation -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0')
+            Assert-TestQueueDone
+        }
+
+        It 'Keeps the answer for a scope that isn''t read, outside the scopes'' cache, and asks it once' {
+            $page = $script:DhcpPage
+            $version = $page.ReadVersion
+            Mock Update-DhcpView {}
+            Set-TestAnswer '10.0.8.20'
+            Wait-DhcpPage
+            Should -Invoke Update-DhcpView -Times 1 -Exactly
+            $page.Find.Key | Should -BeExactly 'find|dhcp-01.demo.local|10.0.8.0|10.0.8.20'
+            $page.Find.Server | Should -BeExactly 'dhcp-01.demo.local'
+            $page.Find.Problem | Should -BeExactly ''
+            $page.Find.Lease | Should -BeNullOrEmpty
+            $page.Find.Reservation.MAC | Should -BeExactly '00-17-C8-3A-5E-14'
+            $page.Find.ReadAt | Should -BeOfType ([datetime])
+            $page.ReadVersion | Should -BeGreaterThan $version
+            Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.8.0' | Should -BeNullOrEmpty
+            Update-DhcpWork
+            Wait-DhcpPage
+            Get-TestLog | Should -Be 'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.8.20'
+            Assert-TestQueueDone
+        }
+
+        It 'Asks no address of a scope that is read, failed or not, nor of one it doesn''t know' {
+            Set-TestAnswer '10.0.1.14' 'dhcp-01.demo.local|10.0.1.0'
+            Assert-TestQueueDone
+            Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.8.0' -Problem 'le serveur ne répond pas')
+            Set-TestAnswer '10.0.8.20'
+            Assert-TestQueueDone
+            Set-TestAnswer '10.9.9.9' 'dhcp-01.demo.local|10.9.9.0'
+            Assert-TestQueueDone
+            Wait-DhcpPage
+            Get-TestLog | Should -BeNullOrEmpty
+        }
+
+        It 'Asks no address while a server reads that very scope: its answer will do' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+            Set-TestAnswer '10.0.8.20'
+            Get-TestFindWaiting | Should -BeNullOrEmpty
+            Wait-DhcpPage
+            Get-TestAddressRead | Should -BeNullOrEmpty
+            $script:DhcpPage.Find | Should -BeNullOrEmpty
+            Assert-TestQueueDone
+        }
+
+        It 'Counts the partner reading that scope, but not a read from before the last Tout actualiser, whose answer is dropped' {
+            $page = $script:DhcpPage
+            Mock Start-DhcpItemRead {}
+            $item = @{ Key = 'scope|dhcp-01.demo.local|10.0.8.0'; Kind = 'Scope'; Target = 'dhcp-02.demo.local'; Why = 'Select'; Epoch = $page.Epoch }
+            (Get-DhcpQueueSlot $page.Queue 'dhcp-02.demo.local').Running = $item
+            Set-TestAnswer '10.0.8.20'
+            $page.Queue.Wanted.Count | Should -Be 0
+            $item.Epoch = $page.Epoch - 1
+            Set-TestAnswer '10.0.8.20'
+            (Get-TestRunning).Key | Should -BeExactly 'find|dhcp-01.demo.local|10.0.8.0|10.0.8.20'
+        }
+
+        It 'Asks the failover partner when the server doesn''t answer' {
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+            Set-TestAnswer '10.0.8.20'
+            Wait-DhcpPage
+            Get-TestAddressRead | Should -Be 'dhcp-01.demo.local 10.0.8.20', 'dhcp-02.demo.local 10.0.8.20'
+            $find = $script:DhcpPage.Find
+            $find.Server | Should -BeExactly 'dhcp-02.demo.local'
+            $find.Problem | Should -BeExactly ''
+            $find.Reservation.Server | Should -BeExactly 'dhcp-02.demo.local'
+            Assert-TestQueueDone
+        }
+
+        It 'Gives both reasons when the two servers fail, and doesn''t ask again' {
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+            $env:REPERE_FAKEAD_DHCP_STOPPED = 'dhcp-02'
+            try {
+                Set-TestAnswer '10.0.8.20'
+                Wait-DhcpPage
+                $find = $script:DhcpPage.Find
+                $find.Problem | Should -BeExactly 'DHCP-01 : le serveur ne répond pas ; DHCP-02 : le service Serveur DHCP n''est pas démarré'
+                $find.Lease | Should -BeNullOrEmpty
+                $find.Reservation | Should -BeNullOrEmpty
+                Update-DhcpWork
+                Wait-DhcpPage
+                @(Get-TestAddressRead).Count | Should -Be 2
+                Assert-TestQueueDone
+            }
+            finally { Remove-Item Env:\REPERE_FAKEAD_DHCP_STOPPED -ErrorAction Ignore }
+        }
+
+        It 'Says why a read of the address couldn''t start, after trying the partner' {
+            $script:Tried = [System.Collections.Generic.List[string]]::new()
+            Mock Start-BackgroundRead { $script:Tried.Add("$($Arguments[0]) $($Arguments[1])"); throw 'pas de pool' } -ParameterFilter { $Command -eq 'Find-DhcpLease' }
+            Set-TestAnswer '10.0.8.20'
+            $script:Tried | Should -Be 'dhcp-01.demo.local 10.0.8.20', 'dhcp-02.demo.local 10.0.8.20'
+            $script:DhcpPage.Find.Problem | Should -BeExactly 'pas de pool'
+            $script:DhcpPage.Find.Server | Should -BeExactly 'dhcp-02.demo.local'
+            Assert-TestQueueDone
+        }
+
+        It 'Gives the address the reads'' 30 seconds, and says a read that ran out of them' {
+            Mock Start-BackgroundRead {} -ParameterFilter { $Command -eq 'Find-DhcpLease' }
+            Set-TestAnswer '10.0.2.14' 'dhcp-nord.nord.demo.local|10.0.2.0'
+            Should -Invoke Start-BackgroundRead -Times 1 -Exactly -ParameterFilter { $Command -eq 'Find-DhcpLease' -and $Timeout -eq 30 }
+            Complete-DhcpRead (Get-TestRunning 'dhcp-nord.nord.demo.local') $null 'arrêtée' $true
+            $script:DhcpPage.Find.Problem | Should -BeExactly 'pas de réponse en 30 secondes'
+            Assert-TestQueueDone
+        }
+
+        It 'Frees the server when handling the answer throws' {
+            Mock Start-BackgroundRead {} -ParameterFilter { $Command -eq 'Find-DhcpLease' }
+            Set-TestAnswer '10.0.8.20'
+            Mock Resolve-DhcpFailover { throw 'boom' }
+            { Complete-DhcpRead (Get-TestRunning) $null 'x' $false } | Should -Throw 'boom'
+            Assert-TestQueueDone
+        }
+
+        It 'Drops the answer of an address that is no longer the one asked' {
+            $page = $script:DhcpPage
+            Mock Start-BackgroundRead {} -ParameterFilter { $Command -eq 'Find-DhcpLease' }
+            Set-TestAnswer '10.0.8.11'
+            $first = Get-TestRunning
+            Set-TestAnswer '10.0.8.20'
+            Complete-DhcpRead $first ([pscustomobject]@{ Server = 'dhcp-01.demo.local'; Address = '10.0.8.11'; Lease = $null; Reservation = $null; Problem = ''; ReadAt = [datetime]::Now }) $null $false
+            $page.Find | Should -BeNullOrEmpty
+            (Get-TestRunning).Address | Should -BeExactly '10.0.8.20' -Because 'the next one starts'
+            Complete-DhcpRead (Get-TestRunning) $null 'x' $false
+            Complete-DhcpRead (Get-TestRunning 'dhcp-02.demo.local') $null 'x' $false
+            $page.Find.Key | Should -BeLike '*|10.0.8.20'
+            Assert-TestQueueDone
+        }
+
+        It 'Makes one read of the addresses typed while another is under way: the last one''s' {
+            Set-TestAnswer '10.0.8.11'
+            foreach ($address in '10.0.8.12', '10.0.8.13', '10.0.8.20') { Set-TestAnswer $address }
+            @(Get-TestFindWaiting | ForEach-Object { $_.Address }) | Should -Be '10.0.8.20'
+            $script:DhcpPage.Queue.Wanted.Count | Should -Be 2 -Because 'the one under way and the last one'
+            Wait-DhcpPage
+            Get-TestAddressRead | Should -Be 'dhcp-01.demo.local 10.0.8.11', 'dhcp-01.demo.local 10.0.8.20'
+            $script:DhcpPage.Find.Key | Should -BeLike '*|10.0.8.20'
+            Assert-TestQueueDone
+        }
+
+        It 'Makes one read of three addresses typed while the server reads a scope' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+            foreach ($address in '10.0.8.11', '10.0.8.12', '10.0.8.20') { Set-TestAnswer $address }
+            Wait-DhcpPage
+            Get-TestAddressRead | Should -Be 'dhcp-01.demo.local 10.0.8.20'
+            Assert-TestQueueDone
+        }
+
+        It 'Takes out of the line an address that waits when the next one asked is in a scope already read' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+            Set-TestAnswer '10.0.8.20'
+            Set-TestAnswer '10.0.1.14' 'dhcp-01.demo.local|10.0.1.0'
+            Get-TestFindWaiting | Should -BeNullOrEmpty
+            Wait-DhcpPage
+            Get-TestAddressRead | Should -BeNullOrEmpty
+            Assert-TestQueueDone
+        }
+
+        It 'Takes the address out of the line when it isn''t asked anymore, or once its scope''s rows are in' {
+            $page = $script:DhcpPage
+            Mock Start-DhcpItemRead {}
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+            Set-TestAnswer '10.0.8.20'
+            @(Get-TestFindWaiting).Count | Should -Be 1
+            Set-TestAnswer '' ''
+            Get-TestFindWaiting | Should -BeNullOrEmpty
+            $page.Queue.Wanted.Count | Should -Be 1 -Because 'only the scope under way is still wanted'
+            Set-TestAnswer '10.0.8.20'
+            @(Get-TestFindWaiting).Count | Should -Be 1
+            Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.8.0')
+            Update-DhcpWork
+            Get-TestFindWaiting | Should -BeNullOrEmpty
+            $page.Queue.Wanted.Count | Should -Be 1
+        }
+
+        It 'Forgets the answer when nothing is asked anymore' {
+            Set-TestAnswer '10.0.8.20'
+            Wait-DhcpPage
+            $script:DhcpPage.Find | Should -Not -BeNullOrEmpty
+            Set-TestAnswer '' ''
+            $script:DhcpPage.Find | Should -BeNullOrEmpty
+            Assert-TestQueueDone
+        }
+
+        It 'Forgets the answer when another address is asked, even one of a scope already read' {
+            Set-TestAnswer '10.0.8.20'
+            Wait-DhcpPage
+            $script:DhcpPage.Find | Should -Not -BeNullOrEmpty
+            Set-TestAnswer '10.0.1.14' 'dhcp-01.demo.local|10.0.1.0'
+            $script:DhcpPage.Find | Should -BeNullOrEmpty
+            Assert-TestQueueDone
+        }
+
+        It 'Forgets the answer at Tout actualiser and asks again' {
+            Set-TestAnswer '10.0.8.20'
+            Wait-DhcpPage
+            Invoke-DhcpRefresh
+            $script:DhcpPage.Find | Should -BeNullOrEmpty
+            Wait-DhcpPage
+            # Asked again of whichever partner listed the scope first.
+            $reads = @(Get-TestAddressRead)
+            $reads.Count | Should -Be 2
+            $reads[1] | Should -Match '^dhcp-0[12]\.demo\.local 10\.0\.8\.20$'
+            $script:DhcpPage.Find.Reservation.IPAddress | Should -BeExactly '10.0.8.20'
+            Assert-TestQueueDone
+        }
+
+        It 'Drops the answer of an address asked before Tout actualiser, and asks it again' {
+            $page = $script:DhcpPage
+            $script:Hold = $true
+            Mock Start-BackgroundRead {} -ParameterFilter { $Command -eq 'Find-DhcpLease' -and $script:Hold }
+            Set-TestAnswer '10.0.8.20'
+            $old = Get-TestRunning
+            Invoke-DhcpRefresh
+            $script:Hold = $false
+            Complete-DhcpRead $old ([pscustomobject]@{ Server = 'dhcp-01.demo.local'; Address = '10.0.8.20'; Lease = $null; Reservation = $null; Problem = 'vieille réponse'; ReadAt = [datetime]::Now }) $null $false
+            $page.Find | Should -BeNullOrEmpty
+            Wait-DhcpPage
+            # The one asked before was held by the test: this is the second ask, of whichever partner listed the scope first.
+            $reads = @(Get-TestAddressRead)
+            $reads.Count | Should -Be 1
+            $reads[0] | Should -Match '^dhcp-0[12]\.demo\.local 10\.0\.8\.20$'
+            $page.Find.Problem | Should -BeExactly ''
+            Assert-TestQueueDone
+        }
+
+        It 'Asks nothing of a server removed while the address waited' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+            Set-TestAnswer '10.0.8.20'
+            @(Get-TestFindWaiting).Count | Should -Be 1
+            Remove-TestServer 'DHCP-01 ⇄ DHCP-02'
+            Wait-DhcpPage
+            Get-TestAddressRead | Should -BeNullOrEmpty
+            $script:DhcpPage.Find | Should -BeNullOrEmpty
+            Assert-TestQueueDone
+        }
+
+        It 'Frees the queue when the server is removed while it is asked the address' {
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+            Set-TestAnswer '10.0.8.20'
+            Remove-TestServer 'DHCP-01 ⇄ DHCP-02'
+            Wait-DhcpPage
+            @(Get-TestAddressRead).Count | Should -Be 1 -Because 'the partner was removed with it'
+            Assert-TestQueueDone
+        }
+
+        It 'Keeps the answer when another scope''s read comes in' {
+            Set-TestAnswer '10.0.8.20'
+            Wait-DhcpPage
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+            Wait-DhcpPage
+            (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.4.0').Problem | Should -BeExactly ''
+            $script:DhcpPage.Find.Reservation.IPAddress | Should -BeExactly '10.0.8.20'
+            Assert-TestQueueDone
+        }
+
+        It 'Keeps an address asked of the partner wanted, so that it isn''t asked twice' {
+            Mock Start-BackgroundRead {} -ParameterFilter { $Command -eq 'Find-DhcpLease' }
+            Set-TestAnswer '10.0.8.20'
+            Complete-DhcpRead (Get-TestRunning) $null 'x' $false
+            (Get-TestRunning 'dhcp-02.demo.local').Address | Should -BeExactly '10.0.8.20'
+            Update-DhcpWork
+            $script:DhcpPage.Queue.Wanted.Count | Should -Be 1
+            @(Get-TestFindWaiting).Count | Should -Be 0
+            (Get-TestRunning) | Should -BeNullOrEmpty
+            Complete-DhcpRead (Get-TestRunning 'dhcp-02.demo.local') $null 'x' $false
+            Assert-TestQueueDone
+        }
+
+        It 'Forgets the answer when the scope''s read comes in, and keeps it when that read fails' {
+            $page = $script:DhcpPage
+            Set-TestAnswer '10.0.8.20'
+            Wait-DhcpPage
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01,dhcp-02'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+            Wait-DhcpPage
+            (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.8.0').Problem | Should -Not -BeNullOrEmpty
+            $page.Find.Reservation.IPAddress | Should -BeExactly '10.0.8.20'
+            Remove-Item Env:\REPERE_FAKEAD_DHCP_UNREACHABLE
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.8.0').Problem | Should -BeExactly ''
+            $page.Find | Should -BeNullOrEmpty
+            Assert-TestQueueDone
         }
     }
 
