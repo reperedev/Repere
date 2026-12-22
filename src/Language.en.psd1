@@ -1292,6 +1292,8 @@
         @('Effacer la recherche (Échap)', 'Clear the search (Esc)'),
         @('Lire de nouveau les serveurs ajoutés (Ctrl+F5)', 'Read the servers added again (Ctrl+F5)'),
         @('Tout actualiser', 'Refresh all'),
+        @('Fermer la réponse (Échap)', 'Close the answer (Esc)'),
+        @('Fermer la réponse', 'Close the answer'),
         @('Lire de nouveau cette étendue (F5)', 'Read this scope again (F5)'),
         @('Ouvrir l''ordinateur', 'Open computer'),
         @('Les Propriétés de l''ordinateur de ce nom dans l''AD (double-clic)', 'The Properties of the computer of that name in AD (double-click)'),
