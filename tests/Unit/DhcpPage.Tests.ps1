@@ -847,6 +847,320 @@ Describe 'Why the grid is empty' {
     }
 }
 
+Describe 'What the answer says of one address' {
+    BeforeAll {
+        $script:AnswerScope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes'
+
+        function New-TestReservationRow([string]$Address, [string]$Name = 'IMPRIMANTE', [string]$ClientId = '00-17-C8-3A-5E-14', [bool]$InUse = $false) {
+            ConvertTo-DhcpReservationRow ([pscustomobject]@{
+                    IPAddress = [System.Net.IPAddress]::Parse($Address); ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); ClientId = $ClientId; Name = $Name; Description = $null
+                }) 'dhcp-01.demo.local' 'Postes' $InUse
+        }
+        function New-TestFind([string]$Address, $Lease = $null, $Reservation = $null, [string]$Problem = '', [string]$Server = 'dhcp-01.demo.local') {
+            [pscustomobject]@{ Key = "find|dhcp-01.demo.local|10.0.1.0|$Address"; Server = $Server; Lease = $Lease; Reservation = $Reservation; Problem = $Problem; ReadAt = $script:Now }
+        }
+        function Get-TestAnswer {
+            # As the card says it: the state, then its words, with the server by the name it's shown by.
+            param([string]$Address, $Read = $null, $Find = $null, $Scope = $script:AnswerScope, [string[]]$Others = @(), [datetime]$Now = $script:Now)
+            $answer = Get-DhcpAnswerState $Address $Scope $Read $Find
+            $shown = if ($answer.Server) { Get-DhcpShortName $answer.Server } else { '' }
+            $said = Get-DhcpAnswerText $Address $answer.State $answer.Row $Scope $shown $answer.Problem $Others $Now
+            [pscustomobject]@{ State = $answer.State; Server = $answer.Server; Row = $answer.Row; Title = $said.Title; Detail = $said.Detail; Tone = $said.Tone }
+        }
+        function Use-TestEnglish([scriptblock]$Script) {
+            # What $Script makes is made in English: a row's state words as much as the answer's.
+            [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', (Read-TextTable (Join-Path $script:RepereSource 'Language.en.psd1')))
+            try { & $Script }
+            finally { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
+        }
+    }
+
+    It 'Says a lease that is <Lease>, with its expiry, in French and in English' -ForEach @(
+        @{ Lease = 'Active'; Hours = 14
+            French = 'Actif · 00-15-5D-0A-12-04 · expire dans 14 h · Postes, sur DHCP-01'
+            English = 'Active · 00-15-5D-0A-12-04 · expires in 14 h · Postes, on DHCP-01' }
+        @{ Lease = 'ActiveReservation'; Hours = $null
+            French = 'Réservé · 00-15-5D-0A-12-04 · n''expire pas · Postes, sur DHCP-01'
+            English = 'Reserved · 00-15-5D-0A-12-04 · doesn''t expire · Postes, on DHCP-01' }
+        @{ Lease = 'Expired'; Hours = -2280
+            French = 'Expiré · 00-15-5D-0A-12-04 · expiré il y a 3 mois · Postes, sur DHCP-01'
+            English = 'Expired · 00-15-5D-0A-12-04 · expired 3 months ago · Postes, on DHCP-01' }
+    ) {
+        $expires = if ($null -ne $Hours) { $script:Now.AddHours($Hours) }
+        $say = {
+            $row = New-TestLeaseRow '10.0.1.14' 'ord-04.demo.local' '00-15-5d-0a-12-04' $Lease $expires
+            Get-TestAnswer '10.0.1.14' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row))
+        }
+        $saidFr = & $say
+        $saidFr.State | Should -BeExactly $Lease
+        $saidFr.Title | Should -BeExactly '10.0.1.14 : ORD-04'
+        $saidFr.Detail | Should -BeExactly $French
+        $saidFr.Tone | Should -BeExactly ''
+        $saidEn = Use-TestEnglish $say
+        $saidEn.Title | Should -BeExactly '10.0.1.14: ORD-04'
+        $saidEn.Detail | Should -BeExactly $English
+    }
+
+    It 'Says an offered lease, without an expiry' {
+        $row = New-TestLeaseRow '10.0.1.70' 'ord-70' '00-15-5d-0a-12-46' 'Offered' $script:Now.AddMinutes(2)
+        $said = Get-TestAnswer '10.0.1.70' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row))
+        $said.State | Should -BeExactly 'Offered'
+        $said.Title | Should -BeExactly '10.0.1.70 : ORD-70'
+        $said.Detail | Should -BeExactly 'Offert · 00-15-5D-0A-12-46 · Postes, sur DHCP-01'
+        $said.Tone | Should -BeExactly ''
+    }
+
+    It 'Says a lease in a state this version does not know, as the server gives it' {
+        $row = New-TestLeaseRow '10.0.1.70' 'ord-70' '00-15-5d-0a-12-46' 'Doomed'
+        $said = Get-TestAnswer '10.0.1.70' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row))
+        $said.State | Should -BeExactly 'Doomed'
+        $said.Detail | Should -BeExactly 'Doomed · 00-15-5D-0A-12-46 · Postes, sur DHCP-01'
+    }
+
+    It 'Says a lease whose state is empty is a lease, not an address without one' {
+        $row = New-TestLeaseRow '10.0.1.70' 'ord-70' '00-15-5d-0a-12-46'
+        $row.State = ''
+        $row.StateText = ''
+        $said = Get-TestAnswer '10.0.1.70' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row))
+        $said.Title | Should -BeExactly '10.0.1.70 : ORD-70'
+        $said.Detail | Should -BeExactly '00-15-5D-0A-12-46 · Postes, sur DHCP-01'
+    }
+
+    It 'Takes <Text> as a full address: <Whole>' -ForEach @(
+        @{ Text = '10.0.1.14'; Whole = $true }
+        @{ Text = ' 10.0.1.0 '; Whole = $true }
+        @{ Text = '0.0.0.0'; Whole = $true }
+        @{ Text = '10.0.1.014'; Whole = $false }
+        @{ Text = '010.0.1.14'; Whole = $false }
+        @{ Text = '10.0.1.256'; Whole = $false }
+        @{ Text = '10.0.1'; Whole = $false }
+    ) {
+        Test-DhcpWholeAddress $Text | Should -Be $Whole
+    }
+
+    It 'Calls a device without a name so, and leaves out a MAC address there isn''t' {
+        $row = New-TestLeaseRow '10.0.1.61' '' '' 'Active' $script:Now.AddHours(14)
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row)
+        $said = Get-TestAnswer '10.0.1.61' $read
+        $said.Title | Should -BeExactly '10.0.1.61 : appareil sans nom'
+        $said.Detail | Should -BeExactly 'Actif · expire dans 14 h · Postes, sur DHCP-01'
+        (Use-TestEnglish { Get-TestAnswer '10.0.1.61' $read }).Title | Should -BeExactly '10.0.1.61: device without a name'
+    }
+
+    It 'Words the expiry from its date as of now, not as the row had it when it was read' {
+        $row = New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04' 'Active' $script:Now.AddHours(14)
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row)
+        (Get-TestAnswer '10.0.1.14' $read -Now $script:Now.AddHours(13)).Detail | Should -BeLike '* · expire dans 1 h · *'
+        (Get-TestAnswer '10.0.1.14' $read -Now $script:Now.AddHours(17)).Detail | Should -BeLike '* · expiré il y a 3 h · *'
+        $row.ExpiresText | Should -BeExactly 'dans 14 h' -Because 'the row is left as it was'
+    }
+
+    It 'Says a declined address, as a warning' {
+        $row = New-TestLeaseRow '10.0.1.71' 'BAD_ADDRESS' '00-00' 'Declined'
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row)
+        $said = Get-TestAnswer '10.0.1.71' $read
+        $said.State | Should -BeExactly 'Declined'
+        $said.Title | Should -BeExactly '10.0.1.71 : adresse refusée'
+        $said.Detail | Should -BeExactly 'Adresse refusée par un client : conflit d''adresse ? · Postes, sur DHCP-01'
+        $said.Tone | Should -BeExactly 'warn'
+        $saidEn = Use-TestEnglish { Get-TestAnswer '10.0.1.71' $read }
+        $saidEn.Title | Should -BeExactly '10.0.1.71: declined address'
+        $saidEn.Detail | Should -BeExactly 'Address declined by a client: an address conflict? · Postes, on DHCP-01'
+    }
+
+    It 'Says a reservation without a lease, for whom when it has a name' {
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @() @((New-TestReservationRow '10.0.1.20'))
+        $said = Get-TestAnswer '10.0.1.20' $read
+        $said.State | Should -BeExactly 'Reserved'
+        $said.Title | Should -BeExactly '10.0.1.20 : réservée pour IMPRIMANTE'
+        $said.Detail | Should -BeExactly 'Aucun bail en ce moment · 00-17-C8-3A-5E-14 · Postes, sur DHCP-01'
+        $said.Tone | Should -BeExactly ''
+        $saidEn = Use-TestEnglish { Get-TestAnswer '10.0.1.20' $read }
+        $saidEn.Title | Should -BeExactly '10.0.1.20: reserved for IMPRIMANTE'
+        $saidEn.Detail | Should -BeExactly 'No lease right now · 00-17-C8-3A-5E-14 · Postes, on DHCP-01'
+    }
+
+    It 'Says a reservation without a name is reserved, and names nobody; the scope''s read, which has the name, says it' {
+        $find = New-TestFind '10.0.1.20' -Reservation (New-TestReservationRow '10.0.1.20' '')
+        $said = Get-TestAnswer '10.0.1.20' -Find $find
+        $said.State | Should -BeExactly 'Reserved'
+        $said.Title | Should -BeExactly '10.0.1.20 : réservée'
+        (Use-TestEnglish { Get-TestAnswer '10.0.1.20' -Find $find }).Title | Should -BeExactly '10.0.1.20: reserved'
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @() @((New-TestReservationRow '10.0.1.20'))
+        (Get-TestAnswer '10.0.1.20' $read $find).Title | Should -BeExactly '10.0.1.20 : réservée pour IMPRIMANTE'
+    }
+
+    It 'Says no lease for an address that is <State>' -ForEach @(
+        @{ State = 'Free'; Address = '10.0.1.150'; Active = $true
+            French = 'Dans la plage de Postes (10.0.1.10 – 10.0.1.209)'
+            English = 'In the range of Postes (10.0.1.10 – 10.0.1.209)' }
+        @{ State = 'Outside'; Address = '10.0.1.5'; Active = $true
+            French = 'Hors de la plage de Postes (10.0.1.10 – 10.0.1.209) : une adresse fixe, si un appareil l''utilise'
+            English = 'Outside the range of Postes (10.0.1.10 – 10.0.1.209): a static address, if a device uses it' }
+        @{ State = 'Off'; Address = '10.0.1.150'; Active = $false
+            French = 'Postes est inactive'
+            English = 'Postes is inactive' }
+    ) {
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 25 $Active
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0'
+        $said = Get-TestAnswer $Address $read -Scope $scope
+        $said.State | Should -BeExactly $State
+        $said.Row | Should -BeNullOrEmpty
+        $said.Title | Should -BeExactly "$Address : aucun bail"
+        $said.Detail | Should -BeExactly $French
+        $said.Tone | Should -BeExactly ''
+        $saidEn = Use-TestEnglish { Get-TestAnswer $Address $read -Scope $scope }
+        $saidEn.Title | Should -BeExactly "${Address}: no lease"
+        $saidEn.Detail | Should -BeExactly $English
+    }
+
+    It 'Says it is reading while nothing has come in' {
+        $said = Get-TestAnswer '10.0.1.14'
+        $said.State | Should -BeExactly 'Reading'
+        $said.Server | Should -BeExactly ''
+        $said.Title | Should -BeExactly '10.0.1.14'
+        $said.Detail | Should -BeExactly 'Lecture…'
+        $said.Tone | Should -BeExactly ''
+        (Use-TestEnglish { Get-TestAnswer '10.0.1.14' }).Detail | Should -BeExactly 'Reading…'
+    }
+
+    It 'Says the address was not read, and why, as a warning' {
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'le serveur ne répond pas'
+        $said = Get-TestAnswer '10.0.1.14' $read
+        $said.State | Should -BeExactly 'Failed'
+        $said.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $said.Title | Should -BeExactly '10.0.1.14 : non lue'
+        $said.Detail | Should -BeExactly 'le serveur ne répond pas'
+        $said.Tone | Should -BeExactly 'warn'
+        (Use-TestEnglish { Get-TestAnswer '10.0.1.14' $read }).Title | Should -BeExactly '10.0.1.14: not read'
+    }
+
+    It 'Takes the range as numbers, its first and last addresses in it: <Address> is <State>' -ForEach @(
+        @{ Address = '10.0.1.9'; State = 'Outside' }
+        @{ Address = '10.0.1.10'; State = 'Free' }
+        @{ Address = '10.0.1.30'; State = 'Free' }
+        @{ Address = '10.0.1.209'; State = 'Free' }
+        @{ Address = '10.0.1.210'; State = 'Outside' }
+    ) {
+        (Get-DhcpAnswerState $Address $script:AnswerScope (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') $null).State | Should -BeExactly $State
+    }
+
+    It 'Takes the lease of that very address, not of one that begins with it' {
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @(
+            (New-TestLeaseRow '10.0.1.140' 'ord-140' '00-15-5d-0a-12-8c')
+            (New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04'))
+        (Get-DhcpAnswerState '10.0.1.14' $script:AnswerScope $read $null).Row.Name | Should -BeExactly 'ORD-04'
+        (Get-DhcpAnswerState '10.0.1.1' $script:AnswerScope $read $null).State | Should -BeExactly 'Outside'
+    }
+
+    It 'Says the lease of an address that has a reservation too' {
+        $lease = New-TestLeaseRow '10.0.1.18' 'imp-01' '00-17-c8-3a-5e-14' 'ActiveReservation' $null
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($lease) @((New-TestReservationRow '10.0.1.18' -InUse $true))
+        $answer = Get-DhcpAnswerState '10.0.1.18' $script:AnswerScope $read $null
+        $answer.State | Should -BeExactly 'ActiveReservation'
+        [object]::ReferenceEquals($answer.Row, $lease) | Should -BeTrue
+    }
+
+    It 'Believes the scope''s read over an older answer for the address, a lease or none' {
+        $old = New-TestLeaseRow '10.0.1.14' 'ancien' '00-15-5d-0a-12-99' 'Expired' $script:Now.AddDays(-2)
+        $find = New-TestFind '10.0.1.14' -Lease $old -Server 'dhcp-02.demo.local'
+        $new = New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04'
+        $said = Get-TestAnswer '10.0.1.14' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($new)) $find
+        $said.State | Should -BeExactly 'Active'
+        $said.Title | Should -BeExactly '10.0.1.14 : ORD-04'
+        $said.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $said = Get-TestAnswer '10.0.1.14' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') $find
+        $said.State | Should -BeExactly 'Free'
+    }
+
+    It 'Says the address''s own answer while the scope is not read, or could not be' {
+        $failed = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'le serveur ne répond pas'
+        $lease = New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04' 'Active' $script:Now.AddHours(14)
+        foreach ($read in $null, $failed) {
+            $said = Get-TestAnswer '10.0.1.14' $read (New-TestFind '10.0.1.14' -Lease $lease)
+            $said.State | Should -BeExactly 'Active'
+            $said.Detail | Should -BeExactly 'Actif · 00-15-5D-0A-12-04 · expire dans 14 h · Postes, sur DHCP-01'
+            $said.Tone | Should -BeExactly ''
+        }
+        (Get-TestAnswer '10.0.1.150' -Find (New-TestFind '10.0.1.150')).State | Should -BeExactly 'Free' -Because 'the server has nothing for it'
+        (Get-TestAnswer '10.0.1.5' -Find (New-TestFind '10.0.1.5')).State | Should -BeExactly 'Outside'
+        $said = Get-TestAnswer '10.0.1.14' $failed (New-TestFind '10.0.1.14' -Problem 'accès refusé' -Server 'dhcp-02.demo.local')
+        $said.State | Should -BeExactly 'Failed'
+        $said.Detail | Should -BeExactly 'accès refusé' -Because 'the address''s own answer says why it could not be asked'
+        $said.Server | Should -BeExactly 'dhcp-02.demo.local'
+    }
+
+    It 'Takes no answer meant for another address' {
+        $find = New-TestFind '110.0.1.14' -Lease (New-TestLeaseRow '10.0.1.99' 'autre' '00-15-5d-0a-12-63')
+        (Get-TestAnswer '10.0.1.14' -Find $find).State | Should -BeExactly 'Reading'
+        $said = Get-TestAnswer '10.0.1.14' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'le serveur ne répond pas') $find
+        $said.State | Should -BeExactly 'Failed'
+        $said.Detail | Should -BeExactly 'le serveur ne répond pas'
+    }
+
+    It 'Names the server that answered, which may be the failover partner' {
+        $row = New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04'
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @($row)
+        Add-Member -InputObject $read -NotePropertyName From -NotePropertyValue 'dhcp-02.demo.local'
+        $said = Get-TestAnswer '10.0.1.14' $read
+        $said.Server | Should -BeExactly 'dhcp-02.demo.local'
+        $said.Detail | Should -BeLike '* · Postes, sur DHCP-02'
+        $read.Problem = 'le serveur ne répond pas'
+        (Get-TestAnswer '10.0.1.14' $read).Server | Should -BeExactly 'dhcp-02.demo.local'
+        $said = Get-TestAnswer '10.0.1.14' -Find (New-TestFind '10.0.1.14' -Lease $row -Server 'dhcp-02.demo.local')
+        $said.Server | Should -BeExactly 'dhcp-02.demo.local'
+        $said.Detail | Should -BeLike '* · Postes, sur DHCP-02'
+    }
+
+    It 'Adds the other scopes that hold the address when this one has no lease nor reservation for it (<State>)' -ForEach @(
+        @{ State = 'Free'; Address = '10.0.1.150'; Active = $true }
+        @{ State = 'Outside'; Address = '10.0.1.5'; Active = $true }
+        @{ State = 'Off'; Address = '10.0.1.150'; Active = $false }
+    ) {
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 25 $Active
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0'
+        $alone = (Get-TestAnswer $Address $read -Scope $scope).Detail
+        $alone | Should -Not -BeLike '*À voir aussi*'
+        $one = Get-TestAnswer $Address $read -Scope $scope -Others 'Postes, sur DHCP-03'
+        $one.State | Should -BeExactly $State
+        $one.Detail | Should -BeExactly "$alone · À voir aussi : Postes, sur DHCP-03"
+        (Get-TestAnswer $Address $read -Scope $scope -Others 'Postes, sur DHCP-03', 'Ateliers, sur DHCP-NORD').Detail |
+            Should -BeExactly "$alone · À voir aussi : Postes, sur DHCP-03 et Ateliers, sur DHCP-NORD"
+        (Use-TestEnglish { Get-TestAnswer $Address $read -Scope $scope -Others 'Postes, on DHCP-03' }).Detail | Should -BeLike '* · Check also: Postes, on DHCP-03'
+    }
+
+    It 'Says no other scope when there is an answer, or none yet (<State>)' -ForEach @(
+        @{ State = 'Active' }
+        @{ State = 'Declined' }
+        @{ State = 'Reserved' }
+        @{ State = 'Reading' }
+        @{ State = 'Failed' }
+    ) {
+        $read = switch ($State) {
+            'Reading' { $null }
+            'Failed' { New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'le serveur ne répond pas' }
+            'Reserved' { New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @() @((New-TestReservationRow '10.0.1.14')) }
+            default { New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @((New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04' $State)) }
+        }
+        $said = Get-TestAnswer '10.0.1.14' $read -Others 'Postes, sur DHCP-03'
+        $said.State | Should -BeExactly $State
+        $said.Detail | Should -Not -BeLike '*DHCP-03*'
+    }
+
+    It 'Takes the braces of a name or a reason from the network as they are' {
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Salle {1}'
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @((New-TestLeaseRow '10.0.1.14' 'pc{0}' '{2}' 'Active' $script:Now.AddHours(14)))
+        $said = Get-TestAnswer '10.0.1.14' $read -Scope $scope
+        $said.Title | Should -BeExactly '10.0.1.14 : PC{0}'
+        $said.Detail | Should -BeExactly 'Actif · {2} · expire dans 14 h · Salle {1}, sur DHCP-01'
+        $said = Get-TestAnswer '10.0.1.20' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @() @((New-TestReservationRow '10.0.1.20' 'imp{0}'))) -Scope $scope
+        $said.Title | Should -BeExactly '10.0.1.20 : réservée pour imp{0}'
+        $said = Get-TestAnswer '10.0.1.150' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') -Scope $scope -Others '{0}, sur DHCP-03'
+        $said.Detail | Should -BeExactly 'Dans la plage de Salle {1} (10.0.1.10 – 10.0.1.209) · À voir aussi : {0}, sur DHCP-03'
+        (Get-TestAnswer '10.0.1.14' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'erreur {0} {')).Detail | Should -BeExactly 'erreur {0} {'
+    }
+}
+
 Describe 'The page built offscreen' {
     BeforeAll {
         $script:PageHost = [System.Windows.Controls.ContentControl]::new()

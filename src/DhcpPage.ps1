@@ -797,9 +797,10 @@ function Get-DhcpUsage {
 
 function Test-DhcpWholeAddress([string]$Query) {
     # Whether a text is a full IPv4 address (four parts): the scope that holds it is looked for, and that lease alone.
+    # Not one with a part that starts with a zero: .NET reads 10.0.1.014 in octal, as 10.0.1.12, another address.
     $text = "$Query".Trim()
     $ip = $null
-    $text -match '^\d{1,3}(\.\d{1,3}){3}$' -and [System.Net.IPAddress]::TryParse($text, [ref]$ip) -and $ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork
+    $text -match '^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$' -and [System.Net.IPAddress]::TryParse($text, [ref]$ip) -and $ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork
 }
 
 function Test-DhcpFoundScope($Scope, [string]$Text) {
@@ -963,6 +964,100 @@ function Get-DhcpEmptyText {
     if ($State.Read.Problem) { return (Tr 'Étendue illisible : {0}') -f $State.Read.Problem }
     if (-not $State.Scope.Active) { return Tr 'Étendue inactive : elle ne donne pas d''adresses.' }
     if ($leases) { Tr 'Aucun bail dans cette étendue.' } else { Tr 'Aucune réservation dans cette étendue.' }
+}
+
+function Get-DhcpAnswerState {
+    # What there is to say of an address searched, in its scope ($Scope, the rail's row): State, the lease's or the
+    # reservation's Row ($null when there's none), why it couldn't be read (Problem) and the server that answered (Server,
+    # its DNS name, '' while none has). The scope's read ($Read, $null when it isn't read) is what's believed when it came
+    # in without a problem; else the address's own answer ($Find, the page's: $null when there's none, or another
+    # address's); else the scope's read has failed, or it's still to come. A lease says its own state (a state this version
+    # doesn't know too), a reservation without one is Reserved. With neither: Off, Outside the range, or Free.
+    param([string]$Address, $Scope, $Read, $Find)
+    $row = $null
+    $state = ''
+    $problem = ''
+    $server = ''
+    $readServer = if (-not $Read) { '' } elseif ($Read.PSObject.Properties['From']) { $Read.From } else { $Read.Server }
+    if ($Read -and -not $Read.Problem) {
+        $server = $readServer
+        # One plain loop that stops at the lease: this is asked again at each read that comes in, and a scope can have
+        # 65,000.
+        foreach ($lease in $Read.Leases) {
+            if ($lease.IPAddress -eq $Address) { $row = $lease; $state = $lease.State; break }
+        }
+        if (-not $row) {
+            foreach ($reservation in $Read.Reservations) {
+                if ($reservation.IPAddress -eq $Address) { $row = $reservation; $state = 'Reserved'; break }
+            }
+        }
+    }
+    elseif ($Find -and $Find.Key.EndsWith("|$Address")) {
+        $server = $Find.Server
+        if ($Find.Lease) { $row = $Find.Lease; $state = $row.State }
+        elseif ($Find.Reservation) { $row = $Find.Reservation; $state = 'Reserved' }
+        elseif ($Find.Problem) { $state = 'Failed'; $problem = $Find.Problem }
+    }
+    elseif ($Read) { $state = 'Failed'; $problem = $Read.Problem; $server = $readServer }
+    else { $state = 'Reading' }
+    # A lease without a state is still a lease.
+    if (-not $state -and -not $row) {
+        # As numbers, not as texts: 10.0.1.9 is before 10.0.1.10.
+        $key = ConvertTo-DhcpAddressKey $Address
+        $state = if (-not $Scope.Active) { 'Off' }
+                 elseif ([string]::CompareOrdinal($key, (ConvertTo-DhcpAddressKey $Scope.StartRange)) -lt 0 -or
+                     [string]::CompareOrdinal($key, (ConvertTo-DhcpAddressKey $Scope.EndRange)) -gt 0) { 'Outside' }
+                 else { 'Free' }
+    }
+    [pscustomobject]@{ State = $state; Row = $row; Problem = $problem; Server = $server }
+}
+
+function Get-DhcpAnswerText {
+    # The answer's words for a state (Get-DhcpAnswerState's): Title, Detail (its parts joined by « · », the empty ones left
+    # out) and Tone, 'warn' for what calls for someone to look. $Server is the server's name as shown, $Others the other
+    # scopes that hold the address, each as « Postes, sur DHCP-03 »: said only when there's no lease nor reservation, as it
+    # may be there. Nothing says an address is free to hand out: the exclusions aren't read. The expiry is worded from the
+    # date as of $Now, not from the row's text, which dates from its read. Names and reasons come from the network and may
+    # hold braces: they're only ever arguments of a format, never part of one.
+    param([string]$Address, [string]$State, $Row, $Scope, [string]$Server, [string]$Problem, [string[]]$Others = @(), [datetime]$Now)
+    $tone = ''
+    $parts = @(switch ($State) {
+            'Reading' { $title = $Address; Tr 'Lecture…' }
+            'Failed' { $title = (Tr '{0} : non lue') -f $Address; $tone = 'warn'; $Problem }
+            { $_ -in 'Free', 'Outside', 'Off' } {
+                $title = (Tr '{0} : aucun bail') -f $Address
+                if ($State -eq 'Free') { (Tr 'Dans la plage de {0} ({1})') -f $Scope.Name, $Scope.Range }
+                elseif ($State -eq 'Outside') { (Tr 'Hors de la plage de {0} ({1}) : une adresse fixe, si un appareil l''utilise') -f $Scope.Name, $Scope.Range }
+                else { (Tr '{0} est inactive') -f $Scope.Name }
+                if (@($Others | Where-Object { $_ }).Count) { (Tr 'À voir aussi : {0}') -f (Join-DhcpName $Others) }
+            }
+            'Reserved' {
+                # Without a name (an address asked on its own may come without the reservation's), none is made up.
+                $title = if ($Row.Name) { (Tr '{0} : réservée pour {1}') -f $Address, $Row.Name } else { (Tr '{0} : réservée') -f $Address }
+                Tr 'Aucun bail en ce moment'
+                $Row.MAC
+                (Tr '{0}, sur {1}') -f $Scope.Name, $Server
+            }
+            'Declined' {
+                $title = (Tr '{0} : adresse refusée') -f $Address
+                $tone = 'warn'
+                Tr 'Adresse refusée par un client : conflit d''adresse ?'
+                (Tr '{0}, sur {1}') -f $Scope.Name, $Server
+            }
+            default {
+                # A lease: Active, ActiveReservation, Expired, Offered, or a state this version doesn't know.
+                $title = (Tr '{0} : {1}') -f $Address, $(if ($Row.Name) { $Row.Name } else { Tr 'appareil sans nom' })
+                $Row.StateText
+                $Row.MAC
+                if ($State -in 'Active', 'ActiveReservation', 'Expired') {
+                    if ($null -eq $Row.Expires) { Tr 'n''expire pas' }
+                    elseif ($Row.Expires -ge $Now) { (Tr 'expire {0}') -f (Format-DhcpExpiry $Row.Expires $Now) }
+                    else { (Tr 'expiré {0}') -f (Format-DhcpExpiry $Row.Expires $Now) }
+                }
+                (Tr '{0}, sur {1}') -f $Scope.Name, $Server
+            }
+        })
+    [pscustomobject]@{ Title = $title; Detail = @($parts | Where-Object { $_ }) -join ' · '; Tone = $tone }
 }
 
 # ---- What's read: the queue's reads and their answers. ----
