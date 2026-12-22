@@ -11,15 +11,21 @@
   - Un clic sur un serveur replie ses étendues, et Repère s'en souvient.
   - Quand la liste des serveurs défile, le serveur dont vous parcourez les étendues reste affiché en haut.
   - **Ouvrir l'ordinateur**, ou un double-clic, cherche dans l'AD l'ordinateur de ce nom et ouvre ses **Propriétés**. **Copier**, **Exporter**, **Colonnes**, **Filtres** et **Filtrer les résultats** marchent comme sur les autres pages.
-- **Une recherche trouve une étendue par son nom, son serveur ou une adresse IP** : une adresse IP complète ouvre l'étendue qui la contient. Dans l'étendue, **Filtrer les résultats** trouve un bail par son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs).
+- **Une adresse IP complète dit quel appareil l'a** : la réponse s'affiche au-dessus de l'étendue (l'appareil, son adresse MAC, la fin du bail), et sa ligne est sélectionnée parmi les autres.
+  - Sans bail, elle dit si l'adresse est réservée, refusée par un appareil, ou hors de la plage de l'étendue. « Aucun bail » ne veut pas dire « libre » : un appareil réglé avec une adresse fixe n'est pas dans DHCP.
+  - La réponse n'attend pas la lecture d'une grande étendue, et une lecture de plus d'une minute est revérifiée auprès du serveur.
+- **Une recherche trouve une étendue par son nom ou son serveur** : dans l'étendue, **Filtrer les résultats** trouve un bail par son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs).
   - Quand la recherche ne trouve rien, un bouton cherche le texte dans l'étendue affichée.
   - Le temps de lecture d'une étendue suit le nombre de baux, comme celui d'une recherche sur les autres pages ; son info-bulle dit quand le serveur a répondu.
-- **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. **Voir dans DHCP** ouvre la page sur ce bail ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
+- **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. **Voir dans DHCP** cherche cette adresse sur la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
 - **Repère ne fait que lire, et seulement quand vous le demandez** : rien en arrière-plan ni à intervalles réguliers, et ce qui est lu est gardé jusqu'à ce que vous le relisiez, avec **Actualiser** (F5) pour l'étendue affichée ou **Tout actualiser** (Ctrl+F5) pour tous les serveurs ajoutés. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire.
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
 
 ### Utilisateurs
 - **Les fiches des utilisateurs supprimés de l'AD ne sont plus gardées sans limite** : elles contiennent des données personnelles, et Repère efface celles de plus d'un an chaque fois qu'il supprime des utilisateurs.
+
+### Documentation
+- **Le guide est réécrit autour de ce que vous voulez faire** : une page par sujet, des images numérotées, une liste d'astuces, et le dépannage par message exact. L'administration et une page de référence gardent le détail.
 
 ## 0.16.1 — 2026-12-07
 

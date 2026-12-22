@@ -4,21 +4,33 @@
 
 To install Repère for a team, set it up, and know what it asks of the domain.
 
-## Installing for a team
+- [Install for a team](#install-for-a-team)
+- [Launch options](#launch-options)
+- [Rights](#rights)
+- [WinRM](#winrm)
+- [Take control](#take-control)
+- [Deleting users](#deleting-users)
+- [SCCM](#sccm)
+- [DHCP](#dhcp)
+- [Where Repère keeps its settings](#where-repère-keeps-its-settings)
+- [Updates](#updates)
 
-A release's zip holds everything needed: extract it to a shared folder or on each computer, and hand out a shortcut to **Repère.cmd**. Repère.cmd:
+## Install for a team
 
-- finds a PowerShell 7.5 or later, and offers to install it with winget when there's none;
-- unblocks the downloaded files, so that Windows doesn't refuse to run them;
-- starts Repère without a console window.
+1. **Unblock the zip** before you extract it: right-click › Properties › Unblock.
+2. Extract it to a shared folder, or on each computer.
+3. In a shared folder, **give technicians read access only**.
+4. Hand out a shortcut to **Repère.cmd**.
 
-**In a shared folder, technicians should only be able to read it.** Anyone who can change Repère's files runs their own code with the rights of each technician who opens it: their LAPS passwords, BitLocker keys and password resets. Give write access only to whoever publishes Repère. Before extracting the zip, unblock it (right-click › Properties › Unblock), so that its files aren't marked as downloaded: Repère.cmd can't unmark them in a folder its user can't write to, though Repère still starts.
+> **Anyone who can change Repère's files acts with the rights of every technician who opens it**: LAPS passwords, BitLocker keys, password resets. Give write access only to whoever publishes Repère.
 
-Each person keeps their own settings (see below). Repère acts with the rights of whoever opens it: it needs no service account and nothing installed on the domain controllers.
+Repère.cmd finds PowerShell 7.5 or later, offers to install it with winget if it's missing, unblocks the files and starts Repère without a console window. It can't unblock them in a read-only folder, hence step 1. Repère still starts without that step.
+
+Nothing to install on the domain controllers, and no service account. Each person keeps [their own settings](#where-repère-keeps-its-settings).
 
 ## Launch options
 
-They go in the shortcut's target, after `Repère.cmd`:
+Add them to the shortcut's target, after `Repère.cmd`:
 
 ```
 "C:\Tools\Repere\Repère.cmd" -Domains a.local,b.local
@@ -27,93 +39,113 @@ They go in the shortcut's target, after `Repère.cmd`:
 | Option | Effect |
 |---|---|
 | `-Domains a.local,b.local` | The domains offered. By default, the whole forest. |
-| `-MoveRoots "OU=Workstations,DC=…;OU=Kiosks,DC=…"` | Limits **Move to…** to these OUs, instead of those in **Settings**. Handy for a shared shortcut. |
-| `-Language fr` or `-Language en` | Repère in French or in English. Without it, Repère uses the language chosen in **Settings**, or Windows's on the first start. |
+| `-MoveRoots "OU=Workstations,DC=…;OU=Kiosks,DC=…"` | Limits **Move to…** to these OUs, instead of those in **Settings**. |
+| `-Language fr` or `-Language en` | The language. Without it: the one in **Settings**, or Windows' own at the first start. |
 | `-NoUpdateCheck` | Doesn't look for a new version. |
 
 A list is written without spaces after the commas.
 
-## What the domain must allow
+## Rights
 
-Repère needs no more rights than the console: each action works if your account can do it in *Active Directory Users and Computers*.
+Repère acts with the rights of whoever opens it. An action works if their account can do it in *Active Directory Users and Computers*.
 
 | To | You need |
 |---|---|
-| Search | to read AD (any domain user). |
-| Edit the description, move, enable, disable, delete | the matching rights on the computer's OU. |
-| BitLocker keys | to read BitLocker recovery information; deleting it needs the right to delete those objects. |
-| LAPS password | to read these computers' LAPS password and, for encrypted Windows LAPS, to decrypt it. |
-| Users: unlock, new password, groups | the rights delegated to support on these accounts and groups. |
-| Users: delete from AD | *Delete* on these accounts, or *Delete User objects* on their OU; and *Delete subtree* for an account that holds objects (ActiveSync devices…). See [Deleting users](#deleting-users). |
-| Remote tools, Specifications, Restart | to be an administrator of the computer. Specifications and Remote PowerShell use WinRM, or DCOM. |
-| Next name with SCCM, Specifications read from SCCM | the Configuration Manager console on the computer Repère runs on, and read access to SCCM. |
-| DHCP, Network (DHCP) card | the RSAT DHCP Server tools on the computer Repère runs on, and the *DHCP Users* group on each server to read. See [DHCP](#dhcp). |
+| Search | to read AD: any domain user can |
+| Edit the description, move, enable, disable or delete a computer | those rights on its OU |
+| BitLocker keys | to read BitLocker recovery information; to delete a key, the right to delete those objects |
+| LAPS password | to read the computer's LAPS password, and to decrypt it if Windows LAPS encrypts it |
+| Unlock an account, give a password, change groups | those rights, delegated on these accounts and groups |
+| Delete a user | see [below](#deleting-users) |
+| Remote tools, Specifications, Restart | to be an administrator of the computer |
+| SCCM inventory, Next name with SCCM | see [SCCM](#sccm) |
+| DHCP | see [DHCP](#dhcp) |
 
-### WinRM
+## WinRM
 
-**Specifications**, **Remote PowerShell** and **Force policy update** go through WinRM. When it isn't on on the target computer, Repère offers to turn it on for the operation, then puts it back as it was. **Read over DCOM** reads the specifications without WinRM.
+**Specifications**, **Remote PowerShell** and **Force policy update** go through WinRM. If it isn't on, Repère offers to turn it on for the operation, then puts it back as it was. **Read over DCOM** does without it, for Specifications.
 
-### Take control
+## Take control
 
 You need to be an administrator of the computer, and:
 
-- the policy *Set rules for remote control of Remote Desktop Services user sessions* (Computer Configuration › Administrative Templates › Windows Components › Remote Desktop Services › Remote Desktop Session Host › Connections);
-- `AllowRemoteRPC = 1` (DWORD) in `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server`, to list the sessions;
-- the *Remote Desktop - Shadow (TCP-In)* firewall rule.
+1. The policy *Set rules for remote control of Remote Desktop Services user sessions*, in Computer Configuration › Administrative Templates › Windows Components › Remote Desktop Services › Remote Desktop Session Host › Connections.
+2. `AllowRemoteRPC = 1` (DWORD) in `HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server`, to list the sessions.
+3. The *Remote Desktop - Shadow (TCP-In)* firewall rule.
 
-### Deleting users
+## Deleting users
 
-Repère reads each account and deletes it on its domain's PDC, as for its other user changes. To tell whether an account is in a protected group, nested ones included, it reads its `tokenGroups` attribute: a hardened domain may refuse it, and the confirmation then says *Protected groups not checked*. That isn't an error.
+**To delete**: *Delete* on the accounts, or *Delete User objects* on their OU. An account that holds objects, such as ActiveSync devices, also needs *Delete subtree*.
 
-Restoring a deleted account takes more than deleting it: by default, only domain admins can see the **Deleted Objects** container and hold the *Reanimate Tombstones* right on the domain. Those rights can be delegated (`dsacls`), but Repère doesn't assume they are: the confirmation says a domain admin can restore the account, not whoever deletes it.
+**To restore**, it takes more. By default, only domain admins can see **Deleted Objects** and hold the *Reanimate Tombstones* right. Those rights can be delegated with `dsacls`.
 
-On the domain controller, each delete leaves event 4726 (*A user account was deleted*) in the Security log, and 5141 (*A directory service object was deleted*) when directory service changes auditing is on. The record Repère saves before each delete isn't an audit log: see the [guide](guide.md#delete-from-ad).
+**In the domain controller's Security log**, each deletion leaves event 4726. Event 5141 comes with it if directory service changes auditing is on.
 
-### DHCP
+**"Protected groups not checked"**, in the confirmation, isn't an error: a hardened domain may refuse the reading of `tokenGroups`.
 
-The **DHCP** page and the **Network (DHCP)** card in Properties read the servers with the *DhcpServer* PowerShell module. Repère changes nothing on the servers.
+What Repère reads and saves before it deletes: [Reference](reference.md#delete-a-user).
 
-- **Tools**: on the technician's computer, the RSAT DHCP Server tools, which provide the module: `Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`. Nothing to install on the servers.
-- **Rights**: reading is enough. The technician's account must be a member of the *DHCP Users* group on each server to read. Whether that's enough depends on the site: see the probe, below.
-- **Network**: the module reads the servers remotely over RPC, as the DHCP console does, not over WinRM: it calls the DHCP WMI provider on the technician's own computer (which comes with the RSAT tools), which calls the server. The firewall must let RPC through from the computer to each DHCP server (TCP 135 and the dynamic RPC ports). To check, run `Get-DhcpServerv4Scope -ComputerName SERVER-NAME` from the computer.
-- **Servers**: those AD authorizes as DHCP servers. A server that isn't there doesn't show.
-- **Load**: on demand only, nothing in the background or at intervals. On the page, one read at a time per server (the Properties card reads apart, with reads of its own), the servers side by side (four at most), and what was read is kept until **Refresh all** (one scope alone: **Refresh**, F5; the card: F5 in Properties). A list of servers that couldn't be read is read again after 5 minutes, and a server that failed the card isn't asked again for 5 minutes. Each server of a failover pair gives its scopes (three small calls each); only a scope's leases and reservations are read through one of the two: the first by name that answers, the other only if it fails. Lease names are looked up in AD, 50 a query and per domain.
-- **Choice**: the servers added are kept in `parametres.json`, under `DhcpAdded`; a server new in AD is read only once added. When AD authorizes only one or two, they're all read.
+## SCCM
 
-Check the read on site before you rely on it. `tools\Test-DhcpRead.ps1` is a single file, to copy to the computer and run as the technician: `pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1`. It only reads. It says how the module loads, what each authorized server answers (or its refusal), how long each read takes and which time limits would suit. It prints no server, address or name: numbers, durations and error codes, which can be pasted in a ticket. Read the output before you paste it. `-Server` reads one server only.
+Optional. SCCM does two things: it checks the names in **Next name**, and shows the inventory of a computer that's off in **Specifications**.
+
+1. Install the Configuration Manager console on the computer Repère runs on.
+2. Give the technician read access to SCCM.
+3. In **Settings › SCCM**, enter the **Site code** and the **Server**: the SMS Provider, often the primary site server.
+4. Say how often the site takes the hardware inventory. 7 days by default.
+5. Click **Test**.
+
+When Repère uses SCCM instead of the computer: [Reference](reference.md#specifications-and-sccm).
+
+## DHCP
+
+The **DHCP** page and the **Network (DHCP)** card only read. Nothing to install on the servers.
+
+| You need | Details |
+|---|---|
+| **The tools** | RSAT DHCP Server, on the technician's computer: `Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0` |
+| **The rights** | Membership in the *DHCP Users* group of each server to read. |
+| **The network** | RPC from the computer to each server: TCP 135 and the dynamic RPC ports, like the DHCP console. WinRM isn't used. |
+| **The authorization** | Servers authorized in AD, under their full DNS name (FQDN). The others are never queried. |
+
+**To check one server**, from the technician's computer:
+
+```
+Get-DhcpServerv4Scope -ComputerName SERVER-NAME
+```
+
+**To check the whole site**, copy [`Test-DhcpRead.ps1`](../../tools/Test-DhcpRead.ps1) to the computer (it's in the repository, not in the zip) and run it as the technician:
+
+```
+pwsh -NoProfile -ExecutionPolicy Bypass -File Test-DhcpRead.ps1
+```
+
+It only reads. It says whether the module loads, what each server answers, how long the readings take and which time limits would suit. Its output has no server, address or name, so it can go in a ticket; read it over first. `-Server` reads one server only.
+
+The load on the servers and the time limits: [Reference](reference.md#dhcp).
 
 ## Where Repère keeps its settings
 
-In `%APPDATA%\Repere`, one file per part, so that a damaged file only loses its own:
+In `%APPDATA%\Repere`, one file per topic:
 
 | File | Holds |
 |---|---|
-| `apparence.json` | the mode, the theme and your themes, the font, the text size, the density |
-| `parametres.json` | **Move to**, the SCCM site, the language, the DHCP servers added (`DhcpAdded`), and the last version started, to show **What's new** once per update |
+| `apparence.json` | the mode, the theme, your themes, the text and the density |
+| `parametres.json` | the OUs of **Move to**, SCCM, the language, the DHCP servers added (`DhcpAdded`) and the last version started, for **What's new** |
 | `recherche.json` | the domain, the search type and the recent searches |
 | `redemarrage.json` | the delay and message of **Restart…** |
-| `motdepasse.json` | the password choice, how many words a generated password has, and the default password, encrypted for your Windows account |
-| `prochainnom.json` | the recent patterns, the domains checked and the options of **Next name…** |
-| `accesrapide.json` | the actions pinned in **Quick access**, at the top of the right-click menu, in their order |
+| `motdepasse.json` | the choices in **Passwords**, including the default password, encrypted for the Windows account |
+| `prochainnom.json` | the recent patterns, the domains and the options of **Next name** |
+| `accesrapide.json` | the actions pinned in **Quick access** |
 | `fenetre.json` | the window's size and place, and the page shown |
-| `domaines.json` | the forest's domains read last time, to start without waiting for the domain controller |
+| `domaines.json` | the forest's domains, to start without waiting for the domain controller |
 
-Deleting a file while Repère is closed puts its part back to the defaults. A file that can't be read is kept as it is, and set aside as `.illisible` at the next save.
-
-Next to them, the `Suppressions` folder keeps the record of each user deleted from AD, one JSON file per account. They hold personal data: those over a year old are deleted at the next deletion. If you remove Repère from a computer, delete this folder too. See the [guide](guide.md#delete-from-ad).
+- **To put one part back to the defaults**, close Repère and delete its file.
+- A file that can't be read isn't lost: Repère sets it aside as `.illisible` at the next save.
+- **The `Suppressions` folder** keeps the records of deleted users, with personal data. If you remove Repère from a computer, delete this folder too. See [Reference](reference.md#what-the-record-holds).
 
 ## Updates
 
-At startup, Repère asks GitHub for the latest release; if there's a newer one, a dot shows on **Settings**, with a link to download it. Nothing installs on its own: replace the folder with the new zip's, and the settings stay. `-NoUpdateCheck` turns this check off.
+At startup, Repère asks GitHub whether there's a newer version. If so, a dot shows on **Settings**, with a link to download it. Nothing installs on its own.
 
-## For developers
-
-The repository also holds what the zip doesn't:
-
-- `src\FakeAD`: a sample AD to try Repère without a domain (`-FakeAD`, from the repository only);
-- `tests`: the unit tests (Pester) and the UI tests (`Test-RepereUI.ps1`);
-- `tests\Test-Changed.ps1`: runs only the unit tests of the files changed on the branch, and names the UI sessions that go through them (`-UI` runs them too). `tests\TestMap.psd1` says which tests go with each file;
-- `.githooks\pre-push`: before each push, runs the quick checks (`tests\Test-Changed.ps1 -Quick`, about 20 seconds). Turn it on once in each clone with `git config core.hooksPath .githooks`; `git push --no-verify` skips it;
-- `tests\Capture-Docs.ps1`: takes this documentation's screenshots again, in French and in English (`-Language en`);
-- `tools\Test-DhcpRead.ps1`: the DHCP read probe described above, tried on a sample DhcpServer module (`src\FakeAD\FakeDhcp.psm1`);
-- `tools\New-RepereRelease.ps1`: builds a release's zip and its notes, taken from the [changelog](../../CHANGELOG.md), in French. The version must also be in [CHANGELOG.en.md](../../CHANGELOG.en.md), which **What's new** shows in English.
+**To update**, replace the folder with the one from the new zip. The settings stay. `-NoUpdateCheck` turns the check off.

@@ -2,170 +2,311 @@
 
 *[Français](../fr/depannage.md) · [Back to the README](../../README.en.md)*
 
-What Repère's messages mean, and what to do.
+Each heading is the exact message, or what you see. Look for it on the page with Ctrl+F.
+
+<!-- index -->
+**[At startup](#at-startup)**
+
+- [Repère requires PowerShell 7.5 or later](#repère-requires-powershell-75-or-later)
+- [ActiveDirectory module not found](#activedirectory-module-not-found)
+- [This computer isn't joined to a domain](#this-computer-isnt-joined-to-a-domain)
+- [WMI isn't answering](#wmi-isnt-answering)
+- [Unknown launch option](#unknown-launch-option)
+- [Couldn't read the forest's domains](#couldnt-read-the-forests-domains)
+- [Nothing opens after the double-click](#nothing-opens-after-the-double-click)
+- [The startup screen's bar doesn't move](#the-startup-screens-bar-doesnt-move)
+
+**[Searching](#searching)**
+
+- [No computers found](#no-computers-found)
+- [Narrow the search to see them all](#narrow-the-search-to-see-them-all)
+- [No answer from…](#no-answer-from)
+- [A name from the list isn't found](#a-name-from-the-list-isnt-found)
+
+**[Acting on a computer](#acting-on-a-computer)**
+
+- [Offline](#offline)
+- [WinRM isn't enabled](#winrm-isnt-enabled)
+- [Access denied](#access-denied)
+- [another computer answered to this name: its address in the DNS is probably stale](#another-computer-answered-to-this-name-its-address-in-the-dns-is-probably-stale)
+- [Take control doesn't work](#take-control-doesnt-work)
+- [No BitLocker key, or no LAPS password](#no-bitlocker-key-or-no-laps-password)
+- [Left out](#left-out)
+- [Couldn't check SCCM](#couldnt-check-sccm)
+
+**[DHCP](#dhcp)**
+
+- [DhcpServer module not found: install the RSAT DHCP Server tools.](#dhcpserver-module-not-found-install-the-rsat-dhcp-server-tools)
+- [the DhcpServer module won't load](#the-dhcpserver-module-wont-load)
+- [access denied (DHCP Users)](#access-denied-dhcp-users)
+- [the server isn't answering](#the-server-isnt-answering)
+- [the DHCP Server service isn't running](#the-dhcp-server-service-isnt-running)
+- [no answer within 30 seconds](#no-answer-within-30-seconds)
+- [error N, or the server's answer couldn't be read](#error-n-or-the-servers-answer-couldnt-be-read)
+- [No server added: add one on the left.](#no-server-added-add-one-on-the-left)
+- [No DHCP server is authorized in AD.](#no-dhcp-server-is-authorized-in-ad)
+- [… AD entries without a FQDN, never read](#-ad-entries-without-a-fqdn-never-read)
+- [Server list can't be read](#server-list-cant-be-read)
+- [Scope can't be read](#scope-cant-be-read)
+- [No scope can be read: the reason is on the left.](#no-scope-can-be-read-the-reason-is-on-the-left)
+- [No scope and no server added contains…](#no-scope-and-no-server-added-contains)
+- [No scope on the servers added holds 10.0.9.20](#no-scope-on-the-servers-added-holds-100920)
+- [DHCP-03 couldn't be read.](#dhcp-03-couldnt-be-read)
+- [A line "DHCP-02: …" under two servers in failover](#a-line-dhcp-02--under-two-servers-in-failover)
+- [No lease for … on the DHCP servers added](#no-lease-for--on-the-dhcp-servers-added)
+- [No IPv4 address in DNS for…](#no-ipv4-address-in-dns-for)
+- [DNS gives … for …: an old record?](#dns-gives--for--an-old-record)
+- [Address declined by a client: an address conflict?](#address-declined-by-a-client-an-address-conflict)
+- [Not read](#not-read)
+- [The Network (DHCP) card isn't there](#the-network-dhcp-card-isnt-there)
+
+**[Settings](#settings)**
+
+- [parametres.json can't be read](#parametresjson-cant-be-read)
+- [in use by another program, defaults used](#in-use-by-another-program-defaults-used)
+- [Repère isn't in the right language](#repère-isnt-in-the-right-language)
+- [Put everything back to the defaults](#put-everything-back-to-the-defaults)
+
+**[Anything else?](#anything-else)**
+<!-- /index -->
 
 ## At startup
 
-**"Repère requires PowerShell 7.5 or later"**
-Repère.cmd offers to install it with winget: answer **O** (Oui, yes). Without winget, install PowerShell 7.5 yourself (`winget install --id Microsoft.PowerShell --source winget`, or from the Microsoft Store), then start Repère.cmd again.
+### Repère requires PowerShell 7.5 or later
 
-**"ActiveDirectory module not found"**
+Repère.cmd offers to install it with winget: answer **Y**. Without winget, install it from the Microsoft Store, then start Repère.cmd again.
+
+### ActiveDirectory module not found
+
 Install the RSAT tools for Active Directory. On Windows 10 and 11: Settings › System › Optional features › Add a feature › *RSAT: Active Directory Domain Services tools*.
 
-**"This computer isn't joined to a domain"**
-Repère needs Active Directory: open it on a computer in the domain.
+### This computer isn't joined to a domain
 
-**"WMI isn't answering"**
-Repère can't tell whether the computer is joined to a domain. Restarting the *Windows Management Instrumentation* service (Winmgmt), or the computer, often fixes it.
+Open Repère on a computer in the domain: it needs Active Directory.
 
-**"Unknown launch option"**
-The shortcut's target holds an option Repère doesn't know, or a list with spaces. Write `-Domains a.local,b.local`, with no space after the commas. The options are in [Administration](administration.md#launch-options).
+### WMI isn't answering
 
-**"Couldn't read the forest's domains"**
-At the very first start, Repère doesn't have the list of the forest's domains yet, and Active Directory didn't give it within 10 seconds, or answered with an error; the window gives the reason. Connect to the network (or the VPN) and click **Try again**, or **Continue with** your own domain alone (the other domains appear if the forest answers later). **Quit** closes Repère. At later starts, Repère starts with the list read last time (`domaines.json`) and doesn't ask.
+Restart the *Windows Management Instrumentation* service (Winmgmt), or the computer. Without WMI, Repère can't tell whether the computer is joined to a domain.
 
-**Nothing opens after the double-click**
-The first start after Windows starts can take about fifteen seconds; Repère's startup screen shows meanwhile. If it doesn't show, run Repère.cmd from a command prompt to see the message.
+### Unknown launch option
 
-**The startup screen's bar doesn't move**
-Windows's animations are turned off (Settings › Accessibility › Visual effects). Over Remote Desktop, Windows turns them off too unless the connection is fast: in Remote Desktop Connection, **Show Options › Experience**, choose **LAN (10 Mbps or higher)** or check **Menu and window animation**.
+The shortcut's target has an option Repère doesn't know, or a list with spaces. Write `-Domains a.local,b.local`. See the [options](administration.md#launch-options).
+
+### Couldn't read the forest's domains
+
+At the very first start, Active Directory didn't give the list of domains. The window says why.
+
+- Connect to the network or the VPN, then click **Try again**.
+- Or click **Continue with** your own domain alone. The others are added if the forest answers later.
+
+After that, Repère uses the last list it read and doesn't ask again.
+
+### Nothing opens after the double-click
+
+Wait about fifteen seconds: the first start after Windows starts takes longer. If the startup screen doesn't show, run Repère.cmd from a command prompt to read the message.
+
+### The startup screen's bar doesn't move
+
+This isn't a problem: Windows' animations are turned off (Settings › Accessibility › Visual effects).
+
+Over Remote Desktop, Windows turns them off too. To get them back: Remote Desktop Connection › Show Options › Experience, then the fastest speed, or *Menu and window animation*.
 
 ## Searching
 
-**"No computers found"**
-The message says where Repère searched. Try **Search all domains**, check the search type (**Name contains** or **Description contains**), or **Remove the advanced criteria** if **Advanced** is on.
+### No computers found
 
-**"Narrow the search to see them all"**
-The search found more results than the limit. Add letters, or click **Show all**: the same search, without a limit, may take a while.
+The message says where Repère looked. Try:
 
-**"No answer from…" or "Search canceled"**
-A domain or domain controller didn't answer in time. The other domains' results still show; search again with F5.
+- **Search all domains**;
+- another search type;
+- **Remove the advanced criteria**, if **Advanced** is on.
 
-**A name from the list isn't found**
-Names not found show above the results, with **Copy**. Search for them without a domain (`ORD-01`, not `DEMO\ORD-01$`), or in **All domains**.
+### Narrow the search to see them all
+
+There are more results than the limit. Add letters, or click **Show all**: it may take a while.
+
+### No answer from…
+
+A domain didn't answer in time. The other domains' results still show. Search again with F5.
+
+### A name from the list isn't found
+
+Search for it without a domain (`ORD-01`, not `DEMO\ORD-01$`), or in **All domains**.
 
 ## Acting on a computer
 
-**"Off or unreachable"**
-The computer doesn't answer ping: it's off, off the network, or a firewall blocks it. **Check online** tests it again.
+### Offline
 
-**Specifications or Remote PowerShell: "WinRM"**
-WinRM isn't on on the computer. Repère offers to turn it on for the operation, then puts it back as it was. For Specifications, **Read over DCOM** reads without WinRM, more slowly.
+The computer is off, off the network, or blocked by a firewall. **Check online** tests it again.
 
-**"Access denied"**
-Your account isn't allowed to do this on that computer or in that OU. Repère acts with your rights: ask your domain administrator for them.
+### WinRM isn't enabled
 
-**"another computer answered to this name: its address in the DNS is probably stale"**
-Repère reached an address, but another computer answered there (Kerberos error 0x80090322): the name's DNS record points to another computer, for example because the address was given to someone else. Fix or delete the record in the DNS (cleaning up stale records, *scavenging*, keeps it from coming back), or reach the computer by its IP address.
+Click **Enable WinRM**: Repère turns it on for the operation, then puts it back as it was. For Specifications, **Read over DCOM** does without it, more slowly.
 
-**Take control doesn't work**
-Take control needs settings in the domain: see [Administration](administration.md#take-control).
+### Access denied
 
-**No BitLocker key, or no LAPS password**
-A notification says so. Either AD has none for this computer, or your account isn't allowed to read them. An encrypted Windows LAPS password also needs the right to decrypt it.
+Your account doesn't have this right on this computer or in this OU. Ask your domain administrator: see [Rights](administration.md#rights).
 
-**"Left out"**
-Repère never disables, deletes or moves a domain controller, or the computer it runs on. A computer protected from accidental deletion isn't moved.
-For users, **Delete from AD…** leaves out the account Repère runs as, the domain's built-in accounts, trust accounts between domains and accounts protected from accidental deletion. See [Delete from AD](guide.md#delete-from-ad).
+### another computer answered to this name: its address in the DNS is probably stale
 
-**Next name: "Couldn't check SCCM"**
-The SCCM site isn't set, the Configuration Manager console is missing on this computer, or your account can't read SCCM. The reason is shown; **Settings › SCCM › Test** helps find which. The names offered then come from AD alone.
+DNS gives this name the address of another computer (Kerberos error 0x80090322).
+
+- Fix or delete the record in DNS. Cleaning up stale records (*scavenging*) keeps it from happening again.
+- In the meantime, reach the computer by its IP address.
+
+The same message, under a DHCP server, has the same cause.
+
+### Take control doesn't work
+
+The domain is probably missing a setting: see [Administration](administration.md#take-control).
+
+### No BitLocker key, or no LAPS password
+
+Either AD has none for this computer, or your account isn't allowed to read them. An encrypted Windows LAPS password also takes the right to decrypt it.
+
+### Left out
+
+Repère doesn't touch these computers or accounts:
+
+- **Computers**: domain controllers and the computer Repère is running on. A computer protected from accidental deletion is neither moved nor deleted.
+- **Users**, for a deletion: your account, built-in accounts, interdomain trust accounts and accounts protected from accidental deletion.
+
+### Couldn't check SCCM
+
+The reason follows. Most often: the site isn't set, the Configuration Manager console is missing on this computer, or your account can't read SCCM. **Test**, in **Settings › SCCM**, helps find which. The names offered then come from AD alone.
 
 ## DHCP
 
-What the **DHCP** page and the **Network (DHCP)** card in Properties say. The rights and the tools: see [Administration](administration.md#dhcp). After a fix, read again with **Refresh all** (Ctrl+F5) on the page, or F5 in Properties for the card; otherwise Repère reads again by itself after 5 minutes (a list of servers that couldn't be read, or a server that failed the card). `tools\Test-DhcpRead.ps1` shows, server by server, what each answers: the error kinds and their codes.
+After a fix, **Refresh all** (Ctrl+F5) reads the page again, and F5 reads the **Properties** again. To see what each server answers: [Test-DhcpRead.ps1](administration.md#dhcp).
 
-**"DhcpServer module not found: install the RSAT DHCP Server tools."**
-The DHCP page says it in place of the servers, and the Network (DHCP) card doesn't show. Install the RSAT DHCP Server tools (`Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0`), then click **Refresh**.
+### DhcpServer module not found: install the RSAT DHCP Server tools.
 
-**"the DhcpServer module won't load: …"**
-The tools are there, but PowerShell couldn't load the module; the reason follows. Reinstall the RSAT DHCP Server tools, and try `Import-Module DhcpServer` in PowerShell 7 to see the whole error.
+Run this command as an administrator, then click **Refresh**:
 
-**"access denied (DHCP Users)"**
-The server refuses your account the read. Ask to be a member of that server's *DHCP Users* group, then sign in to Windows again: a group you were added to counts only from the next session. If you're already a member, see [Administration](administration.md#dhcp). The page says it under the server's name, the card as *DHCP-03: access denied (DHCP Users)*.
+```
+Add-WindowsCapability -Online -Name Rsat.DHCP.Tools~~~~0.0.1.0
+```
 
-**"the server isn't answering"**
-Repère couldn't reach the server: it's off or off the network, its name isn't in DNS, or a firewall blocks RPC between your computer and it (TCP 135 and the dynamic RPC ports, as for the DHCP console; Repère doesn't use WinRM for DHCP). An address that doesn't answer takes about twenty seconds to fail. Check with `Get-DhcpServerv4Scope -ComputerName SERVER-NAME` from your computer, then click **Refresh all**; the other servers show anyway.
+### the DhcpServer module won't load
 
-**"the DHCP Server service isn't running"**
-The server answers, but its *DHCP Server* service is stopped: start it on that server, then click **Refresh all**.
+Reinstall the RSAT DHCP Server tools. `Import-Module DhcpServer`, in PowerShell 7, shows the whole error.
 
-**"error N: …"**
-Another error, with its code and the server's first sentence. `tools\Test-DhcpRead.ps1` shows the whole error.
+### access denied (DHCP Users)
 
-**"the server's answer couldn't be read"**
-The server answered, but a value in its answer couldn't be read (a scope without a valid address, for example). `tools\Test-DhcpRead.ps1` shows which.
+Ask to join this server's *DHCP Users* group, then **sign in to Windows again**: the group only counts from then on.
 
-**"another computer answered to this name: its address in the DNS is probably stale"**
-For a DHCP server, the DNS record of its name points to another computer. Fix it in DNS: see [Acting on a computer](#acting-on-a-computer).
+### the server isn't answering
 
-**"no answer within 30 seconds" (or 60, or 120)**
-A server is too slow: Repère set that read aside (30 seconds for the list of servers, 60 for a server, 120 for a scope; for the card, 10 seconds of DNS plus 30 per server added, hence *Not read: no answer within 70 seconds*). The other reads go on. Try again with **Refresh all** (Ctrl+F5); `tools\Test-DhcpRead.ps1` measures the times on your site.
+The server is off, its name isn't in DNS, or a firewall blocks RPC (TCP 135 and the dynamic RPC ports). To check from your computer:
 
-**"No DHCP server is authorized in AD."**
-The page finds no server to read: the list comes from AD, which authorizes none. Authorize the server in the DHCP console. As long as that's so, the Network (DHCP) card doesn't show.
+```
+Get-DhcpServerv4Scope -ComputerName SERVER-NAME
+```
 
-**"… AD entries without a FQDN, never read" below the servers**
-AD authorizes this server under an IP address or a short name (*dhcpold*) rather than its full DNS name: `netsh dhcp add server` and `Add-DhcpServerInDC` accept either. Repère never queries it, for the page or the card: querying it would send your credentials to whoever holds the address, or to the machine that answers to the short name on the network. **Show all** names them, with a short name's addresses in brackets. The same line is under the list in **Add or remove servers…**, where these servers can't be added. Most often it's the entry of a server retired long ago: remove it. Otherwise, authorize the server under its FQDN in the DHCP console (or `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`), remove the old entry (`Remove-DhcpServerInDC`), then click **Refresh all**. When no entry has a FQDN, the page says so instead of the servers, with a **Refresh** button: **"No DHCP server has a FQDN in AD: …"**.
+The other servers still show.
 
-**"No server added: add one on the left."**
-Repère asks only the servers added, and there are none. Click **Add or remove servers…**; until one is added, the Network (DHCP) card doesn't appear in Properties.
+### the DHCP Server service isn't running
 
-**"Server list can't be read: …"**
-AD didn't give the list of DHCP servers; the reason follows. Fix it, then click **Refresh**: otherwise Repère reads again after 5 minutes.
+Start the *DHCP Server* service on that server, then click **Refresh all**.
 
-**"Scope can't be read: …"**
-Reading this scope failed; the reason follows, one of those on this page. After a fix, **Refresh**, beside the scope's name (F5), reads it alone.
+### no answer within 30 seconds
 
-**"No scope can be read: the reason is on the left."**
-No scope of the servers added could be read; the reason is under the server's name, in the list on the left, and it's one of those on this page.
+The server is too slow, and Repère gave up on this reading. The number of seconds [depends on the reading](reference.md#load-and-time-limits). Try again with **Refresh all**; `Test-DhcpRead.ps1` measures the times on your site.
 
-**"No scope and no server added contains "…"."**
-The search on the left finds only scopes and servers. For a computer or a MAC address, open its scope, then type in **Filter results**, on the right. If a scope is shown, the **Filter … for "…"** button, under the box, does it for you.
+### error N, or the server's answer couldn't be read
 
-**"No scope on the servers added holds 10.0.9.20."**, under the search box
-The address is in none of the scopes read. If it should be, add the server that has its scope (**Add or remove servers…**).
+A less common error. `Test-DhcpRead.ps1 -Detail` shows all of it.
 
-**"DHCP-03 couldn't be read."**
-Said under the search box: that server couldn't be read, so the search doesn't know its scopes. Clear the search: the reason is under its name, on the left. A failover server whose partner answered isn't named: the partner gave its scopes.
+### No server added: add one on the left.
 
-**A line "DHCP-02: …" under two servers in failover**
-One of the two answered and its scopes show; the line says why the other didn't, with one of the reasons on this page.
+Click **Add or remove servers…** and check the ones to read.
 
-**The Network (DHCP) card: "No scope on the servers added holds …"**
-The address is in no scope of the servers added, so nobody was asked: a static address, a VPN, or a server not added or not authorized in AD.
+### No DHCP server is authorized in AD.
 
-**The Network (DHCP) card: "No lease for … on the DHCP servers added"**
-No server added has a lease for the address DNS gives the computer: the lease expired and was removed, the address is fixed, the server that gave it isn't added, or the address in DNS is out of date. Under the line, the servers that couldn't answer, with their reason: a lease may be there.
+Authorize the server in the DHCP console. Repère only reads those in AD.
 
-**The Network (DHCP) card: "No IPv4 address in DNS for …"**
-DNS gives no IPv4 address for the computer's name, or doesn't answer: the reason, when there is one, follows the colon. A computer that's been off for a long time may have no record any more. **This computer has no DNS name**: the card has no name to ask DNS.
+### … AD entries without a FQDN, never read
 
-**The Network (DHCP) card: "DNS gives … for …: an old record?"**
-The lease for this address is under another host name: the address was given to another computer, and this computer's DNS record is out of date. Fix it in DNS. **Name in DHCP** gives the lease's name.
+AD authorizes these servers under an IP address or a short name. Repère doesn't query them: your credentials could go to another machine. **Show all** names them.
 
-**The Network (DHCP) card: "Address declined by a client: an address conflict?"**
-The lease for this address is *Declined*: a client found the address already in use, often this computer with a fixed address. Look for who else has that address; DNS isn't the cause.
+- **The server no longer exists** (the most common case): remove the entry with `Remove-DhcpServerInDC`.
+- **It exists**: authorize it under its full name, `Add-DhcpServerInDC -DnsName dhcp-01.domain.local -IPAddress …`, then remove the old entry.
 
-**The Network (DHCP) card: "Not read: …"**
-The read failed; the reason follows, one of those on this page.
+Then click **Refresh all**. If no entry has a full name, the page says **No DHCP server has a FQDN in AD**.
 
-**The Network (DHCP) card isn't there**
-It's left out on purpose when the DhcpServer module is missing, when no server is added on the DHCP page, or when AD authorizes no DHCP server or can't give the list. Open the **DHCP** page (Ctrl+4): it says which of these it is.
+### Server list can't be read
+
+AD didn't give the list; the reason follows. Fix it, then click **Refresh**.
+
+### Scope can't be read
+
+The reason follows: it's one of those on this page. After a fix, **Refresh** (F5) reads just this scope again.
+
+### No scope can be read: the reason is on the left.
+
+Read the reason under the server's name, in the list on the left: it's one of those on this page.
+
+### No scope and no server added contains…
+
+The box on the left doesn't search the leases. For a name or a MAC address, open the scope, then type it in **Filter results**, on the right. The **Filter … for …** button, under the box, does it for you.
+
+### No scope on the servers added holds 10.0.9.20
+
+No server added has this address, so none was asked. If one of them should have it, add it (**Add or remove servers…**). Otherwise, it's a static address or a VPN.
+
+### DHCP-03 couldn't be read.
+
+The search doesn't know this server's scopes. Clear it: the reason is under the server's name, on the left.
+
+### A line "DHCP-02: …" under two servers in failover
+
+One of the two answered, and its scopes show. The line says why the other didn't.
+
+### No lease for … on the DHCP servers added
+
+No server added has a lease for the address DNS gives the computer. There are three possible causes: the lease expired, the address is static, or its server isn't added. The servers that didn't answer are named underneath.
+
+### No IPv4 address in DNS for…
+
+DNS doesn't know the computer: it may have been off for a long time. **This computer has no DNS name** means that AD has no name to look for.
+
+### DNS gives … for …: an old record?
+
+The lease for this address belongs to another device, named under **Name in DHCP**. Fix the computer's record in DNS.
+
+### Address declined by a client: an address conflict?
+
+A device found the address already in use, often by another one set up with a static address. Find out which.
+
+### Not read
+
+The reading failed. The reason follows: it's one of those on this page.
+
+### The Network (DHCP) card isn't there
+
+Open the **DHCP** page (Ctrl+4): it says why. The card hides when:
+
+- the RSAT DHCP Server tools are missing;
+- no server is added;
+- AD authorizes no server, or doesn't give the list.
 
 ## Settings
 
-**"parametres.json" can't be read**
-The file was edited by hand and has a mistake. Repère keeps it as it is and uses the defaults. Fix it in `%APPDATA%\Repere`, or save a setting: the file is then set aside as `parametres.json.illisible`.
+### parametres.json can't be read
 
-**"in use by another program, defaults used"**
-A settings file in `%APPDATA%\Repere` is open in another program (a backup, an antivirus, a sync). Repère waits a moment, then uses the defaults for that file without overwriting it: what it would have saved isn't written while the file is in use. Wait for the program to finish, or exclude the folder from its scan, then start Repère again.
+The file was edited by hand and has a mistake. Repère uses the defaults and leaves it alone. Fix it in `%APPDATA%\Repere`. If you save a setting first, it's set aside as `parametres.json.illisible`.
 
-**Repère is in French (or English) and you want the other language**
-**Settings › Appearance › Language**, or the `-Language en` or `-Language fr` launch option. After the change, **Restart Repère**, under the language, closes Repère and starts it again in the chosen language.
+### in use by another program, defaults used
 
-**Get the default window, themes or searches back**
-Close Repère and delete the matching file in `%APPDATA%\Repere` (see [Administration](administration.md#where-repère-keeps-its-settings)).
+A backup, an antivirus or a sync is holding a file in `%APPDATA%\Repere`. Repère doesn't overwrite it, and saves nothing to it in the meantime. Wait for the program to finish, or exclude this folder from its scan, then start Repère again.
+
+### Repère isn't in the right language
+
+**Settings › Appearance › Language**, then **Restart Repère**.
+
+### Put everything back to the defaults
+
+Close Repère, then delete [the topic's file](administration.md#where-repère-keeps-its-settings) in `%APPDATA%\Repere`.
 
 ## Anything else?
 

@@ -13,15 +13,21 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - Click a server to collapse its scopes; Repère remembers it.
   - As the server list scrolls, the server whose scopes you're going through stays at the top.
   - **Open computer**, or a double-click, looks up the computer of that name in AD and opens its **Properties**. **Copy**, **Export**, **Columns**, **Filters** and **Filter results** work as on the other pages.
-- **A search finds a scope by its name, its server or an IP address**: a full IP address opens the scope that holds it. In the scope, **Filter results** finds a lease by its name, its IP address or its MAC address (with or without separators).
+- **A full IP address says which device has it**: the answer shows above the scope (the device, its MAC address, when the lease ends), and its row is selected among the others.
+  - Without a lease, it says whether the address is reserved, declined by a device, or outside the scope's range. "No lease" doesn't mean "free": a device set up with a static address isn't in DHCP.
+  - The answer doesn't wait for a large scope to be read, and a reading over a minute old is checked with the server again.
+- **A search finds a scope by its name or its server**: in the scope, **Filter results** finds a lease by its name, its IP address or its MAC address (with or without separators).
   - When the search finds nothing, a button looks for the text in the scope shown.
   - The time a scope took to read follows the count of leases, as a search's does on the other pages; its tooltip says when the server answered.
-- **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. **Show in DHCP** opens the page on that lease; if the lease is under another name, the card says so: the DNS record is probably old.
+- **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. **Show in DHCP** searches for that address on the page; if the lease is under another name, the card says so: the DNS record is probably old.
 - **Repère only reads, and only when you ask**: nothing in the background or at regular intervals, and what was read is kept until you read it again, with **Refresh** (F5) for the scope shown or **Refresh all** (Ctrl+F5) for every server added. **Expires** and "read 5 min ago" move with the time without reading anything.
 - **You need the RSAT DHCP Server tools on the computer Repère runs on, and to be a member of the DHCP Users group on each server to read.** Without the tools, the page says so and the card doesn't show. `tools\Test-DhcpRead.ps1` checks the read on site without printing anything about the servers, and the guide, the administration page and the troubleshooting page say the rest.
 
 ### Users
 - **The records of the users deleted from AD are no longer kept without limit**: they hold personal data, and Repère deletes those over a year old each time it deletes users.
+
+### Documentation
+- **The guide is rewritten around what you want to do**: a page per subject, numbered pictures, a list of tips, and troubleshooting by exact message. The administration page and a reference page keep the details.
 
 ## 0.16.1 — 2026-12-07
 
