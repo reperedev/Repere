@@ -260,10 +260,10 @@ Rien ne se lit en arrière-plan ni à intervalles réguliers.
 
 - **À l'ouverture de la page** : les serveurs ajoutés et leurs étendues.
 - **Quand vous choisissez une étendue**, ou cherchez une adresse IP complète : les baux et les réservations de cette étendue. Leur nombre ne s'affiche qu'une fois l'étendue lue.
-- **Avec Actualiser** (F5), à côté du nom de l'étendue : les baux, les réservations et les adresses utilisées de l'étendue affichée. Les lignes et la sélection restent en place pendant la lecture. Sans étendue affichée, ou si son serveur n'a pas pu être lu, F5 relit tout.
+- **Avec Actualiser** (F5), à côté du nom de l'étendue : les baux, les réservations et les adresses utilisées de l'étendue affichée. Les lignes et la sélection restent en place pendant la lecture. Sans étendue affichée, F5 relit tout.
 - **Avec Tout actualiser** (Ctrl+F5), en bas à gauche : la liste des serveurs, les serveurs ajoutés et les étendues déjà lues.
 
-D'ici là, Repère garde ce qu'il a lu. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire ; l'info-bulle de « lu » donne la date et l'heure de la lecture.
+D'ici là, Repère garde ce qu'il a lu. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire ; l'info-bulle de « lu » donne la date et l'heure de la lecture. Un filtre sur **Expire** suit aussi : un bail coché sous « dans 14 h » n'y est plus quand il passe à « dans 13 h ».
 
 ### La carte Réseau (DHCP)
 

@@ -1196,11 +1196,17 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
         return
     }
     # F5 waits for this scope (the partner isn't done with it yet when it was just asked). A read already under way when it
-    # was pressed brings no figures: the scope is read once more, with them.
+    # was pressed brings no figures: the same read is made once more, with them, of the server that answered (not of the one
+    # that just failed before its partner did). One that failed is said as it is: nothing more is asked.
     $key = $Item.Key -replace '^scope\|', ''
     if (-not $keepWanted -and $page.Refreshing.ContainsKey($key)) {
-        if ($Item['Figures']) { $page.Refreshing.Remove($key) }
-        else { Request-DhcpScope $page.Refreshing[$key] 'Refresh' -Front -Figures }
+        if ($Item['Figures'] -or $read.Problem) { $page.Refreshing.Remove($key) }
+        else {
+            $again = @{} + $Item
+            $again.Why = 'Refresh'
+            $again.Figures = $true
+            $null = Add-DhcpQueueItem $page.Queue $again -Front
+        }
     }
     # A scope's read changes no group, unless it brought the scope's figures, and gives nothing more to read: only the
     # server's next read starts. Update-DhcpWork would look at every scope again for nothing, at each scope's arrival, and so
@@ -1970,7 +1976,8 @@ function Set-DhcpRow([object[]]$Rows) {
     # Rows read a while ago have the texts of then: the clock's next call works them out, a long list's too.
     $page.ClockTurn = 0
     if ($selected.Count -and $selected.Count -le 200) {
-        $kept = [System.Collections.Generic.HashSet[object]]::new($Rows)
+        # By reference: the rows' own hash codes are all the same, and a set of 65,000 would hold the window for 12 seconds.
+        $kept = [System.Collections.Generic.HashSet[object]]::new($Rows, [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
         # The rows gone, by address: an address is once in a scope.
         $gone = @{}
         foreach ($row in $selected) {
@@ -2114,7 +2121,11 @@ function Update-DhcpClock([datetime]$Now = [datetime]::Now) {
     # scope of more than 10,000 leases has them worked out on one call in five: 65,000 take 0.2 to 0.4 s of the window's
     # thread.
     $page = $script:DhcpPage
-    if (-not $page.Root -or -not $page.Shown -or $script:win.WindowState -eq 'Minimized') { return }
+    if (-not $page.Root -or -not $page.Shown -or $script:win.WindowState -eq 'Minimized') {
+        # The first call once it's in sight again works out a long list's too.
+        $page.ClockTurn = 0
+        return
+    }
     $model = Get-DhcpViewRow
     $leases = @(if ($model.Read) { $model.Read.Leases })
     if ($leases.Count -le 10000 -or $page.ClockTurn % 5 -eq 0) {
@@ -2354,6 +2365,8 @@ function Set-DhcpMode([string]$Mode) {
     Update-DhcpView
     # The filter box set both pages' Filter, but only the one that was shown was refreshed: this one is now.
     Update-PageFilter (Get-DhcpPageActive)
+    # The leases' grid may still have the rows it had when it was left: when they end is said as of now.
+    if ($leases) { $page.ClockTurn = 0; Update-DhcpClock }
     # The same scope's time, with this grid's rows in its tooltip.
     Show-DhcpTiming
 }
@@ -2480,11 +2493,10 @@ function Invoke-DhcpRefresh {
 function Invoke-DhcpScopeRefresh {
     # F5 and the scope's Actualiser: the scope shown is read again, its leases, reservations and figures, at the front of
     # its server's line: three calls to one server. What's on show stays until the answer is in. Everything is read instead
-    # (Invoke-DhcpRefresh) when no scope is shown, or when its server failed its last read: that one is to be asked again.
+    # (Invoke-DhcpRefresh) when no scope is shown, as when no server could be read.
     $page = $script:DhcpPage
     $scope = Get-DhcpSelectedScope
-    $server = if ($scope) { Get-DhcpServerCache $scope.Server }
-    if (-not $scope -or ($server -and $server.Problem)) { Invoke-DhcpRefresh; return }
+    if (-not $scope) { Invoke-DhcpRefresh; return }
     $key = Get-DhcpScopeKey $scope
     if ($page.Refreshing.ContainsKey($key)) { return }
     $page.Refreshing[$key] = $scope

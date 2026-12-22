@@ -262,10 +262,10 @@ Nothing is read in the background or at regular intervals.
 
 - **When the page opens**: the servers added and their scopes.
 - **When you choose a scope**, or search for a full IP address: that scope's leases and reservations. How many there are shows only once the scope is read.
-- **With Refresh** (F5), beside the scope's name: the leases, reservations and addresses in use of the scope shown. The rows and the selection stay in place while it's read. With no scope shown, or if its server couldn't be read, F5 reads everything.
+- **With Refresh** (F5), beside the scope's name: the leases, reservations and addresses in use of the scope shown. The rows and the selection stay in place while it's read. With no scope shown, F5 reads everything.
 - **With Refresh all** (Ctrl+F5), at the bottom left: the list of servers, the servers added and the scopes already read.
 
-Until then, Repère keeps what it read. **Expires** and "read 5 min ago" move with the time without reading anything; the tooltip of "read" gives the date and time of the read.
+Until then, Repère keeps what it read. **Expires** and "read 5 min ago" move with the time without reading anything; the tooltip of "read" gives the date and time of the read. A filter on **Expires** moves too: a lease ticked under "in 14 h" leaves it once it says "in 13 h".
 
 ### The Network (DHCP) card
 

@@ -2818,6 +2818,58 @@ Describe 'The page end to end, on the fake servers' {
             Should -Invoke Invoke-DhcpRefresh -Times 0 -Exactly
         }
 
+        It 'Reads a scope its failover partner gave once more from the partner alone, not from the server that just failed' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Start-TestLog
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.12.0'
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            $calls = @(Get-TestCall '10.0.12.0')
+            @($calls | Where-Object { $_ -match 'dhcp-01' }).Count | Should -Be 1 -Because 'it failed the read under way'
+            @($calls | Where-Object { $_ -match 'dhcp-02' }).Count | Should -Be 5 -Because 'the read under way, then F5''s with the statistics'
+            $read = Get-TestShownRead
+            $read.Problem | Should -BeNullOrEmpty
+            $read.From | Should -BeExactly 'dhcp-02.demo.local'
+            $read.Figures | Should -Not -BeNullOrEmpty
+            $script:DhcpPage.Refreshing.Count | Should -Be 0
+        }
+
+        It 'Asks nothing more of a scope whose read under way fails, and can be pressed again' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Start-TestLog
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01,dhcp-02'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.12.0'
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            @(Get-TestCall '10.0.12.0').Count | Should -Be 2 -Because 'each server of the pair is asked once'
+            (Get-TestShownRead).Problem | Should -Not -BeNullOrEmpty
+            $script:DhcpPage.Refreshing.Count | Should -Be 0
+            $script:Root.FindName('dhcp_refresh_scope').IsEnabled | Should -BeTrue
+            Remove-Item Env:\REPERE_FAKEAD_DHCP_UNREACHABLE
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            (Get-TestShownRead).Problem | Should -BeNullOrEmpty
+        }
+
+        It 'Keeps a row selected among 60,000 without holding the window' {
+            # The rows compared by their own hash codes, all the same, took 12 seconds; by reference, milliseconds.
+            $page = $script:DhcpPage
+            $page.Selected = 'dhcp-nord.nord.demo.local|172.21.0.0'
+            $sample = New-TestLeaseRow '172.21.0.1' 'poste-1' '02-21-00-00-00-01'
+            $make = { [object[]]@(foreach ($i in 1..60000) { $row = $sample.PSObject.Copy(); $row.IPAddress = "172.21.$($i -shr 8).$($i -band 255)"; $row }) }
+            Set-DhcpRow (& $make)
+            $grid = $script:Root.FindName('dhcp_grid')
+            $grid.SelectedItem = $page.Leases.Rows[5]
+            $new = & $make
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            Set-DhcpRow $new
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 4
+            [object]::ReferenceEquals($grid.SelectedItem, $new[5]) | Should -BeTrue
+        }
+
         It 'Asks a scope''s read that still waits for the figures too: one read' {
             Enter-DhcpPage
             Wait-DhcpPage
@@ -2844,7 +2896,7 @@ Describe 'The page end to end, on the fake servers' {
             Should -Invoke Invoke-DhcpRefresh -Times 0 -Exactly
         }
 
-        It 'Reads everything when no scope is shown, or when its server failed its last read' {
+        It 'Reads everything when no scope is shown' {
             Mock Invoke-DhcpRefresh {}
             # Nothing read yet.
             Invoke-DhcpScopeRefresh
@@ -2861,15 +2913,6 @@ Describe 'The page end to end, on the fake servers' {
             Wait-DhcpPage
             Invoke-DhcpScopeRefresh
             Should -Invoke Invoke-DhcpRefresh -Times 3 -Exactly
-            # The server of the scope shown.
-            Reset-DhcpPage
-            Enter-DhcpPage
-            Wait-DhcpPage
-            $failed = (Get-DhcpServerCache 'dhcp-01.demo.local').PSObject.Copy()
-            $failed.Problem = 'le serveur ne répond pas'
-            Set-DhcpServerCache $failed
-            Invoke-DhcpScopeRefresh
-            Should -Invoke Invoke-DhcpRefresh -Times 4 -Exactly
             $script:DhcpPage.Refreshing.Count | Should -Be 0
         }
 
@@ -3075,6 +3118,31 @@ Describe 'The page end to end, on the fake servers' {
                 [object]::ReferenceEquals((Get-TestLease '10.0.1.14'), $row) | Should -BeTrue -Because 'the scope isn''t read again'
                 $row.ExpiresText | Should -Match $case.Said
             }
+        }
+
+        It 'Says when the leases left in their grid end as of now, back from Réservations' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            $postes = $script:DhcpPage.Selected
+            $row = Get-TestLease '10.0.1.14'
+            Set-DhcpMode 'Reservations'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+            Wait-DhcpPage
+            Select-DhcpScope $postes
+            Wait-DhcpPage
+            $row.ExpiresText = 'périmé'
+            Set-DhcpMode 'Leases'
+            [object]::ReferenceEquals((Get-TestLease '10.0.1.14'), $row) | Should -BeTrue -Because 'the grid still has it'
+            $row.ExpiresText | Should -Match '^dans 1[34] h$'
+        }
+
+        It 'Works out a long list on the first call after the window was minimized' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            $script:DhcpPage.ClockTurn = 1
+            $script:win.WindowState = 'Minimized'
+            Update-DhcpClock
+            $script:DhcpPage.ClockTurn | Should -Be 0
         }
 
         It 'Works out more than 10,000 leases on one call in five, the first after the grid is given rows' {
