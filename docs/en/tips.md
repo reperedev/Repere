@@ -17,7 +17,7 @@
 | find out what an icon does | Hover over it. They're listed for [computers](computers.md#the-action-bar) and [users](users.md#the-action-bar). |
 | find out why a value is orange | Hover over it. |
 | filter a column, or choose the columns | Right-click a header. |
-| move a column | Drag its header (Computers page). |
+| move a column | Drag its header. |
 | read each computer's result after an action | Hover over the notification, at the bottom. |
 
 ### For computers

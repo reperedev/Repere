@@ -76,6 +76,12 @@ Describe 'ConvertFrom-QuserOutput' {
         Format-SessionAbout @(ConvertFrom-QuserOutput $german)[1] | Should -BeExactly 'déconnectée, inactive depuis 1 h 5 min, ouverte le 16.11.2026 16:20'
     }
 
+    It 'Says the state in Repère''s language, whatever Windows''' {
+        foreach ($output in $script:French, $script:English) {
+            @(ConvertFrom-QuserOutput $output | ForEach-Object StateText) | Should -Be @('Active', 'Déconnectée')
+        }
+    }
+
     It 'Keeps a logon name with a space' {
         $sessions = @(ConvertFrom-QuserOutput @(
             ' Jean Dupont           console             1  Actif           12  17/11/2026 07:58'

@@ -96,7 +96,7 @@ In a column's filter, type a text and leave everything it finds checked: the fil
 
 ### Choose the columns
 
-**Columns** shows or hides columns. Right-clicking a header gives the same choice. **Reset columns** goes back to the original ones. On the Computers page, drag a header to move its column.
+**Columns** shows or hides columns. Right-clicking a header gives the same choice. **Reset columns** goes back to the original ones. Drag a header to move its column.
 
 ![The Columns menu, where the columns shown are checked](images/colonnes.png)
 

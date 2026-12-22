@@ -4226,7 +4226,7 @@ function Test-ShadowSession {
         $question = (Get-DialogPart $dialog 'shadow_question').Current.Name
         if ($question -ne '2 sessions sont ouvertes sur ORD-01 :') { $problems.Add("the question is '$question'") }
         $rows = @(Get-DialogRow $dialog)
-        if ($rows.Count -ne 2 -or $rows[0] -notlike 'accueil | console | 1 | Actif | 12 | *' -or $rows[1] -notlike 'jebertrand | * | 3 | Déco | 1:05 | *') { $problems.Add("rows: $($rows -join ' // ')") }
+        if ($rows.Count -ne 2 -or $rows[0] -notlike 'accueil | console | 1 | Active | 12 | *' -or $rows[1] -notlike 'jebertrand | * | 3 | Déconnectée | 1:05 | *') { $problems.Add("rows: $($rows -join ' // ')") }
         $queries = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'quser')
         if ($queries.Count -ne 1 -or $queries[0].Server -ne 'ord-01.demo.local') { $problems.Add("quser queries: $(($queries | ForEach-Object Server) -join ', ')") }
         if (-not (Get-DialogPart $dialog 'shadow_ok').Current.IsEnabled) { $problems.Add('Prendre la main is disabled for the active session') }

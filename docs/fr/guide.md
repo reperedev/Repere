@@ -96,7 +96,7 @@ Dans le filtre d'une colonne, tapez un texte et laissez coché tout ce qui est t
 
 ### Choisir les colonnes
 
-**Colonnes** montre ou cache des colonnes. Un clic droit sur un en-tête donne le même choix. **Réinitialiser les colonnes** revient au départ. Sur la page Ordinateurs, glissez un en-tête pour déplacer sa colonne.
+**Colonnes** montre ou cache des colonnes. Un clic droit sur un en-tête donne le même choix. **Réinitialiser les colonnes** revient au départ. Glissez un en-tête pour déplacer sa colonne.
 
 ![Le menu Colonnes, où les colonnes affichées sont cochées](images/colonnes.png)
 

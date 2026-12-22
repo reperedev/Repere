@@ -61,6 +61,7 @@
 ![A new password for Luc Lefebvre](images/reinitialiser.png)
 
 - The person will have to change a generated password at their next logon.
+- If the account's password never expires, only **Other** is available.
 - If the account is locked out, **Also unlock the account** is already checked.
 - Repère warns you if the account has expired or is disabled: a new password won't be enough.
 - The number of words, or a password that's always the same, is set in [Settings](settings.md#passwords).

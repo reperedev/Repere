@@ -61,6 +61,7 @@
 ![Nouveau mot de passe pour Luc Lefebvre](images/reinitialiser.png)
 
 - La personne devra changer un mot de passe généré à sa prochaine connexion.
+- Si le mot de passe du compte n'expire jamais, seul **Autre** est offert.
 - Si le compte est verrouillé, **Déverrouiller aussi le compte** est déjà coché.
 - Repère prévient si le compte est expiré ou désactivé : un nouveau mot de passe ne suffira pas.
 - Le nombre de mots, ou un mot de passe toujours identique, se choisit dans les [Paramètres](parametres.md#mots-de-passe).

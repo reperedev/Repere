@@ -128,7 +128,7 @@ Il faut être administrateur de l'ordinateur.
 
 1. Sélectionnez l'ordinateur, puis cliquez la flèche et **Prendre la main…**
 2. Choisissez la session de la personne.
-3. Pour agir à sa place, cochez **Contrôler la souris et le clavier (sinon, voir seulement)**.
+3. Pour regarder sans agir, décochez **Contrôler la souris et le clavier (sinon, voir seulement)**.
 4. Cliquez **Prendre la main**. La personne doit accepter.
 
 ![Prendre la main sur un ordinateur où deux sessions sont ouvertes](images/prendre-la-main.png)

@@ -128,7 +128,7 @@ You need to be an administrator of the computer.
 
 1. Select the computer, then click the arrow and **Take control…**
 2. Choose the person's session.
-3. To act for them, check **Control the mouse and keyboard (otherwise, view only)**.
+3. To watch without acting, uncheck **Control the mouse and keyboard (otherwise, view only)**.
 4. Click **Take control**. The person has to accept.
 
 ![Taking control of a computer with two open sessions](images/prendre-la-main.png)

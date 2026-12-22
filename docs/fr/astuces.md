@@ -17,7 +17,7 @@
 | savoir ce que fait une icône | Pointez-la. Elles sont détaillées pour les [ordinateurs](ordinateurs.md#la-barre-dactions) et les [utilisateurs](utilisateurs.md#la-barre-dactions). |
 | savoir pourquoi une valeur est en orange | Pointez-la. |
 | filtrer une colonne, ou choisir les colonnes | Clic droit sur un en-tête. |
-| déplacer une colonne | Glissez son en-tête (page Ordinateurs). |
+| déplacer une colonne | Glissez son en-tête. |
 | lire le résultat de chaque ordinateur après une action | Pointez la notification, en bas. |
 
 ### Pour les ordinateurs

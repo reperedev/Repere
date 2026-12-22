@@ -120,9 +120,12 @@ $script:SettingsShortcuts = @(
     ,@((Tr 'Ordinateurs'), (Tr 'Alt+Entrée'), (Tr 'Propriétés…'))
     ,@((Tr 'Ordinateurs'), 'Alt+↑, Alt+↓', (Tr "Déplacer une action d'Accès rapide, en haut du clic droit"))
     ,@((Tr 'Utilisateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
-    # The DHCP page's own keys (Invoke-DhcpKey and the grids in DhcpPage.ps1): F5 reads the scope shown again, Ctrl+F5
-    # everything, and Ctrl+C copies IP addresses where the other pages copy names.
+    # The DHCP page's own keys (Invoke-DhcpKey, Invoke-DhcpRailKey, its splitter and the grids in DhcpPage.ps1): F5 reads
+    # the scope shown again, Ctrl+F5 everything, and Ctrl+C copies IP addresses where the other pages copy names.
     ,@('DHCP', 'Ctrl+F', (Tr 'Aller au champ de recherche'))
+    ,@('DHCP', (Tr 'Entrée (champ de recherche)'), (Tr 'Ouvrir la première étendue trouvée, ou aller à la ligne de l''adresse'))
+    ,@('DHCP', (Tr '↓ ↑ (liste des serveurs)'), (Tr 'Parcourir les serveurs et les étendues'))
+    ,@('DHCP', (Tr '← → (bord de la liste)'), (Tr 'Changer la largeur de la liste'))
     ,@('DHCP', 'Ctrl+C', (Tr 'Copier les adresses IP sélectionnées'))
     ,@('DHCP', 'F5', (Tr 'Lire de nouveau l''étendue affichée'))
     ,@('DHCP', 'Ctrl+F5', (Tr 'Tout actualiser'))
