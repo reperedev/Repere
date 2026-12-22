@@ -433,6 +433,20 @@ function Get-DhcpStateText([string]$State) {
     }
 }
 
+function Get-DhcpFailoverText([string]$State) {
+    # What a scope's subtitle says of its failover relationship, in the state the server asked gives it (from its own point
+    # of view): nothing when it's Normal, or not said; words for the states that call for someone to look; any other, which
+    # passes by itself or that this version doesn't know, as the server gives it, shown as a name is.
+    switch ($State) {
+        '' { '' }
+        'Normal' { '' }
+        'CommunicationInterrupted' { Tr 'communication interrompue' }
+        'PartnerDown' { Tr 'partenaire arrêté' }
+        'PotentialConflict' { Tr 'conflit possible' }
+        default { ConvertTo-DhcpShownName $State 64 }
+    }
+}
+
 function Format-DhcpExpiry($Date, [datetime]$Now = [datetime]::Now) {
     # When a lease expires, the way the grid says it: « dans 14 h », « dans 6 jours », « il y a 3 mois », and « jamais » for
     # none (a reservation's lease has no end). A day or more apart is counted in calendar days, as Format-Age says the last

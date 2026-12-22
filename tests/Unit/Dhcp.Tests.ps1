@@ -22,7 +22,7 @@ BeforeAll {
 
     function Reset-Dhcp {
         # As Repère starts: the fake server as it is by default, nothing kept, no module path (a test sets its own).
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'STOPPED', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN', 'FAILOVER') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         $env:REPERE_FAKEAD_LOG = $null
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
@@ -217,6 +217,15 @@ Describe 'When a lease ends' {
         @{ State = 'Quelque'; Expected = 'Quelque' }
     ) {
         Get-DhcpStateText $State | Should -BeExactly $Expected
+    }
+
+    It 'Get-DhcpFailoverText: nothing for Normal, words for the states to look at, else the server''s own word' -ForEach @(
+        @{ State = ''; Expected = '' }, @{ State = 'Normal'; Expected = '' }
+        @{ State = 'CommunicationInterrupted'; Expected = 'communication interrompue' }, @{ State = 'PartnerDown'; Expected = 'partenaire arrêté' }
+        @{ State = 'PotentialConflict'; Expected = 'conflit possible' }, @{ State = 'RecoverWait'; Expected = 'RecoverWait' }
+        @{ State = "Autre$([char]0x202E)"; Expected = "Autre$([char]0xFFFD)" }
+    ) {
+        Get-DhcpFailoverText $State | Should -BeExactly $Expected
     }
 }
 
@@ -1017,6 +1026,12 @@ Describe 'The fake DhcpServer module' {
         @($one.ScopeId).Count | Should -Be 4
         $one.ScopeId[0] | Should -BeOfType ([System.Net.IPAddress])
         # A server with none answers nothing, as a Windows Server 2022's does; it doesn't throw.
+        @(Get-DhcpServerv4Failover -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop).Count | Should -Be 0
+    }
+
+    It 'REPERE_FAKEAD_DHCP_FAILOVER: the state both partners give, instead of Normal' {
+        $env:REPERE_FAKEAD_DHCP_FAILOVER = 'PartnerDown'
+        foreach ($server in 'dhcp-01.demo.local', 'dhcp-02.demo.local') { (Get-DhcpServerv4Failover -ComputerName $server).State | Should -BeExactly 'PartnerDown' }
         @(Get-DhcpServerv4Failover -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop).Count | Should -Be 0
     }
 

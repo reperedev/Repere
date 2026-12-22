@@ -18,7 +18,8 @@
 #
 # The search narrows the rail to the scopes and the servers that have the text (Get-DhcpRailView), from what was read of the
 # servers: it reads no lease. A full address also shows the scope that holds it (Set-DhcpAddressScope). A lease is looked for
-# on the right, in the scope shown, with Filtrer les résultats (ConvertTo-DhcpFilterText).
+# on the right, in the scope shown, with Filtrer les résultats (ConvertTo-DhcpFilterText), which a button under the box
+# fills when the rail finds nothing (Get-DhcpFindFilterText).
 #
 # Ctrl+F, F5, Échap and Ctrl+C are the pages' keys (SearchPage.ps1's), F5 reading the scope shown again and Ctrl+F5
 # everything. The rail's edge is dragged to widen or narrow it (Initialize-DhcpRailSize).
@@ -400,6 +401,15 @@ $script:DhcpPageXamlTemplate = @'
             </Border>
             <!-- What a search didn't find, or couldn't look in (Update-DhcpFindNote). -->
             <TextBlock x:Name="dhcp_find_note" DockPanel.Dock="Top" Style="{StaticResource Txt.Muted}" FontSize="12" TextWrapping="Wrap" Margin="4,0,4,6" Visibility="Collapsed"/>
+            <!-- Nothing found, and the scope shown has rows: the same text, looked for in them. A Grid around the text, which
+                 wraps in the rail's width. -->
+            <Button x:Name="dhcp_find_filter" DockPanel.Dock="Top" Margin="0,0,0,8" Visibility="Collapsed">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                {{icon:filter:14}}
+                <TextBlock x:Name="dhcp_find_filter_text" Grid.Column="1" Margin="8,0,0,0" TextWrapping="Wrap"/>
+              </Grid>
+            </Button>
             <!-- Above the servers, out of their scroll: in sight however many there are. -->
             <Button x:Name="dhcp_servers" DockPanel.Dock="Top" Height="{DynamicResource R.ControlHeight}" Margin="0,2,0,10" Visibility="Collapsed"
                     ToolTip="Choisir les serveurs DHCP de l'AD à lire">
@@ -867,6 +877,17 @@ function Get-DhcpFindText {
         elseif ($names.Count) { (Tr '{0} n''ont pas pu être lus.') -f (Join-DhcpName $names) }
     )
     $said -join ' '
+}
+
+function Get-DhcpFindFilterText {
+    # What the button under the search box says, or nothing when there's no button. The rail's search reads no lease: a text it
+    # finds nowhere ($Found) may be a lease's name or MAC in the scope shown, which the button looks for there. Not for a
+    # full address, whose note says that no scope holds it; not while a server is still to come ($Reading), as it may be
+    # found there; nor without rows to look in ($Scope, the scope shown, and $Rows, how many its read gave the grid shown).
+    # The scope's name and the text are cut short here only: the filter gets the text whole.
+    param([string]$Query, [bool]$Found, [bool]$Reading, $Scope, [int]$Rows)
+    if (-not $Query -or $Found -or $Reading -or -not $Scope -or -not $Rows -or (Test-DhcpWholeAddress $Query)) { return '' }
+    (Tr 'Filtrer {0} sur « {1} »') -f (Limit-DhcpText $Scope.Name 40), (Limit-DhcpText $Query 30)
 }
 
 function Get-DhcpNoFqdnText {
@@ -1412,15 +1433,23 @@ function Get-DhcpBlockElement($Block) {
 }
 
 function Update-DhcpFindNote([object[]]$View = @()) {
-    # The line under the search box (Get-DhcpFindText), from the rail as it's drawn. A server that couldn't be read is named
-    # when the search hides it: in sight, its block says why.
+    # What's under the search box: the line (Get-DhcpFindText), from the rail as it's drawn, and the button that looks for the
+    # text in the scope shown (Get-DhcpFindFilterText). Both are worked out at each redraw of the rail, which every change of
+    # the search, of the scope chosen and every read brings. A server that couldn't be read is named when the search hides
+    # it: in sight, its block says why.
     $page = $script:DhcpPage
     $hidden = @($View | Where-Object { $_.Warn -and -not $_.Shown } | ForEach-Object { $_.Id })
     $failed = @($page.Groups | Where-Object { $_.Id -in $hidden } | ForEach-Object { $_.Servers } | ForEach-Object { Get-DhcpDistinctName $_ $script:DhcpPage.Servers })
-    $text = Get-DhcpFindText $page.Query ([bool]@($View | Where-Object { $_.Shown }).Count) (Test-DhcpReadPending) $failed
+    $found = [bool]@($View | Where-Object { $_.Shown }).Count
+    $reading = Test-DhcpReadPending
+    $text = Get-DhcpFindText $page.Query $found $reading $failed
     $note = $page.Root.FindName('dhcp_find_note')
     $note.Text = $text
     $note.Visibility = ConvertTo-Visibility ([bool]$text)
+    $model = Get-DhcpViewRow
+    $offer = Get-DhcpFindFilterText $page.Query $found $reading $model.Scope $model.Rows.Count
+    $page.Root.FindName('dhcp_find_filter_text').Text = $offer
+    $page.Root.FindName('dhcp_find_filter').Visibility = ConvertTo-Visibility ([bool]$offer)
 }
 
 function Update-DhcpRail {
@@ -1748,6 +1777,11 @@ function Update-DhcpGrid {
         $title.Text = $scope.Name
         $servers = if ($scope.Partner) { "$(Get-DhcpDistinctName $scope.Server $script:DhcpPage.Servers) ⇄ $(Get-DhcpDistinctName $scope.Partner $script:DhcpPage.Servers)" } else { Get-DhcpDistinctName $scope.Server $script:DhcpPage.Servers }
         $subtitle.Text = @($scope.Prefix, $scope.Range, ((Tr 'bail : {0}') -f $scope.DurationText), $servers) -join ' · '
+        # The failover's state as the server the scope is listed from gave it when it was last read, unless it's Normal.
+        $read = Get-DhcpServerCache $scope.Server
+        $relation = if ($read) { @($read.Failover | Where-Object { $scope.ScopeId -in $_.ScopeIds }) | Select-Object -First 1 }
+        $state = if ($relation) { Get-DhcpFailoverText $relation.State }
+        if ($state) { $subtitle.Text += ' · ' + ((Tr 'basculement : {0}') -f $state) }
     }
     else {
         $title.Text = 'DHCP'
@@ -2387,6 +2421,18 @@ function Clear-DhcpSearch {
     Start-DhcpSearch
 }
 
+function Open-DhcpFindFilter {
+    # The button under the search box: what the rail didn't find is looked for in the rows of the scope shown. The filter
+    # gets the whole text searched, the search ends as with Échap, and the keys go to the filter box. Nothing is read.
+    $page = $script:DhcpPage
+    $text = $page.Query
+    Clear-DhcpSearch
+    $filter = $page.Root.FindName('dhcp_filter')
+    $filter.Text = $text
+    $filter.CaretIndex = $filter.Text.Length
+    $null = $filter.Focus()
+}
+
 function Invoke-DhcpRefresh {
     # Tout actualiser: everything is read again, in the order the page needs it: the list of servers, then the servers added,
     # then the scopes whose leases were read before (what was on show comes back, not every scope). What was kept is
@@ -2624,9 +2670,9 @@ function Set-DhcpSpokenName($Root) {
     [System.Windows.Automation.AutomationProperties]::SetName($Root.FindName('dhcp_grid'), (Tr 'Baux'))
     [System.Windows.Automation.AutomationProperties]::SetName($Root.FindName('dhcpr_grid'), (Tr 'Réservations'))
     # The buttons made of an icon and a text have no name of their own for a screen reader: their text is, as it changes.
-    foreach ($id in 'dhcp_refresh', 'dhcp_refresh_scope', 'dhcp_message_refresh', 'dhcp_servers', 'dhcp_open', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters') {
+    foreach ($id in 'dhcp_refresh', 'dhcp_refresh_scope', 'dhcp_message_refresh', 'dhcp_servers', 'dhcp_find_filter', 'dhcp_open', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters') {
         $button = $Root.FindName($id)
-        $text = @($button.Content.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] -and $_.Text })[-1]
+        $text = @($button.Content.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] })[-1]
         $binding = [System.Windows.Data.Binding]::new('Text')
         $binding.Source = $text
         $null = $button.SetBinding([System.Windows.Automation.AutomationProperties]::NameProperty, $binding)
@@ -2705,6 +2751,7 @@ function Initialize-DhcpPage($HostControl) {
         if ($e.Key -eq [System.Windows.Input.Key]::Escape -and $box.Text) { $e.Handled = $true; Clear-DhcpSearch }
     })
     $root.FindName('dhcp_query_clear').Add_Click({ Clear-DhcpSearch })
+    $root.FindName('dhcp_find_filter').Add_Click({ Open-DhcpFindFilter })
     # The filter box narrows both grids' rows (each has the text as its Filter); a long list waits for a pause in the typing.
     $root.FindName('dhcp_filter').Add_TextChanged({
         param($box)

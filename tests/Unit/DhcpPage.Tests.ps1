@@ -53,7 +53,7 @@ BeforeAll {
     function Reset-DhcpPage {
         # As the tab is before its first read: the fake servers as they are by default, nothing kept (in the cache, in the
         # page, in parametres.json, which is a file of the test's own).
-        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+        foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN', 'FAILOVER') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
         Remove-Item Env:\REPERE_FAKEAD_LOG -ErrorAction Ignore
         Clear-DhcpCache
         $script:DhcpModuleFound = $false
@@ -142,7 +142,7 @@ AfterAll {
     # its own state: it runs here, where the page is.
     [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
     foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.ViewTimer, $script:DhcpPage.ClockTimer) { if ($timer) { $timer.Stop() } }
-    foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
+    foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN', 'FAILOVER') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
     Clear-DhcpCache
     Remove-Module FakeDhcp -Force -ErrorAction Ignore
     if ($script:DhcpReadPool) { $script:DhcpReadPool.Dispose(); $script:DhcpReadPool = $null }
@@ -445,6 +445,24 @@ Describe 'What the rail''s search finds' {
         Get-DhcpFindText 'postes' $true $false @('DHCP-03') | Should -BeExactly 'DHCP-03 n''a pas pu être lu.'
         Get-DhcpFindText 'zzz' $false $false @('DHCP-02', 'DHCP-03') | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « zzz ». DHCP-02 et DHCP-03 n''ont pas pu être lus.'
         Get-DhcpFindText '' $true $false @('DHCP-03') | Should -BeExactly '' -Because 'without a search, its block says it'
+    }
+
+    It 'Offers to filter the scope shown for a text that is no full address, found nowhere once all is read, when it has rows' {
+        Get-DhcpFindFilterText 'ORD-01' $false $false $script:Wide 17 | Should -BeExactly 'Filtrer Wi-Fi invités sur « ORD-01 »'
+        Get-DhcpFindFilterText '' $false $false $script:Wide 17 | Should -BeExactly '' -Because 'no search'
+        Get-DhcpFindFilterText 'ORD-01' $true $false $script:Wide 17 | Should -BeExactly '' -Because 'the rail shows what it found'
+        Get-DhcpFindFilterText 'ORD-01' $false $true $script:Wide 17 | Should -BeExactly '' -Because 'a server still to come may have it'
+        Get-DhcpFindFilterText 'ORD-01' $false $false $null 0 | Should -BeExactly '' -Because 'no scope is shown'
+        Get-DhcpFindFilterText 'ORD-01' $false $false $script:Wide 0 | Should -BeExactly '' -Because 'there is no row to filter'
+        Get-DhcpFindFilterText '192.168.50.7' $false $false $script:Wide 17 | Should -BeExactly '' -Because 'a full address: the note says no scope holds it'
+    }
+
+    It 'Cuts the scope''s name to 40 characters and the text to 30 in the button, and takes braces and _ as they are' {
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.9.0' ("{0} _a`r`n{" + 'N' * 300)
+        $query = '{1}_{' + 'q' * 60
+        $said = Get-DhcpFindFilterText $query $false $false $scope 3
+        $said | Should -BeExactly ('Filtrer {0} sur « {1} »' -f ($scope.Name.Substring(0, 39) + '…'), ($query.Substring(0, 29) + '…'))
+        $said | Should -Not -Match '[\r\n]'
     }
 }
 
@@ -840,7 +858,7 @@ Describe 'The page built offscreen' {
     AfterEach { Reset-DhcpPage }
 
     It 'Has the controls the window, the keys and the UI tests name' -ForEach @(
-        'dhcp_main', 'dhcp_message', 'dhcp_message_text', 'dhcp_message_refresh', 'dhcp_query', 'dhcp_query_clear', 'dhcp_find_note', 'dhcp_rail', 'dhcp_rail_footer', 'dhcp_refresh',
+        'dhcp_main', 'dhcp_message', 'dhcp_message_text', 'dhcp_message_refresh', 'dhcp_query', 'dhcp_query_clear', 'dhcp_find_note', 'dhcp_find_filter', 'dhcp_find_filter_text', 'dhcp_rail', 'dhcp_rail_footer', 'dhcp_refresh',
         'dhcp_title', 'dhcp_refresh_scope', 'dhcp_subtitle', 'dhcp_selection', 'dhcp_usage', 'dhcp_usage_text', 'dhcp_usage_free', 'dhcp_usage_bar', 'dhcp_usage_fill', 'dhcp_usage_rest',
         'dhcp_mode_leases', 'dhcp_mode_reservations', 'dhcp_open', 'dhcp_copy', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters',
         'dhcp_filter', 'dhcp_grid', 'dhcpr_grid', 'dhcp_empty', 'dhcp_empty_text', 'dhcp_count', 'dhcp_time', 'dhcpr_time',
@@ -1425,12 +1443,137 @@ Describe 'The page end to end, on the fake servers' {
         $note = $script:Root.FindName('dhcp_find_note')
         $note.Visibility | Should -Be 'Visible'
         $note.Text | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « ord-01 ». DHCP-03 n''a pas pu être lu.'
+        $button = $script:Root.FindName('dhcp_find_filter')
+        $button.Visibility | Should -Be 'Visible'
+        $script:Root.FindName('dhcp_find_filter_text').Text | Should -BeExactly 'Filtrer Postes sur « ord-01 »'
+        [System.Windows.Automation.AutomationProperties]::GetName($button) | Should -BeExactly 'Filtrer Postes sur « ord-01 »'
         $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
         @(Get-RowName).Count | Should -Be 17
         Clear-DhcpSearch
         $script:DhcpPage.Query | Should -Be ''
         $note.Visibility | Should -Be 'Collapsed'
+        $button.Visibility | Should -Be 'Collapsed'
         @(Get-RailShown).Count | Should -Be 9
+    }
+
+    It 'Takes the button that filters the scope shown away as soon as one of its conditions stops holding' {
+        $button = $script:Root.FindName('dhcp_find_filter')
+        $label = $script:Root.FindName('dhcp_find_filter_text')
+        Enter-DhcpPage
+        Set-TestSearch 'ord-01'
+        $button.Visibility | Should -Be 'Collapsed' -Because 'the servers are still being read'
+        Wait-DhcpPage
+        $button.Visibility | Should -Be 'Visible' -Because 'the reads that came in draw it'
+        Set-TestSearch 'imprimantes'
+        $button.Visibility | Should -Be 'Collapsed' -Because 'the rail finds it'
+        Set-TestSearch '192.168.250.7'
+        $button.Visibility | Should -Be 'Collapsed' -Because 'a full address'
+        Set-TestSearch 'ord-01'
+        $button.Visibility | Should -Be 'Visible'
+        Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+        $button.Visibility | Should -Be 'Collapsed' -Because 'the scope chosen isn''t read yet'
+        Wait-DhcpPage
+        $label.Text | Should -BeExactly 'Filtrer Wi-Fi invités sur « ord-01 »'
+        $button.Visibility | Should -Be 'Visible'
+        Select-DhcpScope 'dhcp-nord.nord.demo.local|10.0.22.0'
+        Wait-DhcpPage
+        $button.Visibility | Should -Be 'Collapsed' -Because 'a scope that is off has no row'
+        Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+        $button.Visibility | Should -Be 'Visible'
+        # The rows of the grid shown are the ones the filter looks in.
+        (Get-DhcpScopeRead (Get-DhcpSelectedScope)).Reservations = @()
+        $script:DhcpPage.ReadVersion++
+        Set-DhcpMode 'Reservations'
+        $button.Visibility | Should -Be 'Collapsed' -Because 'no reservation to filter'
+        Set-DhcpMode 'Leases'
+        $button.Visibility | Should -Be 'Visible'
+        Clear-DhcpCache 'dhcp-nord.nord.demo.local'
+        Update-DhcpView
+        $button.Visibility | Should -Be 'Collapsed' -Because 'a server is still to be read'
+    }
+
+    It 'A click on that button gives the filter the whole text, ends the search as Échap does, takes the keys there and reads nothing' {
+        $button = $script:Root.FindName('dhcp_find_filter')
+        $filter = $script:Root.FindName('dhcp_filter')
+        Enter-DhcpPage
+        Wait-DhcpPage
+        Switch-DhcpFold 'dhcp-nord.nord.demo.local'
+        $rail = @(Get-RailShown)
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+        # The page is in no window, so no control has the keyboard: Focus() then only marks the one asked for as its focus
+        # scope's, when none is marked.
+        $focusScope = [System.Windows.Input.FocusManager]::GetFocusScope($filter)
+        $long = 'poste-{0}_' + 'z' * 60
+        foreach ($typed in '  ord-01  ', $long) {
+            Set-TestSearch $typed
+            $button.Visibility | Should -Be 'Visible'
+            [System.Windows.Input.FocusManager]::SetFocusedElement($focusScope, $null)
+            $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+            $filter.Text | Should -BeExactly $typed.Trim()
+            [object]::ReferenceEquals([System.Windows.Input.FocusManager]::GetFocusedElement($focusScope), $filter) | Should -BeTrue -Because 'the keys go to the filter box'
+            $script:Root.FindName('dhcp_query').Text | Should -Be ''
+            $script:DhcpPage.Query | Should -Be ''
+            $button.Visibility | Should -Be 'Collapsed'
+            $script:Root.FindName('dhcp_find_note').Visibility | Should -Be 'Collapsed'
+            Get-RailShown | Should -Be $rail -Because 'the rail is back, with the server folded before the search'
+            if ($typed -ne $long) { @(Get-RowName) | Should -Be 'ORD-01' }
+        }
+        [System.Windows.Input.FocusManager]::SetFocusedElement($focusScope, $null)
+        Wait-DhcpPage
+        Test-Path $env:REPERE_FAKEAD_DHCP_LOG | Should -BeFalse -Because 'no server is asked anything'
+    }
+
+    It 'Wraps that button within the rail at its narrowest, whatever the scope is called' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $scope = Get-DhcpSelectedScope
+        $scope.Name = ConvertTo-DhcpShownName ("{0} _a`r`n{" + 'W' * 300)
+        $script:DhcpPage.ReadVersion++
+        Update-DhcpView
+        Set-TestSearch ('@' * 60)
+        $button = $script:Root.FindName('dhcp_find_filter')
+        $label = $script:Root.FindName('dhcp_find_filter_text')
+        $button.Visibility | Should -Be 'Visible'
+        [System.Windows.Automation.AutomationProperties]::GetName($button) | Should -BeExactly $label.Text
+        $column = $script:Root.FindName('dhcp_rail_column')
+        $getRight = { param($control) $control.TransformToAncestor($script:Root).Transform([System.Windows.Point]::new($control.ActualWidth, 0)).X }
+        try {
+            $column.Width = [System.Windows.GridLength]::new($script:DhcpRailSize.Least)
+            # The widest padding a button has (Aérée), which the theme gives and these tests don't load.
+            $script:Root.Resources['R.ButtonPadding'] = [System.Windows.Thickness]::new(12, 9, 12, 9)
+            $size = [System.Windows.Size]::new(1122 - 32, 700)
+            $script:Root.Measure($size)
+            $script:Root.Arrange([System.Windows.Rect]::new($size))
+            $script:Root.UpdateLayout()
+            $column.ActualWidth | Should -Be $script:DhcpRailSize.Least
+            & $getRight $button | Should -BeLessOrEqual ((& $getRight $script:Root.FindName('dhcp_rail_scroll')) + 1)
+            & $getRight $label | Should -BeLessOrEqual (& $getRight $button)
+            $label.ActualHeight | Should -BeGreaterThan 40 -Because 'the text wraps on several lines'
+            $button.ActualHeight | Should -BeGreaterThan $label.ActualHeight -Because 'it grows with its text'
+        }
+        finally {
+            $script:Root.Resources.Remove('R.ButtonPadding')
+            $column.Width = [System.Windows.GridLength]::new($script:DhcpRailSize.Default)
+        }
+    }
+
+    It 'Says in the subtitle and its tooltip the state of the failover, when it isn''t Normal' -ForEach @(
+        @{ State = 'Normal'; Said = '' }
+        @{ State = 'CommunicationInterrupted'; Said = ' · basculement : communication interrompue' }
+        @{ State = 'PartnerDown'; Said = ' · basculement : partenaire arrêté' }
+        @{ State = 'PotentialConflict'; Said = ' · basculement : conflit possible' }
+        @{ State = 'RecoverWait'; Said = ' · basculement : RecoverWait' }
+    ) {
+        $env:REPERE_FAKEAD_DHCP_FAILOVER = $State
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $subtitle = $script:Root.FindName('dhcp_subtitle')
+        $subtitle.Text | Should -Match "^10\.0\.1\.0/24 · .+ · bail : 8 jours · DHCP-01 ⇄ DHCP-02$Said$"
+        $subtitle.ToolTip | Should -BeExactly $subtitle.Text
+        # A scope of a server without failover says nothing of it.
+        Select-DhcpScope 'dhcp-nord.nord.demo.local|10.0.2.0'
+        Wait-DhcpPage
+        $subtitle.Text | Should -Match ' · DHCP-NORD$'
     }
 
     It 'Clicking a scope during a search shows it without the filter, and keeps the search' {
