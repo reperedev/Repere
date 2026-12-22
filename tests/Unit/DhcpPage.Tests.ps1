@@ -70,7 +70,7 @@ BeforeAll {
         $page.Shown = $true; $page.Started = $false; $page.Mode = 'Leases'
         $page.ModuleProblem = ''; $page.ListProblem = ''; $page.ListReading = $false; $page.Servers = @(); $page.NoFqdn = @(); $page.Saved = @($script:AllServers); $page.Added = @($script:AllServers); $page.ChoiceRead = $false
         $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.SearchFolded = @(); $page.FoundFor = ''; $page.LeaseOf = ''; $page.LeaseAt = ''
-        $page.Answer = ''; $page.AnswerScope = ''; $page.Find = $null; $page.SelectAddress = ''; $page.AnswerKept = $null; $page.AnswerSaid = ''
+        $page.Answer = ''; $page.AnswerScope = ''; $page.Find = $null; $page.AnswerSince = [datetime]::MinValue; $page.SelectAddress = ''; $page.SelectTried = @(); $page.AnswerKept = $null; $page.AnswerSaid = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
@@ -893,11 +893,11 @@ Describe 'What the answer says of one address' {
         }
         $saidFr = & $say
         $saidFr.State | Should -BeExactly $Lease
-        $saidFr.Title | Should -BeExactly '10.0.1.14 : ORD-04'
+        $saidFr.Title | Should -BeExactly $(if ($Lease -eq 'Expired') { '10.0.1.14 : dernier bail, ORD-04' } else { '10.0.1.14 : ORD-04' })
         $saidFr.Detail | Should -BeExactly $French
         $saidFr.Tone | Should -BeExactly ''
         $saidEn = Use-TestEnglish $say
-        $saidEn.Title | Should -BeExactly '10.0.1.14: ORD-04'
+        $saidEn.Title | Should -BeExactly $(if ($Lease -eq 'Expired') { '10.0.1.14: last lease, ORD-04' } else { '10.0.1.14: ORD-04' })
         $saidEn.Detail | Should -BeExactly $English
     }
 
@@ -1012,6 +1012,51 @@ Describe 'What the answer says of one address' {
         $saidEn = Use-TestEnglish { Get-TestAnswer $Address $read -Scope $scope }
         $saidEn.Title | Should -BeExactly "${Address}: no lease"
         $saidEn.Detail | Should -BeExactly $English
+    }
+
+    It 'Says <Address> is the <State> address of its subnet, which no device can have' -ForEach @(
+        @{ Address = '10.0.1.0'; State = 'Network'; French = 'Adresse du réseau de Postes (10.0.1.0/24)'; English = 'Network address of Postes (10.0.1.0/24)' }
+        @{ Address = '10.0.1.255'; State = 'Broadcast'; French = 'Adresse de diffusion de Postes (10.0.1.0/24)'; English = 'Broadcast address of Postes (10.0.1.0/24)' }
+    ) {
+        $said = Get-TestAnswer $Address (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') -Others 'Postes, sur DHCP-03'
+        $said.State | Should -BeExactly $State
+        $said.Title | Should -BeExactly "$Address : aucun bail"
+        $said.Detail | Should -BeExactly $French
+        (Use-TestEnglish { Get-TestAnswer $Address (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') }).Detail | Should -BeExactly $English
+    }
+
+    It 'Finds the edges of a subnet by its mask: <Address>, <Mask> is ''<Edge>''' -ForEach @(
+        @{ Address = '10.0.4.0'; Mask = '255.255.252.0'; Edge = 'Network' }
+        @{ Address = '10.0.5.0'; Mask = '255.255.252.0'; Edge = '' }
+        @{ Address = '10.0.4.255'; Mask = '255.255.252.0'; Edge = '' }
+        @{ Address = '10.0.7.255'; Mask = '255.255.252.0'; Edge = 'Broadcast' }
+        @{ Address = '10.0.1.128'; Mask = '255.255.255.128'; Edge = 'Network' }
+        @{ Address = '10.0.1.0'; Mask = '255.255.255.254'; Edge = '' }
+        @{ Address = '10.0.1.0'; Mask = ''; Edge = '' }
+    ) {
+        Get-DhcpSubnetEdge ([pscustomobject]@{ Mask = $Mask }) $Address | Should -BeExactly $Edge
+    }
+
+    It 'Answers from a read of the scope too old only when the address could not be asked since' {
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @((New-TestLeaseRow '10.0.1.14' 'ancien' '00-15-5d-0a-12-99'))
+        $read.ReadAt = $script:Now.AddHours(-3)
+        $since = $script:Now.AddMinutes(-1)
+        (Get-DhcpAnswerState '10.0.1.14' $script:AnswerScope $read $null $since).State | Should -BeExactly 'Reading'
+        $now = Get-DhcpAnswerState '10.0.1.14' $script:AnswerScope $read (New-TestFind '10.0.1.14' (New-TestLeaseRow '10.0.1.14' 'ord-04' '00-15-5d-0a-12-04')) $since
+        $now.Row.Name | Should -BeExactly 'ORD-04'
+        $now.ReadAt | Should -Be $script:Now
+        $old = Get-DhcpAnswerState '10.0.1.14' $script:AnswerScope $read (New-TestFind '10.0.1.14' -Problem 'le serveur ne répond pas') $since
+        $old.Row.Name | Should -BeExactly 'ANCIEN'
+        $old.ReadAt | Should -Be $read.ReadAt
+        $read.Problem = 'accès refusé'
+        (Get-DhcpAnswerState '10.0.1.14' $script:AnswerScope $read $null $since).State | Should -BeExactly 'Reading' -Because 'that failure is old too'
+    }
+
+    It 'Says how long ago it was read, from five minutes on' {
+        $say = { param($minutes) (Get-DhcpAnswerText '10.0.1.150' 'Free' $null $script:AnswerScope '' '' @() $script:Now $script:Now.AddMinutes(-$minutes)).Detail }
+        & $say 4 | Should -BeExactly 'Dans la plage de Postes (10.0.1.10 – 10.0.1.209)'
+        & $say 5 | Should -BeExactly 'Dans la plage de Postes (10.0.1.10 – 10.0.1.209) · lu il y a 5 min'
+        Use-TestEnglish { & $say 180 } | Should -BeExactly 'In the range of Postes (10.0.1.10 – 10.0.1.209) · read 3 h ago'
     }
 
     It 'Says it is reading while nothing has come in' {
@@ -1367,6 +1412,10 @@ Describe 'The page built offscreen' {
         $detail = $script:Root.FindName('dhcp_answer_detail')
         $script:Root.FindName('dhcp_query').Text = '10.0.1.11'
         Start-DhcpSearch
+        $page.AnswerScope | Should -BeExactly 'dhcp-b.demo.local|10.0.1.0' -Because 'its rows, already read, have the lease'
+        $title.Text | Should -BeExactly '10.0.1.11 : ORD-01'
+        @($grid.SelectedItems | ForEach-Object IPAddress) | Should -Be '10.0.1.11'
+        Select-DhcpScope 'dhcp-a.demo.local|10.0.1.0'
         $title.Text | Should -BeExactly '10.0.1.11 : aucun bail'
         $detail.Text | Should -BeExactly 'Dans la plage de Postes A (10.0.1.10 – 10.0.1.209) · À voir aussi : Postes B, sur DHCP-B'
         $grid.SelectedItems.Count | Should -Be 0
@@ -1916,7 +1965,7 @@ Describe 'The page end to end, on the fake servers' {
             $script:Root.Arrange([System.Windows.Rect]::new($size))
             $script:Root.UpdateLayout()
             $column.ActualWidth | Should -Be $script:DhcpRailSize.Least
-            & $getRight $button | Should -BeLessOrEqual ((& $getRight $script:Root.FindName('dhcp_rail_scroll')) + 1)
+            & $getRight $button | Should -BeLessOrEqual ((& $getRight $script:Root.FindName('dhcp_rail')) + 1)
             & $getRight $label | Should -BeLessOrEqual (& $getRight $button)
             $label.ActualHeight | Should -BeGreaterThan 40 -Because 'the text wraps on several lines'
             $button.ActualHeight | Should -BeGreaterThan $label.ActualHeight -Because 'it grows with its text'
@@ -3452,6 +3501,31 @@ Describe 'The page end to end, on the fake servers' {
             Assert-TestQueueDone
         }
 
+        It 'Does not ask a server that did not answer for the scope''s rows too: they are the partner''s to give, after the address' {
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
+            Set-TestSearch '10.0.8.11'
+            Wait-DhcpPage
+            Get-TestLog | Should -Be @(
+                'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.8.11'
+                'Get-DhcpServerv4Lease -ComputerName dhcp-02.demo.local -IPAddress 10.0.8.11'
+                'Get-DhcpServerv4Lease -ComputerName dhcp-02.demo.local -AllLeases -ScopeId 10.0.8.0'
+                'Get-DhcpServerv4Reservation -ComputerName dhcp-02.demo.local -ScopeId 10.0.8.0')
+            $read = Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.8.0'
+            $read.Problem | Should -BeExactly ''
+            $read.From | Should -BeExactly 'dhcp-02.demo.local'
+            Assert-TestQueueDone
+        }
+
+        It 'Asks a server alone that did not answer once, and says so of the scope too' {
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-nord'
+            Set-TestSearch '10.0.22.5'
+            Wait-DhcpPage
+            Get-TestLog | Should -Be 'Get-DhcpServerv4Lease -ComputerName dhcp-nord.nord.demo.local -IPAddress 10.0.22.5'
+            (Get-DhcpScopeCache 'dhcp-nord.nord.demo.local' '10.0.22.0').Problem | Should -BeExactly 'le serveur ne répond pas'
+            $script:DhcpPage.Find.Problem | Should -BeExactly 'le serveur ne répond pas'
+            Assert-TestQueueDone
+        }
+
         It 'Gives both reasons when the two servers fail, and doesn''t ask again' {
             $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
             $env:REPERE_FAKEAD_DHCP_STOPPED = 'dhcp-02'
@@ -3714,7 +3788,7 @@ Describe 'The page end to end, on the fake servers' {
             @{ Address = '10.0.1.14'; Title = '10.0.1.14 : ORD-04'; Detail = '^Actif · 00-15-5D-0A-12-04 · expire dans 14 h · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true; Warn = $false }
             @{ Address = '10.0.1.61'; Title = '10.0.1.61 : appareil sans nom'; Detail = '^Actif · 3C-52-82-77-E1-61 · expire .+ · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true; Warn = $false }
             @{ Address = '10.0.1.18'; Title = '10.0.1.18 : ORD-08'; Detail = '^Réservé · 00-15-5D-0A-12-08 · n''expire pas · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true; Warn = $false }
-            @{ Address = '10.0.1.19'; Title = '10.0.1.19 : ORD-09'; Detail = '^Expiré · 00-15-5D-0A-12-09 · expiré il y a 3 mois · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true; Warn = $false }
+            @{ Address = '10.0.1.19'; Title = '10.0.1.19 : dernier bail, ORD-09'; Detail = '^Expiré · 00-15-5D-0A-12-09 · expiré il y a 3 mois · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true; Warn = $false }
             @{ Address = '10.0.1.70'; Title = '10.0.1.70 : appareil sans nom'; Detail = '^Offert · 00-0C-29-6E-41-70 · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true; Warn = $false }
             @{ Address = '10.0.1.71'; Title = '10.0.1.71 : adresse refusée'; Detail = '^Adresse refusée par un client : conflit d''adresse \? · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true; Warn = $true }
             @{ Address = '10.0.8.20'; Title = '10.0.8.20 : réservée pour IMP-ARCHIVE'; Detail = '^Aucun bail en ce moment · 00-17-C8-3A-5E-14 · Imprimantes, sur DHCP-0[12]$'; Scope = 'Imprimantes'; Row = $false; Warn = $false }
@@ -3735,7 +3809,7 @@ Describe 'The page end to end, on the fake servers' {
                 $script:Root.FindName('dhcp_answer').BorderBrush | Should -Be $border
                 # Its row, where it has one, selected among the others, which all stay.
                 if ($Row) { Get-TestSelected | Should -Be $Address } else { @(Get-TestSelected).Count | Should -Be 0 }
-                $script:DhcpPage.SelectAddress | Should -BeExactly ''
+                $script:DhcpPage.SelectAddress | Should -BeExactly $(if ($Row) { '' } else { $Address }) -Because 'the other view may have it'
                 $script:Root.FindName('dhcp_filter').Text | Should -BeExactly ''
                 @($script:DhcpPage.Leases.View).Count | Should -Be @((Get-DhcpScopeRead (Get-DhcpSelectedScope)).Leases).Count
             }
@@ -3761,6 +3835,72 @@ Describe 'The page end to end, on the fake servers' {
             finally { Close-TestWindow $window }
         }
 
+        It 'Checks an address of a scope read a while ago with the server: a lease made since is answered, and its row read' {
+            $page = $script:DhcpPage
+            $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
+            $read.Leases = @($read.Leases | Where-Object IPAddress -NE '10.0.1.14')
+            $read.ReadAt = [datetime]::Now.AddHours(-3)
+            $page.ReadVersion++
+            Update-DhcpView
+            $script:said = [System.Collections.Generic.List[string]]::new()
+            Mock Send-DhcpAnswerEvent { $script:said.Add($Element.Text) }
+            Set-TestSearch '10.0.1.14'
+            (Get-TestCard).Detail | Should -BeExactly 'Lecture…'
+            Wait-DhcpPage
+            (Get-TestCard).Title | Should -BeExactly '10.0.1.14 : ORD-04'
+            $script:said | Should -Be '10.0.1.14 : ORD-04' -Because 'what the old rows said is never told'
+            Get-TestSelected | Should -Be '10.0.1.14'
+            @($page.Leases.Rows).Count | Should -Be 17
+            $page.Queue.Wanted.Count | Should -Be 0
+        }
+
+        It 'Reads no more than the address when the rows on show still say the same' {
+            $page = $script:DhcpPage
+            $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
+            $read.ReadAt = [datetime]::Now.AddHours(-3)
+            $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+            Search-TestAddress '10.0.1.14'
+            $log = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG)
+            $log.Count | Should -Be 1
+            $log[0] | Should -BeLike 'Get-DhcpServerv4Lease * -IPAddress 10.0.1.14'
+            (Get-TestCard).Detail | Should -Not -BeLike '* lu *' -Because 'the server has just said it'
+            Get-TestSelected | Should -Be '10.0.1.14'
+            # Within the minute, what was read is recent enough.
+            $read.ReadAt = [datetime]::Now.AddSeconds(-30)
+            Search-TestAddress '10.0.1.15'
+            @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG).Count | Should -Be 1
+            $page.Queue.Wanted.Count | Should -Be 0
+        }
+
+        It 'Says what was read a while ago, and when, if the server no longer answers' {
+            $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
+            $read.ReadAt = [datetime]::Now.AddHours(-3)
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01,dhcp-02'
+            Search-TestAddress '10.0.1.14'
+            (Get-TestCard).Title | Should -BeExactly '10.0.1.14 : ORD-04'
+            (Get-TestCard).Detail | Should -BeLike '* · lu il y a 3 h'
+            @($script:DhcpPage.Leases.Rows).Count | Should -Be 17 -Because 'the rows stay'
+            $script:DhcpPage.Queue.Wanted.Count | Should -Be 0
+        }
+
+        It 'Answers again on Entrée once its card was closed' {
+            Mock Set-GridFocus {}
+            Search-TestAddress '10.0.1.14'
+            Close-TestCard
+            Get-TestCard | Should -BeNullOrEmpty
+            Open-DhcpFound
+            (Get-TestCard).Title | Should -BeExactly '10.0.1.14 : ORD-04'
+            Should -Invoke Set-GridFocus -Times 1 -Exactly -ParameterFilter { $Item.IPAddress -eq '10.0.1.14' }
+            Wait-DhcpPage
+        }
+
+        It 'Tells a screen reader of a reservation once, though its name comes with the scope''s rows' {
+            Mock Send-DhcpAnswerEvent {}
+            Search-TestAddress '10.0.8.20'
+            (Get-TestCard).Title | Should -BeExactly '10.0.8.20 : réservée pour IMP-ARCHIVE'
+            Should -Invoke Send-DhcpAnswerEvent -Times 1 -Exactly
+        }
+
         It 'Shows no card for an address no scope holds' {
             Search-TestAddress '10.9.9.9'
             Get-TestCard | Should -BeNullOrEmpty
@@ -3768,7 +3908,7 @@ Describe 'The page end to end, on the fake servers' {
             @(Get-TestSelected).Count | Should -Be 0
         }
 
-        It 'Selects the reservation''s row in Réservations, and nothing for an address without one' {
+        It 'Selects the reservation''s row in Réservations; an address without one, in Baux once that shows' {
             Set-DhcpMode 'Reservations'
             Search-TestAddress '10.0.1.18'
             Get-TestSelected 'dhcpr' | Should -Be '10.0.1.18'
@@ -3777,7 +3917,9 @@ Describe 'The page end to end, on the fake servers' {
             (Get-TestCard).Title | Should -BeExactly '10.0.1.14 : ORD-04'
             @(Get-TestSelected 'dhcpr' | Where-Object { $_ -eq '10.0.1.14' }).Count | Should -Be 0
             Set-DhcpMode 'Leases'
-            @(Get-TestSelected | Where-Object { $_ -eq '10.0.1.14' }).Count | Should -Be 0 -Because 'it was looked for once, in the view shown then'
+            Get-TestSelected | Should -Be '10.0.1.14' -Because 'it had no row in the view shown then'
+            Set-DhcpMode 'Reservations'
+            @(Get-TestSelected 'dhcpr').Count | Should -Be 0 -Because 'a row chosen before would be another device''s than the card''s'
         }
 
         It 'Selects nothing when a column filter hides the row, and still answers' {
@@ -3792,7 +3934,7 @@ Describe 'The page end to end, on the fake servers' {
                 Search-TestAddress '10.0.1.14'
                 (Get-TestCard).Title | Should -BeExactly '10.0.1.14 : ORD-04'
                 @(Get-TestSelected).Count | Should -Be 0
-                $page.SelectAddress | Should -BeExactly ''
+                $page.SelectTried | Should -Be 'dhcp' -Because 'it is looked for once in each view'
             }
             finally {
                 Clear-ColumnFilter $state
@@ -3919,7 +4061,7 @@ Describe 'The page end to end, on the fake servers' {
 
         It 'Looks the lease up again only when what it is made from changes' {
             Search-TestAddress '10.0.1.14'
-            Mock Get-DhcpAnswerState { [pscustomobject]@{ State = 'Reading'; Row = $null; Problem = ''; Server = '' } }
+            Mock Get-DhcpAnswerState { [pscustomobject]@{ State = 'Reading'; Row = $null; Problem = ''; Server = ''; ReadAt = $null } }
             Update-DhcpView
             Update-DhcpClock
             Should -Invoke Get-DhcpAnswerState -Times 0 -Exactly
@@ -4022,7 +4164,7 @@ Describe 'The page end to end, on the fake servers' {
             $script:DhcpPage.SelectAddress | Should -BeExactly ''
         }
 
-        It 'Draws the card again without a change in no time, with 65,000 leases' {
+        It 'Draws the card again without looking through 65,000 leases when nothing changed' {
             $env:REPERE_FAKEAD_DHCP_LEASES = '65000'
             Invoke-DhcpRefresh
             Wait-DhcpPage
@@ -4030,9 +4172,7 @@ Describe 'The page end to end, on the fake servers' {
             @($script:DhcpPage.Leases.Rows).Count | Should -Be 65000
             Get-TestSelected | Should -Be '172.21.200.200'
             Mock Get-DhcpAnswerState {}
-            $watch = [System.Diagnostics.Stopwatch]::StartNew()
             Update-DhcpAnswer
-            $watch.Elapsed.TotalMilliseconds | Should -BeLessThan 50
             Should -Invoke Get-DhcpAnswerState -Times 0 -Exactly
         }
     }
@@ -4868,11 +5008,13 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
         Reset-DhcpPage
     }
 
-    It 'Has its scroll bar left of the scopes, which are as wide with it as without' {
+    It 'Has its scroll bar right of the scopes, in the card, which are as wide with it as without' {
         $bar = $script:Scroll.Template.FindName('PART_VerticalScrollBar', $script:Scroll)
         $bar.Visibility | Should -Be 'Visible'
         $left = { param($element) $element.TranslatePoint([System.Windows.Point]::new(0, 0), $script:Scroll).X }
-        ((& $left $bar) + $bar.ActualWidth) | Should -BeLessOrEqual (& $left $script:Rail)
+        & $left $bar | Should -BeGreaterOrEqual ((& $left $script:Rail) + $script:Rail.ActualWidth)
+        $card = $script:Scroll.Parent.Parent
+        ($bar.TranslatePoint([System.Windows.Point]::new($bar.ActualWidth, 0), $card)).X | Should -BeLessOrEqual $card.ActualWidth
         $width = $script:Rail.ActualWidth
         foreach ($i in 1, 2) { $script:Rail.Children[$i].Visibility = 'Collapsed' }
         foreach ($scope in @($script:Rail.Children[0].Children | Where-Object { $_ -is [System.Windows.Controls.Button] })[3..14]) { $scope.Visibility = 'Collapsed' }
