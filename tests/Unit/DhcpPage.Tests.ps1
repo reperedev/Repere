@@ -1557,23 +1557,23 @@ Describe 'The page end to end, on the fake servers' {
         }
     }
 
-    It 'Says in the subtitle and its tooltip the state of the failover, when it isn''t Normal' -ForEach @(
+    It 'Says first in the subtitle, which a narrow window trims at its end, the state of the failover when it isn''t Normal' -ForEach @(
         @{ State = 'Normal'; Said = '' }
-        @{ State = 'CommunicationInterrupted'; Said = ' · basculement : communication interrompue' }
-        @{ State = 'PartnerDown'; Said = ' · basculement : partenaire arrêté' }
-        @{ State = 'PotentialConflict'; Said = ' · basculement : conflit possible' }
-        @{ State = 'RecoverWait'; Said = ' · basculement : RecoverWait' }
+        @{ State = 'CommunicationInterrupted'; Said = 'basculement : communication interrompue · ' }
+        @{ State = 'PartnerDown'; Said = 'basculement : partenaire arrêté · ' }
+        @{ State = 'PotentialConflict'; Said = 'basculement : conflit possible · ' }
+        @{ State = 'RecoverWait'; Said = 'basculement : RecoverWait · ' }
     ) {
         $env:REPERE_FAKEAD_DHCP_FAILOVER = $State
         Enter-DhcpPage
         Wait-DhcpPage
         $subtitle = $script:Root.FindName('dhcp_subtitle')
-        $subtitle.Text | Should -Match "^10\.0\.1\.0/24 · .+ · bail : 8 jours · DHCP-01 ⇄ DHCP-02$Said$"
+        $subtitle.Text | Should -Match "^${Said}10\.0\.1\.0/24 · .+ · bail : 8 jours · DHCP-01 ⇄ DHCP-02$"
         $subtitle.ToolTip | Should -BeExactly $subtitle.Text
         # A scope of a server without failover says nothing of it.
         Select-DhcpScope 'dhcp-nord.nord.demo.local|10.0.2.0'
         Wait-DhcpPage
-        $subtitle.Text | Should -Match ' · DHCP-NORD$'
+        $subtitle.Text | Should -Match '^10\.0\.2\.0/24 · .+ · DHCP-NORD$'
     }
 
     It 'Clicking a scope during a search shows it without the filter, and keeps the search' {

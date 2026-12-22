@@ -1778,10 +1778,11 @@ function Update-DhcpGrid {
         $servers = if ($scope.Partner) { "$(Get-DhcpDistinctName $scope.Server $script:DhcpPage.Servers) ⇄ $(Get-DhcpDistinctName $scope.Partner $script:DhcpPage.Servers)" } else { Get-DhcpDistinctName $scope.Server $script:DhcpPage.Servers }
         $subtitle.Text = @($scope.Prefix, $scope.Range, ((Tr 'bail : {0}') -f $scope.DurationText), $servers) -join ' · '
         # The failover's state as the server the scope is listed from gave it when it was last read, unless it's Normal.
+        # First: a narrow window trims the end of the line.
         $read = Get-DhcpServerCache $scope.Server
         $relation = if ($read) { @($read.Failover | Where-Object { $scope.ScopeId -in $_.ScopeIds }) | Select-Object -First 1 }
         $state = if ($relation) { Get-DhcpFailoverText $relation.State }
-        if ($state) { $subtitle.Text += ' · ' + ((Tr 'basculement : {0}') -f $state) }
+        if ($state) { $subtitle.Text = ((Tr 'basculement : {0}') -f $state) + ' · ' + $subtitle.Text }
     }
     else {
         $title.Text = 'DHCP'
