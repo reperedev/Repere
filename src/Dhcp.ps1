@@ -467,6 +467,32 @@ function Format-DhcpExpiry($Date, [datetime]$Now = [datetime]::Now) {
     (Tr 'il y a {0} ans') -f [int][Math]::Floor($days / 365)
 }
 
+function Format-DhcpAge([datetime]$At, [datetime]$Now = [datetime]::Now) {
+    # How long ago something was read, as the page says it after « lu » : « à l'instant » under a minute, and for a time to
+    # come (a clock set back since), else as an expiry past is said (Format-DhcpExpiry): « il y a 5 min », « hier ».
+    if (($Now - $At).TotalSeconds -lt 60) { return Tr 'à l''instant' }
+    Format-DhcpExpiry $At $Now
+}
+
+function Update-DhcpExpiry([object[]]$Rows, [datetime]$Now = [datetime]::Now) {
+    # The leases' rows as of $Now: what the Expire column says (ExpiresText) and whether it's past (Late), worked out again
+    # for those that changed, which are given back. A lease's State stays as it was read: only a read changes it.
+    # Format-DhcpExpiry is called once per minute apart (under a day) or per calendar day (over), which is all its text
+    # depends on: 65,000 rows in 0.2 s, not 0.9.
+    $texts = @{}
+    foreach ($row in $Rows) {
+        $when = $row.Expires
+        if ($null -eq $when) { continue }
+        $minutes = ($when - $Now).TotalMinutes
+        $key = if ([Math]::Abs($minutes) -lt 1440) { [Math]::Truncate($minutes); if ($minutes -lt 0) { 'past' } } else { $when.Date }
+        $key = "$key"
+        $text = $texts[$key]
+        if ($null -eq $text) { $text = $texts[$key] = Format-DhcpExpiry $when $Now }
+        $late = $when -lt $Now
+        if ($row.ExpiresText -cne $text -or $row.Late -ne $late) { $row.ExpiresText = $text; $row.Late = $late; $row }
+    }
+}
+
 function Format-DhcpDuration([timespan]$Duration) {
     # A scope's lease duration: in the largest unit that holds it whole (« 8 jours », « 4 heures », « 90 minutes »). A scope
     # whose leases never end has the largest duration the server holds (the DHCP server's is 0xFFFFFFFF seconds, about 136
@@ -656,8 +682,9 @@ function ConvertTo-DhcpLeaseRowList {
     # Leases as the grid lists them, from what Get-DhcpServerv4Lease gives, on $Server, in the scope called $ScopeName: a row
     # each, in the order given. Name is the host name's first label in upper case, as the Ordinateurs grid says computers; ''
     # without a host name. AddressKey is what the Adresse IP column sorts by (SortMemberPath), so that 10.0.1.9
-    # comes before 10.0.1.10. The expiry's text is as of $Now, the time of the read; an expiry before 1980 or after the year
-    # 9000 (what a server may give for none) is none. The last four properties are what the grid needs of a row and are made
+    # comes before 10.0.1.10. The expiry's text is as of $Now, the time of the read (Update-DhcpExpiry brings it up to date
+    # while the page shows it); an expiry before 1980 or after the year 9000 (what a server may give for none) is none.
+    # The last four properties are what the grid needs of a row and are made
     # here, on the read's runspace, so that the window's thread doesn't do it for each row of a big scope: Late (expired as
     # of $Now) and Never (no expiry) are what the Expire column's colors read (a date can't be compared in XAML),
     # LookupName is the name Ouvrir l'ordinateur asks AD for (Read-DhcpComputer) and Text what the filters look in

@@ -152,6 +152,52 @@ Describe 'When a lease ends' {
         finally { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
     }
 
+    It 'Format-DhcpAge: read <Case> is « <French> »' -ForEach @(
+        @{ Case = 'just now'; At = $script:Now; French = 'à l''instant'; English = 'just now' }
+        @{ Case = '59 s ago'; At = $script:Now.AddSeconds(-59); French = 'à l''instant'; English = 'just now' }
+        @{ Case = '60 s ago'; At = $script:Now.AddSeconds(-60); French = 'il y a 1 min'; English = '1 min ago' }
+        @{ Case = '23 h ago'; At = $script:Now.AddHours(-23); French = 'il y a 23 h'; English = '23 h ago' }
+        @{ Case = 'yesterday'; At = $script:Now.AddDays(-1); French = 'hier'; English = 'yesterday' }
+        @{ Case = '9 days ago'; At = $script:Now.AddDays(-9); French = 'il y a 9 jours'; English = '9 days ago' }
+        @{ Case = 'with a clock since set back'; At = $script:Now.AddHours(3); French = 'à l''instant'; English = 'just now' }
+    ) {
+        Format-DhcpAge $At $script:Now | Should -BeExactly $French
+        [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', (Read-TextTable (Join-Path $script:RepereSource 'Language.en.psd1')))
+        try { Format-DhcpAge $At $script:Now | Should -BeExactly $English }
+        finally { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
+    }
+
+    It 'Update-DhcpExpiry: <Case>' -ForEach @(
+        @{ Case = 'a lease that ends is past, its state as read'; Read = $script:Now; Expires = $script:Now.AddMinutes(1); Later = $script:Now.AddMinutes(2); Before = 'dans 1 min'; After = 'il y a 1 min'; Late = $true }
+        @{ Case = 'under a day, hours take the place of « demain »'; Read = $script:Now; Expires = $script:Now.AddHours(24).AddMinutes(5); Later = $script:Now.AddMinutes(10); Before = 'demain'; After = 'dans 23 h'; Late = $false }
+        @{ Case = 'days are counted anew after midnight'; Read = [datetime]'2026-12-10 23:50'; Expires = [datetime]'2026-12-12 01:00'; Later = [datetime]'2026-12-11 00:10'; Before = 'dans 2 jours'; After = 'demain'; Late = $false }
+    ) {
+        $row = ConvertTo-DhcpLeaseRow (New-TestLease -Expires $Expires) 'dhcp-01.demo.local' 'Postes' $Read
+        $row.ExpiresText | Should -BeExactly $Before
+        @(Update-DhcpExpiry @($row) $Read).Count | Should -Be 0 -Because 'nothing changed'
+        $changed = @(Update-DhcpExpiry @($row) $Later)
+        $changed.Count | Should -Be 1
+        [object]::ReferenceEquals($changed[0], $row) | Should -BeTrue
+        $row.ExpiresText | Should -BeExactly $After
+        $row.Late | Should -Be $Late
+        $row.State | Should -BeExactly 'Active'
+    }
+
+    It 'Update-DhcpExpiry leaves a lease without an end as it is' {
+        $row = ConvertTo-DhcpLeaseRow (New-TestLease -Expires $null) 'dhcp-01.demo.local' 'Postes' $script:Now
+        @(Update-DhcpExpiry @($row) $script:Now.AddDays(30)).Count | Should -Be 0
+        $row.ExpiresText | Should -BeExactly 'jamais'
+        $row.Late | Should -BeFalse
+        $row.Never | Should -BeTrue
+    }
+
+    It 'Update-DhcpExpiry says what Format-DhcpExpiry says, each minute from 3,000 before to 3,000 after' {
+        $rows = @(foreach ($minute in -3000..3000) { [pscustomobject]@{ Expires = $script:Now.AddMinutes($minute).AddSeconds(20); ExpiresText = ''; Late = $false } })
+        $null = Update-DhcpExpiry $rows $script:Now
+        $wrong = @($rows | Where-Object { $_.ExpiresText -cne (Format-DhcpExpiry $_.Expires $script:Now) -or $_.Late -ne ($_.Expires -lt $script:Now) })
+        $wrong.Count | Should -Be 0
+    }
+
     It 'Format-DhcpDuration: the largest unit that holds it whole' -ForEach @(
         @{ Duration = [timespan]::FromDays(8); Expected = '8 jours' }
         @{ Duration = [timespan]::FromDays(1); Expected = '1 jour' }

@@ -13,7 +13,8 @@
 # isn't in. What's still to read is worked out the same way (Update-DhcpWork): the servers added and not read, and the scope
 # chosen. It's put in a queue by server (New-DhcpQueue): one read at a time for a server, the servers side by side, and
 # nothing is asked of a server that was removed meanwhile. Nothing reads by itself: no timer, only what was asked on this
-# tab (Tout actualiser, a server added, a scope, F5 or its Actualiser for the scope shown).
+# tab (Tout actualiser, a server added, a scope, F5 or its Actualiser for the scope shown). The times said of what was read
+# (when a lease ends, how long ago it was read) follow the clock, which only says them again (Update-DhcpClock).
 #
 # The search narrows the rail to the scopes and the servers that have the text (Get-DhcpRailView), from what was read of the
 # servers: it reads no lease. A full address also shows the scope that holds it (Set-DhcpAddressScope). A lease is looked for
@@ -95,6 +96,8 @@ $script:DhcpReservationPage = @{
 #   ViewAt, ViewTimer      when the page was last drawn whole (a Stopwatch timestamp), and the one-shot timer that draws it for the
 #                          scopes Tout actualiser read meanwhile (Update-DhcpViewSoon).
 #   Timing                 how long the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
+#   ClockTimer, ClockTurn  the timer that says the times again each minute (Update-DhcpClock), and its calls since the grid
+#                          was given rows or the tab chosen: a long list's leases are worked out on one in five.
 #   InQueue, QueueAgain, ViewAgain   Invoke-DhcpQueue is running (a start that fails is handled inside it, which asks for the
 #                          queue again: that only says another round is wanted), and a redraw asked meanwhile, made once it's done.
 #   SplitterFocus          what had the keys when the mouse took the rail's edge, which gets them back (Initialize-DhcpRailSize).
@@ -107,7 +110,7 @@ $script:DhcpPage = @{
     Groups = @(); Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
     Queue = $null; Epoch = 0; Plan = @{}; Refreshing = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false; RowScope = @{}
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; ScopeWords = $null
-    SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null
+    SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
     SplitterFocus = $null
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
@@ -1136,7 +1139,7 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
                     $read.Problem = $first + (Tr ' ; ') + $second
                 }
                 # Under the server the scope is listed from, even when its partner gave the rows; From says which one did, for
-                # the count's « lu à 14:32 sur DHCP-02 ».
+                # the count's « lu il y a 5 min sur DHCP-02 ».
                 if ($Item.Server -ne $read.Server) {
                     $from = $read.Server
                     $read = $read.PSObject.Copy()
@@ -1773,6 +1776,8 @@ function Update-DhcpGrid {
     $root.FindName('dhcp_refresh_scope').IsEnabled = [bool]$model.Scope -and -not $page.Refreshing.ContainsKey("$($page.Selected)")
     if (-not (Test-DhcpSameRow $model.Rows (Get-DhcpPageActive).Rows)) {
         $drawn = [System.Diagnostics.Stopwatch]::StartNew()
+        # Leases kept since they were read, a minute ago or more, say when they end as of then.
+        if ($page.Mode -eq 'Leases' -and $model.Read -and ([datetime]::Now - $model.Read.ReadAt).TotalMinutes -ge 1) { $null = Update-DhcpExpiry $model.Rows }
         Set-DhcpRow $model.Rows
         # The tooltip's Grille: the last redraw before the timing is done.
         if ($page.Timing -and -not $page.Timing.Done) { $page.Timing.Grid = $drawn.ElapsedMilliseconds }
@@ -1927,6 +1932,8 @@ function Set-DhcpRow([object[]]$Rows) {
     $hadKeys = Test-DhcpGridKeys $grid
     $first = $null
     Set-PageRow $active $Rows
+    # Rows read a while ago have the texts of then: the clock's next call works them out, a long list's too.
+    $page.ClockTurn = 0
     if ($selected.Count -and $selected.Count -le 200) {
         $kept = [System.Collections.Generic.HashSet[object]]::new($Rows)
         # The rows gone, by address: an address is once in a scope.
@@ -1949,30 +1956,36 @@ function Set-DhcpRow([object[]]$Rows) {
     Update-DhcpAction
 }
 
-function Find-DhcpScrollViewer($Element) {
-    # The scroll viewer inside a grid, found by walking its visual tree.
-    if ($Element -is [System.Windows.Controls.ScrollViewer]) { return $Element }
+function Find-DhcpVisual($Element, [type]$Type) {
+    # The first element of a type inside a grid (its scroll viewer, the panel of its rows), found by walking its visual tree.
+    if ($Element -is $Type) { return $Element }
     for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Element); $i++) {
-        $found = Find-DhcpScrollViewer ([System.Windows.Media.VisualTreeHelper]::GetChild($Element, $i))
+        $found = Find-DhcpVisual ([System.Windows.Media.VisualTreeHelper]::GetChild($Element, $i)) $Type
         if ($found) { return $found }
     }
 }
 
 function Get-DhcpGridScroll($Grid) {
     # How far a grid is scrolled (its vertical offset), or 0 before it has drawn.
-    $viewer = Find-DhcpScrollViewer $Grid
+    $viewer = Find-DhcpVisual $Grid ([System.Windows.Controls.ScrollViewer])
     if ($viewer) { $viewer.VerticalOffset } else { 0 }
 }
 
 function Set-DhcpGridScroll($Grid, [double]$Offset) {
-    $viewer = Find-DhcpScrollViewer $Grid
+    $viewer = Find-DhcpVisual $Grid ([System.Windows.Controls.ScrollViewer])
     if ($viewer) { $viewer.ScrollToVerticalOffset($Offset) }
 }
 
-function Update-DhcpCount($Page) {
+function Get-DhcpReadTip([datetime]$At) {
+    # The tooltip of « lu il y a 5 min »: the date and the time it stands for.
+    $culture = Get-TextCulture
+    (Tr 'Lu le {0} à {1}') -f $At.ToString('d', $culture), $At.ToString('t', $culture)
+}
+
+function Update-DhcpCount($Page, [datetime]$Now = [datetime]::Now) {
     # The count under the grid and why the grid is empty, from the rows shown (after the filter box and the column filters):
-    # « 17 baux · Postes · lu à 14:32 sur DHCP-01 ». Called by the page's own (Update-PageFilter's Count) and by
-    # Update-DhcpGrid.
+    # « 17 baux · Postes · lu il y a 5 min sur DHCP-01 », its date and time in the tooltip. Called by the page's own
+    # (Update-PageFilter's Count), by Update-DhcpGrid and by the clock.
     $dhcp = $script:DhcpPage
     $root = $dhcp.Root
     if (-not $root -or -not [object]::ReferenceEquals($Page, (Get-DhcpPageActive))) { return }
@@ -1982,6 +1995,7 @@ function Update-DhcpCount($Page) {
     $text = if ($leases) { Format-DhcpCount $shown (Tr '1 bail') (Tr '{0} baux') } else { Format-DhcpCount $shown (Tr '1 réservation') (Tr '{0} réservations') }
     if ($shown -ne $total) { $text = (Tr '{0} sur {1}') -f $text, $total.ToString('N0', (Get-TextCulture)) }
     $model = Get-DhcpViewRow
+    $tip = $null
     if ($model.Scope) {
         # A scope still being read, or that couldn't be, has no count: « 0 baux » would say it's empty.
         $known = $model.Read -and -not $model.Read.Problem
@@ -1989,11 +2003,14 @@ function Update-DhcpCount($Page) {
         if ($known) {
             # The server that gave the rows: the failover partner's when the first couldn't (Complete-DhcpRead's From).
             $from = if ($model.Read.PSObject.Properties['From']) { $model.Read.From } else { $model.Read.Server }
-            $text += ' · ' + ((Tr 'lu à {0} sur {1}') -f $model.Read.ReadAt.ToString('HH:mm'), (Get-DhcpDistinctName $from $script:DhcpPage.Servers))
+            $text += ' · ' + ((Tr 'lu {0} sur {1}') -f (Format-DhcpAge $model.Read.ReadAt $Now), (Get-DhcpDistinctName $from $script:DhcpPage.Servers))
+            $tip = Get-DhcpReadTip $model.Read.ReadAt
         }
     }
     else { $text = '' }
-    $root.FindName('dhcp_count').Text = $text
+    $count = $root.FindName('dhcp_count')
+    $count.Text = $text
+    $count.ToolTip = $tip
     $root.FindName('dhcp_export').IsEnabled = $shown -gt 0
     $empty = $root.FindName('dhcp_empty')
     $empty.Visibility = ConvertTo-Visibility (-not $shown)
@@ -2008,10 +2025,11 @@ function Update-DhcpCount($Page) {
     }
 }
 
-function Update-DhcpFooter {
-    # What the rail's foot says: what's being read, else when the servers were read (the latest of those added that could
-    # be: a read that failed gave nothing, so nothing is said when they all did).
+function Update-DhcpFooter([datetime]$Now = [datetime]::Now) {
+    # What the rail's foot says: what's being read, else how long ago the servers were read (the latest of those added that
+    # could be: a read that failed gave nothing, so nothing is said when they all did), its date and time in the tooltip.
     $page = $script:DhcpPage
+    $tip = $null
     # A server removed while it was read finishes into the cache without being said.
     $busy = @(Get-DhcpQueueBusy $page.Queue | Where-Object { Test-DhcpAdded $_ $page.Added } | ForEach-Object { Get-DhcpDistinctName $_ $script:DhcpPage.Servers })
     $text = if ($page.ListReading) { Tr 'Lecture de la liste des serveurs…' }
@@ -2019,9 +2037,71 @@ function Update-DhcpFooter {
             elseif (-not @(Get-DhcpAddedServer $page.Servers $page.Added).Count) { Tr 'Aucun serveur ajouté' }
             else {
                 $times = @(foreach ($server in Get-DhcpAddedServer $page.Servers $page.Added) { $read = Get-DhcpServerCache $server.Name; if ($read -and -not $read.Problem) { $read.ReadAt } })
-                if ($times.Count) { (Tr 'Lu à {0}') -f ($times | Sort-Object | Select-Object -Last 1).ToString('HH:mm') } else { '' }
+                if ($times.Count) {
+                    $latest = $times | Sort-Object | Select-Object -Last 1
+                    $tip = Get-DhcpReadTip $latest
+                    (Tr 'Lu {0}') -f (Format-DhcpAge $latest $Now)
+                }
+                else { '' }
             }
-    $page.Root.FindName('dhcp_rail_footer').Text = $text
+    $footer = $page.Root.FindName('dhcp_rail_footer')
+    $footer.Text = $text
+    $footer.ToolTip = $tip
+}
+
+function Update-DhcpExpiryCell {
+    # The Expire cells in sight drawn again: a lease's row is a plain object, which doesn't tell the grid its text changed.
+    # Over the rows the grid has drawn, not over the leases, where looking for each one's cell would take long; one scrolled
+    # to later is drawn with its text of then. A cell whose text is being selected is left as it is: the keys in it, or
+    # Initialize-GridText's box over it. What a screen reader calls a cell is bound to the same text, and is read again.
+    $grid = $script:DhcpPage.Root.FindName('dhcp_grid')
+    $column = @($grid.Columns | Where-Object { $_.SortMemberPath -eq 'Expires' })[0]
+    $panel = Find-DhcpVisual $grid ([System.Windows.Controls.Primitives.DataGridRowsPresenter])
+    if (-not $panel) { return }
+    $selecting = $script:GridTexts[$grid.Name].Block
+    $spoken = [System.Windows.Automation.AutomationProperties]::NameProperty
+    for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($panel); $i++) {
+        $row = [System.Windows.Media.VisualTreeHelper]::GetChild($panel, $i)
+        if ($row -isnot [System.Windows.Controls.DataGridRow]) { continue }
+        $content = $column.GetCellContent($row.Item)
+        if (-not $content) { continue }
+        $binding = [System.Windows.Data.BindingOperations]::GetBindingExpression($content.Parent, $spoken)
+        if ($binding) { $binding.UpdateTarget() }
+        if ($content.IsKeyboardFocusWithin -or ($selecting -and $content.IsAncestorOf($selecting))) { continue }
+        $content.ContentTemplate = $null
+        $content.ContentTemplate = $column.CellTemplate
+    }
+}
+
+function Update-DhcpClock([datetime]$Now = [datetime]::Now) {
+    # The times the page says, as of $Now: when the scope shown's leases end, and how long ago it and the servers were read.
+    # Each minute (ClockTimer) and when the tab is chosen again; nothing while the page isn't in sight. It never reads. A
+    # scope of more than 10,000 leases has them worked out on one call in five: 65,000 take 0.2 to 0.4 s of the window's
+    # thread.
+    $page = $script:DhcpPage
+    if (-not $page.Root -or -not $page.Shown -or $script:win.WindowState -eq 'Minimized') { return }
+    $model = Get-DhcpViewRow
+    $leases = @(if ($model.Read) { $model.Read.Leases })
+    if ($leases.Count -le 10000 -or $page.ClockTurn % 5 -eq 0) {
+        $changed = @(Update-DhcpExpiry $leases $Now)
+        Update-DhcpExpiryCell
+        # A filter on Expire reads that text. The rows are filtered again only when it now keeps other ones, as doing so
+        # draws every row of the grid anew, the one with the keys too, which are then given back.
+        if ($changed.Count -and @($page.Leases.ColumnFilter.List | Where-Object { $_.Property -eq 'ExpiresText' }).Count) {
+            $kept = [System.Collections.Generic.List[object]]::new([object[]]$page.Leases.Rows).FindAll($page.Leases.RowFilter)
+            $set = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.IEnumerable[object]]$kept, [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+            if (-not $set.SetEquals([object[]]@($page.Leases.View))) {
+                $grid = $page.Root.FindName('dhcp_grid')
+                $hadKeys = Test-DhcpGridKeys $grid
+                $current = $grid.CurrentCell.Item
+                Update-PageFilter $page.Leases
+                if ($hadKeys) { Set-GridFocus $grid $current }
+            }
+        }
+    }
+    $page.ClockTurn++
+    Update-DhcpCount (Get-DhcpPageActive) $Now
+    Update-DhcpFooter $Now
 }
 
 function Update-DhcpAction {
@@ -2460,7 +2540,7 @@ function Invoke-DhcpKey($e) {
 
 function Enter-DhcpPage {
     # The tab was chosen (Show-Page): the first time, the first read; after that, what's asked since (Tout actualiser, while it
-    # was hidden) is worked out again, which asks for nothing that's already read.
+    # was hidden) is worked out again, which asks for nothing that's already read, and the times are said as of now.
     $page = $script:DhcpPage
     if (-not $page.Started) {
         $page.Started = $true
@@ -2469,6 +2549,8 @@ function Enter-DhcpPage {
     }
     Update-DhcpWork
     Update-DhcpView
+    $page.ClockTurn = 0
+    Update-DhcpClock
 }
 
 function Show-DhcpSearch([string]$Address, [string]$Server = '') {
@@ -2570,6 +2652,10 @@ function Initialize-DhcpPage($HostControl) {
         $script:DhcpPage.FilterTimer.Stop()
         Update-PageFilter (Get-DhcpPageActive)
     })
+    $page.ClockTimer = [System.Windows.Threading.DispatcherTimer]::new()
+    $page.ClockTimer.Interval = [timespan]::FromMinutes(1)
+    $page.ClockTimer.Add_Tick({ Update-DhcpClock })
+    $page.ClockTimer.Start()
     foreach ($grid in $page.Leases, $page.Reservations) {
         $grid.Root = $root
         $grid.Rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new()

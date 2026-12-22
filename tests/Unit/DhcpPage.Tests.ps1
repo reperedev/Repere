@@ -73,7 +73,8 @@ BeforeAll {
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
-        if ($page.ViewTimer) { $page.ViewTimer.Stop() }
+        foreach ($timer in $page.ViewTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
+        $page.ClockTurn = 0
         if ($page.Root) {
             $page.Root.FindName('dhcp_query').Clear()
             $page.Root.FindName('dhcp_filter').Clear()
@@ -134,12 +135,13 @@ BeforeAll {
 }
 
 AfterAll {
-    # The page's timers (the search's pause, the filter's) stopped: a later file's tests pump the dispatcher, which would tick them.
-    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
+    # The page's timers (the search's pause, the filter's, the clock) stopped: a later file's tests pump the dispatcher, which
+    # would tick them.
+    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.ViewTimer, $script:DhcpPage.ClockTimer) { if ($timer) { $timer.Stop() } }
     # A tick already queued when its timer stopped still runs once the dispatcher is pumped, by whichever file does it next, in
     # its own state: it runs here, where the page is.
     [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
-    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.ViewTimer) { if ($timer) { $timer.Stop() } }
+    foreach ($timer in $script:DhcpPage.SearchTimer, $script:DhcpPage.FilterTimer, $script:DhcpPage.ViewTimer, $script:DhcpPage.ClockTimer) { if ($timer) { $timer.Stop() } }
     foreach ($name in 'DENIED', 'UNREACHABLE', 'NOMODULE', 'DELAY', 'LOG', 'LEASES', 'NOFQDN') { Remove-Item "Env:\REPERE_FAKEAD_DHCP_$name" -ErrorAction Ignore }
     Clear-DhcpCache
     Remove-Module FakeDhcp -Force -ErrorAction Ignore
@@ -612,7 +614,7 @@ Describe 'Baux and Réservations keep their own filtering up to date, and what a
         $read = { @($script:DhcpPage.Groups | ForEach-Object { $_.Scopes } | Where-Object { Get-DhcpScopeRead $_ } | ForEach-Object ScopeId | Sort-Object) }
         & $read | Should -Be '10.0.1.0', '10.0.12.0' -Because 'the first scope, chosen as the tab opened, then the address''s'
         $script:Root.FindName('dhcp_title').Text | Should -Be 'Téléphonie IP'
-        $script:Root.FindName('dhcp_count').Text | Should -Match ' · Téléphonie IP · lu à \d\d:\d\d sur '
+        $script:Root.FindName('dhcp_count').Text | Should -Match ' · Téléphonie IP · lu (à l''instant|il y a \d+ min) sur '
         foreach ($text in 'ord-01', 'wi-fi', 'dhcp-nord', '8') {
             $script:Root.FindName('dhcp_query').Text = $text
             Start-DhcpSearch
@@ -831,6 +833,8 @@ Describe 'The page built offscreen' {
         $script:PageHost = [System.Windows.Controls.ContentControl]::new()
         Initialize-DhcpPage $script:PageHost
         $script:Root = $script:DhcpPage.Root
+        # Before the first Reset-DhcpPage, which stops it.
+        $script:ClockStarted = $script:DhcpPage.ClockTimer.IsEnabled
     }
     BeforeEach { Reset-DhcpPage }
     AfterEach { Reset-DhcpPage }
@@ -843,6 +847,26 @@ Describe 'The page built offscreen' {
         'dhcp_menu_open', 'dhcp_menu_copy_ip', 'dhcp_menu_copy_mac', 'dhcp_menu_copy_name', 'dhcp_menu_copy_rows',
         'dhcpr_menu_open', 'dhcpr_menu_copy_ip', 'dhcpr_menu_copy_mac', 'dhcpr_menu_copy_name', 'dhcpr_menu_copy_rows'
     ) { $script:Root.FindName($_) | Should -Not -BeNullOrEmpty -Because "$_ is named in the page" }
+
+    It 'Starts a clock of one minute with the page, whose tick says the times again' {
+        $script:ClockStarted | Should -BeTrue
+        $timer = $script:DhcpPage.ClockTimer
+        $timer.Interval | Should -Be ([timespan]::FromMinutes(1))
+        Mock Update-DhcpClock {}
+        # A shorter minute, ticked on the dispatcher as the window does.
+        $frame = [System.Windows.Threading.DispatcherFrame]::new()
+        $stop = [System.Windows.Threading.DispatcherTimer]::new()
+        $stop.Interval = [timespan]::FromMilliseconds(400)
+        $stop.Add_Tick({ $stop.Stop(); $frame.Continue = $false }.GetNewClosure())
+        try {
+            $timer.Interval = [timespan]::FromMilliseconds(50)
+            $timer.Start()
+            $stop.Start()
+            [System.Windows.Threading.Dispatcher]::PushFrame($frame)
+        }
+        finally { $timer.Stop(); $timer.Interval = [timespan]::FromMinutes(1) }
+        Should -Invoke Update-DhcpClock
+    }
 
     It 'Puts the page in its host, as the other pages do' {
         $script:PageHost.Content | Should -Be $script:Root
@@ -1166,7 +1190,7 @@ Describe 'The page end to end, on the fake servers' {
         Get-DhcpScopeRead $scope | Should -BeNullOrEmpty -Because 'its read is still under way'
         $script:Root.FindName('dhcp_count').Text | Should -BeExactly 'Wi-Fi invités'
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux · Wi-Fi invités · lu à '
+        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux · Wi-Fi invités · lu (à l''instant|il y a \d+ min) sur '
         (Get-DhcpScopeRead $scope).Problem = 'ne répond pas'
         $script:DhcpPage.ReadVersion++
         Update-DhcpGrid
@@ -1189,7 +1213,8 @@ Describe 'The page end to end, on the fake servers' {
         $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
         $from = if ($read.PSObject.Properties['From']) { $read.From } else { $read.Server }
         $from | Should -BeIn 'dhcp-01.demo.local', 'dhcp-02.demo.local'
-        $script:Root.FindName('dhcp_count').Text | Should -BeExactly "17 baux · Postes · lu à $($read.ReadAt.ToString('HH:mm')) sur $(Get-DhcpShortName $from)"
+        Update-DhcpCount $script:DhcpPage.Leases $read.ReadAt.AddMinutes(5)
+        $script:Root.FindName('dhcp_count').Text | Should -BeExactly "17 baux · Postes · lu il y a 5 min sur $(Get-DhcpShortName $from)"
         @($script:DhcpPage.Leases.Rows | Where-Object { $_.Name -eq 'ORD-01' })[0].IPAddress | Should -Be '10.0.1.11'
     }
 
@@ -1885,7 +1910,7 @@ Describe 'The page end to end, on the fake servers' {
         $after.ReadAt | Should -BeGreaterThan $before.ReadAt
         $script:DhcpPage.Selected | Should -Be 'dhcp-01.demo.local|10.0.4.0' -Because 'what was on show comes back'
         Get-DhcpScopeCache 'dhcp-nord.nord.demo.local' '10.0.2.0' | Should -BeNullOrEmpty -Because 'only the scopes that were read are read again'
-        $script:Root.FindName('dhcp_rail_footer').Text | Should -Match '^Lu à \d\d:\d\d$'
+        $script:Root.FindName('dhcp_rail_footer').Text | Should -Match '^Lu (à l''instant|il y a \d+ min)$'
         $script:DhcpPage.Plan.Count | Should -Be 0
     }
 
@@ -1945,7 +1970,7 @@ Describe 'The page end to end, on the fake servers' {
         $kept.From | Should -Be 'dhcp-02.demo.local'
         Select-DhcpScope (Get-DhcpScopeKey $scope)
         Wait-DhcpPage
-        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux · Imprimantes · lu à \d\d:\d\d sur DHCP-02$'
+        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux · Imprimantes · lu (à l''instant|il y a \d+ min) sur DHCP-02$'
     }
 
     It 'Says why each server of the pair failed, once when it is the same reason' {
@@ -2290,7 +2315,7 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_find_note').Text | Should -BeExactly 'Aucune étendue ni aucun serveur ajouté ne contient « zzz-introuvable ». DHCP-01, DHCP-02, DHCP-03 et DHCP-NORD n''ont pas pu être lus.'
         $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Aucune étendue lisible : la raison est à gauche.'
         $script:Root.FindName('dhcp_count').Text | Should -BeExactly '' -Because 'no time is said: nothing was read'
-        $script:Root.FindName('dhcp_rail_footer').Text | Should -BeExactly '' -Because 'a read that failed gave nothing to say « Lu à » of'
+        $script:Root.FindName('dhcp_rail_footer').Text | Should -BeExactly '' -Because 'a read that failed gave nothing to say « Lu il y a » of'
     }
 
     It 'A whole address outside every scope says no scope holds it, and leaves the scope shown' {
@@ -2329,7 +2354,7 @@ Describe 'The page end to end, on the fake servers' {
         @((Get-DhcpViewRow).Rows).Count | Should -Be 0
         $script:Root.FindName('dhcp_title').Text | Should -Be 'DHCP'
         $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Lecture des serveurs…'
-        $script:Root.FindName('dhcp_count').Text | Should -Not -Match 'lu à'
+        $script:Root.FindName('dhcp_count').Text | Should -Not -Match '· lu '
         $script:Root.FindName('dhcp_export').IsEnabled | Should -BeFalse
         Wait-DhcpPage
         @($script:DhcpPage.Leases.Rows).Count | Should -Be 17
@@ -2405,7 +2430,7 @@ Describe 'The page end to end, on the fake servers' {
         $kept | Should -Contain 'POSTE-00010'
         @($kept | Where-Object { $_ -notmatch 'poste-0001' }).Count | Should -Be 0
         $kept.Count | Should -BeLessThan 11
-        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux sur 1\D?500 · Grand site · lu à '
+        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux sur 1\D?500 · Grand site · lu '
         $script:Root.FindName('dhcp_filter').Text = ''
         $script:DhcpPage.FilterTimer.Stop()
     }
@@ -2727,6 +2752,209 @@ Describe 'The page end to end, on the fake servers' {
             $item = $script:DhcpPage.Queue.Servers['dhcp-01.demo.local'].Running
             { Complete-DhcpRead $item (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') $null $false } | Should -Throw 'boom'
             $script:DhcpPage.Refreshing.Count | Should -Be 0
+        }
+    }
+
+    Context 'Times follow the clock' {
+        BeforeAll {
+            $script:Amber = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Colors]::Orange)
+            function Show-TestGrid([double]$Height = 700) {
+                # The page laid out offscreen, so that the grid has rows and cells.
+                $size = [System.Windows.Size]::new(1400, $Height)
+                $script:Root.Measure($size)
+                $script:Root.Arrange([System.Windows.Rect]::new($size))
+                $script:Root.UpdateLayout()
+            }
+            function Get-TestLease([string]$Address) { @($script:DhcpPage.Leases.Rows | Where-Object IPAddress -EQ $Address)[0] }
+            function Get-TestExpireCell([string]$Address) {
+                # What the grid has in the Expire cell of a lease in sight, and the TextBlock drawn in it.
+                $column = @($script:Root.FindName('dhcp_grid').Columns | Where-Object SortMemberPath -EQ 'Expires')[0]
+                $column.GetCellContent((Get-TestLease $Address))
+            }
+            function Get-TestExpireText([string]$Address) { [System.Windows.Media.VisualTreeHelper]::GetChild((Get-TestExpireCell $Address), 0) }
+        }
+        BeforeEach { $script:Root.Resources['R.WarnText'] = $script:Amber }
+        AfterEach {
+            $script:Root.Resources.Remove('R.WarnText')
+            $script:win.WindowState = 'Normal'
+        }
+
+        It 'Draws the cells in sight again, text, color and spoken name; the selection and the scroll stay, and nothing is read' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Show-TestGrid 500
+            $grid = $script:Root.FindName('dhcp_grid')
+            $row = Get-TestLease '10.0.1.14'
+            $other = Get-TestLease '10.0.1.20'
+            $null = $grid.SelectedItems.Add($row)
+            $null = $grid.SelectedItems.Add($other)
+            Set-DhcpGridScroll $grid 1
+            $script:Root.UpdateLayout()
+            Get-DhcpGridScroll $grid | Should -Be 1
+            $drawn = Get-TestExpireText '10.0.1.14'
+            $drawn.Text | Should -BeExactly 'dans 14 h'
+            $drawn.Foreground.Color | Should -Not -Be $script:Amber.Color
+            $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+
+            Update-DhcpClock $row.Expires.AddMinutes(5)
+            $script:Root.UpdateLayout()
+
+            $drawn = Get-TestExpireText '10.0.1.14'
+            $drawn.Text | Should -BeExactly 'il y a 5 min'
+            $drawn.Foreground.Color | Should -Be $script:Amber.Color
+            (Get-TestExpireCell '10.0.1.14').Parent.GetValue([System.Windows.Automation.AutomationProperties]::NameProperty) | Should -BeExactly 'il y a 5 min'
+            $row.Late | Should -BeTrue
+            $row.StateText | Should -BeExactly 'Actif' -Because 'only a read changes what the server said'
+            @($grid.SelectedItems).Count | Should -Be 2
+            foreach ($each in $row, $other) { $grid.SelectedItems.Contains($each) | Should -BeTrue }
+            Get-DhcpGridScroll $grid | Should -Be 1
+            @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0
+            $script:BackgroundReadList.Count | Should -Be 0
+            @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction Ignore).Count | Should -Be 0
+        }
+
+        It 'Leaves a cell whose text is being selected as it is, and draws the others' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Show-TestGrid
+            $row = Get-TestLease '10.0.1.14'
+            $selected = Get-TestExpireText '10.0.1.14'
+            $next = Get-TestExpireText '10.0.1.15'
+            # As Initialize-GridText's box has it while it lies over the text.
+            $state = $script:GridTexts['dhcp_grid']
+            $state.Block = $selected
+            try {
+                Update-DhcpClock $row.Expires.AddMinutes(5)
+                $script:Root.UpdateLayout()
+                [object]::ReferenceEquals((Get-TestExpireText '10.0.1.14'), $selected) | Should -BeTrue
+                [object]::ReferenceEquals((Get-TestExpireText '10.0.1.15'), $next) | Should -BeFalse
+            }
+            finally { $state.Block = $null }
+        }
+
+        It 'Says how long ago the scope and the servers were read, the date and the time in the tooltips' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            $at = [datetime]'2026-12-10 14:32'
+            (Get-DhcpScopeRead (Get-DhcpSelectedScope)).ReadAt = $at
+            foreach ($name in $script:AllServers) { $read = Get-DhcpServerCache $name; if ($read) { $read.ReadAt = $at } }
+            $culture = [System.Globalization.CultureInfo]::GetCultureInfo('fr-CA')
+            $tip = "Lu le $($at.ToString('d', $culture)) à $($at.ToString('t', $culture))"
+            $count = $script:Root.FindName('dhcp_count')
+            $footer = $script:Root.FindName('dhcp_rail_footer')
+            foreach ($case in @(
+                    @{ After = [timespan]::FromSeconds(20); Said = 'à l''instant' }
+                    @{ After = [timespan]::FromMinutes(5); Said = 'il y a 5 min' }
+                    @{ After = [timespan]::FromHours(25); Said = 'hier' })) {
+                Update-DhcpClock ($at + $case.After)
+                $count.Text | Should -Match "^17 baux · Postes · lu $($case.Said) sur DHCP-0[12]`$"
+                $footer.Text | Should -BeExactly "Lu $($case.Said)"
+                $count.ToolTip | Should -BeExactly $tip
+                $footer.ToolTip | Should -BeExactly $tip
+            }
+            Invoke-DhcpRefresh
+            $count.ToolTip | Should -BeNullOrEmpty -Because 'no time is said while it reads'
+            $footer.ToolTip | Should -BeNullOrEmpty
+            Wait-DhcpPage
+        }
+
+        It 'Filters again on Expire when the texts now keep other rows, and only then, giving the keys back' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            $page = $script:DhcpPage
+            $state = $page.Leases.ColumnFilter
+            $rule = New-ColumnFilterRule $state.Specs['Expires'] 'Contains'
+            $rule.Text = 'il y a'
+            $state.Active['Expires'] = $rule
+            $state.List = @($state.Active.Values)
+            try {
+                Update-PageFilter $page.Leases
+                @($page.Leases.View).Count | Should -Be 2 -Because 'the expired lease and the declined one'
+                $dated = @($page.Leases.Rows | Where-Object { $null -ne $_.Expires }).Count
+                Mock Test-DhcpGridKeys { $true }
+                Mock Set-GridFocus {}
+                Update-DhcpClock ([datetime]::Now.AddDays(400))
+                @($page.Leases.View).Count | Should -Be $dated
+                $script:Root.FindName('dhcp_count').Text | Should -Match "^$dated baux sur 17 · Postes · "
+                Should -Invoke Set-GridFocus -Times 1 -Exactly
+                # Other texts, the same rows: the grid is left as it is.
+                Update-DhcpClock ([datetime]::Now.AddDays(800))
+                (Get-TestLease '10.0.1.14').ExpiresText | Should -BeExactly 'il y a 2 ans'
+                Should -Invoke Set-GridFocus -Times 1 -Exactly
+            }
+            finally {
+                Clear-ColumnFilter $state
+                Update-PageFilter $page.Leases
+            }
+        }
+
+        It 'Does nothing while the tab is not shown or the window is minimized' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            $row = Get-TestLease '10.0.1.14'
+            $text = $row.ExpiresText
+            $count = $script:Root.FindName('dhcp_count').Text
+            $later = $row.Expires.AddDays(10)
+            $script:DhcpPage.Shown = $false
+            Update-DhcpClock $later
+            $script:DhcpPage.Shown = $true
+            $script:win.WindowState = 'Minimized'
+            Update-DhcpClock $later
+            $row.ExpiresText | Should -BeExactly $text
+            $script:Root.FindName('dhcp_count').Text | Should -BeExactly $count
+        }
+
+        It 'Says the times as of now when the tab is chosen again' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Show-TestGrid
+            $row = Get-TestLease '10.0.1.14'
+            $row.ExpiresText = 'périmé'
+            Enter-DhcpPage
+            $script:Root.UpdateLayout()
+            $row.ExpiresText | Should -Match '^dans 1[34] h$'
+            (Get-TestExpireText '10.0.1.14').Text | Should -BeExactly $row.ExpiresText
+        }
+
+        It 'Says when the leases of a scope kept in memory end as of now, when it is shown again; those just read are left' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            $postes = $script:DhcpPage.Selected
+            $row = Get-TestLease '10.0.1.14'
+            $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
+            foreach ($case in @{ Ago = 0; Said = '^périmé$' }, @{ Ago = 5; Said = '^dans 1[34] h$' }) {
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+                Wait-DhcpPage
+                $row.ExpiresText = 'périmé'
+                $read.ReadAt = [datetime]::Now.AddMinutes(-$case.Ago)
+                Select-DhcpScope $postes
+                Wait-DhcpPage
+                [object]::ReferenceEquals((Get-TestLease '10.0.1.14'), $row) | Should -BeTrue -Because 'the scope isn''t read again'
+                $row.ExpiresText | Should -Match $case.Said
+            }
+        }
+
+        It 'Works out more than 10,000 leases on one call in five, the first after the grid is given rows' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            $page = $script:DhcpPage
+            $row = $page.Leases.Rows[0]
+            $read = (Get-DhcpScopeRead (Get-DhcpSelectedScope)).PSObject.Copy()
+            $read.Leases = @($row) * 10001
+            Set-DhcpScopeCache $read
+            $page.ReadVersion++
+            Mock Update-DhcpExpiry {}
+            Mock Update-DhcpExpiryCell {}
+            $page.ClockTurn = 0
+            foreach ($call in 1..11) { Update-DhcpClock }
+            Should -Invoke Update-DhcpExpiry -Times 3 -Exactly
+            Set-DhcpRow @($row)
+            Update-DhcpClock
+            Should -Invoke Update-DhcpExpiry -Times 4 -Exactly
+            $read.Leases = @($row) * 10000
+            $page.ReadVersion++
+            foreach ($call in 1..3) { Update-DhcpClock }
+            Should -Invoke Update-DhcpExpiry -Times 7 -Exactly
         }
     }
 }
