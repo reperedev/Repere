@@ -206,6 +206,7 @@ function Set-DhcpAnswer([string]$Address, [string]$ScopeKey) {
     $page.AnswerSince = [datetime]::Now.AddMinutes(-1)
     $page.SelectAddress = $Address
     $page.SelectTried = @()
+    $page.MapAnswered = $false
 }
 
 function Clear-DhcpAnswer {
@@ -242,9 +243,7 @@ function Get-DhcpAnswer {
         })
     $state = if ($scope) {
         $find = if ($page.Find -and $page.Find.Key -eq (Get-DhcpFindKey)) { $page.Find }
-        # Kept as the scope's read is: under the server the rail names, else under its failover partner.
-        $excluded = Get-DhcpExclusionCache $scope.Server $scope.ScopeId
-        if (-not $excluded -and $scope.Partner) { $excluded = Get-DhcpExclusionCache $scope.Partner $scope.ScopeId }
+        $excluded = Get-DhcpScopeExclusion $scope
         $ranges = @(if ($excluded -and -not $excluded.Problem) { $excluded.Exclusions })
         Get-DhcpAnswerState $page.Answer $scope (Get-DhcpScopeRead $scope) $find $page.AnswerSince $ranges
     }
@@ -294,7 +293,10 @@ function Select-DhcpAnswerRow {
     # hides: nothing is selected, the card still answers, and the other view is looked in when it's shown. The keys stay
     # where they are, the search box's included; a grid that has them goes on from the row.
     $page = $script:DhcpPage
-    if (-not $page.SelectAddress -or $page.Selected -ne $page.AnswerScope) { return }
+    if (-not $page.Answer -or $page.Selected -ne $page.AnswerScope) { return }
+    # Adresses has a square for it, not a row: chosen even when its row already was, in Baux.
+    if ($page.Mode -eq 'Addresses') { Select-DhcpMapAnswer; return }
+    if (-not $page.SelectAddress) { return }
     $prefix = (Get-DhcpPageActive).Prefix
     if ($prefix -in $page.SelectTried -or $page.Refreshing.ContainsKey($page.AnswerScope)) { return }
     $model = Get-DhcpViewRow

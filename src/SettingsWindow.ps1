@@ -126,6 +126,7 @@ $script:SettingsShortcuts = @(
     ,@('DHCP', (Tr 'Entrée (champ de recherche)'), (Tr 'Ouvrir la première étendue trouvée, ou aller à la ligne de l''adresse'))
     ,@('DHCP', (Tr '↓ ↑ (liste des serveurs)'), (Tr 'Parcourir les serveurs et les étendues'))
     ,@('DHCP', (Tr '← → (bord de la liste)'), (Tr 'Changer la largeur de la liste'))
+    ,@('DHCP', '←, →, ↑, ↓', (Tr 'Aller d''une adresse à l''autre, dans Adresses'))
     ,@('DHCP', 'Ctrl+C', (Tr 'Copier les adresses IP sélectionnées'))
     ,@('DHCP', 'F5', (Tr 'Lire de nouveau l''étendue affichée'))
     ,@('DHCP', 'Ctrl+F5', (Tr 'Tout actualiser'))

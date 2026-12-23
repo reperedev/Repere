@@ -612,9 +612,10 @@ Describe 'SettingsShortcuts: what Paramètres › Raccourcis lists' {
     It 'Lists the DHCP page''s own keys: the search box, the server list, Ctrl+C, F5, Ctrl+F5 and Échap' {
         $rows = @($script:SettingsShortcuts | Where-Object { $_[0] -eq 'DHCP' })
         @($rows | ForEach-Object { $_[1] }) | Should -Be @('Ctrl+F', (Tr 'Entrée (champ de recherche)'), (Tr '↓ ↑ (liste des serveurs)'),
-            (Tr '← → (bord de la liste)'), 'Ctrl+C', 'F5', 'Ctrl+F5', (Tr 'Échap'))
-        $rows[5][2] | Should -BeExactly (Tr 'Lire de nouveau l''étendue affichée')
-        $rows[6][2] | Should -BeExactly (Tr 'Tout actualiser')
+            (Tr '← → (bord de la liste)'), '←, →, ↑, ↓', 'Ctrl+C', 'F5', 'Ctrl+F5', (Tr 'Échap'))
+        $rows[4][2] | Should -BeExactly (Tr 'Aller d''une adresse à l''autre, dans Adresses')
+        $rows[6][2] | Should -BeExactly (Tr 'Lire de nouveau l''étendue affichée')
+        $rows[7][2] | Should -BeExactly (Tr 'Tout actualiser')
     }
 }
 
