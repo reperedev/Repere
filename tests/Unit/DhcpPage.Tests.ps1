@@ -1,4 +1,4 @@
-﻿# The DHCP tab (DhcpPage.ps1), without Repère's window: what it decides with no window (the per-server queue of reads, what
+﻿# The DHCP tab (DhcpPage.ps1, DhcpAnswer.ps1), without Repère's window: what it decides with no window (the per-server queue of reads, what
 # a box saves, the rail and what its search finds, a scope's figures, what the filter looks for, what Actualiser reads
 # again, why a grid is empty); the page built offscreen, with the controls the tests and the window name; and the page end to
 # end on the DHCP runspaces with the fake DhcpServer module and the fake AD: the rail it makes, a scope read, a search, a

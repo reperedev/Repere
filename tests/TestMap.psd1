@@ -45,6 +45,7 @@
         'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
         'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage', 'DhcpProbe'; UI = 'DhcpPage', 'ComputerDetail' }
         'src/DhcpPage.ps1'                                 = @{ Unit = 'DhcpPage', 'Dhcp', 'DhcpReadOnly'; UI = 'DhcpPage' }
+        'src/DhcpAnswer.ps1'                               = @{ Unit = 'DhcpPage', 'DhcpReadOnly'; UI = 'DhcpPage' }
 
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }

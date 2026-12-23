@@ -225,6 +225,8 @@ Initialize-Theme
 . "$PSScriptRoot\GroupPage.ps1"
 # DHCP: the fourth page, the servers' scopes, leases and reservations (reads in Dhcp.ps1).
 . "$PSScriptRoot\DhcpPage.ps1"
+# Its answer for one address.
+. "$PSScriptRoot\DhcpAnswer.ps1"
 . "$PSScriptRoot\GroupDetails.ps1"
 # Propriétés… of a computer (the Ordinateurs page), in the same window.
 . "$PSScriptRoot\ComputerDetails.ps1"
