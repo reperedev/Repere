@@ -17,8 +17,9 @@ function Get-DhcpAnswerState {
     # there's none, or another address's); else the scope's read has failed, or the answer is still to come. A read from
     # before $Since is said only when the address couldn't be asked since. A lease says its own state (a state this version
     # doesn't know too), a reservation without one is Reserved. With neither: Network or Broadcast (the subnet's own
-    # addresses), Off, Outside the range, or Free.
-    param([string]$Address, $Scope, $Read, $Find, [datetime]$Since = [datetime]::MinValue)
+    # addresses), Off, Outside the range, Excluded from it, or Free. $Exclusions: the scope's (Start and End, numbers) when
+    # they were read, none otherwise.
+    param([string]$Address, $Scope, $Read, $Find, [datetime]$Since = [datetime]::MinValue, [object[]]$Exclusions = @())
     $row = $null
     $state = ''
     $problem = ''
@@ -60,6 +61,10 @@ function Get-DhcpAnswerState {
                  elseif ([string]::CompareOrdinal($key, (ConvertTo-DhcpAddressKey $Scope.StartRange)) -lt 0 -or
                      [string]::CompareOrdinal($key, (ConvertTo-DhcpAddressKey $Scope.EndRange)) -gt 0) { 'Outside' }
                  else { 'Free' }
+        if ($state -eq 'Free' -and $Exclusions) {
+            $number = ConvertTo-DhcpAddressNumber $Address
+            foreach ($each in $Exclusions) { if ($number -ge $each.Start -and $number -le $each.End) { $state = 'Excluded'; break } }
+        }
     }
     [pscustomobject]@{ State = $state; Row = $row; Problem = $problem; Server = $server; ReadAt = $at }
 }
@@ -84,7 +89,8 @@ function Get-DhcpAnswerText {
     # The answer's words for a state (Get-DhcpAnswerState's): Title, Detail (its parts joined by « · », the empty ones left
     # out) and Tone, 'warn' for what calls for someone to look. $Server is the server's name as shown, $Others the other
     # scopes that hold the address, each as « Postes, sur DHCP-03 »: said only when there's no lease nor reservation, as it
-    # may be there. Nothing says an address is free to hand out: the exclusions aren't read. The expiry is worded from the
+    # may be there. Nothing says an address is free to hand out: Free only says it's in the range, as the exclusions may not
+    # have been read (an address known to be excluded is Excluded). The expiry is worded from the
     # date as of $Now, not from the row's text, which dates from its read. Names and reasons come from the network and may
     # hold braces: they're only ever arguments of a format, never part of one. An answer read ($ReadAt) five minutes ago or
     # more says so last.
@@ -93,9 +99,10 @@ function Get-DhcpAnswerText {
     $parts = @(switch ($State) {
             'Reading' { $title = $Address; Tr 'Lecture…' }
             'Failed' { $title = (Tr '{0} : non lue') -f $Address; $tone = 'warn'; $Problem }
-            { $_ -in 'Free', 'Outside', 'Off' } {
+            { $_ -in 'Free', 'Excluded', 'Outside', 'Off' } {
                 $title = (Tr '{0} : aucun bail') -f $Address
                 if ($State -eq 'Free') { (Tr 'Dans la plage de {0} ({1})') -f $Scope.Name, $Scope.Range }
+                elseif ($State -eq 'Excluded') { (Tr 'Exclue de la plage de {0}') -f $Scope.Name }
                 elseif ($State -eq 'Outside') { (Tr 'Hors de la plage de {0} ({1}) : une adresse fixe, si un appareil l''utilise') -f $Scope.Name, $Scope.Range }
                 else { (Tr '{0} est inactive') -f $Scope.Name }
                 if (@($Others | Where-Object { $_ }).Count) { (Tr 'À voir aussi : {0}') -f (Join-DhcpName $Others) }
@@ -217,9 +224,10 @@ function Clear-DhcpAnswer {
 function Get-DhcpAnswer {
     # What the card says of the address answered, but for its words: its state (Get-DhcpAnswerState's), its scope and the
     # other scopes added that hold the address, as « Postes, sur DHCP-03 ». Kept until what it's made from changes (the
-    # address, its scope, its own answer, or what was read, which ReadVersion says): the page is drawn at each read that
-    # comes in, and a scope can have 65,000 leases to look through. While Tout actualiser still has the scope to list,
-    # there's none: the address is being read.
+    # address, its scope, its own answer, or what was read, the scope's exclusions included, which ReadVersion says): the
+    # page is drawn at each read that comes in, and a scope can have 65,000 leases to look through. The exclusions are
+    # taken into account when they're already there, and never asked for here. While Tout actualiser still has the scope to
+    # list, there's none: the address is being read.
     $page = $script:DhcpPage
     $key = "$($page.Answer)|$($page.AnswerScope)|$($page.ReadVersion)"
     $kept = $page.AnswerKept
@@ -234,7 +242,11 @@ function Get-DhcpAnswer {
         })
     $state = if ($scope) {
         $find = if ($page.Find -and $page.Find.Key -eq (Get-DhcpFindKey)) { $page.Find }
-        Get-DhcpAnswerState $page.Answer $scope (Get-DhcpScopeRead $scope) $find $page.AnswerSince
+        # Kept as the scope's read is: under the server the rail names, else under its failover partner.
+        $excluded = Get-DhcpExclusionCache $scope.Server $scope.ScopeId
+        if (-not $excluded -and $scope.Partner) { $excluded = Get-DhcpExclusionCache $scope.Partner $scope.ScopeId }
+        $ranges = @(if ($excluded -and -not $excluded.Problem) { $excluded.Exclusions })
+        Get-DhcpAnswerState $page.Answer $scope (Get-DhcpScopeRead $scope) $find $page.AnswerSince $ranges
     }
     else { [pscustomobject]@{ State = 'Reading'; Row = $null; Problem = ''; Server = ''; ReadAt = $null } }
     $page.AnswerKept = [pscustomobject]@{ Key = $key; Find = $page.Find; Scope = $scope; State = $state; Others = $others }

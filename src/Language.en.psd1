@@ -1306,6 +1306,7 @@
         @('Aucun bail en ce moment', 'No lease right now'),
         @('{0} : aucun bail', '{0}: no lease'),
         @('Dans la plage de {0} ({1})', 'In the range of {0} ({1})'),
+        @('Exclue de la plage de {0}', 'Excluded from the range of {0}'),
         @('Hors de la plage de {0} ({1}) : une adresse fixe, si un appareil l''utilise', 'Outside the range of {0} ({1}): a static address, if a device uses it'),
         @('{0} est inactive', '{0} is inactive'),
         @('À voir aussi : {0}', 'Check also: {0}'),

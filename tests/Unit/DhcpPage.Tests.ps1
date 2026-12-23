@@ -861,11 +861,14 @@ Describe 'What the answer says of one address' {
         }
         function Get-TestAnswer {
             # As the card says it: the state, then its words, with the server by the name it's shown by.
-            param([string]$Address, $Read = $null, $Find = $null, $Scope = $script:AnswerScope, [string[]]$Others = @(), [datetime]$Now = $script:Now)
-            $answer = Get-DhcpAnswerState $Address $Scope $Read $Find
+            param([string]$Address, $Read = $null, $Find = $null, $Scope = $script:AnswerScope, [string[]]$Others = @(), [datetime]$Now = $script:Now, [object[]]$Exclusions = @())
+            $answer = Get-DhcpAnswerState $Address $Scope $Read $Find -Exclusions $Exclusions
             $shown = if ($answer.Server) { Get-DhcpShortName $answer.Server } else { '' }
             $said = Get-DhcpAnswerText $Address $answer.State $answer.Row $Scope $shown $answer.Problem $Others $Now
             [pscustomobject]@{ State = $answer.State; Server = $answer.Server; Row = $answer.Row; Title = $said.Title; Detail = $said.Detail; Tone = $said.Tone }
+        }
+        function New-TestExclusion([string]$From = '10.0.1.100', [string]$To = '10.0.1.109') {
+            [pscustomobject]@{ Start = (ConvertTo-DhcpAddressNumber $From); End = (ConvertTo-DhcpAddressNumber $To) }
         }
         function Use-TestEnglish([scriptblock]$Script) {
             # What $Script makes is made in English: a row's state words as much as the answer's.
@@ -1203,6 +1206,98 @@ Describe 'What the answer says of one address' {
         $said = Get-TestAnswer '10.0.1.150' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') -Scope $scope -Others '{0}, sur DHCP-03'
         $said.Detail | Should -BeExactly 'Dans la plage de Salle {1} (10.0.1.10 – 10.0.1.209) · À voir aussi : {0}, sur DHCP-03'
         (Get-TestAnswer '10.0.1.14' (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'erreur {0} {')).Detail | Should -BeExactly 'erreur {0} {'
+    }
+
+    It 'Says an address excluded from the range, in French and in English, and the other scopes as for a free one' {
+        $read = New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0'
+        $said = Get-TestAnswer '10.0.1.105' $read -Exclusions @((New-TestExclusion))
+        $said.State | Should -BeExactly 'Excluded'
+        $said.Row | Should -BeNullOrEmpty
+        $said.Title | Should -BeExactly '10.0.1.105 : aucun bail'
+        $said.Detail | Should -BeExactly 'Exclue de la plage de Postes'
+        $said.Tone | Should -BeExactly ''
+        (Get-TestAnswer '10.0.1.105' $read -Others 'Postes, sur DHCP-03' -Exclusions @((New-TestExclusion))).Detail |
+            Should -BeExactly 'Exclue de la plage de Postes · À voir aussi : Postes, sur DHCP-03'
+        $saidEn = Use-TestEnglish { Get-TestAnswer '10.0.1.105' $read -Others 'Postes, on DHCP-03' -Exclusions @((New-TestExclusion)) }
+        $saidEn.Title | Should -BeExactly '10.0.1.105: no lease'
+        $saidEn.Detail | Should -BeExactly 'Excluded from the range of Postes · Check also: Postes, on DHCP-03'
+    }
+
+    It 'Takes an exclusion as numbers, its first and last addresses in it: <Address> is <State>' -ForEach @(
+        @{ Address = '10.0.1.19'; State = 'Free' }
+        @{ Address = '10.0.1.20'; State = 'Excluded' }
+        @{ Address = '10.0.1.100'; State = 'Excluded' }
+        @{ Address = '10.0.1.101'; State = 'Free' }
+        @{ Address = '10.0.1.149'; State = 'Free' }
+        @{ Address = '10.0.1.150'; State = 'Excluded' }
+    ) {
+        # The second of two: 10.0.1.20 to 100, which as texts would not hold 10.0.1.100, then one address.
+        $exclusions = @((New-TestExclusion '10.0.1.20' '10.0.1.100'), (New-TestExclusion '10.0.1.150' '10.0.1.150'))
+        (Get-DhcpAnswerState $Address $script:AnswerScope (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') $null -Exclusions $exclusions).State | Should -BeExactly $State
+    }
+
+    It 'Says what else an excluded address is first (<State>)' -ForEach @(
+        @{ State = 'Active'; Address = '10.0.1.105' }
+        @{ State = 'Reserved'; Address = '10.0.1.106' }
+        @{ State = 'Network'; Address = '10.0.1.0' }
+        @{ State = 'Broadcast'; Address = '10.0.1.255' }
+        @{ State = 'Outside'; Address = '10.0.1.5' }
+        @{ State = 'Off'; Address = '10.0.1.105' }
+        @{ State = 'Reading'; Address = '10.0.1.105' }
+        @{ State = 'Failed'; Address = '10.0.1.105' }
+    ) {
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' '' 25 ($State -ne 'Off')
+        $read = switch ($State) {
+            'Reading' { $null }
+            'Failed' { New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' -Problem 'le serveur ne répond pas' }
+            'Off' { New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' }
+            default { New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0' @((New-TestLeaseRow '10.0.1.105' 'ord-05' '00-15-5d-0a-12-05')) @((New-TestReservationRow '10.0.1.106')) }
+        }
+        $all = @((New-TestExclusion '10.0.1.0' '10.0.1.255'))
+        (Get-DhcpAnswerState $Address $scope $read $null -Exclusions $all).State | Should -BeExactly $State
+    }
+
+    It 'Says an address asked on its own is excluded, when the scope is not read' {
+        $find = New-TestFind '10.0.1.105'
+        (Get-TestAnswer '10.0.1.105' -Find $find -Exclusions @((New-TestExclusion))).State | Should -BeExactly 'Excluded'
+        (Get-TestAnswer '10.0.1.105' -Find $find).State | Should -BeExactly 'Free'
+    }
+
+    It 'Works the card''s state out again once the exclusions are in: ReadVersion, which what brings them raises, is enough' {
+        Reset-DhcpPage
+        $page = $script:DhcpPage
+        $scope = New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes' 'dhcp-02.demo.local'
+        $page.Groups = @(New-TestGroup @('dhcp-01.demo.local', 'dhcp-02.demo.local') @($scope))
+        Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0')
+        $page.Answer = '10.0.1.105'
+        $page.AnswerScope = Get-DhcpScopeKey $scope
+        Mock Add-DhcpQueueItem {}
+        Mock Start-BackgroundRead {}
+        function New-TestExclusionRead([string]$Server, [object[]]$Exclusions = @(), [string]$Problem = '') {
+            [pscustomobject]@{ Server = $Server; ScopeId = '10.0.1.0'; Exclusions = $Exclusions; Problem = $Problem; ReadAt = [datetime]::Now }
+        }
+        (Get-DhcpAnswer).State.State | Should -BeExactly 'Free'
+        Set-DhcpExclusionCache (New-TestExclusionRead 'dhcp-01.demo.local' @((New-TestExclusion)))
+        (Get-DhcpAnswer).State.State | Should -BeExactly 'Free' -Because 'the state is kept until ReadVersion changes'
+        $page.ReadVersion++
+        (Get-DhcpAnswer).State.State | Should -BeExactly 'Excluded'
+        # Forgotten, as before they're read again.
+        Clear-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.1.0'
+        $page.ReadVersion++
+        (Get-DhcpAnswer).State.State | Should -BeExactly 'Free'
+        # Those that couldn't be read say nothing.
+        Set-DhcpExclusionCache (New-TestExclusionRead 'dhcp-01.demo.local' @((New-TestExclusion)) 'accès refusé')
+        $page.ReadVersion++
+        (Get-DhcpAnswer).State.State | Should -BeExactly 'Free'
+        # Kept under the failover partner, as the scope's rows may be.
+        Clear-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.1.0'
+        Set-DhcpExclusionCache (New-TestExclusionRead 'dhcp-02.demo.local' @((New-TestExclusion)))
+        $page.ReadVersion++
+        (Get-DhcpAnswer).State.State | Should -BeExactly 'Excluded'
+        # And none is asked for.
+        Should -Invoke Add-DhcpQueueItem -Times 0 -Exactly
+        Should -Invoke Start-BackgroundRead -Times 0 -Exactly
+        Reset-DhcpPage
     }
 }
 
@@ -3817,6 +3912,20 @@ Describe 'The page end to end, on the fake servers' {
                 $script:Root.Resources.Remove('R.Accent')
                 $script:Root.Resources.Remove('R.WarnBorder')
             }
+        }
+
+        It 'Says an address excluded once the scope''s exclusions are in, without reading them itself' {
+            $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+            Search-TestAddress '10.0.1.105'
+            (Get-TestCard).Detail | Should -BeExactly 'Dans la plage de Postes (10.0.1.10 – 10.0.1.209)'
+            $scope = Get-DhcpSelectedScope
+            $range = [pscustomobject]@{ Start = (ConvertTo-DhcpAddressNumber '10.0.1.100'); End = (ConvertTo-DhcpAddressNumber '10.0.1.109') }
+            Set-DhcpExclusionCache ([pscustomobject]@{ Server = $scope.Server; ScopeId = $scope.ScopeId; Exclusions = @($range); Problem = ''; ReadAt = [datetime]::Now })
+            $script:DhcpPage.ReadVersion++
+            Update-DhcpView
+            (Get-TestCard).Title | Should -BeExactly '10.0.1.105 : aucun bail'
+            (Get-TestCard).Detail | Should -BeExactly 'Exclue de la plage de Postes'
+            if (Test-Path $env:REPERE_FAKEAD_DHCP_LOG) { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG) -match 'ExclusionRange' | Should -BeNullOrEmpty }
         }
 
         It 'Selects the row alone, with the 16 others still there, and scrolls it into view' {

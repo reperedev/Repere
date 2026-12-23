@@ -23,9 +23,9 @@ BeforeAll {
     $script:AppFiles = @(Get-ChildItem (Join-Path $script:Root 'src') -Filter *.ps1)
     $script:Probe = Get-Item (Join-Path $script:Root 'tools\Test-DhcpRead.ps1')
     $script:Own = @(foreach ($file in $script:AppFiles) { (Get-TestAst $file.FullName).FindAll({ param($a) $a -is [FunctionDefinitionAst] }, $true).Name }) | Sort-Object -Unique
-    # The DHCP code: its three files, the probe, and the card's functions in ComputerDetails.ps1 (named *Dhcp*).
+    # The DHCP code: its four files, the probe, and the card's functions in ComputerDetails.ps1 (named *Dhcp*).
     $script:DhcpScopes = [System.Collections.Generic.List[object]]::new()
-    foreach ($name in 'Dhcp.ps1', 'DhcpPage.ps1', 'DhcpAnswer.ps1') { $script:DhcpScopes.Add((Get-TestAst (Join-Path $script:Root "src\$name"))) }
+    foreach ($name in 'Dhcp.ps1', 'DhcpPage.ps1', 'DhcpAnswer.ps1', 'DhcpMap.ps1') { $script:DhcpScopes.Add((Get-TestAst (Join-Path $script:Root "src\$name"))) }
     $script:DhcpScopes.Add((Get-TestAst $script:Probe.FullName))
     foreach ($function in (Get-TestAst (Join-Path $script:Root 'src\ComputerDetails.ps1')).FindAll({ param($a) $a -is [FunctionDefinitionAst] -and $a.Name -match 'Dhcp' }, $true)) { $script:DhcpScopes.Add($function) }
 }
