@@ -442,13 +442,18 @@ function Assert-DesktopUsable {
     }
 }
 
+function Clear-SavedSetting {
+    # What Repère saved, but for the Apparence settings: the search, Paramètres, the window (size, place, page) and Accès rapide.
+    foreach ($file in 'recherche.json', 'parametres.json', 'motdepasse.json', 'fenetre.json', 'prochainnom.json', 'accesrapide.json') { Remove-Item (Join-Path $env:APPDATA "Repere\$file") -ErrorAction SilentlyContinue }
+}
+
 function Start-App([string]$Arguments, [switch]$KeepSettings) {
     # Not on a desktop that can't be driven: it would only fail to find the window.
     Assert-DesktopUsable
     # Each session starts from the default search settings, Paramètres, window (size, place, page) and Accès rapide,
     # unless asked to keep those the last one saved.
     if (-not $KeepSettings) {
-        foreach ($file in 'recherche.json', 'parametres.json', 'motdepasse.json', 'fenetre.json', 'prochainnom.json', 'accesrapide.json') { Remove-Item (Join-Path $env:APPDATA "Repere\$file") -ErrorAction SilentlyContinue }
+        Clear-SavedSetting
         # The four fake DHCP servers added to the DHCP tab, as a technician would have them: with four, none is read until
         # it's added, and the Réseau (DHCP) card of Propriétés asks only those.
         Set-DhcpAddedSetting
@@ -11410,6 +11415,8 @@ try {
         }
         finally {
             Stop-App
+            # The next session may start with -KeepSettings, on what it wrote itself: not on this one's page or search.
+            Clear-SavedSetting
             Restore-SessionEnvironment $sessionEnvironment
             $sessionTimes.Add([pscustomobject]@{ Name = $sessionName; Seconds = [int]$sessionWatch.Elapsed.TotalSeconds; Checks = $checks - $sessionChecks; Failed = $failed - $sessionFailed })
         }
