@@ -337,7 +337,8 @@ function Test-DhcpNotFound {
     #   isn't there (ERROR_DHCP_FO_RELATIONSHIP_DOES_NOT_EXIST, 20115, or 20114 in MS-DHCPM), end the list (ERROR_NO_MORE_ITEMS,
     #   259), or not know the call at all (a Windows Server 2008: RPC_S_UNKNOWN_IF, 1717, or RPC_S_PROCNUM_OUT_OF_RANGE,
     #   1745). Those last four are from Microsoft's documentation and not seen on a server yet.
-    # - Exclusion: a scope that excludes nothing: 1168 or 259, neither seen on a server yet. Not the lease's codes: a database
+    # - Exclusion: a scope that excludes nothing gives nothing (Windows Server 2022), not an error; an older server may say
+    #   1168 or 259, neither seen on one yet. Not the code of a scope that isn't there (20005), nor the lease's: a database
     #   that fails (20013), read as « excludes nothing », would have its excluded addresses pass for free ones.
     # Anything else is a failure, said as one: a code Repère knows (access denied, a server that doesn't answer, its service
     # stopped…), another DHCP server error (20121 and 20122 to 20124, the database…), a missing module, a read that was
@@ -1067,9 +1068,9 @@ function Read-DhcpScope {
 function Read-DhcpExclusion {
     # The ranges a scope excludes from what its server hands out: Exclusions, each as Start and End, both numbers
     # (ConvertTo-DhcpAddressNumber), in address order, none for a scope that has none, and Problem ('' or why). Read apart
-    # from the scope's leases (Read-DhcpScope), so that a server that fails here costs only this. How the real cmdlet answers
-    # for a scope with no exclusion isn't known (not checked on a server yet): an error that only says nothing was found
-    # (Test-DhcpNotFound -For Exclusion) counts as none. A range that can't be read fails the whole read (« réponse illisible du serveur »):
+    # from the scope's leases (Read-DhcpScope), so that a server that fails here costs only this. For a scope with no
+    # exclusion the real cmdlet gives nothing (Windows Server 2022); an error that only says nothing was found
+    # (Test-DhcpNotFound -For Exclusion) counts as none too. A range that can't be read fails the whole read (« réponse illisible du serveur »):
     # left out, its addresses would pass for free ones. On a DHCP runspace, with $Server its DNS name.
     param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$ScopeId)
     $read = [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Exclusions = @(); Problem = ''; ReadAt = [datetime]::Now }
