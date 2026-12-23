@@ -263,9 +263,11 @@ $script:DhcpMapXaml = @'
         </DataTrigger>
       </DataTemplate.Triggers>
     </DataTemplate>
-    <!-- A square of the map: an outline around the one chosen, which moves no other. -->
+    <!-- A square of the map, as large as the window lets it be (Update-DhcpMapCell): an outline around the one chosen, which
+         moves no other. -->
     <Style x:Key="Dhcp.Cell" TargetType="ListBoxItem">
-      <Setter Property="Height" Value="22"/><Setter Property="MinHeight" Value="0"/><Setter Property="MinWidth" Value="0"/>
+      <Setter Property="Width" Value="{DynamicResource Dhcp.CellSize}"/><Setter Property="Height" Value="{DynamicResource Dhcp.CellSize}"/>
+      <Setter Property="MinHeight" Value="0"/><Setter Property="MinWidth" Value="0"/>
       <Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/>
       <Setter Property="ToolTip" Value="{Binding Spoken}"/>
       <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
@@ -364,16 +366,22 @@ $script:DhcpMapXaml = @'
   <ScrollViewer x:Name="dhcp_map_scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
     <Grid Margin="0,0,8,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <!-- The /24 of each block of squares: eight rows of them for a whole one. -->
+      <!-- The /24 of each block of squares, beside its first row: eight rows of them for a whole one. -->
       <ItemsControl x:Name="dhcp_map_labels" Margin="0,0,8,0" Focusable="False">
         <ItemsControl.ItemTemplate>
-          <DataTemplate><TextBlock Text="{Binding Text}" Height="{Binding Height}" Padding="0,3,0,0" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource R.Muted}"/></DataTemplate>
+          <DataTemplate>
+            <Grid Height="{Binding Height}">
+              <Border Height="{DynamicResource Dhcp.CellSize}" VerticalAlignment="Top">
+                <TextBlock Text="{Binding Text}" VerticalAlignment="Center" FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource R.Muted}"/>
+              </Border>
+            </Grid>
+          </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
       <!-- A square per address, 32 a row. No scroll of its own: the one around it scrolls the labels with it. -->
       <ListBox x:Name="dhcp_map_cells" Grid.Column="1" SelectionMode="Single" Background="Transparent" BorderThickness="0" Padding="0"
                ItemTemplate="{StaticResource Dhcp.Square}" ItemContainerStyle="{StaticResource Dhcp.Cell}">
-        <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="32" VerticalAlignment="Top"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+        <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="32" HorizontalAlignment="Left" VerticalAlignment="Top"/></ItemsPanelTemplate></ListBox.ItemsPanel>
         <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></ListBox.Template>
         <ListBox.ContextMenu>
           <ContextMenu>
@@ -405,6 +413,9 @@ function Initialize-DhcpMap($Root) {
     # Wires the map's controls, once the page is built.
     $list = $Root.FindName('dhcp_map_cells')
     [System.Windows.Automation.AutomationProperties]::SetName($list, (Tr 'Adresses'))
+    # Until the list is laid out, which gives its width.
+    $Root.FindName('dhcp_map').Resources['Dhcp.CellSize'] = 22.0
+    $list.Add_SizeChanged({ Update-DhcpMapCell })
     $list.Add_SelectionChanged({
         param($list)
         $page = $script:DhcpPage
@@ -661,14 +672,33 @@ function Update-DhcpMapColumn {
     if ($list.Resources['Dhcp.TileColumns'] -ne $columns) { $list.Resources['Dhcp.TileColumns'] = $columns }
 }
 
-function Get-DhcpMapLabel([long]$First, [long]$Last) {
-    # What's written at the left of the squares from $First to $Last: each /24 (Text, « 10.0.4.x ») beside its rows of 32,
-    # whose Height it takes.
+function Get-DhcpMapCell([double]$Width) {
+    # The side of a square, 32 of them in a row of $Width: whole pixels, so that all are the same, and 32 at most, past which
+    # a larger one shows nothing more, and leaves less of a /22 in sight.
+    [Math]::Clamp([Math]::Floor($Width / 32), 1.0, 32.0)
+}
+
+function Update-DhcpMapCell {
+    # The squares as large as the list's width lets them be (Get-DhcpMapCell), and the /24s' labels as high as their rows:
+    # worked out again when that width changes, which the scroll bar doesn't do, as it lies over the list's margin.
+    $page = $script:DhcpPage
+    $list = $page.Root.FindName('dhcp_map_cells')
+    if ($list.ActualWidth -le 0) { return }
+    $sizes = $page.Root.FindName('dhcp_map').Resources
+    $cell = Get-DhcpMapCell $list.ActualWidth
+    if ($sizes['Dhcp.CellSize'] -eq $cell) { return }
+    $sizes['Dhcp.CellSize'] = $cell
+    if ($page.Map -and $page.Map.Items) { $page.Root.FindName('dhcp_map_labels').ItemsSource = @(Get-DhcpMapLabel $page.Map.First $page.Map.Last $cell) }
+}
+
+function Get-DhcpMapLabel([long]$First, [long]$Last, [double]$Cell) {
+    # What's written at the left of the squares from $First to $Last, $Cell high: each /24 (Text, « 10.0.4.x ») beside its
+    # rows of 32, whose Height it takes.
     for ($from = $First; $from -le $Last; $from = $to + 1) {
         $head = ($from -shr 8) -shl 8
         $to = [Math]::Min($Last, $head + 255)
         # A [double] said so: a whole division makes it a [decimal], which a Height doesn't take.
-        [pscustomobject]@{ Text = (ConvertFrom-DhcpAddressNumber $head) -replace '0$', 'x'; Height = [double](22 * [Math]::Ceiling(($to - $from + 1) / 32)) }
+        [pscustomobject]@{ Text = (ConvertFrom-DhcpAddressNumber $head) -replace '0$', 'x'; Height = [double]($Cell * [Math]::Ceiling(($to - $from + 1) / 32)) }
     }
 }
 
@@ -757,7 +787,7 @@ function Set-DhcpMapContent {
     # While a /24 is open the tiles stay as they were, hidden, for the way back.
     if ($map.Tiles) { if (-not [object]::ReferenceEquals($tiles.ItemsSource, $map.Tiles)) { $tiles.ItemsSource = $map.Tiles } }
     elseif (-not $same) { $tiles.ItemsSource = $null }
-    $root.FindName('dhcp_map_labels').ItemsSource = @(if ($map.Items) { Get-DhcpMapLabel $map.First $map.Last })
+    $root.FindName('dhcp_map_labels').ItemsSource = @(if ($map.Items) { Get-DhcpMapLabel $map.First $map.Last $root.FindName('dhcp_map').Resources['Dhcp.CellSize'] })
     $root.FindName('dhcp_map_legend').ItemsSource = @(if ($map.Items) { Get-DhcpMapLegend $map.Items })
     $root.FindName('dhcp_map_scroll').Visibility = ConvertTo-Visibility ([bool]$map.Items)
     $root.FindName('dhcp_map_legend').Visibility = ConvertTo-Visibility ([bool]$map.Items)

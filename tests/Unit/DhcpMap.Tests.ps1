@@ -292,6 +292,24 @@ Describe 'What the map draws' {
     }
 }
 
+Describe 'The size of the squares' {
+    It 'Gives <Cell> px to each of the 32 in a row of <Width> px' -ForEach @(
+        @{ Width = 1453; Cell = 32 }
+        @{ Width = 1024; Cell = 32 }
+        @{ Width = 1023.9; Cell = 31 }
+        @{ Width = 744; Cell = 23 }
+        @{ Width = 480; Cell = 15 }
+        @{ Width = 10; Cell = 1 }
+    ) {
+        Get-DhcpMapCell $Width | Should -Be $Cell
+    }
+
+    It 'Gives a /24 cut by the range drawn the height of its own rows' {
+        $first = ConvertTo-DhcpAddressNumber '10.0.4.0'
+        @(Get-DhcpMapLabel $first ($first + 319) 30 | ForEach-Object { "$($_.Text) $($_.Height)" }) | Should -Be '10.0.4.x 240', '10.0.5.x 60'
+    }
+}
+
 Describe 'The tiles of a subnet''s /24s' {
     It 'Puts 8 a row where the longest label is whole in an eighth of <Width> px, else 4' -ForEach @(
         @{ Width = 700; Label = 77; Columns = 8 }

@@ -4359,6 +4359,22 @@ Describe 'The page end to end, on the fake servers' {
                 $script:Root.Arrange([System.Windows.Rect]::new(0, 0, $Width, 700))
                 $script:Root.UpdateLayout()
             }
+            function Get-TestCell { $script:Root.FindName('dhcp_map').Resources['Dhcp.CellSize'] }
+            function Test-TestSquareLayout([string]$Because) {
+                # Every cell is a square, all of one size, 32 a row within the list, and each /24's label is beside its first row.
+                $cell = Get-TestCell
+                $list = $script:Root.FindName('dhcp_map_cells')
+                $boxes = @(foreach ($i in 0..($list.Items.Count - 1)) { $list.ItemContainerGenerator.ContainerFromIndex($i) })
+                @($boxes | ForEach-Object { "$($_.ActualWidth) x $($_.ActualHeight)" } | Sort-Object -Unique) | Should -Be "$cell x $cell" -Because $Because
+                $spot = { param($element) $at = $element.TranslatePoint([System.Windows.Point]::new(0, 0), $list); "$([Math]::Round($at.X, 2)) $([Math]::Round($at.Y, 2))" }
+                & $spot $boxes[31] | Should -Be "$(31 * $cell) 0" -Because $Because
+                & $spot $boxes[32] | Should -Be "0 $cell" -Because $Because
+                32 * $cell | Should -BeLessOrEqual $list.ActualWidth -Because $Because
+                $labels = $script:Root.FindName('dhcp_map_labels')
+                foreach ($i in 0..($labels.Items.Count - 1)) {
+                    [Math]::Round($labels.ItemContainerGenerator.ContainerFromIndex($i).TranslatePoint([System.Windows.Point]::new(0, 0), $list).Y, 2) | Should -Be (8 * $i * $cell) -Because "label $i, $Because"
+                }
+            }
             function Send-TestKey([string]$Key, [string]$List = 'tiles') {
                 $e = [pscustomobject]@{ Key = [System.Windows.Input.Key]$Key; Handled = $false }
                 if ($List -eq 'tiles') { Invoke-DhcpMapTileKey $e } elseif ($List -eq 'squares') { Invoke-DhcpMapKey $e } else { Invoke-DhcpKey $e }
@@ -4501,7 +4517,7 @@ Describe 'The page end to end, on the fake servers' {
             $states = @{ '10.0.1.0' = 'Outside'; '10.0.1.9' = 'Outside'; '10.0.1.10' = 'Free'; '10.0.1.14' = 'Active'; '10.0.1.18' = 'ActiveReservation'; '10.0.1.19' = 'Expired'
                          '10.0.1.70' = 'Offered'; '10.0.1.71' = 'Declined'; '10.0.1.100' = 'Excluded'; '10.0.1.109' = 'Excluded'; '10.0.1.110' = 'Free'; '10.0.1.209' = 'Free'; '10.0.1.210' = 'Outside' }
             foreach ($address in $states.Keys) { (Get-TestSquare $address).State | Should -Be $states[$address] -Because $address }
-            @($script:Root.FindName('dhcp_map_labels').Items | ForEach-Object { "$($_.Text) $($_.Height)" }) | Should -Be '10.0.1.x 176'
+            @($script:Root.FindName('dhcp_map_labels').Items | ForEach-Object { "$($_.Text) $($_.Height)" }) | Should -Be "10.0.1.x $(8 * (Get-TestCell))"
         }
 
         It 'Says each square to a screen reader in a few words: <Spoken>' -ForEach @(
@@ -4595,7 +4611,7 @@ Describe 'The page end to end, on the fake servers' {
             Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
             Wait-DhcpPage
             (Get-TestSquares).Count | Should -Be 1024
-            @($script:Root.FindName('dhcp_map_labels').Items | ForEach-Object { "$($_.Text) $($_.Height)" }) | Should -Be '10.0.4.x 176', '10.0.5.x 176', '10.0.6.x 176', '10.0.7.x 176'
+            @($script:Root.FindName('dhcp_map_labels').Items | ForEach-Object { "$($_.Text) $($_.Height)" }) | Should -Be @(4..7 | ForEach-Object { "10.0.$_.x $(8 * (Get-TestCell))" })
             # Drawn anew, as on the first time: the squares taken away, then given back and laid out. A wide limit, for a slow
             # machine.
             $list = $script:Root.FindName('dhcp_map_cells')
@@ -4609,10 +4625,46 @@ Describe 'The page end to end, on the fake servers' {
             $script:Root.UpdateLayout()
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 2
             $list.ItemContainerGenerator.ContainerFromIndex(1023) | Should -Not -BeNullOrEmpty
-            # Each /24's label beside its squares, not one under the other.
-            $labels = $script:Root.FindName('dhcp_map_labels')
-            $tops = foreach ($i in 0..3) { [Math]::Round($labels.ItemContainerGenerator.ContainerFromIndex($i).TranslatePoint([System.Windows.Point]::new(0, 0), $labels).Y) }
-            $tops | Should -Be 0, 176, 352, 528
+            Test-TestSquareLayout 'a /22'
+        }
+
+        It 'Keeps every cell square in any window, larger in a wider one up to 32 px, and a very large scope on its /24s' {
+            Show-TestGrandSite 1500
+            $rail = $script:Root.FindName('dhcp_rail_column')
+            try {
+                foreach ($scope in 'dhcp-01.demo.local|10.0.1.0', 'dhcp-01.demo.local|10.0.4.0', 'dhcp-nord.nord.demo.local|172.21.0.0') {
+                    Select-DhcpScope $scope
+                    Wait-DhcpPage
+                    $large = $scope -like '*172.21.0.0'
+                    if ($large) {
+                        # 1,920 px less the page's margins: its tiles first, as in any window, and squares only in one opened.
+                        Set-TestLayout 1888
+                        Get-TestBlockShown | Should -BeExactly 'tiles'
+                        @(Get-TestTiles).Count | Should -Be 256
+                        @(Get-TestSquares).Count | Should -Be 0
+                        Open-TestTile '172.21.5.0'
+                    }
+                    $sizes = foreach ($width in 1090, 1888, 1500, 1090) {
+                        Set-TestLayout $width
+                        Test-TestSquareLayout "$scope at $width px"
+                        Get-TestCell
+                    }
+                    $sizes[1] | Should -Be 32 -Because "$scope at 1920 px"
+                    $sizes[0] | Should -BeLessThan $sizes[1] -Because $scope
+                    $sizes[3] | Should -Be $sizes[0] -Because "$scope, the window narrow again"
+                    if ($large) {
+                        Close-DhcpMapBlock
+                        Get-TestBlockShown | Should -BeExactly 'tiles'
+                    }
+                }
+                # The rail at its widest, which leaves the map the least.
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+                Wait-DhcpPage
+                $rail.Width = [System.Windows.GridLength]::new($script:DhcpRailSize.Most)
+                Set-TestLayout
+                Test-TestSquareLayout 'the rail at its widest'
+            }
+            finally { $rail.Width = [System.Windows.GridLength]::new($script:DhcpRailSize.Default) }
         }
 
         It 'Opens the squares of a tile clicked, with the keys on the first one and none chosen' {
