@@ -36,6 +36,7 @@ This guide is for those who use Repère every day. To install it for a team or s
 |---|---|
 | find out which device has an IP address | [Who has this IP address?](dhcp.md#who-has-this-ip-address) |
 | know whether a scope is full | [Read a scope](dhcp.md#read-a-scope) |
+| find a free address | [Find a free address](dhcp.md#find-a-free-address) |
 | change the theme, the text size or the language | [Appearance](settings.md#appearance) |
 | save time | [Tips and shortcuts](tips.md) |
 | understand a message | [Troubleshooting](troubleshooting.md) |

@@ -48,6 +48,8 @@ Each heading is the exact message, or what you see. Look for it on the page with
 - [… AD entries without a FQDN, never read](#-ad-entries-without-a-fqdn-never-read)
 - [Server list can't be read](#server-list-cant-be-read)
 - [Scope can't be read](#scope-cant-be-read)
+- [Exclusions not read: … An address shown as free may be excluded.](#exclusions-not-read--an-address-shown-as-free-may-be-excluded)
+- [Scope too large for the map.](#scope-too-large-for-the-map)
 - [No scope can be read: the reason is on the left.](#no-scope-can-be-read-the-reason-is-on-the-left)
 - [No scope and no server added contains…](#no-scope-and-no-server-added-contains)
 - [No scope on the servers added holds 10.0.9.20](#no-scope-on-the-servers-added-holds-100920)
@@ -241,6 +243,14 @@ AD didn't give the list; the reason follows. Fix it, then click **Refresh**.
 ### Scope can't be read
 
 The reason follows: it's one of those on this page. After a fix, **Refresh** (F5) reads just this scope again.
+
+### Exclusions not read: … An address shown as free may be excluded.
+
+In **Addresses**, the leases and reservations show, but not the exclusions: a **Free** square may be an excluded address. The reason follows: it's one of those on this page, for example [the server isn't answering](#the-server-isnt-answering) or [access denied](#access-denied-dhcp-users). After a fix, **Refresh** (F5) reads the scope and its exclusions again. Until then, each **Free** square you choose reminds you that it may be excluded.
+
+### Scope too large for the map.
+
+**Addresses** has no map beyond a /14. **Leases** and **Reservations** still show what the scope has.
 
 ### No scope can be read: the reason is on the left.
 

@@ -47,6 +47,7 @@
 | savoir qui a une adresse IP | Tapez-la en entier à gauche : [la réponse](dhcp.md#qui-a-cette-adresse-ip-) s'affiche au-dessus de l'étendue. |
 | élargir la liste des serveurs | Glissez son bord droit. Un double-clic lui rend sa largeur de départ. |
 | connaître l'heure exacte d'une lecture | Pointez « lu il y a… ». |
+| trouver une adresse libre | Dans l'étendue, **Adresses**, puis **Première adresse libre**. [Vérifiez-la](dhcp.md#trouver-une-adresse-libre) avant de l'utiliser. |
 
 ### Pour votre confort
 
@@ -97,8 +98,14 @@
 | Entrée (champ de recherche) | Ouvrir la première étendue trouvée, ou aller à la ligne de l'adresse |
 | ↓ ↑ (liste des serveurs) | Parcourir les serveurs et les étendues ; Entrée ouvre l'étendue ou replie le serveur |
 | ← → (bord de la liste) | Changer la largeur de la liste |
+| ←, →, ↑, ↓ | Aller d'une adresse à l'autre, dans **Adresses** |
+| Origine, Fin, Page préc., Page suiv. | Dans **Adresses** : aller à la première adresse, à la dernière, ou 256 adresses avant ou après |
+| Entrée ou double-clic (**Adresses**) | Ouvrir l'ordinateur |
+| Entrée (tuile d'un /24) | Voir ses adresses |
+| Ctrl+C | Copier les adresses IP sélectionnées |
 | F5 | Lire de nouveau l'étendue affichée |
 | Ctrl+F5 | Tout actualiser |
+| Échap (adresses d'un /24) | Revenir à **Toutes les /24** |
 | Échap | Effacer la recherche, puis le filtre (le filtre d'abord dans son champ) |
 
 ### Propriétés et Caractéristiques

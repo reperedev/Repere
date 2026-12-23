@@ -9,7 +9,7 @@ The IT support tool for Active Directory. Find a computer, a user or a group fro
 - **[Computers](docs/en/computers.md)**: BitLocker keys, LAPS password, specifications, remote control, restart, the next free name of a series.
 - **[Users](docs/en/users.md)**: unlocking, new passwords that are easy to dictate, groups, and deletion with a confirmation that says what goes with the account.
 - **[Groups](docs/en/groups.md)**: their members, from the whole forest.
-- **[DHCP](docs/en/dhcp.md)**: which device has an IP address, and how full a scope is. Read-only.
+- **[DHCP](docs/en/dhcp.md)**: which device has an IP address, how full a scope is, and where to look for a free address. Read-only.
 
 Repère acts with **your** rights: what your account can't do in the console, Repère can't do either.
 

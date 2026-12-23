@@ -113,6 +113,7 @@ Repère only asks SCCM about the names it's about to offer. A name that SCCM has
 |---|---|
 | You open the page | AD's list of servers, then the servers added and their scopes |
 | You choose a scope | its leases and reservations |
+| You look at a scope in **Addresses** | its exclusions (`Get-DhcpServerv4ExclusionRange`), once; F5 and **Refresh all** have them read again |
 | You search for a whole IP address | that address first, if its scope hasn't been read or was read more than a minute ago, then the scope if needed |
 | **Refresh** (F5) | the leases, reservations and addresses in use of the scope shown; with no scope shown, everything |
 | **Refresh all** (Ctrl+F5) | the list of servers, the servers added and the scopes already read |
@@ -131,7 +132,7 @@ A folded server is still read: to stop that, remove it.
 
 | Reading | Given up after |
 |---|---|
-| The list of servers, or an address | 30 seconds |
+| The list of servers, an address or exclusions | 30 seconds |
 | A server | 60 seconds |
 | A scope | 120 seconds |
 | The **Network (DHCP)** card | 10 seconds for DNS, plus 30 per server added |
@@ -141,7 +142,6 @@ A server that can't be reached takes about twenty seconds to fail.
 ### What Repère doesn't show
 
 - DHCPv6 and multicast scopes.
-- The addresses excluded from a range.
 - The servers AD authorizes under an IP address or a short name: see [Troubleshooting](troubleshooting.md#-ad-entries-without-a-fqdn-never-read).
 
 ### Addresses in use

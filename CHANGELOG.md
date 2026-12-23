@@ -17,6 +17,10 @@
 - **Une recherche trouve une étendue par son nom ou son serveur** : dans l'étendue, **Filtrer les résultats** trouve un bail par son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs).
   - Quand la recherche ne trouve rien, un bouton cherche le texte dans l'étendue affichée.
   - Le temps de lecture d'une étendue suit le nombre de baux, comme celui d'une recherche sur les autres pages ; son info-bulle dit quand le serveur a répondu.
+- **La vue Adresses aide à trouver une adresse libre** : chaque adresse de l'étendue en un carré, selon ce qu'elle est (bail, réservation, exclue, libre…), avec **Première adresse libre** puis **Adresse libre suivante**.
+  - **Libre** veut dire ni bail ni réservation : un appareil à adresse fixe peut l'occuper. Vérifiez avec un ping, puis la table ARP, avant de l'utiliser.
+  - Une adresse cherchée y est aussi choisie ; les flèches passent d'un carré à l'autre et Ctrl+C copie l'adresse.
+  - Une étendue plus grande qu'un /22 montre d'abord une tuile par /24.
 - **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. **Voir dans DHCP** cherche cette adresse sur la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
 - **Repère ne fait que lire, et seulement quand vous le demandez** : rien en arrière-plan ni à intervalles réguliers, et ce qui est lu est gardé jusqu'à ce que vous le relisiez, avec **Actualiser** (F5) pour l'étendue affichée ou **Tout actualiser** (Ctrl+F5) pour tous les serveurs ajoutés. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire.
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.

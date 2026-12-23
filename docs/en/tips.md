@@ -47,6 +47,7 @@
 | find out who has an IP address | Type the whole address on the left: [the answer](dhcp.md#who-has-this-ip-address) shows above the scope. |
 | widen the list of servers | Drag its right edge. A double-click gets the original width back. |
 | know exactly when something was read | Hover over "read … ago". |
+| find a free address | In the scope, **Addresses**, then **First free address**. [Check it](dhcp.md#find-a-free-address) before you use it. |
 
 ### For your comfort
 
@@ -97,8 +98,14 @@
 | Enter (search box) | Open the first scope found, or go to the address's row |
 | ↓ ↑ (list of servers) | Go through the servers and scopes; Enter opens the scope or folds the server |
 | ← → (edge of the list) | Change the list's width |
+| ←, →, ↑, ↓ | Go from one address to the next, in **Addresses** |
+| Home, End, PgUp, PgDn | In **Addresses**: go to the first address, to the last one, or 256 addresses back or on |
+| Enter or double-click (**Addresses**) | Open the computer |
+| Enter (a /24's tile) | See its addresses |
+| Ctrl+C | Copy the selected IP addresses |
 | F5 | Read the scope shown again |
 | Ctrl+F5 | Refresh all |
+| Esc (a /24's addresses) | Go back to **All /24s** |
 | Esc | Clear the search, then the filter (the filter first when you're in its box) |
 
 ### Properties and Specifications

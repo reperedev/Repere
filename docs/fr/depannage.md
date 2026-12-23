@@ -48,6 +48,8 @@ Chaque titre est le message exact, ou ce que vous voyez. Cherchez-le dans la pag
 - [… entrées de l'AD sans FQDN, jamais lues](#-entrées-de-lad-sans-fqdn-jamais-lues)
 - [Liste des serveurs illisible](#liste-des-serveurs-illisible)
 - [Étendue illisible](#étendue-illisible)
+- [Exclusions non lues : … Une adresse libre ici peut être exclue.](#exclusions-non-lues---une-adresse-libre-ici-peut-être-exclue)
+- [Étendue trop grande pour la carte.](#étendue-trop-grande-pour-la-carte)
 - [Aucune étendue lisible : la raison est à gauche.](#aucune-étendue-lisible--la-raison-est-à-gauche)
 - [Aucune étendue ni aucun serveur ajouté ne contient…](#aucune-étendue-ni-aucun-serveur-ajouté-ne-contient)
 - [Aucune étendue des serveurs ajoutés ne contient 10.0.9.20](#aucune-étendue-des-serveurs-ajoutés-ne-contient-100920)
@@ -241,6 +243,14 @@ L'AD n'a pas donné la liste ; la raison suit. Corrigez-la, puis cliquez **Actua
 ### Étendue illisible
 
 La raison suit : c'est l'une de celles de cette page. Après correction, **Actualiser** (F5) relit cette étendue seule.
+
+### Exclusions non lues : … Une adresse libre ici peut être exclue.
+
+Dans **Adresses**, les baux et les réservations s'affichent, mais pas les exclusions : un carré **Libre** peut être une adresse exclue. La raison suit : c'est l'une de celles de cette page, par exemple [le serveur ne répond pas](#le-serveur-ne-répond-pas) ou [accès refusé](#accès-refusé-utilisateurs-dhcp). Après correction, **Actualiser** (F5) relit l'étendue et ses exclusions. D'ici là, chaque carré **Libre** que vous choisissez rappelle qu'il peut être exclu.
+
+### Étendue trop grande pour la carte.
+
+**Adresses** n'a pas de carte au-delà d'un /14. **Baux** et **Réservations** montrent toujours ce que l'étendue a.
 
 ### Aucune étendue lisible : la raison est à gauche.
 

@@ -9,7 +9,7 @@ L'outil du soutien informatique pour Active Directory. Trouvez un ordinateur, un
 - **[Ordinateurs](docs/fr/ordinateurs.md)** : clés BitLocker, mot de passe LAPS, caractéristiques, prise en main, redémarrage, prochain nom libre d'une série.
 - **[Utilisateurs](docs/fr/utilisateurs.md)** : déverrouillage, nouveau mot de passe facile à dicter, groupes, suppression avec une confirmation qui dit ce qui part avec le compte.
 - **[Groupes](docs/fr/groupes.md)** : leurs membres, de toute la forêt.
-- **[DHCP](docs/fr/dhcp.md)** : quel appareil a cette adresse IP, et à quel point une étendue est pleine. En lecture seule.
+- **[DHCP](docs/fr/dhcp.md)** : quel appareil a cette adresse IP, à quel point une étendue est pleine, et où chercher une adresse libre. En lecture seule.
 
 Repère agit avec **vos** droits : ce que votre compte ne peut pas faire dans la console, il ne le peut pas non plus.
 
