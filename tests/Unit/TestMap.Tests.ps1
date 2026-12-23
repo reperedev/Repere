@@ -20,6 +20,15 @@ BeforeAll {
                 $node.Left.Target.Extent.Text -eq '$sessionRun'
             }, $true) | ForEach-Object { $_.Left.Index.Value })
 
+    # The jobs of CI's matrices, by the job's name in lint.yml.
+    $script:WorkflowText = (Get-Content -LiteralPath (Join-Path $script:RepereRoot '.github\workflows\lint.yml') -Encoding utf8) -join "`n"
+    function Get-ShardList([string]$Job) {
+        $text = [regex]::Match($script:WorkflowText, "(?ms)^  $($Job):\n.*?(?=^  \S|\z)").Value
+        @([regex]::Match($text, 'shard: \[([\d, ]+)\]').Groups[1].Value -split ',\s*' | ForEach-Object { [int]$_ })
+    }
+    $script:UIShards = (Get-ShardList 'ui-shard').Count
+    $script:UnitShards = (Get-ShardList 'unit-shard').Count
+
     function Get-Picked([string[]]$Path) { & $script:Runner -Path $Path -List }
 }
 
@@ -77,20 +86,20 @@ Describe 'UISessions.psd1: the sessions of Test-RepereUI.ps1' {
         $all = @(& $script:UIRunner -List)
         $within = @($script:SessionTable | Where-Object Within | ForEach-Object { $_.Name })
         $all | Should -Be @($script:Sessions | Where-Object { $_ -notin $within })
-        $sharded = @(foreach ($number in 1..4) { & $script:UIRunner -List -Shard "$number/4" })
+        $sharded = @(foreach ($number in 1..$script:UIShards) { & $script:UIRunner -List -Shard "$number/$script:UIShards" })
         ($sharded | Sort-Object) -join ', ' | Should -BeExactly (($all | Sort-Object) -join ', ')
     }
 
     It 'Balances the shards: none takes longer than another by more than its longest session' {
         $seconds = @{}
         foreach ($session in $script:SessionTable) { $seconds[$session.Name] = [double]$session.Seconds }
-        $loads = @(foreach ($number in 1..4) { (@(& $script:UIRunner -List -Shard "$number/4") | ForEach-Object { $seconds[$_] } | Measure-Object -Sum).Sum })
+        $loads = @(foreach ($number in 1..$script:UIShards) { (@(& $script:UIRunner -List -Shard "$number/$script:UIShards") | ForEach-Object { $seconds[$_] } | Measure-Object -Sum).Sum })
         $longest = ($seconds.Values | Measure-Object -Maximum).Maximum
         ($loads | Measure-Object -Maximum).Maximum - ($loads | Measure-Object -Minimum).Minimum | Should -BeLessOrEqual $longest
     }
 
     It 'Shares a few sessions among the shards, and runs one alone that another would run (-Only)' {
-        $picked = @(foreach ($number in 1..4) { & $script:UIRunner -List -Only 'Restart', 'SettingsSave', 'Specs' -Shard "$number/4" })
+        $picked = @(foreach ($number in 1..$script:UIShards) { & $script:UIRunner -List -Only 'Restart', 'SettingsSave', 'Specs' -Shard "$number/$script:UIShards" })
         ($picked | Sort-Object) -join ', ' | Should -BeExactly 'Restart, SettingsSave, Specs'
         @(& $script:UIRunner -List -Only 'Actions', 'Specs') | Should -Be @('Actions')
     }
@@ -115,11 +124,49 @@ Describe 'The CI workflow (.github\workflows\lint.yml)' {
         @($script:Workflow | Where-Object { $_ -match '^\s*runs-on:' -and $_ -match 'latest' }) | Should -BeNullOrEmpty
     }
 
-    It 'Runs the UI tests in strict mode, in as many shards as its matrix has' {
-        $shards = [regex]::Match(($script:Workflow -join "`n"), 'shard: \[([\d, ]+)\]').Groups[1].Value -split ',\s*'
-        $run = @($script:Workflow | Where-Object { $_ -match 'Test-RepereUI\.ps1 -Strict' })
-        $run | Should -HaveCount 1
-        @($script:Workflow | Where-Object { $_ -match "-Shard `"\`$env:SHARD/$($shards.Count)`"" }) | Should -HaveCount 1
+    It 'Runs the UI tests in strict mode' {
+        @($script:Workflow | Where-Object { $_ -match 'Test-RepereUI\.ps1 -Strict' }) | Should -HaveCount 1
+    }
+
+    It 'Numbers the shards of <_> from 1, and gives each its number and their count' -ForEach 'unit-shard', 'ui-shard' {
+        $shards = Get-ShardList $_
+        $shards.Count | Should -BeGreaterThan 1
+        $shards | Should -Be @(1..$shards.Count)
+        $script:WorkflowText | Should -Match "(?ms)^  $($_):\n((?!^  \S).)*SHARD: \$\{\{ matrix\.shard \}\}/\$\{\{ strategy\.job-total \}\}"
+    }
+
+    It 'Keeps the check <Check> branch protection asks for: failed unless every shard of <Shards> passed' -ForEach @(
+        @{ Check = 'unit-tests'; Shards = 'unit-shard' }
+        @{ Check = 'ui-tests'; Shards = 'ui-shard' }
+    ) {
+        $job = [regex]::Match($script:WorkflowText, "(?ms)^  $($Check):\n.*?(?=^  \S|\z)").Value
+        $job | Should -Match "needs: $Shards\n"
+        $job | Should -Match 'if: \$\{\{ !cancelled\(\) \}\}'
+        $job | Should -Match "RESULT: \$\{\{ needs\.$Shards\.result \}\}"
+        $job | Should -Match 'test "\$RESULT" = success'
+    }
+}
+
+Describe 'Get-UnitShard.ps1: the unit tests of each CI job' {
+    BeforeAll { $script:Sharer = Join-Path $script:RepereRoot 'tests\Get-UnitShard.ps1' }
+
+    It 'Gives every unit test file to one job, and each job some' {
+        $shared = @(foreach ($number in 1..$script:UnitShards) {
+                $files = @(& $script:Sharer -Shard "$number/$script:UnitShards")
+                $files.Count | Should -BeGreaterThan 0
+                $files
+            })
+        @($shared | ForEach-Object { (Split-Path $_ -Leaf) -replace '\.Tests\.ps1$' } | Sort-Object) | Should -Be @($script:UnitNames | Sort-Object)
+    }
+
+    It 'Has durations only for files that exist' {
+        $table = (Get-RepereScriptAst $script:Sharer).Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true)
+        $table.KeyValuePairs.Count | Should -BeGreaterThan 10
+        @($table.KeyValuePairs | ForEach-Object { $_.Item1.Value } | Where-Object { $_ -notin $script:UnitNames }) | Should -BeNullOrEmpty
+    }
+
+    It 'Refuses a shard past the last' {
+        { & $script:Sharer -Shard '4/3' } | Should -Throw '*no shard 4 of 3*'
     }
 }
 
