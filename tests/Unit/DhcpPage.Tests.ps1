@@ -4466,6 +4466,10 @@ Describe 'The page end to end, on the fake servers' {
             (Get-DhcpScopeExclusion $scope).Problem | Should -BeExactly 'le serveur ne répond pas'
             Get-TestAbove | Should -BeExactly 'Exclusions non lues : le serveur ne répond pas. Une adresse libre ici peut être exclue.'
             (Get-TestSquare '10.0.1.105').State | Should -Be 'Free'
+            Select-TestSquare '10.0.1.105'
+            Get-TestAbove | Should -Match '^10\.0\.1\.105 : aucun bail · peut être exclue \(exclusions non lues\) · Dans la plage de Postes '
+            Select-TestSquare '10.0.1.14'
+            Get-TestAbove | Should -Not -Match 'exclu' -Because 'an address with a lease isn''t a free one'
             [object]::ReferenceEquals((Get-DhcpScopeRead $scope), $read) | Should -BeTrue -Because 'the scope''s own read stays'
             $script:DhcpPage.Refreshing.Count | Should -Be 0
             $script:DhcpPage.ReadVersion++

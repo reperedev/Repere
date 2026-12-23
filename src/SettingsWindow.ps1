@@ -130,6 +130,7 @@ $script:SettingsShortcuts = @(
     ,@('DHCP', 'Ctrl+C', (Tr 'Copier les adresses IP sélectionnées'))
     ,@('DHCP', 'F5', (Tr 'Lire de nouveau l''étendue affichée'))
     ,@('DHCP', 'Ctrl+F5', (Tr 'Tout actualiser'))
+    ,@('DHCP', (Tr 'Échap (adresses d''un /24)'), (Tr 'Revenir à Toutes les /24'))
     ,@('DHCP', (Tr 'Échap'), (Tr 'Effacer la recherche, puis le filtre'))
     ,@((Tr 'Caractéristiques'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Caractéristiques'), 'Ctrl+C', (Tr 'Copier le rapport'))

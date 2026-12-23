@@ -1329,6 +1329,7 @@
         @('Refusée ou offerte', 'Declined or offered'),
         @('Exclusions non lues : {0}. Une adresse libre ici peut être exclue.', 'Exclusions not read: {0}. An address shown as free may be excluded.'),
         @('Plus longue plage libre : {0} – {1} ({2})', 'Longest free stretch: {0} – {1} ({2})'),
+        @('peut être exclue (exclusions non lues)', 'may be excluded (exclusions not read)'),
         @('Aucune adresse libre', 'No free address'),
         @('Adresse libre suivante', 'Next free address'),
         @('{0}, 1 adresse prise sur {1}', '{0}, 1 of {1} addresses taken'),
@@ -1907,6 +1908,8 @@
         @('Aller d''une adresse à l''autre, dans Adresses', 'Go from one address to the next, in Addresses'),
         @('Copier les adresses IP sélectionnées', 'Copy the selected IP addresses'),
         @('Lire de nouveau l''étendue affichée', 'Read the scope shown again'),
+        @('Échap (adresses d''un /24)', 'Esc (a /24''s addresses)'),
+        @('Revenir à Toutes les /24', 'Go back to All /24s'),
         @('Effacer la recherche, puis le filtre', 'Clear the search, then the filter'),
         # Said in the console (Write-Host), by every file
         @('Lecture en arrière-plan : {0}', 'Background read: {0}'),

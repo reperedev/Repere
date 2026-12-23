@@ -182,9 +182,9 @@ function Get-DhcpMapStep([long]$Number, [System.Windows.Input.Key]$Key, [long]$F
 # The map, in the card that holds the grids (DhcpPage.ps1's XAML, where it says MAP): the line above it with the button to the
 # next free address, the squares with their /24 at their left, and the legend. A subnet over 1,024 addresses shows a tile per
 # /24 first, with how full it is, and a tile opens its squares, with a button back to the tiles. A square is drawn by its
-# State: the shapes differ too, not only the colors, which high contrast makes the same for several (a dot for a reservation in use, « ! » for
-# a declined or offered address, a diagonal for an expired lease, a cross for an excluded address, a point for one outside the range). A state none of them
-# names, a lease's that this version doesn't know, looks as a lease does.
+# State: the shapes differ too, not only the colors, which high contrast makes the same for several (a dot for a reservation
+# in use, « ! » for a declined or offered address, a diagonal for an expired lease, a cross for an excluded address, a point
+# for one outside the range). A state none of them names, a lease's that this version doesn't know, looks as a lease does.
 $script:DhcpMapXaml = @'
 <DockPanel x:Name="dhcp_map" Margin="12,10,4,10" Visibility="Collapsed">
   <DockPanel.Resources>
@@ -785,7 +785,8 @@ function Update-DhcpMap {
 
 function Get-DhcpMapSaid($Item, [datetime]$Now) {
     # A square in words, as the card says an address answered (Get-DhcpAnswerText): « 10.0.1.14 : ORD-04 · Actif · … ». A
-    # free or excluded one names the other scopes that have that subnet, as it may be taken there.
+    # free or excluded one names the other scopes that have that subnet, as it may be taken there. One that looks free while
+    # the exclusions couldn't be read says so first: the line above the map no longer does once a square is chosen.
     $page = $script:DhcpPage
     $scope = Get-DhcpSelectedScope
     $state = $Item.State
@@ -809,7 +810,8 @@ function Get-DhcpMapSaid($Item, [datetime]$Now) {
     $read = $page.Map.Read
     $from = if ($read.PSObject.Properties['From']) { $read.From } else { $read.Server }
     $words = Get-DhcpAnswerText $Item.Address $state $Item.Row $scope (Get-DhcpDistinctName $from $page.Servers) '' $others $Now
-    "$($words.Title) · $($words.Detail)"
+    $unsure = if ($state -eq 'Free' -and $page.Map.Excluded.Problem) { (Tr 'peut être exclue (exclusions non lues)') + ' · ' }
+    "$($words.Title) · $unsure$($words.Detail)"
 }
 
 function Update-DhcpMapText([datetime]$Now = [datetime]::Now) {
