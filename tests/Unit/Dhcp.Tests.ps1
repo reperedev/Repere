@@ -488,7 +488,7 @@ Describe 'A scope''s exclusions' {
         $read.Exclusions.Count | Should -Be 0
     }
 
-    It '« Not found » (<Code>) counts as none' -ForEach @(@{ Code = 1168 }, @{ Code = 20016 }) {
+    It '« Not found » (<Code>) counts as none' -ForEach @(@{ Code = 1168 }, @{ Code = 259 }) {
         Mock Get-DhcpServerv4ExclusionRange { throw [System.ComponentModel.Win32Exception]::new($Code) }
         $read = Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0'
         $read.Problem | Should -BeExactly ''
@@ -505,6 +505,13 @@ Describe 'A scope''s exclusions' {
         & $Setup
         $read = Read-DhcpExclusion $Server '10.0.1.0'
         $read.Problem | Should -BeExactly $Reason
+        $read.Exclusions.Count | Should -Be 0
+    }
+
+    It 'A server whose database fails is a failure, not a scope without exclusions: its excluded addresses would pass for free' {
+        Mock Get-DhcpServerv4ExclusionRange { throw [System.ComponentModel.Win32Exception]::new(20013) }
+        $read = Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Problem | Should -Not -BeNullOrEmpty
         $read.Exclusions.Count | Should -Be 0
     }
 
@@ -880,6 +887,10 @@ Describe 'Why a server can''t be read' {
         @{ Case = 'the lease''s codes aren''t the failover''s'; Failure = [System.ComponentModel.Win32Exception]::new(20016); For = 'Failover'; Expected = $false }
         @{ Case = 'the failover''s codes aren''t the lease''s'; Failure = [System.ComponentModel.Win32Exception]::new(20114); For = 'Lease'; Expected = $false }
         @{ Case = 'no failover relationship: 20114'; Failure = [System.ComponentModel.Win32Exception]::new(20114); For = 'Failover'; Expected = $true }
+        @{ Case = 'ERROR_NOT_FOUND, for the exclusions'; Failure = [System.ComponentModel.Win32Exception]::new(1168); For = 'Exclusion'; Expected = $true }
+        @{ Case = 'the end of the list (259), for the exclusions'; Failure = [System.ComponentModel.Win32Exception]::new(259); For = 'Exclusion'; Expected = $true }
+        @{ Case = 'a database that fails (20013) is not a scope without exclusions'; Failure = [System.ComponentModel.Win32Exception]::new(20013); For = 'Exclusion'; Expected = $false }
+        @{ Case = 'the lease''s 20016 isn''t the exclusions'''; Failure = [System.ComponentModel.Win32Exception]::new(20016); For = 'Exclusion'; Expected = $false }
         @{ Case = 'the range 20000 to 20999 isn''t one'; Failure = [System.ComponentModel.Win32Exception]::new(20999); For = 'Lease'; Expected = $false }
         @{ Case = 'inside another error'; Failure = [System.InvalidOperationException]::new('x', [System.ComponentModel.Win32Exception]::new(1168)); For = 'Lease'; Expected = $true }
         @{ Case = 'an error with no code: a connection lost'; Failure = [System.InvalidOperationException]::new('The connection was lost.'); For = 'Lease'; Expected = $false }

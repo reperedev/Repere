@@ -200,9 +200,9 @@ Describe 'The DHCP probe' {
     It 'Reads « nothing found » by the same codes as Dhcp.ps1''s Test-DhcpNotFound' {
         $dhcp = Get-Content -LiteralPath (Join-Path $script:RepereSource 'Dhcp.ps1') -Raw
         $probe = Get-Content -LiteralPath $script:Probe -Raw
-        # The codes of each call: an address's lease, and the failover's. No range: 20000 to 20999 holds the DHCP server's every
+        # The codes of each call: an address's lease, the failover's and the exclusions'. No range: 20000 to 20999 holds the DHCP server's every
         # code, a missing scope (20005) and a stopped service among them.
-        foreach ($codes in '1168, 20013, 20016', '1168, 259, 20114, 20115, 1717, 1745') {
+        foreach ($codes in '1168, 20013, 20016', '1168, 259, 20114, 20115, 1717, 1745', '1168, 259') {
             $dhcp | Should -Match ([regex]::Escape("{ $codes }"))
             $probe | Should -Match ([regex]::Escape("{ $codes }"))
         }
