@@ -58,8 +58,16 @@ jobs:
               exit 1
           }
 
-  unit-tests:
+  unit-shard:
+    # The tests of tests/Unit: no window, the fake AD. Every file, on a pull request too, shared among the jobs of the
+    # matrix (Get-UnitShard.ps1): no file needs another one.
+    name: Unit tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       # The static checks want CRLF in the files checked out, as Git for Windows writes them by default: said here
       # rather than left to the runner's settings.
@@ -89,26 +97,43 @@ jobs:
 
       - name: Run the unit tests
         shell: pwsh
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
-          # The tests of tests/Unit: no window, the fake AD. -CI fails the build on a failed test.
           Import-Module Pester -RequiredVersion $env:PESTER_VERSION
-          Invoke-Pester -Path tests/Unit -CI
+          $files = @(& ./tests/Get-UnitShard.ps1 -Shard $env:SHARD)
+          if (-not $files.Count) { throw "No unit test file for shard $env:SHARD." }
+          # -CI fails the build on a failed test.
+          Invoke-Pester -Path $files -CI
+
+  unit-tests:
+    # One check for branch protection, whatever the shards: passed when each one passed. Without the if, it would be
+    # skipped after a failed shard, which GitHub doesn't count as a failure.
+    needs: unit-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.unit-shard.result }}
+        run: |
+          echo "Unit test shards: $RESULT"
+          test "$RESULT" = success
 
   ui-shard:
     # Test-RepereUI.ps1: Repère's window, started with the fake AD, driven through UI Automation on the runner's
-    # desktop, in strict mode (an error in one of Repère's handlers fails the run). After the unit tests, which fail
-    # much sooner for most mistakes. Its sessions are split into 4 shards run side by side, balanced by how long each
-    # takes (tests\UISessions.psd1). A pull request runs only those its changes go through (Test-Changed.ps1 against its
-    # base: every one for a file of src that TestMap.psd1 doesn't have; for Test-RepereUI.ps1 itself, those that go
-    # through the functions changed); master runs every one.
-    name: UI tests (${{ matrix.shard }}/4)
-    needs: unit-tests
+    # desktop, in strict mode (an error in one of Repère's handlers fails the run). Beside the unit tests, not after them.
+    # Its sessions are shared among the jobs of the matrix, balanced by how long each takes (tests\UISessions.psd1); more
+    # than 8 would gain nothing while one session, Actions, takes as long as a job. A pull request runs only those its
+    # changes go through (Test-Changed.ps1 against its base: every one for a file of src that TestMap.psd1 doesn't have;
+    # for Test-RepereUI.ps1 itself, those that go through the functions changed); master runs every one.
+    name: UI tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: windows-2025
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       # The runner is slower than a technician's computer: the waits for the window may take twice as long.
       REPERE_UI_PATIENCE: '2'
@@ -127,7 +152,7 @@ jobs:
         shell: pwsh
         env:
           BASE_REF: ${{ github.base_ref }}
-          SHARD: ${{ matrix.shard }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           $only = @('*')
           if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
@@ -137,8 +162,8 @@ jobs:
               if ($picked.Unmapped) { Write-Host "Not in tests\TestMap.psd1, so every session: $($picked.Unmapped -join ', ')" }
               $only = @($picked.UI)
           }
-          $sessions = if ($only.Count) { @(& ./tests/Test-RepereUI.ps1 -List -Only $only -Shard "$env:SHARD/4") } else { @() }
-          Write-Host "Sessions of shard $env:SHARD/4: $(if ($sessions.Count) { $sessions -join ', ' } else { 'none' })"
+          $sessions = if ($only.Count) { @(& ./tests/Test-RepereUI.ps1 -List -Only $only -Shard $env:SHARD) } else { @() }
+          Write-Host "Sessions of shard ${env:SHARD}: $(if ($sessions.Count) { $sessions -join ', ' } else { 'none' })"
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "list=$($sessions -join ',')"
 
       - name: Install PowerShell ${{ env.PWSH_VERSION }}
@@ -185,7 +210,7 @@ jobs:
 
   ui-tests:
     # One check for branch protection, whatever the shards: passed when each shard passed (a shard without a session
-    # to run passes at once). Failed when the unit tests failed, as the shards didn't run.
+    # to run passes at once).
     needs: ui-shard
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
