@@ -384,7 +384,7 @@ function Get-DhcpServerv4ScopeStatistics {
 
 function Get-DhcpServerv4ExclusionRange {
     # The ranges a scope excludes from its range (-ScopeId; every scope's without it): ScopeId, StartRange and EndRange each.
-    # A scope with none answers with nothing and no error (not read on a server yet).
+    # A scope with none answers with nothing and no error (read on a Windows Server 2022).
     [CmdletBinding()]
     param([string]$ComputerName, [System.Net.IPAddress[]]$ScopeId)
     $server = Enter-FakeCall 'Get-DhcpServerv4ExclusionRange' $PSBoundParameters $PSCmdlet

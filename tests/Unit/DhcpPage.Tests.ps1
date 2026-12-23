@@ -5261,6 +5261,47 @@ Describe 'The page end to end, on the fake servers' {
             Get-TestExclusionCall | Select-Object -Last 1 | Should -BeLike '* -ComputerName dhcp-01.demo.local *'
         }
 
+        It 'Asks a busy server for the exclusions of the scope shown only, and for none once Adresses is left' {
+            $ids = '10.0.1.0', '10.0.8.0', '10.0.12.0'
+            foreach ($id in $ids) { Select-DhcpScope "dhcp-01.demo.local|$id"; Wait-DhcpPage }
+            $queue = $script:DhcpPage.Queue
+            $held = @(foreach ($name in 'dhcp-01.demo.local', 'dhcp-02.demo.local') { Get-DhcpQueueSlot $queue $name })
+            $waiting = { @($held | ForEach-Object { $_.Pending } | Where-Object Kind -EQ 'Exclusion' | ForEach-Object Key) }
+            Start-TestLog
+            foreach ($slot in $held) { $slot.Running = @{ Key = 'busy'; Kind = 'Scope' } }
+            try {
+                $script:Root.FindName('dhcp_mode_addresses').IsChecked = $true
+                foreach ($id in $ids) {
+                    Select-DhcpScope "dhcp-01.demo.local|$id"
+                    & $waiting | Should -BeExactly "exclusion|dhcp-01.demo.local|$id"
+                }
+                $script:Root.FindName('dhcp_mode_leases').IsChecked = $true
+                & $waiting | Should -BeNullOrEmpty
+                @($queue.Wanted | Where-Object { $_ -like 'exclusion|*' }) | Should -BeNullOrEmpty -Because 'it can be asked again'
+                $script:Root.FindName('dhcp_mode_addresses').IsChecked = $true
+                & $waiting | Should -BeExactly 'exclusion|dhcp-01.demo.local|10.0.12.0'
+            }
+            finally { foreach ($slot in $held) { $slot.Running = $null } }
+            Invoke-DhcpQueue
+            Wait-DhcpPage
+            Get-TestExclusionCall | Should -BeLike '* -ScopeId 10.0.12.0'
+            Test-DhcpMapDrawn | Should -BeTrue
+        }
+
+        It 'Does no work for the hidden rows, whose times are up to date once Baux is back' {
+            Show-TestAddress
+            Mock Update-DhcpExpiry {}
+            Mock Update-PageFilter {}
+            Update-DhcpClock ([datetime]::Now.AddMinutes(5))
+            Set-DhcpMode 'Reservations'
+            Set-DhcpMode 'Addresses'
+            Should -Invoke Update-DhcpExpiry -Times 0 -Exactly
+            Should -Invoke Update-PageFilter -Times 1 -Exactly -Because 'Réservations showed'
+            $script:Root.FindName('dhcp_mode_leases').IsChecked = $true
+            Should -Invoke Update-DhcpExpiry -Times 1
+            Should -Invoke Update-PageFilter -Times 2 -Exactly
+        }
+
         It 'Leaves the keys on Adresses while there is no map, and gives them back with it unless the user has gone elsewhere' {
             Mock Set-DhcpMapFocus {}
             Mock Set-DhcpMapWaitFocus {}

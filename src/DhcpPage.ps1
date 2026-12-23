@@ -697,6 +697,19 @@ function Add-DhcpQueueItem {
     $true
 }
 
+function Remove-DhcpQueueItem {
+    # Takes the reads of a kind ($Kind: Find, Exclusion) that still wait out of every line, but for the one of $Keep (its key,
+    # '' for none): what isn't wanted anymore isn't asked of a server. One under way goes on.
+    param($Queue, [string]$Kind, [string]$Keep = '')
+    foreach ($slot in @($Queue.Servers.Values)) {
+        foreach ($item in @($slot.Pending)) {
+            if ($item.Kind -ne $Kind -or $item.Key -eq $Keep) { continue }
+            $null = $slot.Pending.Remove($item)
+            $null = $Queue.Wanted.Remove($item.Key)
+        }
+    }
+}
+
 function Get-DhcpQueueStart {
     # The reads to start now: the first waiting of each server that has none running, each marked as running. A read for
     # a server removed meanwhile is dropped, not started: nothing is asked of a server that was said not to be. $Added: the
@@ -1121,16 +1134,21 @@ function Request-DhcpExclusion($Scope) {
     # in without a problem, for a scope that's on, and once until it's forgotten (F5, Tout actualiser): a failed read is kept
     # too, so it isn't asked again and again. At the front of the line, as the user waits for the map, of the server that
     # gave the scope's rows, as the two of a failover may not have the same exclusions. If it fails, the other one is asked,
-    # unless it already failed to give the rows (the read then has a From).
+    # unless it already failed to give the rows (the read then has a From). Those of the scopes shown before that still wait
+    # are taken out of the lines: scopes gone through while a server is busy make one read of it, not one each, and none once
+    # Adresses is left ($Scope: $null).
     $page = $script:DhcpPage
-    if (-not $Scope -or $page.Mode -ne 'Addresses' -or -not $page.Shown -or -not $Scope.Active) { return }
+    $asked = $Scope -and $page.Mode -eq 'Addresses' -and $page.Shown -and $Scope.Active
+    $key = if ($asked) { "exclusion|$(Get-DhcpScopeKey $Scope)" } else { '' }
+    Remove-DhcpQueueItem $page.Queue 'Exclusion' $key
+    if (-not $asked) { return }
     $read = Get-DhcpScopeRead $Scope
     if (-not $read -or $read.Problem -or (Get-DhcpScopeExclusion $Scope)) { return }
     $gave = [bool]$read.PSObject.Properties['From']
     $from = if ($gave) { $read.From } else { $read.Server }
     $other = if ($from -eq $Scope.Server) { $Scope.Partner } elseif ($gave) { '' } else { $Scope.Server }
     $item = @{
-        Key = "exclusion|$(Get-DhcpScopeKey $Scope)"; Kind = 'Exclusion'; Target = $from; Why = 'Map'; Epoch = $page.Epoch
+        Key = $key; Kind = 'Exclusion'; Target = $from; Why = 'Map'; Epoch = $page.Epoch
         Server = $Scope.Server; ScopeId = $Scope.ScopeId; Partner = $other
     }
     $null = Add-DhcpQueueItem $page.Queue $item -Front
@@ -2343,7 +2361,7 @@ function Update-DhcpClock([datetime]$Now = [datetime]::Now) {
     # and when the lease of the address answered ends.
     # Each minute (ClockTimer) and when the tab is chosen again; nothing while the page isn't in sight. It never reads. A
     # scope of more than 10,000 leases has them worked out on one call in five: 65,000 take 0.2 to 0.4 s of the window's
-    # thread.
+    # thread. Only while Baux shows, which works them out when it comes back (Set-DhcpMode).
     $page = $script:DhcpPage
     if (-not $page.Root -or -not $page.Shown -or $script:win.WindowState -eq 'Minimized') {
         # The first call once it's in sight again works out a long list's too.
@@ -2352,7 +2370,7 @@ function Update-DhcpClock([datetime]$Now = [datetime]::Now) {
     }
     $model = Get-DhcpViewRow
     $leases = @(if ($model.Read) { $model.Read.Leases })
-    if ($leases.Count -le 10000 -or $page.ClockTurn % 5 -eq 0) {
+    if ($page.Mode -eq 'Leases' -and ($leases.Count -le 10000 -or $page.ClockTurn % 5 -eq 0)) {
         $changed = @(Update-DhcpExpiry $leases $Now)
         Update-DhcpExpiryCell
         # A filter on Expire reads that text. The rows are filtered again only when it now keeps other ones, as doing so
@@ -2613,12 +2631,13 @@ function Set-DhcpMode([string]$Mode) {
     $root.FindName('dhcp_mode_leases').IsChecked = $leases
     $root.FindName('dhcp_mode_reservations').IsChecked = $reservations
     $root.FindName('dhcp_mode_addresses').IsChecked = $map
-    # The map needs the scope's exclusions too.
-    if ($map) { Update-DhcpWork }
+    # The map needs the scope's exclusions too, and nothing else does.
+    if ($map) { Update-DhcpWork } else { Request-DhcpExclusion $null }
     Update-DhcpView
     Update-DhcpAction
-    # The filter box set both pages' Filter, but only the one that was shown was refreshed: this one is now.
-    Update-PageFilter (Get-DhcpPageActive)
+    # The filter box set both pages' Filter, but only the one that was shown was refreshed: this one is now. Not for the map,
+    # which shows no row.
+    if (-not $map) { Update-PageFilter (Get-DhcpPageActive) }
     # The leases' grid may still have the rows it had when it was left: when they end is said as of now.
     if ($leases) { $page.ClockTurn = 0; Update-DhcpClock }
     # The same scope's time, with this grid's rows in its tooltip.

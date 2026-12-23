@@ -835,7 +835,8 @@ function Get-DhcpMapSaid($Item, [datetime]$Now) {
     # free or excluded one names the other scopes that have that subnet, as it may be taken there. One that looks free while
     # the exclusions couldn't be read says so first: the line above the map no longer does once a square is chosen.
     $page = $script:DhcpPage
-    $scope = Get-DhcpSelectedScope
+    # The view's, kept, not looked for among all the scopes again: this runs at each arrow key.
+    $scope = (Get-DhcpViewRow).Scope
     $state = $Item.State
     if ($state -eq 'Outside') {
         $edge = Get-DhcpSubnetEdge $scope $Item.Address

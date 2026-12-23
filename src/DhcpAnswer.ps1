@@ -158,13 +158,7 @@ function Request-DhcpFind($Scope) {
     $page = $script:DhcpPage
     $key = Get-DhcpFindKey
     if ($page.Find -and $page.Find.Key -ne $key) { $page.Find = $null }
-    foreach ($slot in @($page.Queue.Servers.Values)) {
-        foreach ($item in @($slot.Pending)) {
-            if ($item.Kind -ne 'Find' -or ($Scope -and $item.Key -eq $key)) { continue }
-            $null = $slot.Pending.Remove($item)
-            $null = $page.Queue.Wanted.Remove($item.Key)
-        }
-    }
+    Remove-DhcpQueueItem $page.Queue 'Find' $(if ($Scope) { $key })
     if (-not $Scope -or $page.Find) { return }
     # A read of that very scope under way will say it. Not one from before the last Tout actualiser: its answer is dropped.
     $reading = "scope|$($page.AnswerScope)"
