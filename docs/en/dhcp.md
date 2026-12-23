@@ -107,11 +107,14 @@ A reservation is **In use** or **Free**.
 
 1. Click the scope, then **Addresses**, beside **Leases** and **Reservations**. Each square is an address; the legend, at the bottom, says what it is.
 2. Click **First free address**. **Next free address** goes on to the next one, then back to the start of the range.
+
+   ![The Addresses view of the Postes scope: a square per address, the excluded range, the first free address chosen and the legend](images/dhcp-adresses.png)
+
 3. Before you use it, check it from a computer on the same subnet:
 
    ```
-   ping 10.0.1.50
-   arp -a 10.0.1.50
+   ping 10.0.1.10
+   arp -a 10.0.1.10
    ```
 
 > **"Free" means no lease and no reservation.** A device set up with a static address doesn't show in DHCP. A ping with no answer isn't enough, since a device may ignore it: if `arp -a` shows a physical address, the address is taken. A device that's switched off answers neither.

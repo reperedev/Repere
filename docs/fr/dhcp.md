@@ -107,11 +107,14 @@ Une réservation est **Utilisée** ou **Libre**.
 
 1. Cliquez l'étendue, puis **Adresses**, à côté de **Baux** et **Réservations**. Chaque carré est une adresse ; la légende, en bas, dit ce qu'il est.
 2. Cliquez **Première adresse libre**. **Adresse libre suivante** passe à la suivante, puis revient au début de la plage.
+
+   ![La vue Adresses de l'étendue Postes : un carré par adresse, la plage exclue, la première adresse libre choisie et la légende](images/dhcp-adresses.png)
+
 3. Avant de l'utiliser, vérifiez-la depuis un ordinateur du même sous-réseau :
 
    ```
-   ping 10.0.1.50
-   arp -a 10.0.1.50
+   ping 10.0.1.10
+   arp -a 10.0.1.10
    ```
 
 > **« Libre » veut dire : ni bail ni réservation.** Un appareil réglé avec une adresse fixe n'apparaît pas dans DHCP. Un ping sans réponse ne suffit pas, car un appareil peut l'ignorer : si `arp -a` montre une adresse physique, l'adresse est prise. Un appareil éteint ne répond à aucun des deux.
