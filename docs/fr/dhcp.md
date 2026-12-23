@@ -1,0 +1,124 @@
+# DHCP
+
+*[English](../en/dhcp.md) · [Guide](guide.md) · [Retour au README](../../README.md)*
+
+Quel appareil a une adresse IP, et à quel point une étendue est pleine. **Repère ne fait que lire** : rien ne change sur les serveurs.
+
+- [Commencer](#commencer)
+- [La page DHCP](#la-page-dhcp)
+- [Qui a cette adresse IP ?](#qui-a-cette-adresse-ip-)
+- [Trouver un appareil](#trouver-un-appareil)
+- [Lire une étendue](#lire-une-étendue)
+- [Depuis les Propriétés d'un ordinateur](#depuis-les-propriétés-dun-ordinateur)
+- [Relire](#relire)
+
+## Commencer
+
+1. Ouvrez la page **DHCP** (Ctrl+4).
+2. Cliquez **Ajouter ou retirer des serveurs…**
+3. Cochez les serveurs à lire, puis **Appliquer**.
+4. Cliquez une étendue pour voir ses baux.
+
+![Le choix des serveurs DHCP à lire](images/dhcp-serveurs.png)
+
+Repère n'interroge que les serveurs cochés, et s'en souvient. Si l'AD n'en autorise qu'un ou deux, ils sont lus sans rien choisir.
+
+La page dit qu'un module manque, ou qu'un accès est refusé ? Voir [Dépannage](depannage.md#dhcp).
+
+## La page DHCP
+
+![La page DHCP, l'étendue Postes et le bail de ORD-01 sélectionné, avec neuf repères numérotés](images/dhcp.png)
+
+1. **La recherche** (Ctrl+F) : une étendue, un serveur ou une adresse IP.
+2. **Ajouter ou retirer des serveurs…**
+3. **Un serveur**. Un clic replie ses étendues. Le signe ⇄ relie deux serveurs en basculement.
+4. **Une étendue**, avec le pourcentage d'adresses utilisées.
+5. **Tout actualiser** : relit tous les serveurs (Ctrl+F5).
+6. **Actualiser** : relit cette étendue (F5).
+7. **Ouvrir l'ordinateur** : ses **Propriétés** dans l'AD. Un double-clic fait de même.
+8. **Baux** ou **Réservations**.
+9. **Filtrer les résultats** : cherche dans cette étendue.
+
+Pour élargir la liste des serveurs, glissez son bord droit. Un double-clic sur ce bord lui rend sa largeur de départ.
+
+## Qui a cette adresse IP ?
+
+1. Ouvrez la page **DHCP** (Ctrl+4).
+2. Tapez l'adresse complète dans le champ de gauche, par exemple `10.0.1.14`.
+3. Lisez la réponse au-dessus de l'étendue.
+
+![L'adresse 10.0.1.14 cherchée à gauche ; la réponse, ORD-04, au-dessus de l'étendue Postes, et sa ligne sélectionnée parmi les baux](images/dhcp-adresse.png)
+
+1. L'adresse cherchée.
+2. La réponse : l'appareil, son adresse MAC, la fin du bail, l'étendue et le serveur.
+3. Sa ligne, sélectionnée parmi les autres. **Ouvrir l'ordinateur** ouvre ses **Propriétés**.
+4. Ferme la réponse. Entrée dans le champ la ramène ; Échap efface la recherche.
+
+| La réponse dit | Ce que ça veut dire |
+|---|---|
+| **10.0.1.14 : ORD-04** | ORD-04 a un bail pour cette adresse. |
+| **10.0.1.19 : dernier bail, ORD-09** | Le bail est expiré. ORD-09 est le dernier à l'avoir eue. |
+| **10.0.8.20 : réservée pour IMP-ARCHIVE** | L'adresse est gardée pour cet appareil, qui ne l'utilise pas en ce moment. |
+| **… : aucun bail** | Le serveur ne l'a donnée à personne. |
+| **… : adresse refusée** | Un appareil a trouvé l'adresse déjà prise : cherchez un conflit. |
+| **… : non lue** | Le serveur n'a pas répondu. La raison suit. |
+
+> **« Aucun bail » ne veut pas dire « libre ».** Un appareil réglé avec une adresse fixe n'apparaît pas dans DHCP, et l'adresse peut être exclue de la plage. Vérifiez avant de la donner.
+
+- **À voir aussi** nomme une autre étendue qui contient l'adresse : le bail peut s'y trouver.
+- **lu il y a 3 h** : le serveur ne répond plus, et la réponse date de la dernière lecture.
+
+Depuis les **Propriétés** d'un ordinateur, **Voir dans DHCP** fait la même recherche pour vous.
+
+## Trouver un appareil
+
+| Vous connaissez | Faites |
+|---|---|
+| son adresse IP | tapez-la à gauche : voir [Qui a cette adresse IP ?](#qui-a-cette-adresse-ip-) |
+| son nom dans l'AD | ouvrez ses **Propriétés**, sur la page Ordinateurs : la carte **Réseau (DHCP)** montre son bail |
+| son étendue, et son nom ou son adresse MAC | ouvrez l'étendue, puis tapez-le dans **Filtrer les résultats**, à droite |
+
+L'adresse MAC s'écrit avec ou sans séparateurs. **Le champ de gauche ne cherche pas dans les baux** : il trouve une étendue, un serveur ou une adresse IP complète. S'il ne trouve rien, un bouton cherche votre texte dans l'étendue affichée.
+
+> **Un nom ne prouve pas l'identité d'un appareil.** C'est celui que l'appareil s'est donné, et il peut emprunter celui d'un autre.
+
+## Lire une étendue
+
+Cliquez l'étendue, ou tapez son nom à gauche, puis Entrée. En haut : sa plage, la durée de ses baux et ses adresses utilisées et libres. **La barre devient rouge à partir de 90 %.**
+
+| État d'un bail | Ce que ça veut dire |
+|---|---|
+| **Actif** | L'appareil a l'adresse. |
+| **Réservé** | Il l'a, et elle est gardée pour lui. |
+| **Expiré** | Il ne l'a plus. |
+| **Offert** | Le serveur la lui propose. |
+| **Refusé** | L'appareil a trouvé l'adresse déjà prise. |
+
+Une réservation est **Utilisée** ou **Libre**.
+
+- **Copier** : au clic droit, l'adresse IP (Ctrl+C), l'adresse MAC, le nom ou les lignes.
+- **Colonnes** ajoute **Nom d'hôte**, **Description**, **Serveur** et **Étendue**.
+- **Exporter** enregistre les lignes affichées en CSV. Le fichier contient le nom et l'adresse MAC de chaque appareil : gardez-le là où seule votre équipe peut le lire.
+- **inactive**, à côté d'une étendue : elle ne donne pas d'adresses.
+- **basculement : partenaire arrêté**, ou un autre état sous le nom de l'étendue : l'un des deux serveurs a un problème. Prévenez la personne qui s'en occupe.
+
+## Depuis les Propriétés d'un ordinateur
+
+La carte **Réseau (DHCP)** montre le bail de l'ordinateur : son adresse, son étendue, son serveur et sa fin.
+
+![La carte Réseau (DHCP) des Propriétés de ORD-01 : son adresse, son serveur, son étendue et la fin de son bail](images/dhcp-carte.png)
+
+- **Voir dans DHCP** cherche cette adresse sur la page DHCP : la réponse est au-dessus de l'étendue, et la ligne est sélectionnée.
+- **Le DNS donne … pour … : un ancien enregistrement ?** L'adresse est sans doute celle d'un autre ordinateur, nommé sous **Nom dans DHCP**.
+- La carte n'est pas là ? Voir [Dépannage](depannage.md#la-carte-réseau-dhcp-napparaît-pas).
+
+## Relire
+
+Repère ne lit rien en arrière-plan. Il garde ce qu'il a lu jusqu'à ce que vous le relisiez :
+
+- **F5** : l'étendue affichée ;
+- **Ctrl+F5** : tous les serveurs ajoutés.
+
+« lu il y a 5 min » donne l'âge de la lecture ; pointez-le pour l'heure exacte. Une seule exception : quand vous cherchez une adresse dans une étendue lue il y a plus d'une minute, Repère la revérifie auprès du serveur.
+
+Ce qui est lu, et les délais : [Référence](reference.md#dhcp).

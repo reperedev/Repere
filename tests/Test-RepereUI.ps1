@@ -442,13 +442,18 @@ function Assert-DesktopUsable {
     }
 }
 
+function Clear-SavedSetting {
+    # What Repère saved, but for the Apparence settings: the search, Paramètres, the window (size, place, page) and Accès rapide.
+    foreach ($file in 'recherche.json', 'parametres.json', 'motdepasse.json', 'fenetre.json', 'prochainnom.json', 'accesrapide.json') { Remove-Item (Join-Path $env:APPDATA "Repere\$file") -ErrorAction SilentlyContinue }
+}
+
 function Start-App([string]$Arguments, [switch]$KeepSettings) {
     # Not on a desktop that can't be driven: it would only fail to find the window.
     Assert-DesktopUsable
     # Each session starts from the default search settings, Paramètres, window (size, place, page) and Accès rapide,
     # unless asked to keep those the last one saved.
     if (-not $KeepSettings) {
-        foreach ($file in 'recherche.json', 'parametres.json', 'motdepasse.json', 'fenetre.json', 'prochainnom.json', 'accesrapide.json') { Remove-Item (Join-Path $env:APPDATA "Repere\$file") -ErrorAction SilentlyContinue }
+        Clear-SavedSetting
         # The four fake DHCP servers added to the DHCP tab, as a technician would have them: with four, none is read until
         # it's added, and the Réseau (DHCP) card of Propriétés asks only those.
         Set-DhcpAddedSetting
@@ -4226,7 +4231,7 @@ function Test-ShadowSession {
         $question = (Get-DialogPart $dialog 'shadow_question').Current.Name
         if ($question -ne '2 sessions sont ouvertes sur ORD-01 :') { $problems.Add("the question is '$question'") }
         $rows = @(Get-DialogRow $dialog)
-        if ($rows.Count -ne 2 -or $rows[0] -notlike 'accueil | console | 1 | Actif | 12 | *' -or $rows[1] -notlike 'jebertrand | * | 3 | Déco | 1:05 | *') { $problems.Add("rows: $($rows -join ' // ')") }
+        if ($rows.Count -ne 2 -or $rows[0] -notlike 'accueil | console | 1 | Active | 12 | *' -or $rows[1] -notlike 'jebertrand | * | 3 | Déconnectée | 1:05 | *') { $problems.Add("rows: $($rows -join ' // ')") }
         $queries = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'quser')
         if ($queries.Count -ne 1 -or $queries[0].Server -ne 'ord-01.demo.local') { $problems.Add("quser queries: $(($queries | ForEach-Object Server) -join ', ')") }
         if (-not (Get-DialogPart $dialog 'shadow_ok').Current.IsEnabled) { $problems.Add('Prendre la main is disabled for the active session') }
@@ -7633,6 +7638,123 @@ function Test-DhcpPage {
         if (-not (Find-ShownControl 'prefix')) { $problems.Add("Ordinateurs doesn't come back") }
         Show-DhcpPage
         if (-not (Find-ShownControl 'dhcp_query')) { $problems.Add('the DHCP tab does not show again') }
+    }
+}
+
+function Wait-DhcpAnswer([string]$Pattern) {
+    # The answer's card once it says $Pattern (its title, then its detail, as a screen reader hears them), else what it
+    # says after a while: '(not shown)' without a card.
+    $text = { $title = Find-ShownControl 'dhcp_answer_title'; if ($title) { $title.Current.Name } else { '(not shown)' } }
+    $null = Wait-Until { (& $text) -like $Pattern } 10 150
+    & $text
+}
+
+function Test-DhcpAnswer {
+    # The card above the scope for an address searched, after Test-DhcpPage: Postes and Imprimantes, of the pair DHCP-01 and
+    # DHCP-02 (either may answer).
+    $value = { param($id) (Find-Control $id).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+
+    Invoke-Check 'DHCP: an address typed is answered above its scope, its row selected, and the keys stay in the search box' {
+        param($problems)
+        Select-DhcpScopeButton 'Wi-Fi invités'
+        (Find-Control 'dhcp_query').SetFocus()
+        Set-Text 'dhcp_query' '10.0.1.14'
+        $said = Wait-DhcpAnswer '10.0.1.14 : ORD-04 · *'
+        if ($said -notmatch '^10\.0\.1\.14 : ORD-04 · Actif · 00-15-5D-0A-12-04 · expire dans 14 h · Postes, sur DHCP-0[12]$') { $problems.Add("the card says '$said'") }
+        $title = (Find-Control 'dhcp_title').Current.Name
+        if ($title -ne 'Postes') { $problems.Add("the scope shown is '$title'") }
+        $null = Wait-Until { (Find-Control 'dhcp_selection').Current.Name -eq 'ORD-04 sélectionné' } 10 150
+        $selected = (Find-Control 'dhcp_selection').Current.Name
+        if ($selected -ne 'ORD-04 sélectionné') { $problems.Add("the selection says '$selected'") }
+        if (-not (Find-Control 'dhcp_open').Current.IsEnabled) { $problems.Add('Ouvrir l''ordinateur is off') }
+        $focused = $AE::FocusedElement.Current
+        if ($focused.AutomationId -ne 'dhcp_query') { $problems.Add("the keyboard is on '$($focused.Name)' ($($focused.AutomationId))") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-reponse' }
+    }
+
+    Invoke-Check 'DHCP: × closes the answer and leaves the search, Entrée brings it back and goes to its row, Échap ends both' {
+        param($problems)
+        (Find-Control 'dhcp_answer_close').SetFocus()
+        Send-Key 0x20
+        $null = Wait-Until { -not (Find-ShownControl 'dhcp_answer_title') } 3 150
+        if (Find-ShownControl 'dhcp_answer_title') { $problems.Add('× does not close the card') }
+        if ((& $value 'dhcp_query') -ne '10.0.1.14') { $problems.Add("after ×, the search box holds '$(& $value 'dhcp_query')'") }
+        $focused = $AE::FocusedElement.Current
+        if ($focused.AutomationId -ne 'dhcp_query') { $problems.Add("after ×, the keyboard is on '$($focused.Name)' ($($focused.AutomationId))") }
+        (Find-Control 'dhcp_query').SetFocus()
+        Send-Key 0x0D
+        $said = Wait-DhcpAnswer '10.0.1.14 : ORD-04 · *'
+        if ($said -notlike '10.0.1.14 : ORD-04 · *') { $problems.Add("after Entrée, the card says '$said'") }
+        $null = Wait-Until { $AE::FocusedElement.Current.ClassName -eq 'DataGridCell' } 3 150
+        $focused = $AE::FocusedElement.Current
+        if ($focused.ClassName -ne 'DataGridCell') { $problems.Add("after Entrée, the keyboard is on '$($focused.Name)' ($($focused.ClassName))") }
+        $selected = (Find-Control 'dhcp_selection').Current.Name
+        if ($selected -ne 'ORD-04 sélectionné') { $problems.Add("after Entrée, the selection says '$selected'") }
+        (Find-Control 'dhcp_query').SetFocus()
+        Send-Key 0x1B
+        $null = Wait-Until { -not (Find-ShownControl 'dhcp_answer_title') } 3 150
+        if (Find-ShownControl 'dhcp_answer_title') { $problems.Add('Échap does not close the card') }
+        if (& $value 'dhcp_query') { $problems.Add("after Échap, the search box holds '$(& $value 'dhcp_query')'") }
+    }
+
+    Invoke-Check 'DHCP: the answer says a lease that ended, an address declined, one without a lease, one outside the range and one reserved' {
+        param($problems)
+        # Each address: what the card says, the scope shown and whether a row is selected with it.
+        $cases = @(
+            @{ Address = '10.0.1.19'; Said = '^10\.0\.1\.19 : dernier bail, ORD-09 · Expiré · 00-15-5D-0A-12-09 · expiré .+ · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true }
+            @{ Address = '10.0.1.71'; Said = '^10\.0\.1\.71 : adresse refusée · Adresse refusée par un client : conflit d''adresse \? · Postes, sur DHCP-0[12]$'; Scope = 'Postes'; Row = $true }
+            @{ Address = '10.0.1.200'; Said = '^10\.0\.1\.200 : aucun bail · Dans la plage de Postes \(.+\)$'; Scope = 'Postes'; Row = $false }
+            @{ Address = '10.0.1.5'; Said = '^10\.0\.1\.5 : aucun bail · Hors de la plage de Postes \(.+\) : une adresse fixe, si un appareil l''utilise$'; Scope = 'Postes'; Row = $false }
+            @{ Address = '10.0.8.20'; Said = '^10\.0\.8\.20 : réservée pour IMP-ARCHIVE · Aucun bail en ce moment · 00-17-C8-3A-5E-[0-9A-F]{2} · Imprimantes, sur DHCP-0[12]$'; Scope = 'Imprimantes'; Row = $null }
+        )
+        foreach ($case in $cases) {
+            Search-Dhcp $case.Address $case.Scope
+            $said = @{ Text = '' }
+            $null = Wait-Until { $said.Text = Wait-DhcpAnswer "$($case.Address) : *"; $said.Text -match $case.Said } 10 150
+            if ($said.Text -notmatch $case.Said) { $problems.Add("for $($case.Address), the card says '$($said.Text)'") }
+            if ((Find-Control 'dhcp_title').Current.Name -ne $case.Scope) { $problems.Add("for $($case.Address), the scope shown is '$((Find-Control 'dhcp_title').Current.Name)'") }
+            if ($null -eq $case.Row) { continue }
+            $wanted = [int]$case.Row
+            $count = { @((Find-Control 'dhcp_grid').GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()).Count }
+            $null = Wait-Until { (& $count) -eq $wanted } 3 150
+            if ((& $count) -ne $wanted) { $problems.Add("for $($case.Address), $(& $count) rows are selected") }
+        }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-reponse-reservee' }
+        # Not an address anymore: no card.
+        Set-Text 'dhcp_query' '10.0.8'
+        $null = Wait-Until { -not (Find-ShownControl 'dhcp_answer_title') } 5 150
+        if (Find-ShownControl 'dhcp_answer_title') { $problems.Add('the card stays once the search is no address') }
+        (Find-Control 'dhcp_query').SetFocus()
+        Send-Key 0x1B
+        $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
+    }
+
+    Invoke-Check 'DHCP: Voir dans DHCP, from a computer''s Propriétés, shows the tab, its address answered and its row selected' {
+        param($problems)
+        Select-DhcpScopeButton 'Wi-Fi invités'
+        Invoke-Element (Find-Control 'tab_computers')
+        $null = Wait-Until { Find-ShownControl 'prefix' } 3 150
+        Select-Domain 'demo.local'
+        Invoke-PrefixSearch 'ORD-0'
+        $details = Open-ComputerDetail 'ORD-01'
+        try {
+            $null = Wait-Until { (Get-DialogPart $details 'computer_detail_dhcp_open').Current.IsEnabled } 15 150
+            Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_open')
+            $null = Wait-Until { Find-ShownControl 'dhcp_query' } 5 150
+            if (-not (Find-ShownControl 'dhcp_query')) { throw 'The DHCP page did not show.' }
+            $said = Wait-DhcpAnswer '10.0.1.11 : ORD-01 · *'
+            if ($said -notlike '10.0.1.11 : ORD-01 · Actif · 00-15-5D-0A-12-01 · *') { $problems.Add("the card says '$said'") }
+            if ((& $value 'dhcp_query') -ne '10.0.1.11') { $problems.Add("the search box holds '$(& $value 'dhcp_query')'") }
+            $title = (Find-Control 'dhcp_title').Current.Name
+            if ($title -ne 'Postes') { $problems.Add("the scope shown is '$title'") }
+            $null = Wait-Until { (Find-Control 'dhcp_selection').Current.Name -eq 'ORD-01 sélectionné' } 10 150
+            $selected = (Find-Control 'dhcp_selection').Current.Name
+            if ($selected -ne 'ORD-01 sélectionné') { $problems.Add("the selection says '$selected'") }
+        }
+        finally { Close-UserDetail $details }
+        (Find-Control 'dhcp_query').SetFocus()
+        Send-Key 0x1B
+        $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
     }
 }
 
@@ -11054,13 +11176,14 @@ try {
     }
 
     $sessionRun['DhcpPage'] = {
-        # DHCP: the tab, its rail of servers and scopes, a scope's leases and reservations, a search, the boxes, F5, Tout
+        # DHCP: the tab, its rail of servers and scopes, a scope's leases and reservations, a search, an answer, the boxes, F5, Tout
         # actualiser and Propriétés of a lease's computer, from the fake DHCP servers and the fake AD as they start. The fake
         # DhcpServer module logs its calls, for the check of what F5 reads.
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path ([IO.Path]::GetTempPath()) "repere-dhcp-$PID.log"
         Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction SilentlyContinue
         Start-App
         Test-DhcpPage
+        Test-DhcpAnswer
         Test-DhcpKeyboard
         Stop-App
         Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction SilentlyContinue
@@ -11292,6 +11415,8 @@ try {
         }
         finally {
             Stop-App
+            # The next session may start with -KeepSettings, on what it wrote itself: not on this one's page or search.
+            Clear-SavedSetting
             Restore-SessionEnvironment $sessionEnvironment
             $sessionTimes.Add([pscustomobject]@{ Name = $sessionName; Seconds = [int]$sessionWatch.Elapsed.TotalSeconds; Checks = $checks - $sessionChecks; Failed = $failed - $sessionFailed })
         }

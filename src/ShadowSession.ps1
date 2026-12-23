@@ -5,7 +5,7 @@
 #
 # On the domain, this needs the GPO « Définir les règles de contrôle à distance des sessions utilisateur des services
 # Bureau à distance », AllowRemoteRPC = 1 on the computers, the « Remote Desktop - Shadow (TCP-In) » firewall rule,
-# and being an administrator of the computer (see the README).
+# and being an administrator of the computer (see docs/en/administration.md, Take control).
 
 # Lists the computer's sessions: quser's text, its output and errors together. quser writes in the console's code
 # page. With the fake AD, its module's quser answers for the fake computers. A quser that hasn't answered within
@@ -42,10 +42,11 @@ $script:SessionQueryScript = {
 
 function ConvertFrom-QuserOutput([string[]]$Lines) {
     # quser's lines, as sessions: UserName, SessionName (console, rdp-tcp#3, or empty for a disconnected one), Id,
-    # Active, State (as quser says it, in Windows' language: Active, Actif, Aktiv, Disc, Déco), Idle and LogonTime. The
-    # header and the error lines don't match: their third column isn't a number. A logon name can hold single spaces
-    # (« Jean Dupont »): the columns are at least two spaces apart, so the name is read up to the first gap of two. A
-    # name that fills its column (20 characters) leaves one space only: it is then taken as one word.
+    # Active, State (as quser says it, in Windows' language: Active, Actif, Aktiv, Disc, Déco), StateText (in Repère's),
+    # Idle and LogonTime. The header and the error lines don't match: their third column isn't a number. A logon name
+    # can hold single spaces (« Jean Dupont »): the columns are at least two spaces apart, so the name is read up to
+    # the first gap of two. A name that fills its column (20 characters) leaves one space only: it is then taken as
+    # one word.
     $columns = '(?:(?<session>\S+)\s+)?(?<id>\d+)\s+(?<state>\S+)\s+(?<idle>\S+)\s+(?<logon>\S.*?)\s*$'
     foreach ($line in $Lines) {
         if ($line -notmatch "^\s?>?(?<user>\S+(?: \S+)*)\s{2,}$columns" -and $line -notmatch "^\s?>?(?<user>\S+)\s+$columns") { continue }
@@ -60,6 +61,7 @@ function ConvertFrom-QuserOutput([string[]]$Lines) {
             # Aktiv, Attivo, Actief…), a disconnected session has no name in any language.
             Active      = [bool]"$($parts['session'])"
             State       = $parts.state
+            StateText   = if ($parts['session']) { Tr 'Active' } else { Tr 'Déconnectée' }
             Idle        = if ($parts.idle -in 'none', 'aucun', '.') { '' } else { $parts.idle }
             LogonTime   = $parts.logon
         }
@@ -94,7 +96,7 @@ function Select-ShadowSession($Sessions) {
 $script:ShadowDialogXaml = @'
 <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Padding="18" Background="{DynamicResource R.Bg}" TextElement.Foreground="{DynamicResource R.Text}">
-  <StackPanel Width="600">
+  <StackPanel Width="630">
     <TextBlock x:Name="shadow_question" FontSize="15" FontWeight="{DynamicResource R.FontWeightStrong}" TextWrapping="Wrap"/>
     <TextBlock Style="{StaticResource Txt.Muted}" Margin="0,6,0,0" TextWrapping="Wrap"
                Text="Vous voyez l'écran en même temps que la personne, qui doit d'abord accepter."/>
@@ -108,7 +110,7 @@ $script:ShadowDialogXaml = @'
           <DataGridTextColumn Header="Utilisateur" Binding="{Binding UserName}" Width="*" ElementStyle="{StaticResource Grid.Text.Strong}"/>
           <DataGridTextColumn Header="Session" Binding="{Binding SessionName}" Width="100" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="44" ElementStyle="{StaticResource Grid.Text}"/>
-          <DataGridTextColumn Header="État" Binding="{Binding State}" Width="74" ElementStyle="{StaticResource Grid.Text}"/>
+          <DataGridTextColumn Header="État" Binding="{Binding StateText}" Width="104" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="Inactivité" Binding="{Binding Idle}" Width="84" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="Ouverte le" Binding="{Binding LogonTime}" Width="130" ElementStyle="{StaticResource Grid.Text}"/>
         </DataGrid.Columns>
