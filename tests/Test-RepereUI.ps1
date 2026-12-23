@@ -9336,6 +9336,7 @@ function Test-Changelog([string]$Current, [string[]]$Sections, [int]$Points) {
 }
 
 function Test-Density {
+    Invoke-Check 'Trial: this check fails on purpose' { param($problems) $problems.Add('on purpose') }
     # Densité, in a session of its own from no apparence.json: each density sets the grids' rows and the search row,
     # not the text, and is saved (Normale, the default, isn't); Texte's Par défaut leaves it; it comes back after a
     # restart, and a density that isn't offered opens on Normale. Sizes on screen are compared to Normale's (40 px

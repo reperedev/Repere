@@ -102,3 +102,5 @@ Describe 'The list of messages itself' {
         }
     }
 }
+
+Describe 'Trial' { It 'Fails on purpose' { 1 | Should -Be 2 } }
