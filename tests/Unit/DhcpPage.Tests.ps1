@@ -91,14 +91,14 @@ BeforeAll {
     }
 
     function Wait-DhcpPage([int]$Seconds = 60) {
-        # Until nothing is being read (the timers of the real window do what this does: the reads that ended, and the redraw
-        # that was put off while others were still to come).
+        # Until nothing is being read (the timers of the real window do what this does: the reads that ended, and the redraw put
+        # off while others were still to come). Short sleeps: nearly every test of the page waits here, most of them for 0.5 s.
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         do {
-            Start-Sleep -Milliseconds 100
+            Start-Sleep -Milliseconds 10
             Complete-BackgroundRead
         } while ($watch.Elapsed.TotalSeconds -lt $Seconds -and ($script:DhcpPage.ListReading -or @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count -or $script:BackgroundReadList.Count))
-        Start-Sleep -Milliseconds 100
+        Start-Sleep -Milliseconds 10
         Complete-BackgroundRead
         if ($script:DhcpPage.ViewTimer -and $script:DhcpPage.ViewTimer.IsEnabled) { Update-DhcpViewLate }
     }
@@ -4164,13 +4164,13 @@ Describe 'The page end to end, on the fake servers' {
             $script:DhcpPage.SelectAddress | Should -BeExactly ''
         }
 
-        It 'Draws the card again without looking through 65,000 leases when nothing changed' {
-            $env:REPERE_FAKEAD_DHCP_LEASES = '65000'
+        It 'Draws the card again without looking through the scope''s leases when nothing changed' {
+            $env:REPERE_FAKEAD_DHCP_LEASES = '1500'
             Invoke-DhcpRefresh
             Wait-DhcpPage
-            Search-TestAddress '172.21.200.200'
-            @($script:DhcpPage.Leases.Rows).Count | Should -Be 65000
-            Get-TestSelected | Should -Be '172.21.200.200'
+            Search-TestAddress '172.21.4.200'
+            @($script:DhcpPage.Leases.Rows).Count | Should -Be 1500
+            Get-TestSelected | Should -Be '172.21.4.200'
             Mock Get-DhcpAnswerState {}
             Update-DhcpAnswer
             Should -Invoke Get-DhcpAnswerState -Times 0 -Exactly

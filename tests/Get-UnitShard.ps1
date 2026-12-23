@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 
 # About how long each of the slow files takes on CI, in seconds (its log says it for each). The others: 2.
 $seconds = @{
-    DhcpPage = 230; SccmProbe = 47; Sccm = 43; DhcpProbe = 38; StaticChecks = 25; Timeouts = 22; RemoteAccess = 18; ADFidelity = 16
+    DhcpPage = 150; SccmProbe = 47; Sccm = 43; DhcpProbe = 38; StaticChecks = 25; Timeouts = 22; RemoteAccess = 18; ADFidelity = 16
     Dhcp = 15; Groups = 10; ComputerDhcp = 9; Startup = 8; NextName = 7; ComputerGuard = 6; DhcpReadOnly = 6; Language = 6
     TestMap = 25; Launcher = 5; SecurityLauncher = 5; OuTree = 4; PCSpecs = 3; UserDetails = 3
 }
