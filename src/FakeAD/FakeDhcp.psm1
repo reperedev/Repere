@@ -11,15 +11,15 @@
 #   a name, a declined address (its host name BAD_ADDRESS, as the server says it) and an offered one; and the lease at
 #   ORD-12's address is another computer's: its DNS record is stale), Wi-Fi invités 10.0.4.0/22 (980 leases, nearly full:
 #   the case that's slow if anything is), Imprimantes 10.0.8.0/24 (mostly reservations, one of them unused), Téléphonie IP
-#   10.0.12.0/24;
+#   10.0.12.0/24. Postes excludes 10.0.1.100 – 10.0.1.109 from its range (no lease is there); no other scope excludes any;
 # - dhcp-nord.nord.demo.local, with no failover (the call answers nothing and no error, as a Windows Server 2022 does):
 #   Nord – Postes 10.0.2.0/24, the computers of nord.demo.local (ORD-01 of the same name as demo.local's), and Nord –
 #   Wi-Fi, an inactive scope (its statistics all 0, as the server gives them);
 # - dhcp-03.demo.local, authorized in AD but refusing this account: every call to it is access denied.
 # The statistics are the real ones' properties (Get-FakeStatistic: AddressesInUse, AddressesFree, ReservedAddress,
 # PendingOffers, PercentageInUse), worked out as the server does from the leases and reservations: AddressesInUse counts
-# every reservation (in use or not) and every Active, Declined and Expired lease, AddressesFree is the range less what's in
-# use (the fake has no exclusions), PercentageInUse InUse / (InUse + Free), ReservedAddress the reservations,
+# every reservation (in use or not) and every Active, Declined and Expired lease, AddressesFree is the range less the
+# exclusions and what's in use, PercentageInUse InUse / (InUse + Free), ReservedAddress the reservations,
 # PendingOffers the offered ones. Addresses and scope ids are System.Net.IPAddress, as the module gives them natively.
 # The errors are written as the real cmdlets write them, with an error id « DHCP 20016,Get-DhcpServerv4Lease » or « WIN32
 # 1722,Get-DhcpServerv4Scope » (the code the server or Windows gave) and a CimException with that code in its error data
@@ -57,7 +57,7 @@ $script:Servers = @(
 )
 $script:Pair = 'dhcp-01.demo.local', 'dhcp-02.demo.local'
 $script:Scopes = @(
-    @{ Id = '10.0.1.0'; Mask = '255.255.255.0'; Name = 'Postes'; Start = '10.0.1.10'; End = '10.0.1.209'; Hours = 192; Active = $true; Description = 'Ordinateurs du siège'; Servers = $script:Pair }
+    @{ Id = '10.0.1.0'; Mask = '255.255.255.0'; Name = 'Postes'; Start = '10.0.1.10'; End = '10.0.1.209'; Hours = 192; Active = $true; Description = 'Ordinateurs du siège'; Servers = $script:Pair; Exclusions = , @{ Start = '10.0.1.100'; End = '10.0.1.109' } }
     @{ Id = '10.0.4.0'; Mask = '255.255.252.0'; Name = 'Wi-Fi invités'; Start = '10.0.4.10'; End = '10.0.7.241'; Hours = 4; Active = $true; Description = 'Visiteurs, accès à Internet seulement'; Servers = $script:Pair }
     @{ Id = '10.0.8.0'; Mask = '255.255.255.0'; Name = 'Imprimantes'; Start = '10.0.8.10'; End = '10.0.8.200'; Hours = 720; Active = $true; Description = ''; Servers = $script:Pair }
     @{ Id = '10.0.12.0'; Mask = '255.255.255.0'; Name = 'Téléphonie IP'; Start = '10.0.12.10'; End = '10.0.12.250'; Hours = 72; Active = $true; Description = 'Téléphones SIP'; Servers = $script:Pair }
@@ -206,7 +206,7 @@ function Test-FakeInScope($Scope, [System.Net.IPAddress]$Address) {
 }
 
 function Get-FakeAddressCount($Scope) {
-    # How many addresses a scope's range has.
+    # How many addresses a scope's range has, or an exclusion's (each with its Start and End).
     $bytes = { param($Address) $b = [System.Net.IPAddress]::Parse($Address).GetAddressBytes(); [array]::Reverse($b); [BitConverter]::ToUInt32($b, 0) }
     [int]((& $bytes $Scope.End) - (& $bytes $Scope.Start) + 1)
 }
@@ -309,16 +309,18 @@ function Get-FakeStatistic($Scope) {
     # What Get-DhcpServerv4ScopeStatistics says of a scope, computed from its leases and reservations as the server does (read on
     # a Windows Server 2022): AddressesInUse counts every reservation (in use or not: the lease list has an entry for each,
     # ActiveReservation or InactiveReservation, counted once as the reservation) and every Active, Declined and Expired
-    # lease; AddressesFree is the range less what's in use; PercentageInUse is InUse / (InUse + Free); an inactive scope has
-    # nothing in any of them. The properties are the CIM object's own, not the aliases (InUse, Free…) the module's types file
-    # adds.
+    # lease; AddressesFree is the range less the exclusions and what's in use; PercentageInUse is InUse / (InUse + Free); an
+    # inactive scope has nothing in any of them. The properties are the CIM object's own, not the aliases (InUse, Free…) the
+    # module's types file adds.
     # Grand site's are worked out from its count (every lease Active or Expired, none offered), not by building 65,000
     # leases at each server read.
     $leases = if ($Scope['Large']) { @() } else { @(Get-FakeLeaseList $Scope.Id) }
     $reserved = @(Get-FakeReservationList $Scope.Id).Count
     $counted = if ($Scope['Large']) { [int]$Scope.Large } else { @($leases | Where-Object { $_.AddressState -in 'Active', 'Declined', 'Expired' }).Count }
     $inUse = if ($Scope.Active) { $counted + $reserved } else { 0 }
-    $free = if ($Scope.Active) { [Math]::Max(0, (Get-FakeAddressCount $Scope) - $inUse) } else { 0 }
+    $excluded = 0
+    foreach ($range in $Scope['Exclusions']) { $excluded += Get-FakeAddressCount $range }
+    $free = if ($Scope.Active) { [Math]::Max(0, (Get-FakeAddressCount $Scope) - $excluded - $inUse) } else { 0 }
     [pscustomobject]@{
         ScopeId = [System.Net.IPAddress]::Parse($Scope.Id); AddressesFree = [uint32]$free; AddressesInUse = [uint32]$inUse
         PendingOffers = [uint32]@($leases | Where-Object AddressState -EQ 'Offered').Count
@@ -378,6 +380,20 @@ function Get-DhcpServerv4ScopeStatistics {
     $server = Enter-FakeCall 'Get-DhcpServerv4ScopeStatistics' $PSBoundParameters $PSCmdlet
     if ($server -is [bool]) { return }
     foreach ($scope in Get-FakeScopeOf $server $ScopeId $PSCmdlet) { Get-FakeStatistic $scope }
+}
+
+function Get-DhcpServerv4ExclusionRange {
+    # The ranges a scope excludes from its range (-ScopeId; every scope's without it): ScopeId, StartRange and EndRange each.
+    # A scope with none answers with nothing and no error (not read on a server yet).
+    [CmdletBinding()]
+    param([string]$ComputerName, [System.Net.IPAddress[]]$ScopeId)
+    $server = Enter-FakeCall 'Get-DhcpServerv4ExclusionRange' $PSBoundParameters $PSCmdlet
+    if ($server -is [bool]) { return }
+    foreach ($scope in Get-FakeScopeOf $server $ScopeId $PSCmdlet) {
+        foreach ($range in $scope['Exclusions']) {
+            [pscustomobject]@{ ScopeId = [System.Net.IPAddress]::Parse($scope.Id); StartRange = [System.Net.IPAddress]::Parse($range.Start); EndRange = [System.Net.IPAddress]::Parse($range.End) }
+        }
+    }
 }
 
 function Get-DhcpServerv4Failover {
@@ -449,4 +465,4 @@ function Get-DhcpServerv4Reservation {
     foreach ($scope in Get-FakeScopeOf $server $ScopeId $PSCmdlet) { Get-FakeReservationList $scope.Id }
 }
 
-Export-ModuleMember -Function Get-DhcpServerInDC, Get-DhcpServerv4Scope, Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Failover, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation
+Export-ModuleMember -Function Get-DhcpServerInDC, Get-DhcpServerv4Scope, Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4ExclusionRange, Get-DhcpServerv4Failover, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation

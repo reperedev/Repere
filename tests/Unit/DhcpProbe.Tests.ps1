@@ -42,6 +42,21 @@ BeforeAll {
     # What a pasted output must not hold: the fake network's servers, addresses, MAC addresses, names and scopes.
     $script:Leak = '(?i)dhcp-0\d|dhcp-nord|demo\.local|10\.0\.\d|\b[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}\b|ord-\d|tablette|iphone|android|laptop|Wi-Fi invit|Imprimantes|Postes|Téléphonie|secret'
 
+    function New-ProbeModule([string]$Name, [string]$Exclusion) {
+        # A module folder like the one above, whose Get-DhcpServerv4ExclusionRange runs $Exclusion instead: the fake's hooks
+        # fail or slow every call to a server alike. Imported here first: a module that didn't load would leave the probe to
+        # load the computer's own DhcpServer, and ask real servers.
+        $folder = Join-Path $script:Folder "$Name\DhcpServer"
+        $null = New-Item -ItemType Directory -Force -Path $folder
+        $source = Get-Content -LiteralPath (Join-Path $script:RepereSource 'FakeAD\FakeDhcp.psm1') -Raw
+        $function = "function Get-DhcpServerv4ExclusionRange {`r`n[CmdletBinding()]`r`nparam([string]`$ComputerName, [System.Net.IPAddress[]]`$ScopeId)`r`n$Exclusion`r`n}`r`n"
+        Set-Content -LiteralPath (Join-Path $folder 'Fake.psm1') -Encoding utf8BOM -Value $source.Replace('Export-ModuleMember -Function', "${function}Export-ModuleMember -Function")
+        $manifest = Join-Path $folder 'DhcpServer.psd1'
+        "@{ ModuleVersion = '99.0'; NestedModules = @('Fake.psm1'); FunctionsToExport = '*'; CmdletsToExport = @(); AliasesToExport = @() }" | Set-Content -LiteralPath $manifest
+        Remove-Module (Import-Module $manifest -PassThru -Force -Scope Local -ErrorAction Stop)
+        Split-Path $folder
+    }
+
     # A function of the probe, as its text, taken from its code without running it (". ([scriptblock]::Create(...))" defines it).
     function Get-ProbeFunction([string]$Name) {
         $tokens = $errors = $null
@@ -108,7 +123,7 @@ Describe 'The DHCP probe' {
         }
 
         It 'Counts the scopes whose free and in-use addresses fall short of their range, and the reservations of up to 20 scopes' {
-            $script:Run.Text | Should -Match 'scopes where free \+ in use < range size \(exclusions not counted as free\): 0 of 4; in a superscope: 0'
+            $script:Run.Text | Should -Match 'scopes where free \+ in use < range size \(exclusions not counted as free\): 1 of 4; in a superscope: 0'
             $script:Run.Text | Should -Match 'Get-DhcpServerv4Reservation, up to 20 scopes +\d+ ms +4 answered, 2 with none; threw: none'
         }
 
@@ -276,6 +291,48 @@ Describe 'The DHCP probe' {
         $run.Text | Should -Match 'by AddressState: Active 13, ActiveReservation 1, Declined 1, Expired 1, Offered 1'
         $run.Text | Should -Match 'Get-DhcpServerv4Reservation +\d+ ms +1 reservation\(s\); Type: Dhcp 1; 1 with an ActiveReservation lease'
         $run.Text | Should -Not -Match $script:Leak
+    }
+
+    It 'Counts a scope''s exclusion ranges and says their property names, without their addresses' {
+        $run = Invoke-ProbeRun -Arguments '-ScopeId', '10.0.1.0'
+        $run.Text | Should -Match 'Get-DhcpServerv4ExclusionRange +\d+ ms +1 range\(s\)\s+property names: EndRange, ScopeId, StartRange'
+        @($run.Calls | Where-Object { $_ -match '^Get-DhcpServerv4ExclusionRange -ComputerName dhcp-01\.demo\.local -ScopeId 10\.0\.1\.0$' }).Count | Should -Be 1
+        $run.Text | Should -Not -Match $script:Leak
+        $run.File | Should -Not -Match $script:Leak
+        # The scope read without -ScopeId has none.
+        $none = Invoke-ProbeRun
+        $none.Text | Should -Match 'Get-DhcpServerv4ExclusionRange +\d+ ms +0 range\(s\)'
+        $none.Text | Should -Not -Match 'Get-DhcpServerv4ExclusionRange +\d+ ms +0 range\(s\)\s+property names'
+    }
+
+    It 'Says an error on the exclusions, by its codes, and goes on with the scope' {
+        $modules = New-ProbeModule 'refused' @'
+$null = Enter-FakeCall 'Get-DhcpServerv4ExclusionRange' $PSBoundParameters $PSCmdlet
+Write-FakeError $PSCmdlet 'DHCP' 20005 "Failed to get the exclusions of scope $ScopeId on the DHCP server $ComputerName" ObjectNotFound "$ScopeId"
+'@
+        $run = Invoke-ProbeRun @{ PSModulePath = $modules } -Arguments '-ScopeId', '10.0.1.0'
+        $run.Text | Should -Match 'loads natively; ModuleType Manifest, version 99\.0'
+        $run.Text | Should -Match 'Get-DhcpServerv4ExclusionRange +\d+ ms +ERROR .*\[DHCP 20005,Get-DhcpServerv4ExclusionRange\] +-> Dhcp\.ps1 reads it as a FAILURE: other \(\w+\)'
+        $run.Text | Should -Match 'Get-DhcpServerv4Lease -AllLeases +\d+ ms +17 lease\(s\)'
+        $run.Text | Should -Match 'Get-DhcpServerv4Reservation +\d+ ms +1 reservation\(s\)'
+        $run.Text | Should -Match 'IPAddress, leased +\d+ ms +1 lease\(s\)'
+        $run.Text | Should -Match 'a scope +120 \(today 120\): slowest \d+\.\d s'
+        $run.Text | Should -Not -Match 'PROBE ERROR'
+        $run.Text | Should -Not -Match $script:Leak
+        $run.File | Should -Not -Match $script:Leak
+    }
+
+    It 'Leaves the time of the exclusions out of the scope''s limit' {
+        $modules = New-ProbeModule 'slow' @'
+$null = Enter-FakeCall 'Get-DhcpServerv4ExclusionRange' $PSBoundParameters $PSCmdlet
+Start-Sleep -Seconds 15
+'@
+        $run = Invoke-ProbeRun @{ PSModulePath = $modules } -Arguments '-ScopeId', '10.0.1.0'
+        $run.Text | Should -Match 'loads natively; ModuleType Manifest, version 99\.0'
+        [int][regex]::Match($run.Text, 'Get-DhcpServerv4ExclusionRange +(\d+) ms').Groups[1].Value | Should -BeGreaterThan 14000
+        $scope = [regex]::Match($run.Text, 'a scope +\d+ \(today 120\): slowest (\d+\.\d) s')
+        $scope.Success | Should -BeTrue
+        [double]::Parse($scope.Groups[1].Value, [cultureinfo]::InvariantCulture) | Should -BeLessThan 15
     }
 
     It 'Looks up the address of a reservation with no lease, and says what came back, which Dhcp.ps1 drops' {

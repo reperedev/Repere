@@ -5,8 +5,8 @@
 # The servers are read through the DhcpServer module (RSAT's DHCP Server tools), whose cmdlets call the DHCP WMI provider on
 # this PC, which asks the server over RPC (not WinRM) when given -ComputerName: the servers authorized in AD
 # (Get-DhcpServerList), then for each server its scopes, how full they are and its failover relationships (Read-DhcpServer),
-# then a scope's leases and reservations (Read-DhcpScope), or the lease of one address (Find-DhcpLease). With the fake AD,
-# FakeAD\FakeDhcp.psm1 stands in for the module, cmdlet for cmdlet.
+# then a scope's leases and reservations (Read-DhcpScope) and what it excludes from its range (Read-DhcpExclusion), or the
+# lease of one address (Find-DhcpLease). With the fake AD, FakeAD\FakeDhcp.psm1 stands in for the module, cmdlet for cmdlet.
 #
 # What asks a server runs on runspaces of its own (Start-BackgroundRead -Pool (Get-DhcpReadPool), given Get-DhcpReadFunction
 # and Get-DhcpReadVariable): a server that doesn't answer holds its runspace until Windows gives up on it, which on the
@@ -41,8 +41,9 @@ $script:DhcpFindSeconds = 30
 # of servers a site usually has (two failover pairs); more would load the servers the page is told to be gentle with.
 $script:DhcpReadRunspaces = 4
 
-# What's been read, by server (its name, lower case): Server is the server read, Scopes the scope reads by ScopeId. Failed
-# reads are kept too, so a scope that can't be read isn't asked for again and again; Tout actualiser clears them.
+# What's been read, by server (its name, lower case): Server is the server read, Scopes the scope reads by ScopeId and
+# Exclusions the scopes' exclusion reads by ScopeId. Failed reads are kept too, so a scope that can't be read isn't asked
+# for again and again; Tout actualiser clears them.
 $script:DhcpCache = @{}
 # The servers authorized in AD, as Get-DhcpServerList gave them (its result object, Problem included): read once, by
 # whichever of the DHCP tab and Propriétés' Réseau card asks first, and kept for the other. Tout actualiser reads it again.
@@ -196,6 +197,7 @@ function Get-DhcpReadFunction {
     # The functions a read needs on its runspace, as Start-BackgroundRead's -Functions: the reads themselves (the command
     # given is shipped with them) and what they call.
     'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Test-DhcpDnsName', 'ConvertTo-DhcpNoFqdnEntry', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'New-DhcpServerRead', 'New-DhcpScopeRead',
+    'Read-DhcpExclusion', 'ConvertTo-DhcpAddressNumber',
     'ConvertTo-DhcpScopeRow', 'ConvertTo-DhcpScopeFigure', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
     'ConvertTo-DhcpMacKey', 'ConvertTo-DhcpAddressKey', 'Get-DhcpStateText', 'Get-DhcpShortName', 'Get-DhcpLookupName', 'ConvertTo-DhcpShownName', 'Get-DhcpFailureReason',
     'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
@@ -368,6 +370,19 @@ function ConvertTo-DhcpAddressKey([string]$Address) {
     # An IPv4 address as a text that sorts in address order (010.000.001.000), the address itself for anything else.
     try { ([System.Net.IPAddress]::Parse($Address).GetAddressBytes() | ForEach-Object { '{0:D3}' -f $_ }) -join '.' }
     catch { $Address }
+}
+
+function ConvertTo-DhcpAddressNumber([string]$Address) {
+    # An IPv4 address as a number, so that ranges of addresses can be put in order and counted; $null for anything else.
+    $ip = $null
+    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $null }
+    $b = $ip.GetAddressBytes()
+    ([long]$b[0] -shl 24) -bor ([long]$b[1] -shl 16) -bor ([long]$b[2] -shl 8) -bor [long]$b[3]
+}
+
+function ConvertFrom-DhcpAddressNumber([long]$Number) {
+    # The IPv4 address a number stands for (ConvertTo-DhcpAddressNumber's), as text.
+    '{0}.{1}.{2}.{3}' -f (($Number -shr 24) -band 255), (($Number -shr 16) -band 255), (($Number -shr 8) -band 255), ($Number -band 255)
 }
 
 function Get-DhcpShortName([string]$Name) {
@@ -1043,6 +1058,39 @@ function Read-DhcpScope {
     $read
 }
 
+function Read-DhcpExclusion {
+    # The ranges a scope excludes from what its server hands out: Exclusions, each as Start and End, both numbers
+    # (ConvertTo-DhcpAddressNumber), in address order, none for a scope that has none, and Problem ('' or why). Read apart
+    # from the scope's leases (Read-DhcpScope), so that a server that fails here costs only this. How the real cmdlet answers
+    # for a scope with no exclusion isn't known (not checked on a server yet): an error that only says nothing was found
+    # (Test-DhcpNotFound) counts as none. A range that can't be read fails the whole read (« réponse illisible du serveur »):
+    # left out, its addresses would pass for free ones. On a DHCP runspace, with $Server its DNS name.
+    param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$ScopeId)
+    $read = [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Exclusions = @(); Problem = ''; ReadAt = [datetime]::Now }
+    $stage = ''
+    try {
+        Import-DhcpModule
+        $ranges = try { @(Get-DhcpServerv4ExclusionRange -ComputerName $Server -ScopeId $ScopeId -ErrorAction Stop) }
+        catch { if (Test-DhcpNotFound $_) { @() } else { throw } }
+        $stage = 'rows'
+        $exclusions = @(foreach ($range in $ranges) {
+                $start = ConvertTo-DhcpAddressNumber "$($range.StartRange)"
+                $end = ConvertTo-DhcpAddressNumber "$($range.EndRange)"
+                if ($null -eq $start -or $null -eq $end -or $end -lt $start) { throw 'Unreadable exclusion range' }
+                [pscustomobject]@{ Start = $start; End = $end }
+            })
+    }
+    catch {
+        if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+        $read.Problem = if ($stage -eq 'rows') { Tr 'réponse illisible du serveur' } else { Get-DhcpFailureReason $_ }
+        $read.ReadAt = [datetime]::Now
+        return $read
+    }
+    $read.Exclusions = @($exclusions | Sort-Object Start, End)
+    $read.ReadAt = [datetime]::Now
+    $read
+}
+
 function Find-DhcpLease {
     # The lease of one address on one server (Propriétés' Réseau card, from the address the computer's DNS name gives, and
     # the DHCP tab, for an address searched): Lease is its row (ConvertTo-DhcpLeaseRow, whose ScopeName is empty) or $null
@@ -1078,12 +1126,12 @@ function Find-DhcpLease {
 }
 
 function Get-DhcpCacheEntry([string]$Server, [switch]$Create) {
-    # A server's place in the cache: Server (its read) and Scopes (its scope reads by ScopeId), made when asked for with
-    # -Create, $null without it when there's none.
+    # A server's place in the cache: Server (its read), Scopes (its scope reads by ScopeId) and Exclusions (its scopes'
+    # exclusion reads by ScopeId), made when asked for with -Create, $null without it when there's none.
     $key = $Server.ToLowerInvariant()
     if (-not $script:DhcpCache.ContainsKey($key)) {
         if (-not $Create) { return $null }
-        $script:DhcpCache[$key] = @{ Server = $null; Scopes = @{} }
+        $script:DhcpCache[$key] = @{ Server = $null; Scopes = @{}; Exclusions = @{} }
     }
     $script:DhcpCache[$key]
 }
@@ -1122,6 +1170,23 @@ function Get-DhcpScopeCache([string]$Server, [string]$ScopeId) {
     # A scope's read as it was kept, or $null when it wasn't read.
     $entry = Get-DhcpCacheEntry $Server
     if ($entry -and $entry.Scopes.ContainsKey($ScopeId)) { $entry.Scopes[$ScopeId] }
+}
+
+function Set-DhcpExclusionCache($Read) {
+    # Keeps a scope's exclusion read (Read-DhcpExclusion's, failed or not), apart from the scope's own read.
+    (Get-DhcpCacheEntry $Read.Server -Create).Exclusions[[string]$Read.ScopeId] = $Read
+}
+
+function Get-DhcpExclusionCache([string]$Server, [string]$ScopeId) {
+    # A scope's exclusion read as it was kept, or $null when it wasn't read.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry -and $entry.Exclusions.ContainsKey($ScopeId)) { $entry.Exclusions[$ScopeId] }
+}
+
+function Clear-DhcpExclusionCache([string]$Server, [string]$ScopeId) {
+    # Forgets one scope's exclusions, so that they're asked for again; the rest of what was read of its server stays.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry) { $entry.Exclusions.Remove($ScopeId) }
 }
 
 function Get-DhcpCachedScopeId([string]$Server) {

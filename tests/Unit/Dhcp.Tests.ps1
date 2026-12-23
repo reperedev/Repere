@@ -422,6 +422,116 @@ Describe 'Which scope an address is in' {
     }
 }
 
+Describe 'An address as a number' {
+    It '<Address> is <Number>, and back' -ForEach @(
+        @{ Address = '0.0.0.0'; Number = 0L }
+        @{ Address = '0.0.0.1'; Number = 1L }
+        @{ Address = '10.0.1.100'; Number = 167772516L }
+        @{ Address = '127.255.255.255'; Number = 2147483647L }
+        @{ Address = '128.0.0.0'; Number = 2147483648L }
+        @{ Address = '255.255.255.255'; Number = 4294967295L }
+    ) {
+        $found = ConvertTo-DhcpAddressNumber $Address
+        $found | Should -BeOfType ([long])
+        $found | Should -Be $Number
+        ConvertFrom-DhcpAddressNumber $Number | Should -BeExactly $Address
+    }
+
+    It 'There is no number for « <Text> »' -ForEach @(
+        @{ Text = '' }
+        @{ Text = 'pas une adresse' }
+        @{ Text = '10.0.0.256' }
+        @{ Text = '10.0.1.0/24' }
+        @{ Text = 'fe80::1' }
+        @{ Text = '::ffff:10.0.0.1' }
+    ) {
+        $null -eq (ConvertTo-DhcpAddressNumber $Text) | Should -BeTrue
+    }
+}
+
+Describe 'A scope''s exclusions' {
+    BeforeEach { Reset-Dhcp }
+    AfterEach { Reset-Dhcp }
+    BeforeAll {
+        function New-TestExclusion($Start, $End) { [pscustomobject]@{ ScopeId = [System.Net.IPAddress]::Parse('10.0.1.0'); StartRange = $Start; EndRange = $End } }
+        function Get-TestRange($Read) { @($Read.Exclusions | ForEach-Object { '{0}-{1}' -f (ConvertFrom-DhcpAddressNumber $_.Start), (ConvertFrom-DhcpAddressNumber $_.End) }) }
+    }
+
+    It 'Postes: its one range, as numbers, in one call' {
+        $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+        $read = Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0'
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Exclusions', 'Problem', 'ReadAt'
+        $read.Server | Should -BeExactly 'dhcp-01.demo.local'
+        $read.ScopeId | Should -BeExactly '10.0.1.0'
+        $read.Problem | Should -BeExactly ''
+        $read.ReadAt | Should -BeOfType ([datetime])
+        $read.Exclusions -is [array] | Should -BeTrue
+        @($read.Exclusions).Count | Should -Be 1
+        $read.Exclusions[0].PSObject.Properties.Name | Should -Be 'Start', 'End'
+        @($read.Exclusions[0].Start, $read.Exclusions[0].End) | Should -Be @(167772516L, 167772525L)
+        @(Get-Content $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be @('Get-DhcpServerv4ExclusionRange -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0')
+    }
+
+    It 'The ranges are in address order, whatever order the server gives them' {
+        Mock Get-DhcpServerv4ExclusionRange {
+            New-TestExclusion ([System.Net.IPAddress]::Parse('10.0.1.100')) ([System.Net.IPAddress]::Parse('10.0.1.109'))
+            New-TestExclusion ([System.Net.IPAddress]::Parse('10.0.1.3')) ([System.Net.IPAddress]::Parse('10.0.1.3'))
+            New-TestExclusion '10.0.1.20' '10.0.1.29'
+        }
+        Get-TestRange (Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0') | Should -Be '10.0.1.3-10.0.1.3', '10.0.1.20-10.0.1.29', '10.0.1.100-10.0.1.109'
+    }
+
+    It 'A scope with none has an empty list, not a problem' {
+        $read = Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.4.0'
+        $read.Problem | Should -BeExactly ''
+        $read.Exclusions -is [array] | Should -BeTrue
+        $read.Exclusions.Count | Should -Be 0
+    }
+
+    It '« Not found » (<Code>) counts as none' -ForEach @(@{ Code = 1168 }, @{ Code = 20016 }) {
+        Mock Get-DhcpServerv4ExclusionRange { throw [System.ComponentModel.Win32Exception]::new($Code) }
+        $read = Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Problem | Should -BeExactly ''
+        $read.Exclusions -is [array] | Should -BeTrue
+        $read.Exclusions.Count | Should -Be 0
+    }
+
+    It 'A read that fails says why, throws nothing and gives no range: <Case>' -ForEach @(
+        @{ Case = 'denied'; Server = 'dhcp-03.demo.local'; Setup = {}; Reason = 'accès refusé (Utilisateurs DHCP)' }
+        @{ Case = 'unreachable'; Server = 'dhcp-01.demo.local'; Setup = { $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01' }; Reason = 'le serveur ne répond pas' }
+        @{ Case = 'service stopped'; Server = 'dhcp-01.demo.local'; Setup = { $env:REPERE_FAKEAD_DHCP_STOPPED = 'dhcp-01' }; Reason = 'le service Serveur DHCP n''est pas démarré' }
+        @{ Case = 'no module'; Server = 'dhcp-01.demo.local'; Setup = { $env:REPERE_FAKEAD_DHCP_NOMODULE = '1' }; Reason = 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP' }
+    ) {
+        & $Setup
+        $read = Read-DhcpExclusion $Server '10.0.1.0'
+        $read.Problem | Should -BeExactly $Reason
+        $read.Exclusions.Count | Should -Be 0
+    }
+
+    It 'A scope the server hasn''t is a failure, not a scope without exclusions' {
+        $read = Read-DhcpExclusion 'dhcp-nord.nord.demo.local' '10.0.1.0'
+        $read.Problem | Should -Not -BeNullOrEmpty
+        $read.Exclusions.Count | Should -Be 0
+    }
+
+    It 'A range that can''t be read fails the whole read: <Case>' -ForEach @(
+        @{ Case = 'a start that isn''t an address'; Start = 'pas une adresse'; End = '10.0.1.60' }
+        @{ Case = 'no end'; Start = '10.0.1.50'; End = $null }
+        @{ Case = 'an IPv6 address'; Start = 'fe80::1'; End = 'fe80::2' }
+        @{ Case = 'an end before its start'; Start = '10.0.1.60'; End = '10.0.1.50' }
+    ) {
+        Mock Get-DhcpServerv4ExclusionRange { New-TestExclusion '10.0.1.20' '10.0.1.29'; New-TestExclusion $Start $End }
+        $read = Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Problem | Should -BeExactly 'réponse illisible du serveur'
+        $read.Exclusions.Count | Should -Be 0 -Because 'a list with a range left out would say its addresses are free'
+    }
+
+    It 'A range without its properties is unreadable too' {
+        Mock Get-DhcpServerv4ExclusionRange { [pscustomobject]@{ ScopeId = '10.0.1.0' } }
+        (Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0').Problem | Should -BeExactly 'réponse illisible du serveur'
+    }
+}
+
 Describe 'A failover pair is one group' {
     BeforeEach { Reset-Dhcp }
     AfterEach { Reset-Dhcp }
@@ -644,6 +754,38 @@ Describe 'The cache' {
         @((Get-DhcpServerCache 'dhcp-02.demo.local').Scopes).Count | Should -Be 0
     }
 
+    It 'Keeps a scope''s exclusions by server and scope, apart from its read, and forgets one scope''s alone' {
+        Get-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        $postes = Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.1.0'
+        $postes.Server = 'DHCP-01.demo.local'
+        Set-DhcpExclusionCache $postes
+        Set-DhcpExclusionCache (Read-DhcpExclusion 'dhcp-03.demo.local' '10.0.1.0')
+        Set-DhcpExclusionCache (Read-DhcpExclusion 'dhcp-01.demo.local' '10.0.4.0')
+        Get-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.1.0' | Should -Be $postes
+        Get-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.8.0' | Should -BeNullOrEmpty
+        Get-DhcpExclusionCache 'dhcp-02.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        (Get-DhcpExclusionCache 'dhcp-03.demo.local' '10.0.1.0').Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)' -Because 'a failed read is kept too'
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        @(Get-DhcpCachedScopeId 'dhcp-01.demo.local').Count | Should -Be 0 -Because 'its leases weren''t read'
+        Set-DhcpServerCache (New-DhcpServerRead 'dhcp-01.demo.local')
+        Set-DhcpScopeCache (New-DhcpScopeRead 'dhcp-01.demo.local' '10.0.1.0')
+
+        Clear-DhcpExclusionCache 'Dhcp-01.demo.local' '10.0.1.0'
+        Get-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        Get-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.4.0' | Should -Not -BeNullOrEmpty
+        Get-DhcpExclusionCache 'dhcp-03.demo.local' '10.0.1.0' | Should -Not -BeNullOrEmpty
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -Not -BeNullOrEmpty
+        Get-DhcpServerCache 'dhcp-01.demo.local' | Should -Not -BeNullOrEmpty
+        Clear-DhcpExclusionCache 'dhcp-02.demo.local' '10.0.1.0'
+        Get-DhcpCacheEntry 'dhcp-02.demo.local' | Should -BeNullOrEmpty -Because 'forgetting keeps nothing'
+
+        Clear-DhcpCache 'dhcp-01.demo.local'
+        Get-DhcpExclusionCache 'dhcp-01.demo.local' '10.0.4.0' | Should -BeNullOrEmpty
+        Get-DhcpExclusionCache 'dhcp-03.demo.local' '10.0.1.0' | Should -Not -BeNullOrEmpty
+        Clear-DhcpCache
+        Get-DhcpExclusionCache 'dhcp-03.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+    }
+
     It 'Clearing a server leaves the others; clearing none leaves nothing' {
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-01.demo.local')
         Set-DhcpServerCache (New-DhcpServerRead 'dhcp-02.demo.local')
@@ -862,7 +1004,7 @@ Describe 'The fake DhcpServer module' {
     AfterEach { Reset-Dhcp }
     It 'Has the real cmdlets'' names and parameters' {
         $commands = Get-Command -Module FakeDhcp
-        @($commands.Name | Sort-Object) | Should -Be 'Get-DhcpServerInDC', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4Reservation', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics'
+        @($commands.Name | Sort-Object) | Should -Be 'Get-DhcpServerInDC', 'Get-DhcpServerv4ExclusionRange', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4Reservation', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics'
         $lease = (Get-Command Get-DhcpServerv4Lease).Parameters
         $lease.Keys | Should -Contain 'ComputerName'
         $lease.Keys | Should -Contain 'ScopeId'
@@ -871,6 +1013,9 @@ Describe 'The fake DhcpServer module' {
         $lease.ScopeId.ParameterType | Should -Be ([System.Net.IPAddress[]])
         (Get-Command Get-DhcpServerv4Reservation).Parameters.Keys | Should -Contain 'ScopeId'
         (Get-Command Get-DhcpServerv4ScopeStatistics).Parameters.Keys | Should -Contain 'ComputerName'
+        $exclusion = (Get-Command Get-DhcpServerv4ExclusionRange).Parameters
+        $exclusion.Keys | Should -Contain 'ComputerName'
+        $exclusion.ScopeId.ParameterType | Should -Be ([System.Net.IPAddress[]])
     }
 
     It 'REPERE_FAKEAD_DHCP_LEASES gives dhcp-nord a large scope with that many leases, and its statistics, without building them' {
@@ -927,6 +1072,7 @@ Describe 'The fake DhcpServer module' {
             $statistics.Count | Should -Be 1
             $leases = @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId $scope.ScopeId -AllLeases)
             $size = (ConvertTo-TestNumber $scope.EndRange) - (ConvertTo-TestNumber $scope.StartRange) + 1
+            foreach ($range in Get-DhcpServerv4ExclusionRange -ComputerName dhcp-01.demo.local -ScopeId $scope.ScopeId) { $size -= (ConvertTo-TestNumber $range.EndRange) - (ConvertTo-TestNumber $range.StartRange) + 1 }
             $reservations = @(Get-DhcpServerv4Reservation -ComputerName dhcp-01.demo.local -ScopeId $scope.ScopeId).Count
             # As the real server counts: every reservation (used or not) and every Active, Declined and Expired lease are in use,
             # an offer is pending, and the percentage is in use of in use plus free.
@@ -1014,6 +1160,24 @@ Describe 'The fake DhcpServer module' {
         (Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11).HostName | Should -BeExactly 'ord-01.demo.local'
         $failure = Get-Failure { Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.250 -ErrorAction Stop }
         Test-DhcpNotFound $failure | Should -BeTrue
+    }
+
+    It 'The exclusions: Postes has one range, where nothing is leased or reserved, and no other scope has any' {
+        $all = @(Get-DhcpServerv4ExclusionRange -ComputerName dhcp-01.demo.local)
+        $all.Count | Should -Be 1
+        foreach ($property in 'ScopeId', 'StartRange', 'EndRange') { $all[0].$property | Should -BeOfType ([System.Net.IPAddress]) -Because $property }
+        "$($all[0].ScopeId) $($all[0].StartRange) $($all[0].EndRange)" | Should -BeExactly '10.0.1.0 10.0.1.100 10.0.1.109'
+        @(Get-DhcpServerv4ExclusionRange -ComputerName dhcp-02.demo.local -ScopeId 10.0.1.0).Count | Should -Be 1
+        @(Get-DhcpServerv4ExclusionRange -ComputerName dhcp-01.demo.local -ScopeId 10.0.4.0 -ErrorAction Stop).Count | Should -Be 0
+        @(Get-DhcpServerv4ExclusionRange -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop).Count | Should -Be 0
+        $taken = @(Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0 -AllLeases) + @(Get-DhcpServerv4Reservation -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0)
+        @($taken | Where-Object { (ConvertTo-TestNumber $_.IPAddress) -ge 167772516 -and (ConvertTo-TestNumber $_.IPAddress) -le 167772525 }).Count | Should -Be 0
+        $statistics = Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0
+        @($statistics.AddressesInUse, $statistics.AddressesFree) | Should -Be @(16, 174)
+    }
+
+    It 'The exclusions of a refused server are refused like any call' {
+        Get-ErrorKind (Get-Failure { Get-DhcpServerv4ExclusionRange -ComputerName dhcp-03.demo.local -ScopeId 10.0.1.0 -ErrorAction Stop }) | Should -Contain 'AccessDenied'
     }
 
     It 'The failover: both partners of the pair, none for Nord, each with the other as its partner' {
@@ -1255,7 +1419,7 @@ Describe 'A server and a scope read through the fake module' {
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
         $read = Read-DhcpScope 'dhcp-01.demo.local' '10.0.1.0' 'Postes' $true
         $read.Problem | Should -BeExactly ''
-        @($read.Figures.InUse, $read.Figures.Free, $read.Figures.Reserved, $read.Figures.Percent) | Should -Be @(16, 184, 1, 8)
+        @($read.Figures.InUse, $read.Figures.Free, $read.Figures.Reserved, $read.Figures.Percent) | Should -Be @(16, 174, 1, 8)
         @(Get-Content $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be @(
             'Get-DhcpServerv4ScopeStatistics -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0'
             'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -AllLeases -ScopeId 10.0.1.0'
@@ -1424,6 +1588,20 @@ Describe 'The reads on their own runspaces' {
         $done.Result.Problem | Should -BeExactly ''
         $done.Result.Reservation.MAC | Should -BeExactly '00-17-C8-3A-5E-14'
         $done.Result.Reservation.StateText | Should -BeExactly 'Libre'
+    }
+
+    It 'A scope''s exclusions read there: what the read calls is sent with it' {
+        $pool = Get-DhcpReadPool
+        $done = Start-TestRead 'Read-DhcpExclusion' @('dhcp-01.demo.local', '10.0.1.0') $pool
+        $denied = Start-TestRead 'Read-DhcpExclusion' @('dhcp-03.demo.local', '10.0.1.0') $pool
+        Wait-Read @($done, $denied)
+        $done.Problem | Should -BeNullOrEmpty
+        $done.Result.Problem | Should -BeExactly ''
+        @($done.Result.Exclusions).Count | Should -Be 1
+        @($done.Result.Exclusions)[0].Start | Should -Be 167772516
+        @($done.Result.Exclusions)[0].End | Should -Be 167772525
+        $denied.Problem | Should -BeNullOrEmpty
+        $denied.Result.Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
     }
 
     It 'A refusing server and a missing module come back as the read''s Problem, not as an error' {

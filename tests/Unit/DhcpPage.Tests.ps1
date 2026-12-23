@@ -1633,8 +1633,8 @@ Describe 'The page end to end, on the fake servers' {
         $script:Root.FindName('dhcp_mode_leases').Content | Should -Be 'Baux (17)'
         $script:Root.FindName('dhcp_mode_reservations').Content | Should -Be 'Réservations (1)'
         foreach ($name in 'dhcp_usage', 'dhcp_usage_bar') { $script:Root.FindName($name).Visibility | Should -Be 'Visible' -Because $name }
-        $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 200 utilisées'
-        $script:Root.FindName('dhcp_usage_free').Text | Should -BeExactly '184 libres'
+        $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 190 utilisées'
+        $script:Root.FindName('dhcp_usage_free').Text | Should -BeExactly '174 libres'
         $subtitle = $script:Root.FindName('dhcp_subtitle')
         $subtitle.ToolTip | Should -BeExactly $subtitle.Text -Because 'trimmed in a narrow window'
         # The scope is read from the first of the pair to have answered with its scopes, which isn't always DHCP-01: on a busy
@@ -3114,7 +3114,7 @@ Describe 'The page end to end, on the fake servers' {
             Get-TestPercent | Should -Match '^99'
             Invoke-DhcpScopeRefresh
             Wait-DhcpPage
-            $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 200 utilisées'
+            $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 190 utilisées'
             Get-TestPercent | Should -BeExactly $percent
             Get-TestInUse 'dhcp-01.demo.local' | Should -Be 16
             Get-TestInUse 'dhcp-02.demo.local' | Should -Be 16
@@ -3174,7 +3174,7 @@ Describe 'The page end to end, on the fake servers' {
             $read.From | Should -BeExactly 'dhcp-02.demo.local'
             Get-TestInUse 'dhcp-01.demo.local' | Should -Be 16
             Get-TestInUse 'dhcp-02.demo.local' | Should -Be 16
-            $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 200 utilisées'
+            $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 190 utilisées'
             $script:DhcpPage.Refreshing.Count | Should -Be 0
         }
 
@@ -3188,7 +3188,7 @@ Describe 'The page end to end, on the fake servers' {
             $script:DhcpPage.Leases.Rows.Count | Should -Be 0
             $script:Root.FindName('dhcp_empty_text').Text | Should -Match '^Étendue illisible : '
             Get-TestPercent | Should -BeExactly $percent
-            $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 200 utilisées'
+            $script:Root.FindName('dhcp_usage_text').Text | Should -BeExactly '16 sur 190 utilisées'
             $script:DhcpPage.Refreshing.Count | Should -Be 0
             $script:Root.FindName('dhcp_refresh_scope').IsEnabled | Should -BeTrue
         }

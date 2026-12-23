@@ -808,6 +808,17 @@ function Show-Scope {
         # Counted when it answered, or when Dhcp.ps1 would read its error as nothing found.
         if ($step.Ok -or $step.TimedOut -or ($case.Nothing -and (Get-FailureKind $step.Failure) -eq 'not found')) { Add-Measure 'find' $step.Ms $step.TimedOut }
     }
+
+    # The scope's exclusions, a read of Repère's own: how long it takes counts in none of the limits below. Last, as a call
+    # that kept the runspace would take with it the addresses the lookups above use.
+    $step = Invoke-Step -With @{ Name = $entry.Name; Id = $target.Scope.Id } -Script {
+        param([string]$Name, [string]$Id)
+        $rows = @(Get-DhcpServerv4ExclusionRange -ComputerName $Name -ScopeId $Id -ErrorAction Stop)
+        [pscustomobject]@{ Count = $rows.Count; Names = $(if ($rows.Count) { Get-PropertyName $rows[0] } else { @() }) }
+    }
+    $exclusions = $step.Value
+    Write-Step 'Get-DhcpServerv4ExclusionRange' $step $(if ($exclusions) { "$($exclusions.Count) range(s)" }) -MayFindNothing
+    if ($exclusions -and $exclusions.Count) { Write-Line "      property names: $(Hide-Name ($exclusions.Names -join ', '))" }
 }
 
 function Show-Summary {
