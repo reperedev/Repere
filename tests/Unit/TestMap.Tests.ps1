@@ -174,6 +174,19 @@ Describe 'Test-Changed.ps1 -List: what it picks' {
         $picked.UI | Should -Be @('*')
     }
 
+    It 'Runs every test for an image or a font of src' -ForEach 'src/compass.png', 'src/compass.ico', 'src/fonts/Inter[opsz,wght].ttf' {
+        $picked = Get-Picked $_
+        $picked.Unmapped | Should -Be @($_)
+        $picked.Unit.Count | Should -Be $script:UnitNames.Count
+        $picked.UI | Should -Be @('*')
+    }
+
+    It 'Runs every UI session for Test-RepereUI.ps1 given with -Path: nothing says what changed in it' {
+        $picked = Get-Picked 'tests/Test-RepereUI.ps1'
+        $picked.UI | Should -Be @('*')
+        $picked.UIWhy | Should -Match 'every session'
+    }
+
     It 'Gives the UI sessions in the order a run goes through them' {
         (Get-Picked 'src/SpecsWindow.ps1').UI | Should -Be 'SpecsDelay', 'WinRMError', 'Specs', 'SpecsSccm'
     }
@@ -186,5 +199,101 @@ Describe 'Test-Changed.ps1 -List: what it picks' {
 
     It 'Refuses a -Base git does not know, rather than saying nothing changed' {
         { & $script:Runner -Base 'refs/heads/pas-de-branche-de-ce-nom' -List } | Should -Throw '*pas-de-branche-de-ce-nom*'
+    }
+}
+
+Describe 'UISelection.ps1: the sessions a change to Test-RepereUI.ps1 goes through' {
+    BeforeAll {
+        . (Join-Path $script:RepereRoot 'tests\UISelection.ps1')
+        $script:Sample = @'
+param([switch]$List)
+$sessionRun = @{}
+function Start-App { 'start' }
+function Stop-App { 'stop' }
+function Find-Row { 'row' }
+# About the users.
+function Test-User { Find-Row; 'user' }
+function Test-Group { & 'Find-Row'; 'group' }
+function Test-Theme { 'theme' }
+function Test-Alone { 'alone' }
+try {
+    $sessionRun['User'] = { Start-App; Test-User }
+    $sessionRun['Group'] = { Start-App; Test-Group }
+    $sessionRun['Theme'] = { Start-App; Test-Theme }
+    foreach ($name in $sessionRun.Keys) { . $sessionRun[$name] }
+}
+finally { Stop-App }
+'@ -replace "`r`n", "`n"
+        function Get-Selected([string]$Old, [string]$New) {
+            $script:Sample.Contains($Old) | Should -BeTrue -Because 'the sample holds what the case replaces'
+            Select-UISession $script:Sample $script:Sample.Replace($Old, $New)
+        }
+    }
+
+    It '<Case>' -ForEach @(
+        @{ Case = 'A test function: its session'; Old = "'theme'"; New = "'other'"; Expected = 'Theme' }
+        @{ Case = 'A function two sessions reach through others, one by its name in a string'; Old = "'row'"; New = "'other'"; Expected = 'Group, User' }
+        @{ Case = 'A function every session calls'; Old = "'start'"; New = "'other'"; Expected = 'Group, Theme, User' }
+        @{ Case = 'A session''s own block'; Old = 'Start-App; Test-User'; New = 'Start-App; Test-User; 1'; Expected = 'User' }
+        @{ Case = 'A session added'; Old = "    foreach"; New = "    `$sessionRun['New'] = { Start-App }`n    foreach"; Expected = 'New' }
+        @{ Case = 'A session removed: nothing to run'; Old = "    `$sessionRun['Theme'] = { Start-App; Test-Theme }`n"; New = ''; Expected = '' }
+        @{ Case = 'A function removed, with its call'; Old = "Find-Row; 'user'"; New = "'user'"; Expected = 'User' }
+        @{ Case = 'A comment, blank lines and spacing'; Old = '# About the users.'; New = "# Other words.`n`n"; Expected = '' }
+        @{ Case = 'A comment inside a function'; Old = "{ 'theme' }"; New = "{ 'theme' <# why #> }"; Expected = '' }
+        @{ Case = 'A # inside a string is no comment'; Old = "'theme'"; New = "'theme # 2'"; Expected = 'Theme' }
+        @{ Case = 'Only the case of a text'; Old = "'theme'"; New = "'Theme'"; Expected = 'Theme' }
+        @{ Case = 'A function the script itself calls: every session'; Old = "'stop'"; New = "'other'"; Expected = '*' }
+        @{ Case = 'A parameter: every session'; Old = 'param([switch]$List)'; New = 'param([switch]$List, $Other)'; Expected = '*' }
+        @{ Case = 'The sessions'' loop: every session'; Old = '. $sessionRun[$name]'; New = '& $sessionRun[$name]'; Expected = '*' }
+        @{ Case = 'A function no session calls: every session'; Old = "'alone'"; New = "'other'"; Expected = '*' }
+        @{ Case = 'A file that doesn''t parse: every session'; Old = "'alone' }"; New = "'alone'"; Expected = '*' }
+    ) {
+        $selected = Get-Selected $Old $New
+        $selected.Sessions -join ', ' | Should -BeExactly $Expected
+        $selected.Why | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Runs nothing for other line endings' {
+        (Select-UISession $script:Sample $script:Sample.Replace("`n", "`r`n")).Sessions | Should -BeNullOrEmpty
+    }
+
+    It 'Finds every session of the real file, and tells a page''s test from what all of them use' {
+        $code = [System.IO.File]::ReadAllText($script:UIRunner)
+        @((Get-UITestPart $code).Sessions.Keys | Sort-Object) | Should -Be @($script:Sessions | Sort-Object)
+        $edit = { param($name) $code -replace "(?m)^function $name\b[^{\r\n]*\{", "`$0 `$null = 'edited';" }
+        (Select-UISession $code (& $edit 'Test-DhcpPage')).Sessions | Should -Be @('DhcpPage')
+        (Select-UISession $code (& $edit 'Stop-App')).Sessions | Should -Be @('*')
+        # Every session starts Repère, those that try its start in other ways too.
+        (Select-UISession $code (& $edit 'Start-App')).Sessions.Count | Should -BeGreaterThan 30
+    }
+}
+
+Describe 'Test-Changed.ps1 -List, in a repository of its own' {
+    It 'Compares Test-RepereUI.ps1 with where the branch left -Base, committed or not' {
+        $folder = Join-Path $TestDrive 'repo'
+        $null = New-Item -ItemType Directory -Path (Join-Path $folder 'tests\Unit') -Force
+        foreach ($name in 'Test-Changed.ps1', 'UISelection.ps1', 'TestMap.psd1', 'UISessions.psd1', 'Test-RepereUI.ps1') {
+            Copy-Item -LiteralPath (Join-Path $script:RepereRoot "tests\$name") -Destination (Join-Path $folder 'tests')
+        }
+        $git = { & git -C $folder -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath= @args 2>&1 | Out-Null; $LASTEXITCODE | Should -Be 0 }
+        # First without the file, then with it.
+        & $git init -b without
+        & $git add tests/TestMap.psd1
+        & $git commit -m without
+        & $git checkout -b start
+        & $git add .
+        & $git commit -m start
+        & $git checkout -b work
+        $file = Join-Path $folder 'tests\Test-RepereUI.ps1'
+        $code = [System.IO.File]::ReadAllText($file)
+        [System.IO.File]::WriteAllText($file, ($code -replace '(?m)^function Test-DhcpPage\b[^{\r\n]*\{', "`$0 `$null = 'é';"), [System.Text.UTF8Encoding]::new($true))
+        $runner = Join-Path $folder 'tests\Test-Changed.ps1'
+        (& $runner -Base start -List).UI | Should -Be @('DhcpPage')
+        & $git commit -a -m work
+        $picked = & $runner -Base start -List
+        $picked.UI | Should -Be @('DhcpPage')
+        $picked.UIWhy | Should -Be @('Test-DhcpPage changed: DhcpPage')
+        # Nothing to compare with.
+        (& $runner -Base without -List).UI | Should -Be @('*')
     }
 }
