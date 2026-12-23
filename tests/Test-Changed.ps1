@@ -7,6 +7,8 @@
     branch), in the index and in the working tree, new files included. Each file's tests come from TestMap.psd1; a
     file of tests\Unit is its own test; a file of src that the map doesn't have runs every unit test and every UI
     session, and says so.
+    Test-RepereUI.ps1 itself is compared with its version in -Base: only the sessions that go through the functions
+    changed (UISelection.ps1), or every one when that can't tell, or with -Path.
     TestMap.psd1's Always tests run as soon as one of Repère's files or tests changed. Without -UI, the UI sessions
     are only named, with the command that runs them: they open Repère's window, which takes the desktop meanwhile.
 .PARAMETER Path
@@ -18,7 +20,7 @@
 .PARAMETER Quick
     Only TestMap.psd1's Always tests, which check the whole repository in seconds: what .githooks\pre-push runs.
 .PARAMETER List
-    Runs nothing: returns what would run (Unit, UI, Files and Unmapped).
+    Runs nothing: returns what would run (Unit, UI, UIWhy, Files and Unmapped).
 .EXAMPLE
     pwsh -File .\tests\Test-Changed.ps1
 .EXAMPLE
@@ -39,6 +41,7 @@ $map = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'TestMap.psd1')
 # The UI sessions, in the order a run goes through them, and how long each takes.
 $sessionTable = @((Import-PowerShellDataFile (Join-Path $PSScriptRoot 'UISessions.psd1')).Sessions)
 $unitFolder = Join-Path $PSScriptRoot 'Unit'
+. (Join-Path $PSScriptRoot 'UISelection.ps1')
 
 function ConvertTo-RepoPath([string]$File) {
     # A path as the map has it: relative to the repository, with forward slashes.
@@ -47,9 +50,9 @@ function ConvertTo-RepoPath([string]$File) {
 }
 
 function Get-GitName([string[]]$Arguments) {
-    # The file names a git command gives. Each call is checked on its own: a -Base git doesn't know fails only the
-    # first one, and the others' success would read as « nothing changed ». Names as they are (Repère.cmd, not
-    # "Rep\303\250re.cmd"), read as UTF-8 whatever the console's code page.
+    # What a git command gives, line by line: file names, mostly. Each call is checked on its own: a -Base git doesn't
+    # know fails only the first one, and the others' success would read as « nothing changed ». Names as they are
+    # (Repère.cmd, not "Rep\303\250re.cmd"), read as UTF-8 whatever the console's code page.
     $consoleEncoding = [Console]::OutputEncoding
     try {
         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -62,6 +65,17 @@ function Get-GitName([string[]]$Arguments) {
     }
     # Its warnings (line endings) aren't names.
     $output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }
+}
+
+function Select-ChangedUISession {
+    # The sessions the changes to Test-RepereUI.ps1 since -Base go through (Select-UISession).
+    $everyOne = { param($why) @{ Sessions = @('*'); Why = @("every session: $why") } }
+    $file = 'tests/Test-RepereUI.ps1'
+    if ($Path) { return & $everyOne 'with -Path, nothing says what changed in Test-RepereUI.ps1' }
+    if (-not (Test-Path -LiteralPath (Join-Path $repo $file))) { return & $everyOne 'Test-RepereUI.ps1 is gone' }
+    $start = Get-GitName 'merge-base', $Base, 'HEAD' | Select-Object -First 1
+    if (-not (Get-GitName 'ls-tree', '--name-only', $start, '--', $file)) { return & $everyOne "Test-RepereUI.ps1 isn't in $Base" }
+    Select-UISession -Before ((Get-GitName 'show', "${start}:$file") -join "`n") -After ([System.IO.File]::ReadAllText((Join-Path $repo $file)))
 }
 
 $files = if ($Path) { @($Path | ForEach-Object { ConvertTo-RepoPath $_ }) }
@@ -81,6 +95,7 @@ $sessions = [System.Collections.Generic.SortedSet[string]]::new([System.StringCo
 $allUnit = $allUI = $false
 $unmapped = [System.Collections.Generic.List[string]]::new()
 $tested = $false
+$uiWhy = @()
 foreach ($file in $files) {
     $entry = $map.Files[$file]
     if ($file -match '^tests/Unit/(?<name>[^/]+)\.Tests\.ps1$') {
@@ -89,11 +104,17 @@ foreach ($file in $files) {
     }
     elseif ($entry) {
         if ($entry.Unit -contains '*') { $allUnit = $true } else { foreach ($name in @($entry.Unit)) { $null = $unit.Add($name) } }
-        if ($entry.UI -contains '*') { $allUI = $true } else { foreach ($name in @($entry.UI)) { $null = $sessions.Add($name) } }
+        $entryUI = @($entry.UI)
+        if ($file -eq 'tests/Test-RepereUI.ps1' -and -not $Quick) {
+            $selected = Select-ChangedUISession
+            $entryUI = $selected.Sessions
+            $uiWhy = $selected.Why
+        }
+        if ($entryUI -contains '*') { $allUI = $true } else { foreach ($name in $entryUI) { $null = $sessions.Add($name) } }
         $tested = $true
     }
-    elseif ($file -match '^src/.+\.(ps1|psm1|psd1)$') {
-        # A file the map doesn't have yet: every test rather than none.
+    elseif ($file -match '^src/') {
+        # A file the map doesn't have (new, or an image or a font): every test rather than none.
         $unmapped.Add($file)
         $allUnit = $allUI = $tested = $true
     }
@@ -114,12 +135,13 @@ $unitNames = @($unit | Where-Object { Test-Path (Join-Path $unitFolder "$_.Tests
 $uiNames = if ($allUI) { @('*') } else { @($sessionTable | ForEach-Object { $_.Name } | Where-Object { $sessions.Contains($_) }) }
 
 if ($List) {
-    return [pscustomobject]@{ Files = $files; Unit = $unitNames; UI = $uiNames; Unmapped = @($unmapped) }
+    return [pscustomobject]@{ Files = $files; Unit = $unitNames; UI = $uiNames; UIWhy = $uiWhy; Unmapped = @($unmapped) }
 }
 
-foreach ($file in $unmapped) { Write-Warning "$file isn't in tests\TestMap.psd1: every test runs. Add its entry." }
+foreach ($file in $unmapped) { Write-Warning "$file isn't in tests\TestMap.psd1: every test runs. A script needs its entry there." }
 if (-not $files.Count) { Write-Host 'Nothing changed.'; exit 0 }
 Write-Host "Changed: $($files -join ', ')"
+foreach ($line in $uiWhy) { Write-Host "Test-RepereUI.ps1: $line" }
 
 $failed = 0
 if ($unitNames.Count) {

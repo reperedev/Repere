@@ -79,7 +79,7 @@ CI runs PSScriptAnalyzer, the unit tests, and the UI sessions a pull request tou
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
 ```
 
-`tests\TestMap.psd1` says which tests go with each file. **A new file in `src` needs an entry there.**
+`tests\TestMap.psd1` says which tests go with each file. **A new file in `src` needs an entry there.** For a change to `Test-RepereUI.ps1` itself, the sessions that go through the functions you changed run, or all of them for something they all use.
 
 `tests\Test-RepereAD.ps1` checks Repère's AD commands against a real domain. It only reads, unless you give it `-Write` and a test account.
 

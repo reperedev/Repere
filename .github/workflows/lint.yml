@@ -99,7 +99,8 @@ jobs:
     # desktop, in strict mode (an error in one of Repère's handlers fails the run). After the unit tests, which fail
     # much sooner for most mistakes. Its sessions are split into 4 shards run side by side, balanced by how long each
     # takes (tests\UISessions.psd1). A pull request runs only those its changes go through (Test-Changed.ps1 against its
-    # base, every one for a file of src that TestMap.psd1 doesn't have); master runs every one.
+    # base: every one for a file of src that TestMap.psd1 doesn't have; for Test-RepereUI.ps1 itself, those that go
+    # through the functions changed); master runs every one.
     name: UI tests (${{ matrix.shard }}/4)
     needs: unit-tests
     runs-on: windows-2025
@@ -132,6 +133,7 @@ jobs:
           if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
               $picked = & ./tests/Test-Changed.ps1 -Base "origin/$env:BASE_REF" -List
               Write-Host "Changed: $($picked.Files -join ', ')"
+              foreach ($line in $picked.UIWhy) { Write-Host "Test-RepereUI.ps1: $line" }
               if ($picked.Unmapped) { Write-Host "Not in tests\TestMap.psd1, so every session: $($picked.Unmapped -join ', ')" }
               $only = @($picked.UI)
           }
