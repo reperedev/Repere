@@ -128,6 +128,7 @@ $script:DhcpReservationPage = @{
 #                          (Select-DhcpMapAnswer).
 #   MapTile                the first address, as a number, of the /24 whose tile is chosen ($null when none): kept and
 #                          cleared as MapAt is.
+#   MapKeys                the map had the keys when it went away, and is to have them back (Update-DhcpMap).
 #   MapTileClicked         a tile was opened by a click: the second click of a double-click lands on a square, which then
 #                          opens no computer.
 #   Leases, Reservations   the two grids' pages.
@@ -140,7 +141,7 @@ $script:DhcpPage = @{
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; ScopeWords = $null
     SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
     SplitterFocus = $null
-    Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapScope = ''; MapAnswered = $false
+    Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapKeys = $false; MapScope = ''; MapAnswered = $false
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
 
@@ -1119,15 +1120,18 @@ function Request-DhcpExclusion($Scope) {
     # What the scope shown excludes from its range, which only the map needs: asked in Adresses, once the scope's own read is
     # in without a problem, for a scope that's on, and once until it's forgotten (F5, Tout actualiser): a failed read is kept
     # too, so it isn't asked again and again. At the front of the line, as the user waits for the map, of the server that
-    # gave the scope's rows: its failover partner is asked only if that was the server the rail names, and it fails.
+    # gave the scope's rows, as the two of a failover may not have the same exclusions. If it fails, the other one is asked,
+    # unless it already failed to give the rows (the read then has a From).
     $page = $script:DhcpPage
     if (-not $Scope -or $page.Mode -ne 'Addresses' -or -not $page.Shown -or -not $Scope.Active) { return }
     $read = Get-DhcpScopeRead $Scope
     if (-not $read -or $read.Problem -or (Get-DhcpScopeExclusion $Scope)) { return }
-    $from = if ($read.PSObject.Properties['From']) { $read.From } else { $Scope.Server }
+    $gave = [bool]$read.PSObject.Properties['From']
+    $from = if ($gave) { $read.From } else { $read.Server }
+    $other = if ($from -eq $Scope.Server) { $Scope.Partner } elseif ($gave) { '' } else { $Scope.Server }
     $item = @{
         Key = "exclusion|$(Get-DhcpScopeKey $Scope)"; Kind = 'Exclusion'; Target = $from; Why = 'Map'; Epoch = $page.Epoch
-        Server = $Scope.Server; ScopeId = $Scope.ScopeId; Partner = $(if ($from -eq $Scope.Server) { $Scope.Partner } else { '' })
+        Server = $Scope.Server; ScopeId = $Scope.ScopeId; Partner = $other
     }
     $null = Add-DhcpQueueItem $page.Queue $item -Front
 }

@@ -74,7 +74,7 @@ BeforeAll {
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
-        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false
+        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false
         foreach ($timer in $page.ViewTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
         $page.ClockTurn = 0
         if ($page.Root) {
@@ -5169,6 +5169,65 @@ Describe 'The page end to end, on the fake servers' {
             $script:Root.FindName('dhcp_mode_leases').IsChecked = $true
             $script:Root.FindName('dhcp_mode_addresses').IsChecked = $true
             $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '10.0.1.150'
+        }
+
+        It 'Keeps what the user chooses with <By> while an address searched still waits for its read' -ForEach @(
+            @{ By = 'a click'; Choose = { Select-TestSquare '10.0.1.150' }; At = '10.0.1.150' }
+            @{ By = 'the keys'; Choose = { Send-TestKey 'End' 'squares' }; At = '10.0.1.255' }
+            @{ By = 'the free address button'; Choose = { Select-DhcpMapFree }; At = '10.0.1.10' }
+        ) {
+            Mock Set-DhcpMapFocus {}
+            Show-TestAddress
+            Invoke-DhcpScopeRefresh
+            Set-TestSearch '10.0.1.20'
+            & $Choose
+            Wait-DhcpPage
+            $script:DhcpPage.Refreshing.Count | Should -Be 0
+            $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly $At
+        }
+
+        It 'Reads the exclusions from the failover partner when that one gave the rows, and the other only if it fails' {
+            # Tout actualiser can list the partner first: the rows are then its own, with no server that failed before.
+            $scope = Get-DhcpSelectedScope
+            $read = (Get-DhcpScopeRead $scope).PSObject.Copy()
+            $read.PSObject.Properties.Remove('From')
+            $read.Server = 'dhcp-02.demo.local'
+            (Get-DhcpCacheEntry $scope.Server).Scopes.Remove($scope.ScopeId)
+            Set-DhcpScopeCache $read
+            Start-TestLog
+            Show-TestAddress
+            Get-TestExclusionCall | Should -BeExactly 'Get-DhcpServerv4ExclusionRange -ComputerName dhcp-02.demo.local -ScopeId 10.0.1.0'
+            (Get-TestSquare '10.0.1.105').State | Should -Be 'Excluded'
+
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-02'
+            Clear-DhcpExclusionCache $scope.Server $scope.ScopeId
+            Start-TestLog
+            Request-DhcpExclusion $scope
+            Invoke-DhcpQueue
+            Wait-DhcpPage
+            (Get-DhcpScopeExclusion $scope).Problem | Should -BeNullOrEmpty
+            Get-TestExclusionCall | Select-Object -Last 1 | Should -BeLike '* -ComputerName dhcp-01.demo.local *'
+        }
+
+        It 'Leaves the keys on Adresses while there is no map, and gives them back with it unless the user has gone elsewhere' {
+            Mock Set-DhcpMapFocus {}
+            Mock Set-DhcpMapWaitFocus {}
+            # Once the keys wait on Adresses, no square has them, whatever a test before this one left focused.
+            Mock Test-DhcpMapKeys { $false }
+            Show-TestAddress
+            Select-TestSquare '10.0.1.14'
+            foreach ($stayed in $true, $false) {
+                Mock Test-DhcpMapWithin { $true }
+                Mock Test-DhcpMapWaitKeys { $stayed }
+                Invoke-DhcpRefresh
+                $script:DhcpPage.MapKeys | Should -BeTrue
+                Mock Test-DhcpMapWithin { $false }
+                Wait-DhcpPage
+                $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '10.0.1.14'
+                $script:DhcpPage.MapKeys | Should -BeFalse
+            }
+            Should -Invoke Set-DhcpMapWaitFocus -Times 2
+            Should -Invoke Set-DhcpMapFocus -Times 1 -Exactly
         }
 
         It 'Chooses the square of an address searched in another scope, once that one is drawn' {

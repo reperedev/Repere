@@ -286,7 +286,7 @@ $script:DhcpMapXaml = @'
       </Setter>
     </Style>
     <!-- A tile of a /24: its address, and under it how full it is as a bar, as in the rail; « complet » once nothing is free
-         in it, and neither when nothing of it is in the range or all of it is excluded. -->
+         in it, all of it excluded included, and neither when nothing of it is in the range. -->
     <DataTemplate x:Key="Dhcp.Tile">
       <StackPanel>
         <TextBlock x:Name="Label" Text="{Binding Label}" FontFamily="Consolas" FontSize="12"/>
@@ -407,7 +407,12 @@ function Initialize-DhcpMap($Root) {
     [System.Windows.Automation.AutomationProperties]::SetName($list, (Tr 'Adresses'))
     $list.Add_SelectionChanged({
         param($list)
-        $script:DhcpPage.MapAt = if ($null -ne $list.SelectedItem) { $list.SelectedItem.Number }
+        $page = $script:DhcpPage
+        $number = if ($null -ne $list.SelectedItem) { $list.SelectedItem.Number }
+        # One the page didn't choose (Set-DhcpMapAt gives MapAt first) is the user's, by a click or a screen reader: an
+        # address searched that still waits for its read doesn't take it back.
+        if ($null -ne $number -and $number -ne $page.MapAt) { $page.MapAnswered = $true }
+        $page.MapAt = $number
         Update-DhcpMapText
         Update-DhcpAction
     })
@@ -463,6 +468,7 @@ function Invoke-DhcpMapKey($e) {
     if ($null -eq $page.MapAt) {
         $to = if ($e.Key -eq 'Left' -or $e.Key -eq 'Up' -or $e.Key -eq 'PageUp' -or $e.Key -eq 'End') { $page.Map.Last } else { $page.Map.First }
     }
+    $page.MapAnswered = $true
     Set-DhcpMapAt $to -Focus
 }
 
@@ -516,6 +522,7 @@ function Open-DhcpMapBlock([long]$Number) {
 
 function Open-DhcpMapTile($Tile) {
     # A tile chosen by a click or a key: its squares, with the keys on the first one.
+    $script:DhcpPage.MapAnswered = $true
     Open-DhcpMapBlock $Tile.Number
     Set-DhcpMapFocus
 }
@@ -525,6 +532,7 @@ function Close-DhcpMapBlock {
     # keys. No square is chosen anymore.
     $page = $script:DhcpPage
     if (-not (Test-DhcpMapOpen)) { return }
+    $page.MapAnswered = $true
     $page.MapTile = $page.MapBlock
     $page.MapBlock = $null
     $page.MapAt = $null
@@ -542,6 +550,7 @@ function Select-DhcpMapFree {
     if ($null -eq $after -and (Test-DhcpMapOpen)) { $after = $page.Map.First - 1 }
     $free = Get-DhcpNextFree $page.Map.Model $after
     if ($null -eq $free) { return }
+    $page.MapAnswered = $true
     Set-DhcpMapAt $free
     Send-DhcpAnswerEvent $page.Root.FindName('dhcp_map_text')
 }
@@ -773,12 +782,20 @@ function Set-DhcpMapContent {
 
 function Update-DhcpMap {
     # The map of the scope shown, in Addresses: worked out once for a scope and what was read of it (Set-DhcpMapContent),
-    # never for a key, a selection nor the clock, as a scope can have 65,000 leases.
+    # never for a key, a selection nor the clock, as a scope can have 65,000 leases. While there's none (Tout actualiser, a
+    # read that failed), the keys it had wait on Adresses, and come back with it unless the user has gone elsewhere.
     $page = $script:DhcpPage
     $panel = $page.Root.FindName('dhcp_map')
-    if ($page.Mode -ne 'Addresses') { $panel.Visibility = 'Collapsed'; return }
+    if ($page.Mode -ne 'Addresses') { $panel.Visibility = 'Collapsed'; $page.MapKeys = $false; return }
+    $within = Test-DhcpMapWithin
     if (-not $page.Map -or $page.Map.Key -cne (Get-DhcpMapKey)) { Set-DhcpMapContent }
-    $panel.Visibility = ConvertTo-Visibility (Test-DhcpMapDrawn)
+    $drawn = Test-DhcpMapDrawn
+    if ($within -and -not $drawn) { $page.MapKeys = $true; Set-DhcpMapWaitFocus }
+    $panel.Visibility = ConvertTo-Visibility $drawn
+    if ($drawn -and $page.MapKeys) {
+        $page.MapKeys = $false
+        if (Test-DhcpMapWaitKeys) { Set-DhcpMapFocus }
+    }
     Update-DhcpMapText
     Update-DhcpAction
 }
@@ -853,6 +870,16 @@ function Test-DhcpMapKeys {
 function Test-DhcpMapWithin {
     # Whether the keys are anywhere in the map, its buttons included, which the tests can't give it.
     $script:DhcpPage.Root.FindName('dhcp_map').IsKeyboardFocusWithin
+}
+
+function Test-DhcpMapWaitKeys {
+    # Whether the keys are on Adresses, where Set-DhcpMapWaitFocus puts them, which the tests can't give it.
+    $script:DhcpPage.Root.FindName('dhcp_mode_addresses').IsKeyboardFocused
+}
+
+function Set-DhcpMapWaitFocus {
+    # The keys on the Adresses choice, while there's no map to have them: a control that goes away leaves them nowhere.
+    $null = $script:DhcpPage.Root.FindName('dhcp_mode_addresses').Focus()
 }
 
 function Set-DhcpMapFocus {
