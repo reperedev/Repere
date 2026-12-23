@@ -1319,6 +1319,8 @@
         @('Adresse de diffusion de {0} ({1})', 'Broadcast address of {0} ({1})'),
         @('lu {0}', 'read {0}'),
         # DhcpMap.ps1
+        @('complet', 'full'),
+        @('Toutes les /24', 'All /24s'),
         @('Première adresse libre', 'First free address'),
         @('Réservation libre', 'Reservation not in use'),
         @('Exclue', 'Excluded'),
@@ -1329,6 +1331,8 @@
         @('Plus longue plage libre : {0} – {1} ({2})', 'Longest free stretch: {0} – {1} ({2})'),
         @('Aucune adresse libre', 'No free address'),
         @('Adresse libre suivante', 'Next free address'),
+        @('{0}, 1 adresse prise sur {1}', '{0}, 1 of {1} addresses taken'),
+        @('{0}, {1} adresses prises sur {2}', '{0}, {1} of {2} addresses taken'),
         # GroupDetails.ps1
         @('Ordinateur', 'Computer'),
         @('Contact', 'Contact'),

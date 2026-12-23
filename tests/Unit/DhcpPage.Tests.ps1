@@ -74,7 +74,7 @@ BeforeAll {
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
-        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapScope = ''; $page.MapAnswered = $false
+        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false
         foreach ($timer in $page.ViewTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
         $page.ClockTurn = 0
         if ($page.Root) {
@@ -4338,6 +4338,52 @@ Describe 'The page end to end, on the fake servers' {
             function Select-TestSquare([string]$Address) { $script:Root.FindName('dhcp_map_cells').SelectedItem = Get-TestSquare $Address }
             function Get-TestSquares { @($script:Root.FindName('dhcp_map_cells').Items) }
             function Get-TestAbove { $script:Root.FindName('dhcp_map_text').Text }
+            function Show-TestGrandSite([int]$Leases) {
+                # The scope that has its /24s, 172.21.0.0/16, with that many leases.
+                $env:REPERE_FAKEAD_DHCP_LEASES = "$Leases"
+                Invoke-DhcpRefresh
+                Wait-DhcpPage
+                Show-TestAddress
+                Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
+                Wait-DhcpPage
+            }
+            function Set-TestMask([string]$Mask) {
+                # The scope shown given another subnet, as a server with such a scope would.
+                (Get-DhcpSelectedScope).Mask = $Mask
+                $script:DhcpPage.ReadVersion++
+                Update-DhcpView
+            }
+            function Get-TestTiles { @($script:Root.FindName('dhcp_map_blocks').Items) }
+            function Set-TestLayout([double]$Width = 1090) {
+                $script:Root.Measure([System.Windows.Size]::new($Width, 700))
+                $script:Root.Arrange([System.Windows.Rect]::new(0, 0, $Width, 700))
+                $script:Root.UpdateLayout()
+            }
+            function Send-TestKey([string]$Key, [string]$List = 'tiles') {
+                $e = [pscustomobject]@{ Key = [System.Windows.Input.Key]$Key; Handled = $false }
+                if ($List -eq 'tiles') { Invoke-DhcpMapTileKey $e } elseif ($List -eq 'squares') { Invoke-DhcpMapKey $e } else { Invoke-DhcpKey $e }
+                $e.Handled
+            }
+            function Open-TestTile([string]$Address) {
+                # A tile opened as by a click on it, which the press chooses first.
+                $list = $script:Root.FindName('dhcp_map_blocks')
+                $list.SelectedItem = @(Get-TestTiles | Where-Object Label -EQ ($Address -replace '\.\d+$', '.x'))[0]
+                $script:Root.UpdateLayout()
+                $container = $list.ItemContainerGenerator.ContainerFromItem($list.SelectedItem)
+                $up = [System.Windows.Input.MouseButtonEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+                $up.RoutedEvent = [System.Windows.UIElement]::PreviewMouseUpEvent
+                $container.RaiseEvent($up)
+            }
+            function Get-TestBlockShown { if (Test-DhcpMapOpen) { (Get-TestSquares)[0].Address } else { 'tiles' } }
+            function Get-TestContainer([int]$Index) { $script:Root.FindName('dhcp_map_blocks').ItemContainerGenerator.ContainerFromIndex($Index) }
+            function Get-TestElement($Element, [string]$Name) {
+                # An element of a template, by its name, in the tree of $Element.
+                if ($Element -is [System.Windows.FrameworkElement] -and $Element.Name -eq $Name) { return $Element }
+                for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Element); $i++) {
+                    $found = Get-TestElement ([System.Windows.Media.VisualTreeHelper]::GetChild($Element, $i)) $Name
+                    if ($found) { return $found }
+                }
+            }
         }
         BeforeEach {
             Enter-DhcpPage
@@ -4565,16 +4611,442 @@ Describe 'The page end to end, on the fake servers' {
             $tops | Should -Be 0, 176, 352, 528
         }
 
-        It 'Says why a scope over 1,024 addresses has no map' {
-            $env:REPERE_FAKEAD_DHCP_LEASES = '100'
-            Invoke-DhcpRefresh
+        It 'Opens the squares of a tile clicked, with the keys on the first one and none chosen' {
+            Show-TestGrandSite 1500
+            Set-TestLayout
+            Mock Set-DhcpMapFocus {}
+            Open-TestTile '172.21.5.0'
+            Get-TestBlockShown | Should -BeExactly '172.21.5.0'
+            (Get-TestSquares).Count | Should -Be 256
+            $script:DhcpPage.MapAt | Should -BeNullOrEmpty
+            $script:Root.FindName('dhcp_map_cells').SelectedItem | Should -BeNullOrEmpty
+            Should -Invoke Set-DhcpMapFocus -Times 1
+            $script:Root.FindName('dhcp_map_back').Visibility | Should -Be 'Visible'
+            foreach ($name in 'dhcp_map_scroll', 'dhcp_map_legend') { $script:Root.FindName($name).Visibility | Should -Be 'Visible' -Because $name }
+            $script:Root.FindName('dhcp_map_blocks_scroll').Visibility | Should -Be 'Collapsed'
+            @($script:Root.FindName('dhcp_map_labels').Items | ForEach-Object Text) | Should -Be '172.21.5.x'
+            Get-TestAbove | Should -Match '^(Plus longue plage libre : |Aucune adresse libre)'
+            $script:Root.FindName('dhcp_map_free').Content | Should -BeExactly 'Première adresse libre'
+        }
+
+        It 'Opens a tile with <Key> as a click does' -ForEach @(@{ Key = 'Enter' }, @{ Key = 'Space' }) {
+            Show-TestGrandSite 1500
+            $script:Root.FindName('dhcp_map_blocks').SelectedIndex = 7
+            Mock Get-DhcpKeyModifier { [System.Windows.Input.ModifierKeys]::None }
+            Send-TestKey $Key | Should -BeTrue
+            Get-TestBlockShown | Should -BeExactly '172.21.7.0'
+            $script:DhcpPage.MapAt | Should -BeNullOrEmpty
+        }
+
+        It 'Opens no computer for the second click of a double-click on a tile, which lands on a square' {
+            Show-TestGrandSite 1500
+            Set-TestLayout
+            Open-TestTile '172.21.0.0'
+            Mock Open-DhcpComputer {}
+            $square = $script:Root.FindName('dhcp_map_cells')
+            $script:Root.UpdateLayout()
+            $double = {
+                $e = [System.Windows.Input.MouseButtonEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+                $e.RoutedEvent = [System.Windows.Controls.Control]::MouseDoubleClickEvent
+                $e.Source = $square.ItemContainerGenerator.ContainerFromIndex(3)
+                $square.ItemContainerGenerator.ContainerFromIndex(3).RaiseEvent($e)
+                $square.RaiseEvent($e)
+            }
+            & $double
+            Should -Invoke Open-DhcpComputer -Times 0 -Exactly
+            # The next press of its own, then: a double-click on a square opens its computer.
+            $script:DhcpPage.MapTileClicked = $false
+            & $double
+            Should -Invoke Open-DhcpComputer -Times 1
+        }
+
+        It 'Goes from tile to tile with the arrows, Home and End, and stays in the list at its edges' {
+            Show-TestGrandSite 1500
+            Set-TestLayout
+            $script:Root.FindName('dhcp_map_blocks').Resources['Dhcp.TileColumns'] = 8
+            Mock Get-DhcpKeyModifier { [System.Windows.Input.ModifierKeys]::None }
+            foreach ($case in @(
+                    @('Right', -1, 0), @('Left', -1, 255), @('Down', -1, 0), @('Up', -1, 255), @('End', -1, 255), @('Home', -1, 0)
+                    @('Right', 0, 1), @('Left', 0, 0), @('Up', 7, 7), @('Down', 7, 15), @('Down', 255, 255), @('Right', 255, 255), @('Up', 250, 242)
+                    @('Right', 7, 8), @('Left', 8, 7), @('Home', 100, 0), @('End', 100, 255))) {
+                $script:Root.FindName('dhcp_map_blocks').SelectedIndex = $case[1]
+                Send-TestKey $case[0] | Should -BeTrue -Because "$($case[0]) from $($case[1])"
+                $script:Root.FindName('dhcp_map_blocks').SelectedIndex | Should -Be $case[2] -Because "$($case[0]) from $($case[1])"
+            }
+            Send-TestKey 'Tab' | Should -BeFalse -Because 'Tab leaves the tiles'
+            Send-TestKey 'C' | Should -BeFalse
+            Get-TestBlockShown | Should -BeExactly 'tiles'
+        }
+
+        It 'Offers no action in the tiles: no copy, no computer, no Ctrl+C' {
+            Show-TestGrandSite 1500
+            Mock Set-Clipboard {}
+            $script:Root.FindName('dhcp_map_blocks').SelectedIndex = 3
+            foreach ($name in 'dhcp_open', 'dhcp_copy', 'dhcp_map_menu_open', 'dhcp_map_menu_copy_ip') { $script:Root.FindName($name).IsEnabled | Should -BeFalse -Because $name }
+            Mock Get-DhcpKeyModifier { [System.Windows.Input.ModifierKeys]::Control }
+            Send-TestKey 'C' | Should -BeFalse
+            Copy-DhcpText 'IPAddress'
+            Open-DhcpComputer
+            Should -Invoke Set-Clipboard -Times 0 -Exactly
+            $script:Opened.Count | Should -Be 0
+        }
+
+        It 'Goes back to the tiles by « Toutes les /24 », the tile that was open chosen, in sight and with the keys, no square chosen' {
+            Show-TestGrandSite 1500
+            # A list only scrolls to an item once it's in a window: one off the screen that never takes the focus, which the page
+            # leaves its host for (a Border once a test has had it in a window).
+            $parent = $script:Root.Parent
+            if ($parent -is [System.Windows.Controls.Border]) { $parent.Child = $null } else { $parent.Content = $null }
+            $window = [System.Windows.Window]@{ Width = 1122; Height = 740; Left = -3000; Top = 0; ShowActivated = $false; ShowInTaskbar = $false }
+            try {
+                $window.Content = $script:Root
+                $window.Show()
+                $window.UpdateLayout()
+                Open-TestTile '172.21.200.0'
+                Select-TestSquare '172.21.200.7'
+                Mock Set-DhcpMapFocus {}
+                $button = $script:Root.FindName('dhcp_map_back')
+                $button.Content | Should -BeExactly 'Toutes les /24'
+                $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+                Get-TestBlockShown | Should -BeExactly 'tiles'
+                $script:DhcpPage.MapAt | Should -BeNullOrEmpty
+                $script:DhcpPage.MapBlock | Should -BeNullOrEmpty
+                $script:Root.FindName('dhcp_map_blocks').SelectedItem.Label | Should -BeExactly '172.21.200.x'
+                Should -Invoke Set-DhcpMapFocus -Times 1
+                $button.Visibility | Should -Be 'Collapsed'
+                $window.UpdateLayout()
+                $scroll = $script:Root.FindName('dhcp_map_blocks_scroll')
+                $tile = Get-TestContainer 200
+                $top = $tile.TranslatePoint([System.Windows.Point]::new(0, 0), $scroll).Y
+                $top | Should -BeGreaterOrEqual -1 -Because 'it is in sight'
+                ($top + $tile.ActualHeight) | Should -BeLessOrEqual ($scroll.ActualHeight + 1)
+            }
+            finally {
+                $window.Content = $null
+                $window.UpdateLayout()
+                $window.Close()
+                # WPF lays an element taken out of a window out again only once it has a parent: the tests that follow size the page.
+                $null = [System.Windows.Controls.Border]@{ Child = $script:Root }
+            }
+        }
+
+        It 'Goes back with Échap from an open /24 that has the keys, before anything else' {
+            Show-TestGrandSite 1500
+            Set-TestSearch '172.21.0.9'
             Wait-DhcpPage
-            Show-TestAddress
+            Get-TestBlockShown | Should -BeExactly '172.21.0.0'
+            Mock Test-DhcpMapWithin { $true }
+            Send-TestKey 'Escape' 'page' | Should -BeTrue
+            Get-TestBlockShown | Should -BeExactly 'tiles'
+            $script:DhcpPage.Query | Should -BeExactly '172.21.0.9' -Because 'the search stays'
+            # From the tiles, Échap does what it did: the search ends.
+            Send-TestKey 'Escape' 'page' | Should -BeTrue
+            $script:DhcpPage.Query | Should -BeExactly ''
+        }
+
+        It 'Leaves Échap to end the search when the keys are elsewhere than in an open /24' {
+            Show-TestGrandSite 1500
+            Set-TestSearch '172.21.0.9'
+            Wait-DhcpPage
+            Mock Test-DhcpMapWithin { $false }
+            Send-TestKey 'Escape' 'page' | Should -BeTrue
+            $script:DhcpPage.Query | Should -BeExactly ''
+            Get-TestBlockShown | Should -BeExactly '172.21.0.0' -Because 'the block stays open'
+        }
+
+        It 'Goes from square to square of an open /24, and no further than its edges' {
+            Show-TestGrandSite 1500
+            Set-TestLayout
+            Open-TestTile '172.21.3.0'
+            Mock Get-DhcpKeyModifier { [System.Windows.Input.ModifierKeys]::None }
+            foreach ($case in @(@('Home', '172.21.3.0'), @('Left', '172.21.3.0'), @('Up', '172.21.3.0'), @('End', '172.21.3.255'), @('Right', '172.21.3.255'), @('PageUp', '172.21.3.0'))) {
+                Send-TestKey $case[0] 'squares' | Should -BeTrue -Because $case[0]
+                $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly $case[1] -Because $case[0]
+            }
+        }
+
+        It 'Keeps the model while a /24 is opened and closed, and the tiles with it' {
+            Show-TestGrandSite 65534
+            $model = $script:DhcpPage.Map.Model
+            $tiles = $script:DhcpPage.Map.Tiles
+            Mock Get-DhcpAddressMap { throw 'worked out again' }
+            Mock Get-DhcpMapBlock { throw 'worked out again' }
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.40.0')
+            [object]::ReferenceEquals($script:DhcpPage.Map.Model, $model) | Should -BeTrue
+            Close-DhcpMapBlock
+            [object]::ReferenceEquals($script:DhcpPage.Map.Model, $model) | Should -BeTrue
+            [object]::ReferenceEquals($script:DhcpPage.Map.Tiles, $tiles) | Should -BeTrue
+            [object]::ReferenceEquals($script:Root.FindName('dhcp_map_blocks').ItemsSource, $tiles) | Should -BeTrue
+        }
+
+        It 'Opens the /24 of the first free address from the tiles, and chooses it' {
+            Show-TestGrandSite 1500
+            $button = $script:Root.FindName('dhcp_map_free')
+            $button.Content | Should -BeExactly 'Première adresse libre'
+            Mock Send-DhcpAnswerEvent {}
+            $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+            Get-TestBlockShown | Should -BeExactly '172.21.5.0'
+            $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '172.21.5.221'
+            $button.Content | Should -BeExactly 'Adresse libre suivante'
+            Should -Invoke Send-DhcpAnswerEvent -Times 1 -ParameterFilter { $Element.Name -eq 'dhcp_map_text' }
+        }
+
+        It 'Goes from free address to free address across /24s, and round to the start of the range' {
+            Show-TestGrandSite 1500
+            $click = { $script:Root.FindName('dhcp_map_free').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)); $script:Root.FindName('dhcp_map_cells').SelectedItem.Address }
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.5.0')
+            Select-TestSquare '172.21.5.255'
+            & $click | Should -BeExactly '172.21.6.0'
+            Get-TestBlockShown | Should -BeExactly '172.21.6.0'
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.255.0')
+            Select-TestSquare '172.21.255.254'
+            & $click | Should -BeExactly '172.21.5.221' -Because 'round to the start of the range'
+            Get-TestBlockShown | Should -BeExactly '172.21.5.0'
+        }
+
+        It 'Goes to the first free address from the start of an open /24 on, with no square chosen' {
+            Show-TestGrandSite 1500
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.100.0')
+            Select-DhcpMapFree
+            $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '172.21.100.0'
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.3.0')
+            Select-DhcpMapFree
+            $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '172.21.5.221' -Because '172.21.3.x is full'
+        }
+
+        It 'Has its free button off when no address is free, in the tiles and in an open /24' {
+            Show-TestGrandSite 65534
+            $button = $script:Root.FindName('dhcp_map_free')
+            $button.IsEnabled | Should -BeFalse
+            Get-TestAbove | Should -BeExactly 'Aucune adresse libre'
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.9.0')
+            $button.IsEnabled | Should -BeFalse
+        }
+
+        It 'Opens the /24 of an address searched and chooses its square, once, whichever /24 was open' {
+            Show-TestGrandSite 1500
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.200.0')
+            Set-TestSearch '172.21.0.9'
+            Wait-DhcpPage
+            Get-TestBlockShown | Should -BeExactly '172.21.0.0'
+            $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '172.21.0.9'
+            Close-DhcpMapBlock
+            $script:DhcpPage.ReadVersion++
+            Update-DhcpView
+            Get-TestBlockShown | Should -BeExactly 'tiles' -Because 'the address was already shown'
+        }
+
+        It 'Opens the /24 of the address answered with Entrée in the search box, and gives it the keys' {
+            Show-TestGrandSite 1500
+            Set-TestSearch '172.21.2.30'
+            Wait-DhcpPage
+            Close-DhcpMapBlock
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.200.0')
+            Mock Set-DhcpMapFocus {}
+            Open-DhcpFound
+            Get-TestBlockShown | Should -BeExactly '172.21.2.0'
+            $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '172.21.2.30'
+            Should -Invoke Set-DhcpMapFocus -Times 1
+        }
+
+        It 'Stays in the open /24 after F5, on the same square, with the keys on it' {
+            Show-TestGrandSite 1500
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.5.0')
+            Select-TestSquare '172.21.5.221'
+            $items = $script:DhcpPage.Map.Items
+            Mock Test-DhcpMapKeys { $true }
+            Mock Set-DhcpMapFocus {}
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            [object]::ReferenceEquals($script:DhcpPage.Map.Items, $items) | Should -BeFalse -Because 'read again'
+            Get-TestBlockShown | Should -BeExactly '172.21.5.0'
+            $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '172.21.5.221'
+            Should -Invoke Set-DhcpMapFocus
+        }
+
+        It 'Keeps the tile chosen after F5, with the keys on it, and works out new tiles' {
+            Show-TestGrandSite 1500
+            Set-TestLayout
+            $script:Root.FindName('dhcp_map_blocks').SelectedIndex = 42
+            $tiles = $script:DhcpPage.Map.Tiles
+            Mock Test-DhcpMapKeys { $true }
+            Mock Set-DhcpMapFocus {}
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            [object]::ReferenceEquals($script:DhcpPage.Map.Tiles, $tiles) | Should -BeFalse -Because 'read again'
+            Get-TestBlockShown | Should -BeExactly 'tiles'
+            $script:Root.FindName('dhcp_map_blocks').SelectedItem.Label | Should -BeExactly '172.21.42.x'
+            $script:DhcpPage.MapTile | Should -Be (ConvertTo-DhcpAddressNumber '172.21.42.0')
+            Should -Invoke Set-DhcpMapFocus
+        }
+
+        It 'Opens a /24 and goes back from what it had while F5 is still reading' {
+            Show-TestGrandSite 1500
+            $env:REPERE_FAKEAD_DHCP_DELAY = '1'
+            Invoke-DhcpScopeRefresh
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.5.0')
+            Get-TestBlockShown | Should -BeExactly '172.21.5.0'
+            Close-DhcpMapBlock
+            Get-TestBlockShown | Should -BeExactly 'tiles'
+            Wait-DhcpPage
+            Get-TestBlockShown | Should -BeExactly 'tiles'
+            (Get-TestTiles).Count | Should -Be 256
+        }
+
+        It 'Shows the tiles with nothing chosen when the scope is chosen again after another' {
+            Show-TestGrandSite 1500
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.5.0')
+            Select-TestSquare '172.21.5.221'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+            Wait-DhcpPage
+            (Get-TestSquares).Count | Should -Be 256
             Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
             Wait-DhcpPage
+            Get-TestBlockShown | Should -BeExactly 'tiles'
+            $script:Root.FindName('dhcp_map_blocks').SelectedItem | Should -BeNullOrEmpty
+            foreach ($value in $script:DhcpPage.MapAt, $script:DhcpPage.MapBlock, $script:DhcpPage.MapTile) { $value | Should -BeNullOrEmpty }
+        }
+
+        It 'Goes back to the tiles when a read leaves the open /24 out of the scope' {
+            Show-TestGrandSite 1500
+            Open-DhcpMapBlock (ConvertTo-DhcpAddressNumber '172.21.200.0')
+            Select-TestSquare '172.21.200.7'
+            Set-TestMask '255.255.128.0'
+            Get-TestBlockShown | Should -BeExactly 'tiles'
+            (Get-TestTiles).Count | Should -Be 128
+            $script:DhcpPage.MapBlock | Should -BeNullOrEmpty
+            $script:DhcpPage.MapAt | Should -BeNullOrEmpty
+            $script:Root.FindName('dhcp_map_back').Visibility | Should -Be 'Collapsed'
+        }
+
+        It 'Says why a scope with more than 1,024 /24s has no map' {
+            Show-TestAddress
+            Set-TestMask '255.240.0.0'
             $script:Root.FindName('dhcp_map').Visibility | Should -Be 'Collapsed'
             $script:Root.FindName('dhcp_empty').Visibility | Should -Be 'Visible'
             $script:Root.FindName('dhcp_empty_text').Text | Should -BeExactly 'Étendue trop grande pour la carte.'
+        }
+
+        It 'Draws the /24s of Grand site as tiles, with <Leases> leases, in place of the squares and their legend' -ForEach @(
+            @{ Leases = 1500; Complete = 5; Partial = '172.21.5.x, 221 adresses prises sur 256'; Empty = 250 }
+            @{ Leases = 65534; Complete = 256; Partial = '172.21.5.x, 256 adresses prises sur 256'; Empty = 0 }
+        ) {
+            Show-TestGrandSite $Leases
+            $tiles = @(Get-TestTiles)
+            $tiles.Count | Should -Be 256
+            $tiles[0].Label | Should -BeExactly '172.21.0.x'
+            $tiles[0].Spoken | Should -BeExactly '172.21.0.x, 255 adresses prises sur 255'
+            $tiles[5].Spoken | Should -BeExactly $Partial
+            @($tiles | Where-Object Complete).Count | Should -Be $(if ($Leases -eq 1500) { 5 } else { 256 })
+            @($tiles | Where-Object { $_.Taken -eq 0 }).Count | Should -Be $Empty
+            $script:Root.FindName('dhcp_map').Visibility | Should -Be 'Visible'
+            $script:Root.FindName('dhcp_map_blocks_scroll').Visibility | Should -Be 'Visible'
+            foreach ($name in 'dhcp_map_scroll', 'dhcp_map_legend', 'dhcp_map_back', 'dhcp_empty') { $script:Root.FindName($name).Visibility | Should -Be 'Collapsed' -Because $name }
+            $script:Root.FindName('dhcp_map_free').Visibility | Should -Be 'Visible'
+            @($script:Root.FindName('dhcp_map_cells').Items).Count | Should -Be 0
+            Get-TestAbove | Should -Match '^(Plus longue plage libre : |Aucune adresse libre)'
+        }
+
+        It 'Draws 8 tiles for a /21, none for a /22, whose squares it draws' {
+            Show-TestAddress
+            Set-TestMask '255.255.252.0'
+            (Get-TestSquares).Count | Should -Be 1024
+            $script:Root.FindName('dhcp_map_blocks_scroll').Visibility | Should -Be 'Collapsed'
+            @(Get-TestTiles).Count | Should -Be 0
+            Set-TestMask '255.255.248.0'
+            @(Get-TestTiles | ForEach-Object Label) | Should -Be @(0..7 | ForEach-Object { "10.0.$_.x" })
+            $script:Root.FindName('dhcp_map_blocks_scroll').Visibility | Should -Be 'Visible'
+            @(Get-TestSquares).Count | Should -Be 0
+        }
+
+        It 'Draws under each label a bar of its addresses, red from 90 %, « complet » when none is free, nothing for one outside the range' {
+            # The theme's brushes, which these tests don't load.
+            foreach ($key in 'R.Accent', 'R.DangerText', 'R.Faint') { $script:Root.Resources[$key] = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Colors]::Black) }
+            Show-TestAddress
+            Set-TestMask '255.255.248.0'
+            $scope = Get-DhcpSelectedScope
+            $scope.StartRange = '10.0.1.0'
+            $scope.EndRange = '10.0.3.255'
+            $old = Get-DhcpScopeRead $scope
+            # 10.0.1.x full, 10.0.2.x 90 % taken, 10.0.3.x 89 %; 10.0.0.x and the last four /24 outside the range.
+            $rows = foreach ($n in 0..255) { New-TestLeaseRow "10.0.1.$n" "H1-$n" "aa-$n" }
+            $rows += foreach ($n in 0..230) { New-TestLeaseRow "10.0.2.$n" "H2-$n" "bb-$n" }
+            $rows += foreach ($n in 0..227) { New-TestLeaseRow "10.0.3.$n" "H3-$n" "cc-$n" }
+            Set-DhcpScopeCache (New-TestScopeRead $old.Server $old.ScopeId @($rows))
+            $script:DhcpPage.ReadVersion++
+            Update-DhcpView
+            Set-TestLayout
+            $tiles = @(Get-TestTiles)
+            $tiles.Count | Should -Be 8
+            $said = foreach ($i in 0..7) {
+                $container = Get-TestContainer $i
+                $track = Get-TestElement $container 'Track'
+                $complete = Get-TestElement $container 'Complete'
+                $bar = Get-TestElement $container 'Bar'
+                $color = if ($track.Visibility -eq 'Visible') { if ([object]::ReferenceEquals($bar.Background, $script:Root.FindResource('R.DangerText'))) { 'red' } else { 'blue' } } else { '-' }
+                '{0} {1} {2} {3}' -f $tiles[$i].Label, $track.Visibility, $complete.Visibility, $color
+            }
+            $said | Should -Be @(
+                '10.0.0.x Collapsed Collapsed -'
+                '10.0.1.x Collapsed Visible -'
+                '10.0.2.x Visible Collapsed red'
+                '10.0.3.x Visible Collapsed blue'
+                '10.0.4.x Collapsed Collapsed -'
+                '10.0.5.x Collapsed Collapsed -'
+                '10.0.6.x Collapsed Collapsed -'
+                '10.0.7.x Collapsed Collapsed -')
+            (Get-TestElement (Get-TestContainer 2) 'Bar').ActualWidth / ((Get-TestElement (Get-TestContainer 2) 'Track').ActualWidth - 2) | Should -BeGreaterThan 0.89 -Because 'the bar fills 231 of 256 within the track''s edge'
+            [object]::ReferenceEquals((Get-TestElement (Get-TestContainer 0) 'Label').Foreground, $script:Root.FindResource('R.Faint')) | Should -BeTrue
+            $tiles[0].Spoken | Should -BeExactly '10.0.0.x, Aucune adresse libre'
+            foreach ($key in 'R.Accent', 'R.DangerText', 'R.Faint') { $script:Root.Resources.Remove($key) }
+        }
+
+        It 'Names the tiles'' list, each tile and the tooltip to a screen reader' {
+            Show-TestGrandSite 1500
+            Set-TestLayout
+            $name = { param($element) [System.Windows.Automation.AutomationProperties]::GetName($element) }
+            & $name $script:Root.FindName('dhcp_map_blocks') | Should -BeExactly 'Toutes les /24'
+            $tile = Get-TestContainer 5
+            & $name $tile | Should -BeExactly '172.21.5.x, 221 adresses prises sur 256'
+            $tile.ToolTip | Should -BeExactly '172.21.5.x, 221 adresses prises sur 256'
+        }
+
+        It 'Keeps each label whole at 1,122 px, 8 tiles a row, or 4 for one as long as 192.168.100.x' -ForEach @(
+            @{ Columns = 8; Scope = 'dhcp-nord.nord.demo.local|172.21.0.0'; Longest = '172.21.255.x'; Rail = 0.0 }
+            @{ Columns = 4; Scope = 'dhcp-nord.nord.demo.local|172.21.0.0'; Longest = '192.168.255.x'; Rail = 600.0 }
+        ) {
+            Show-TestGrandSite 1500
+            $scope = Get-DhcpSelectedScope
+            if ($Columns -eq 4) {
+                # The same subnet under a longer address, and the rail at its widest, which leaves the other side the least.
+                $scope.ScopeId = '192.168.0.0'
+                $scope.StartRange = '192.168.0.1'
+                $scope.EndRange = '192.168.255.254'
+                Set-DhcpScopeCache (New-TestScopeRead $scope.Server '192.168.0.0')
+                $script:DhcpPage.Selected = Get-DhcpScopeKey $scope
+                $script:DhcpPage.ReadVersion++
+                Update-DhcpWork
+                Update-DhcpView
+                Wait-DhcpPage
+            }
+            $column = $script:Root.FindName('dhcp_rail_column')
+            try {
+                if ($Rail) { $column.Width = [System.Windows.GridLength]::new($Rail) }
+                Set-TestLayout
+                Set-TestLayout
+                $list = $script:Root.FindName('dhcp_map_blocks')
+                $list.Resources['Dhcp.TileColumns'] | Should -Be $Columns
+                @(Get-TestTiles | ForEach-Object Label) | Should -Contain $Longest
+                foreach ($i in 0, 5, 100, 255) {
+                    $text = Get-TestElement (Get-TestContainer $i) 'Label'
+                    $probe = [System.Windows.Controls.TextBlock]@{ Text = $text.Text; FontFamily = 'Consolas'; FontSize = 12 }
+                    $probe.Measure([System.Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
+                    $text.ActualWidth | Should -BeGreaterOrEqual $probe.DesiredSize.Width -Because "$($text.Text) is whole"
+                }
+                # And every tile as wide as an eighth, or a quarter, of the list, so none is cut at its edge.
+                (Get-TestContainer 7).TranslatePoint([System.Windows.Point]::new((Get-TestContainer 7).ActualWidth, 0), $list).X | Should -BeLessOrEqual ($list.ActualWidth + 1)
+            }
+            finally { $column.Width = [System.Windows.GridLength]::new($script:DhcpRailSize.Default) }
         }
 
         It 'Says why a scope that is off has no map' {

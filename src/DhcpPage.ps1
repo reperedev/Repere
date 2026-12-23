@@ -120,10 +120,16 @@ $script:DhcpReservationPage = @{
 #   RowScope               the scope each grid's rows are of, by the grid's prefix: rows read again are selected again
 #                          within it only (Set-DhcpRow).
 #   Map                    the map of the scope shown as last drawn (Update-DhcpMap), $null when none was: Key, what it
-#                          was worked out for, and Why, why there's none ('' when there is).
-#   MapAt, MapBlock        the address of the square chosen in the map, as a number, and of the /24 opened ($null when
-#                          none): kept when the scope is read again, cleared when another is shown (MapScope, its key).
-#                          MapAnswered: whether the square of the address answered was chosen (Select-DhcpMapAnswer).
+#                          was worked out for, and Why, why there's none ('' when there is); its Model and its Tiles are
+#                          kept while what they're made from is (Set-DhcpMapContent).
+#   MapAt, MapBlock        the address of the square chosen in the map, as a number, and of the /24 opened in a subnet
+#                          shown as tiles ($null when none): kept when the scope is read again, cleared when another is
+#                          shown (MapScope, its key). MapAnswered: whether the square of the address answered was chosen
+#                          (Select-DhcpMapAnswer).
+#   MapTile                the first address, as a number, of the /24 whose tile is chosen ($null when none): kept and
+#                          cleared as MapAt is.
+#   MapTileClicked         a tile was opened by a click: the second click of a double-click lands on a square, which then
+#                          opens no computer.
 #   Leases, Reservations   the two grids' pages.
 $script:DhcpPage = @{
     Root = $null; Shown = $false; Started = $false; Mode = 'Leases'
@@ -134,9 +140,12 @@ $script:DhcpPage = @{
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; ScopeWords = $null
     SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
     SplitterFocus = $null
-    Map = $null; MapAt = $null; MapBlock = $null; MapScope = ''; MapAnswered = $false
+    Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapScope = ''; MapAnswered = $false
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
+
+# How full, in percent, is nearly full: the rail's bar, the scope's and a /24's in the map turn red from there.
+$script:DhcpFullPercent = 90
 
 # The rail's width: Default until it's changed, never under Least nor over Most; Right is what the other side keeps whatever the window's
 # width (its buttons in the widest font, and a filter box still usable), Gap the space between the two, where its edge is dragged.
@@ -828,7 +837,7 @@ function Get-DhcpUsage {
     [pscustomobject]@{
         Used = $used; Free = $free; Total = $total
         Share = $(if ($total -gt 0) { [Math]::Min(1.0, $used / $total) } else { 0.0 })
-        Full = [int]$Scope.Percent -ge 90
+        Full = [int]$Scope.Percent -ge $script:DhcpFullPercent
         Text = $text; FreeText = Format-DhcpCount $free (Tr '1 libre') (Tr '{0} libres')
     }
 }
@@ -1940,7 +1949,7 @@ function Update-DhcpScopeItem($Item, $Scope) {
     $words = $page.ScopeWords
     if (-not $words) { $words = Get-DhcpScopeWord }
     [System.Windows.Automation.AutomationProperties]::SetName($Item, (Get-DhcpScopeSpeech $Scope $words))
-    $full = $Scope.Percent -ge 90
+    $full = $Scope.Percent -ge $script:DhcpFullPercent
     $count = $Item.FindName('scope_count')
     $count.Text = if ($Scope.Active) { (Tr '{0} %') -f $Scope.Percent } else { Tr 'inactive' }
     $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, $(if (-not $Scope.Active) { 'R.Faint' } elseif ($full) { 'R.DangerText' } else { 'R.Muted' }))
@@ -2026,6 +2035,7 @@ function Update-DhcpGrid {
         $page.MapScope = "$($page.Selected)"
         $page.MapAt = $null
         $page.MapBlock = $null
+        $page.MapTile = $null
     }
     Update-DhcpMap
     Update-DhcpCount (Get-DhcpPageActive)
@@ -2667,7 +2677,7 @@ function Open-DhcpFound {
     }
     if ($page.Answer -and $page.Mode -eq 'Addresses') {
         $number = ConvertTo-DhcpAddressNumber $page.Answer
-        if (Get-DhcpMapItem $number) { Set-DhcpMapAt $number -Focus; return }
+        if (Test-DhcpMapAddress $number) { Set-DhcpMapAt $number -Focus; return }
     }
     elseif ($page.Answer) {
         $grid = $page.Root.FindName("$((Get-DhcpPageActive).Prefix)_grid")
@@ -2843,8 +2853,8 @@ function Get-DhcpKeyModifier {
 
 function Invoke-DhcpKey($e) {
     # The window's keys while the tab shows: Ctrl+F the search box, F5 reads the scope shown again, Ctrl+F5 everything,
-    # Échap ends the search, then the filter, which goes first when it's the box with the keys. (Ctrl+C and Ctrl+Maj+C are
-    # the grids'.)
+    # Échap goes back from an open /24 of the map that has the keys, else ends the search, then the filter, which goes first
+    # when it's the box with the keys. (Ctrl+C and Ctrl+Maj+C are the grids'.)
     $page = $script:DhcpPage
     $root = $page.Root
     if ($e.Key -eq 'F' -and (Get-DhcpKeyModifier) -eq [System.Windows.Input.ModifierKeys]::Control) {
@@ -2859,6 +2869,8 @@ function Invoke-DhcpKey($e) {
         elseif ($modifiers -eq [System.Windows.Input.ModifierKeys]::Control) { Invoke-DhcpRefresh; $e.Handled = $true }
     }
     elseif ($e.Key -eq 'Escape') {
+        # With the keys in the map, a /24 that's open goes back to the tiles first.
+        if ($page.Mode -eq 'Addresses' -and (Test-DhcpMapOpen) -and (Test-DhcpMapWithin)) { Close-DhcpMapBlock; $e.Handled = $true; return }
         $filter = $root.FindName('dhcp_filter')
         $searching = $page.Query -or $root.FindName('dhcp_query').Text
         # Not the filter the map hides: that would clear what isn't seen.

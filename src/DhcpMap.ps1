@@ -180,8 +180,9 @@ function Get-DhcpMapStep([long]$Number, [System.Windows.Input.Key]$Key, [long]$F
 # ---- The view: the map as the page shows it, in Adresses. ----
 
 # The map, in the card that holds the grids (DhcpPage.ps1's XAML, where it says MAP): the line above it with the button to the
-# next free address, the squares with their /24 at their left, and the legend. A square is drawn by its State: the shapes
-# differ too, not only the colors, which high contrast makes the same for several (a dot for a reservation in use, « ! » for
+# next free address, the squares with their /24 at their left, and the legend. A subnet over 1,024 addresses shows a tile per
+# /24 first, with how full it is, and a tile opens its squares, with a button back to the tiles. A square is drawn by its
+# State: the shapes differ too, not only the colors, which high contrast makes the same for several (a dot for a reservation in use, « ! » for
 # a declined or offered address, a diagonal for an expired lease, a cross for an excluded address, a point for one outside the range). A state none of them
 # names, a lease's that this version doesn't know, looks as a lease does.
 $script:DhcpMapXaml = @'
@@ -284,13 +285,67 @@ $script:DhcpMapXaml = @'
         </Setter.Value>
       </Setter>
     </Style>
+    <!-- A tile of a /24: its address, and under it how full it is as a bar, as in the rail; « complet » once nothing is free
+         in it, and neither when nothing of it is in the range or all of it is excluded. -->
+    <DataTemplate x:Key="Dhcp.Tile">
+      <StackPanel>
+        <TextBlock x:Name="Label" Text="{Binding Label}" FontFamily="Consolas" FontSize="12"/>
+        <Grid Height="16">
+          <Border x:Name="Track" Height="6" CornerRadius="3" VerticalAlignment="Center" ClipToBounds="True" Background="{DynamicResource R.Control}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="{Binding Fill}"/><ColumnDefinition Width="{Binding Rest}"/></Grid.ColumnDefinitions>
+              <Border x:Name="Bar" Background="{DynamicResource R.Accent}"/>
+            </Grid>
+          </Border>
+          <TextBlock x:Name="Complete" Text="complet" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource R.DangerText}" Visibility="Collapsed"/>
+        </Grid>
+      </StackPanel>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding High}" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource R.DangerText}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Complete}" Value="True">
+          <Setter TargetName="Track" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="Complete" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Empty}" Value="True">
+          <Setter TargetName="Track" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource R.Faint}"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+    <!-- A tile: outlined as a square is when chosen or under the mouse, over its own thin edge, so that none moves. -->
+    <Style x:Key="Dhcp.TileItem" TargetType="ListBoxItem">
+      <Setter Property="MinHeight" Value="0"/><Setter Property="MinWidth" Value="0"/>
+      <Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="ToolTip" Value="{Binding Spoken}"/>
+      <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Grid Margin="2" Background="Transparent">
+              <Border x:Name="Edge" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource R.Border}"/>
+              <!-- Beside the edge, not in it: only the edge fades for an empty /24, so its label stays readable. -->
+              <ContentPresenter Margin="3,5"/>
+              <Border x:Name="Chosen" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent" IsHitTestVisible="False"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chosen" Property="BorderBrush" Value="{DynamicResource R.Muted}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chosen" Property="BorderBrush" Value="{DynamicResource R.Text}"/></Trigger>
+              <DataTrigger Binding="{Binding Empty}" Value="True"><Setter TargetName="Edge" Property="Opacity" Value="0.6"/></DataTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </DockPanel.Resources>
 
   <!-- The square chosen in words, or the longest free stretch (Update-DhcpMapText). -->
   <Grid DockPanel.Dock="Top" Margin="0,0,8,10">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <TextBlock x:Name="dhcp_map_text" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-    <Button x:Name="dhcp_map_free" Grid.Column="1" Height="{DynamicResource R.ControlHeight}" Margin="12,0,0,0" Content="Première adresse libre"/>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Button x:Name="dhcp_map_back" Height="{DynamicResource R.ControlHeight}" Margin="0,0,12,0" Content="Toutes les /24" Visibility="Collapsed"/>
+    <TextBlock x:Name="dhcp_map_text" Grid.Column="1" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+    <Button x:Name="dhcp_map_free" Grid.Column="2" Height="{DynamicResource R.ControlHeight}" Margin="12,0,0,0" Content="Première adresse libre"/>
   </Grid>
 
   <ItemsControl x:Name="dhcp_map_legend" DockPanel.Dock="Bottom" Margin="0,10,8,0" Focusable="False">
@@ -305,6 +360,7 @@ $script:DhcpMapXaml = @'
     </ItemsControl.ItemTemplate>
   </ItemsControl>
 
+  <Grid>
   <ScrollViewer x:Name="dhcp_map_scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
     <Grid Margin="0,0,8,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -333,6 +389,15 @@ $script:DhcpMapXaml = @'
       </ListBox>
     </Grid>
   </ScrollViewer>
+  <!-- The /24s of a subnet over 1,024 addresses, 8 a row, or 4 where the longest label wouldn't be whole (Update-DhcpMapColumn). -->
+  <ScrollViewer x:Name="dhcp_map_blocks_scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Visibility="Collapsed">
+    <ListBox x:Name="dhcp_map_blocks" Margin="0,0,8,0" SelectionMode="Single" Background="Transparent" BorderThickness="0" Padding="0"
+             ItemTemplate="{StaticResource Dhcp.Tile}" ItemContainerStyle="{StaticResource Dhcp.TileItem}">
+      <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="{DynamicResource Dhcp.TileColumns}" VerticalAlignment="Top"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+      <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></ListBox.Template>
+    </ListBox>
+  </ScrollViewer>
+  </Grid>
 </DockPanel>
 '@
 
@@ -347,11 +412,33 @@ function Initialize-DhcpMap($Root) {
         Update-DhcpAction
     })
     $list.Add_PreviewKeyDown({ Invoke-DhcpMapKey $args[1] })
-    # A double-click on a square opens its computer (one between two squares has none behind it).
+    $list.Add_PreviewMouseLeftButtonDown({ if ($args[1].ClickCount -eq 1) { $script:DhcpPage.MapTileClicked = $false } })
+    # A double-click on a square opens its computer (one between two squares has none behind it). Not the second click of
+    # a double-click on a tile, which the squares get once the tile's first click has opened its /24.
     $list.Add_MouseDoubleClick({
+        if ($script:DhcpPage.MapTileClicked) { return }
         $context = $args[1].OriginalSource.DataContext
         if ($context -and $context.PSObject.Properties['Spoken']) { Open-DhcpComputer }
     })
+    $tiles = $Root.FindName('dhcp_map_blocks')
+    [System.Windows.Automation.AutomationProperties]::SetName($tiles, (Tr 'Toutes les /24'))
+    $tiles.Resources['Dhcp.TileColumns'] = 8
+    $tiles.Add_SelectionChanged({
+        param($tiles)
+        $script:DhcpPage.MapTile = if ($null -ne $tiles.SelectedItem) { $tiles.SelectedItem.Number }
+    })
+    $tiles.Add_SizeChanged({ Update-DhcpMapColumn })
+    $tiles.Add_PreviewKeyDown({ Invoke-DhcpMapTileKey $args[1] })
+    # A click opens the tile it was pressed on, which the press has chosen: not one let go from elsewhere.
+    $tiles.Add_PreviewMouseLeftButtonUp({
+        param($tiles, $e)
+        $tile = $e.OriginalSource.DataContext
+        if ($tile -and [object]::ReferenceEquals($tile, $tiles.SelectedItem)) {
+            $script:DhcpPage.MapTileClicked = $true
+            Open-DhcpMapTile $tile
+        }
+    })
+    $Root.FindName('dhcp_map_back').Add_Click({ Close-DhcpMapBlock })
     $Root.FindName('dhcp_map_free').Add_Click({ Select-DhcpMapFree })
     $Root.FindName('dhcp_map_menu_open').Add_Click({ Open-DhcpComputer })
     $Root.FindName('dhcp_map_menu_copy_ip').Add_Click({ Copy-DhcpText 'IPAddress' })
@@ -364,7 +451,7 @@ function Invoke-DhcpMapKey($e) {
     # chosen, to the first square (the last one for ←, ↑, PgUp and End); Ctrl+C copies its address and Entrée opens its
     # computer.
     $page = $script:DhcpPage
-    if (-not (Test-DhcpMapDrawn)) { return }
+    if (-not $page.Map -or -not $page.Map.Items) { return }
     $modifiers = Get-DhcpKeyModifier
     if ($e.Key -eq 'C' -and $modifiers -eq [System.Windows.Input.ModifierKeys]::Control) { $e.Handled = $true; Copy-DhcpText 'IPAddress'; return }
     if ($modifiers -ne [System.Windows.Input.ModifierKeys]::None) { return }
@@ -379,12 +466,81 @@ function Invoke-DhcpMapKey($e) {
     Set-DhcpMapAt $to -Focus
 }
 
+function Invoke-DhcpMapTileKey($e) {
+    # The tiles' keys: the arrows, Home and End from the tile with the keys, or the chosen one, staying in the list at its
+    # edges (Get-DhcpMapTileStep); Entrée and Espace open it. Ctrl+C and the computer have nothing to do with a tile.
+    $page = $script:DhcpPage
+    if (-not $page.Map -or $page.Map.Items -or -not $page.Map.Tiles) { return }
+    if ((Get-DhcpKeyModifier) -ne [System.Windows.Input.ModifierKeys]::None) { return }
+    $list = $page.Root.FindName('dhcp_map_blocks')
+    $at = $list.SelectedItem
+    # Tab goes into the list without choosing: what has the keys is the tile they're on.
+    $focus = [System.Windows.Input.Keyboard]::FocusedElement
+    if ($list.IsKeyboardFocusWithin -and $focus -is [System.Windows.Controls.ListBoxItem]) { $at = $focus.DataContext }
+    if ($e.Key -eq 'Enter' -or $e.Key -eq 'Space') {
+        $e.Handled = $true
+        if ($at) { Open-DhcpMapTile $at }
+        return
+    }
+    $index = if ($at) { $list.Items.IndexOf($at) } else { -1 }
+    $to = Get-DhcpMapTileStep $index $e.Key $list.Items.Count $list.Resources['Dhcp.TileColumns']
+    if ($null -eq $to) { return }
+    $e.Handled = $true
+    $list.SelectedIndex = $to
+    Set-DhcpMapFocus
+}
+
+function Get-DhcpMapTileStep([int]$Index, [System.Windows.Input.Key]$Key, [int]$Count, [int]$Columns) {
+    # The index of the tile a key goes to from the one at $Index (-1: none yet), in $Count tiles of $Columns a row: ← and →
+    # to the one before or after, ↑ and ↓ a row up or down (no move where there's none), Home and End to the ends. With
+    # none yet, to the first one, or the last for ←, ↑ and End. $null for any other key, which the tiles leave alone.
+    if ($Key -eq 'Home') { return 0 }
+    if ($Key -eq 'End') { return $Count - 1 }
+    $step = 0
+    if ($Key -eq 'Left') { $step = -1 }
+    elseif ($Key -eq 'Right') { $step = 1 }
+    elseif ($Key -eq 'Up') { $step = -$Columns }
+    elseif ($Key -eq 'Down') { $step = $Columns }
+    if (-not $step) { return $null }
+    if ($Index -lt 0) { return $(if ($step -lt 0) { $Count - 1 } else { 0 }) }
+    if ($Index + $step -lt 0 -or $Index + $step -ge $Count) { $Index } else { $Index + $step }
+}
+
+function Open-DhcpMapBlock([long]$Number) {
+    # The squares of the /24 of an address drawn in place of the tiles, or of another /24's, with none chosen.
+    $page = $script:DhcpPage
+    $page.MapBlock = ($Number -shr 8) -shl 8
+    $page.MapAt = $null
+    Update-DhcpMap
+}
+
+function Open-DhcpMapTile($Tile) {
+    # A tile chosen by a click or a key: its squares, with the keys on the first one.
+    Open-DhcpMapBlock $Tile.Number
+    Set-DhcpMapFocus
+}
+
+function Close-DhcpMapBlock {
+    # « Toutes les /24 » or Échap: back to the tiles, with the one of the /24 that was open chosen, in sight and with the
+    # keys. No square is chosen anymore.
+    $page = $script:DhcpPage
+    if (-not (Test-DhcpMapOpen)) { return }
+    $page.MapTile = $page.MapBlock
+    $page.MapBlock = $null
+    $page.MapAt = $null
+    Update-DhcpMap
+    Set-DhcpMapFocus
+}
+
 function Select-DhcpMapFree {
     # The button above the squares: the first free address, then each time the next one after the square chosen, round to
-    # the start of the range (Get-DhcpNextFree). The keys stay on the button, so a screen reader is told the line above.
+    # the start of the range (Get-DhcpNextFree), its /24 opened when it's another. With none chosen in an open /24, the
+    # first one from its start on. The keys stay on the button, so a screen reader is told the line above.
     $page = $script:DhcpPage
     if (-not (Test-DhcpMapDrawn)) { return }
-    $free = Get-DhcpNextFree $page.Map.Model $page.MapAt
+    $after = $page.MapAt
+    if ($null -eq $after -and (Test-DhcpMapOpen)) { $after = $page.Map.First - 1 }
+    $free = Get-DhcpNextFree $page.Map.Model $after
     if ($null -eq $free) { return }
     Set-DhcpMapAt $free
     Send-DhcpAnswerEvent $page.Root.FindName('dhcp_map_text')
@@ -401,9 +557,9 @@ function Select-DhcpMapAnswer {
 }
 
 function Set-DhcpMapResultFocus($Box) {
-    # The keys go from the search box to the squares, as they go to a grid's rows (Set-ResultFocus): not when the user has
-    # gone elsewhere while the reads ran, nor while there's no map.
-    $list = $script:DhcpPage.Root.FindName('dhcp_map_cells')
+    # The keys go from the search box to the squares, or the tiles, as they go to a grid's rows (Set-ResultFocus): not when
+    # the user has gone elsewhere while the reads ran, nor while there's no map.
+    $list = Get-DhcpMapList
     if (-not $list.Items.Count -or -not $list.IsVisible -or -not [System.Windows.Window]::GetWindow($list).IsActive) { return }
     $focus = [System.Windows.Input.Keyboard]::FocusedElement
     if ($focus -and $focus -isnot [System.Windows.Window] -and $focus -ne $Box -and -not $list.IsKeyboardFocusWithin) { return }
@@ -411,16 +567,16 @@ function Set-DhcpMapResultFocus($Box) {
 }
 
 function Test-DhcpMapDrawn {
-    # Whether there's a map to show, in Addresses.
+    # Whether there's a map to show, in Addresses: squares, or the tiles of its /24s.
     $map = $script:DhcpPage.Map
-    [bool]($map -and $map.Items)
+    [bool]($map -and ($map.Items -or $map.Tiles))
 }
 
 function Get-DhcpMapItem($Number) {
     # The square of an address (a number) in the map drawn, or nothing: there's no map, it doesn't have that address, or
     # no number is given.
     $map = $script:DhcpPage.Map
-    if ($null -eq $Number -or -not (Test-DhcpMapDrawn) -or $Number -lt $map.First -or $Number -gt $map.Last) { return }
+    if ($null -eq $Number -or -not $map -or -not $map.Items -or $Number -lt $map.First -or $Number -gt $map.Last) { return }
     $map.Items[$Number - $map.First]
 }
 
@@ -451,6 +607,51 @@ function Get-DhcpMapSquare($Map, [long]$First, [long]$Last) {
     , $squares
 }
 
+function Get-DhcpMapTile($Map) {
+    # The tiles of a subnet's /24s (Get-DhcpMapBlock): each one's Number (its first address), Label, Taken, Total, Fill and
+    # Rest (the two parts of its bar), High (90 % or more, as in the rail), Complete (nothing free), Empty (nothing of it in
+    # the range) and Spoken, what a screen reader and the tooltip say of it. The words are looked up once, not for each tile.
+    $culture = Get-TextCulture
+    $one = Tr '{0}, 1 adresse prise sur {1}'
+    $many = Tr '{0}, {1} adresses prises sur {2}'
+    $none = Tr 'Aucune adresse libre'
+    $tiles = @(foreach ($block in Get-DhcpMapBlock $Map) {
+            $taken, $total = $block.Taken, $block.Total
+            $spoken = if (-not $total) { "$($block.Label), $none" }
+                      elseif ($taken -eq 1) { $one -f $block.Label, $total.ToString('N0', $culture) }
+                      else { $many -f $block.Label, $taken.ToString('N0', $culture), $total.ToString('N0', $culture) }
+            $share = if ($total) { $taken / $total } else { 0.0 }
+            [pscustomobject]@{
+                Number = [long]$block.Start; Label = $block.Label; Taken = $taken; Total = $total
+                Fill = [System.Windows.GridLength]::new([Math]::Max(0.0001, $share), 'Star')
+                Rest = [System.Windows.GridLength]::new([Math]::Max(0.0001, 1 - $share), 'Star')
+                High = [bool]$total -and 100 * $taken -ge $script:DhcpFullPercent * $total
+                Complete = [bool]$total -and $taken -ge $total; Empty = -not $total; Spoken = $spoken
+            }
+        })
+    , $tiles
+}
+
+function Get-DhcpMapColumn([double]$Width, [double]$Label) {
+    # How many tiles a row of $Width takes: 8, or 4 where a label $Label wide wouldn't be whole in an eighth of it, with the
+    # 10 px a tile has around its text (its margins, edge and padding).
+    if ($Width / 8 -ge $Label + 10) { 8 } else { 4 }
+}
+
+function Update-DhcpMapColumn {
+    # The tiles 8 or 4 a row (Get-DhcpMapColumn), as wide as the longest label: worked out again when the list's width changes
+    # and when it gets other tiles.
+    $list = $script:DhcpPage.Root.FindName('dhcp_map_blocks')
+    if ($list.ActualWidth -le 0 -or -not $list.Items.Count) { return }
+    $longest = ''
+    foreach ($tile in $list.Items) { if ($tile.Label.Length -gt $longest.Length) { $longest = $tile.Label } }
+    # Digits are all as wide in Consolas: the longest text is the widest.
+    $probe = [System.Windows.Controls.TextBlock]@{ Text = $longest; FontFamily = 'Consolas'; FontSize = 12 }
+    $probe.Measure([System.Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
+    $columns = Get-DhcpMapColumn $list.ActualWidth $probe.DesiredSize.Width
+    if ($list.Resources['Dhcp.TileColumns'] -ne $columns) { $list.Resources['Dhcp.TileColumns'] = $columns }
+}
+
 function Get-DhcpMapLabel([long]$First, [long]$Last) {
     # What's written at the left of the squares from $First to $Last: each /24 (Text, « 10.0.4.x ») beside its rows of 32,
     # whose Height it takes.
@@ -477,60 +678,97 @@ function Get-DhcpMapLegend([object[]]$Squares) {
     foreach ($state in $words.Keys) { if ($seen[$state]) { [pscustomobject]@{ State = $state; Text = $words[$state] } } }
 }
 
-function Set-DhcpMapContent([string]$Key) {
-    # The map of the scope shown worked out from what was read, and given to its controls. $Key: what it's worked out for
-    # (the scope, the /24, ReadVersion). A read that changes nothing of the scope shown keeps the squares, with the keys on
-    # them. The square chosen stays so, whatever it says now.
+function Get-DhcpMapKey {
+    # What the map drawn was made for: the scope, the /24 opened and what was read.
+    $page = $script:DhcpPage
+    "$($page.Selected)|$($page.MapBlock)|$($page.ReadVersion)"
+}
+
+function Set-DhcpMapContent {
+    # The map of the scope shown worked out from what was read, and given to its controls. The model (Get-DhcpAddressMap's)
+    # and the tiles of its /24s are worked out once for a scope and what was read of it: opening a /24, or going back to the
+    # tiles, only makes what's drawn. A read that changes nothing of the scope shown keeps the squares, with the keys on them.
+    # The square or the tile chosen stays so, whatever it says now.
     $page = $script:DhcpPage
     $root = $page.Root
-    $model = Get-DhcpViewRow
-    $scope = $model.Scope
-    $read = $model.Read
+    $view = Get-DhcpViewRow
+    $scope = $view.Scope
+    $read = $view.Read
     $old = $page.Map
     $known = $scope -and $scope.Active -and $read -and -not $read.Problem
     $excluded = if ($known) { Get-DhcpScopeExclusion $scope }
     $range = if ($scope) { "$($scope.ScopeId)|$($scope.Mask)|$($scope.StartRange)|$($scope.EndRange)" }
-    # F5 reads the exclusions again once the rows are in: the map drawn stays until they are.
-    if ($known -and -not $excluded -and $old -and $old.Items -and $old.ScopeKey -eq $page.Selected -and $page.Queue.Wanted.Contains("exclusion|$($page.Selected)")) {
-        $old.Key = $Key
+    # F5 reads the exclusions again once the rows are in: the map stays drawn from what it had until they are.
+    if ($known -and -not $excluded -and $old -and $old.Model -and $old.ScopeKey -eq $page.Selected -and $page.Queue.Wanted.Contains("exclusion|$($page.Selected)")) {
+        $read, $excluded, $range = $old.Read, $old.Excluded, $old.Range
+    }
+    $same = $old -and $old.Model -and $excluded -and $old.ScopeKey -eq $page.Selected -and $old.Range -eq $range -and
+        [object]::ReferenceEquals($old.Read, $read) -and [object]::ReferenceEquals($old.Excluded, $excluded)
+    if ($same -and $old.Block -eq $page.MapBlock) {
+        $old.Key = Get-DhcpMapKey
         return
     }
-    if ($old -and $old.Items -and $excluded -and $old.ScopeKey -eq $page.Selected -and $old.Range -eq $range -and $old.Block -eq $page.MapBlock -and
-        [object]::ReferenceEquals($old.Read, $read) -and [object]::ReferenceEquals($old.Excluded, $excluded)) {
-        $old.Key = $Key
-        return
-    }
-    $map = @{ Key = $Key; Why = 'Reading'; ScopeKey = "$($page.Selected)"; Block = $page.MapBlock; Range = $range; Read = $read; Excluded = $excluded
-              Model = $null; Items = $null; First = [long]0; Last = [long]0; Others = $null }
+    $map = @{ Key = ''; Why = 'Reading'; ScopeKey = "$($page.Selected)"; Block = $page.MapBlock; Range = $range; Read = $read; Excluded = $excluded
+              Model = $null; Large = $false; Tiles = $null; Items = $null; First = [long]0; Last = [long]0; Others = $null }
     if ($excluded) {
         # Exclusions that couldn't be read are none: the text above says so.
-        $map.Model = Get-DhcpAddressMap $scope $read @(if (-not $excluded.Problem) { $excluded.Exclusions })
+        $map.Model = if ($same) { $old.Model } else { Get-DhcpAddressMap $scope $read @(if (-not $excluded.Problem) { $excluded.Exclusions }) }
+        # A direct assignment: an « if » that gives the array would make another, and the list would take it for new tiles.
+        if ($same) { $map.Tiles = $old.Tiles }
         $map.Why = 'Unreadable'
         if ($map.Model) {
-            $view = Get-DhcpMapView $map.Model $page.MapBlock
+            $drawn = Get-DhcpMapView $map.Model $page.MapBlock
             $map.Why = 'TooLarge'
-            if ($view.Kind -eq 'Cells') {
+            $map.Large = $map.Model.Last - $map.Model.Network -ge 1024
+            if ($drawn.Kind -eq 'Cells') {
                 $map.Why = ''
-                $map.First = $view.First
-                $map.Last = $view.Last
-                $map.Items = Get-DhcpMapSquare $map.Model $view.First $view.Last
+                $map.First = $drawn.First
+                $map.Last = $drawn.Last
+                $map.Items = Get-DhcpMapSquare $map.Model $drawn.First $drawn.Last
+            }
+            elseif ($drawn.Kind -eq 'Blocks') {
+                $map.Why = ''
+                # A /24 the scope no longer has: none is open, and no square is chosen.
+                $page.MapBlock = $null
+                $page.MapAt = $null
+                $map.Block = $null
+                if (-not $map.Tiles) { $map.Tiles = Get-DhcpMapTile $map.Model }
             }
         }
     }
+    $map.Key = Get-DhcpMapKey
     $page.Map = $map
     $list = $root.FindName('dhcp_map_cells')
+    $tiles = $root.FindName('dhcp_map_blocks')
     $hadKeys = Test-DhcpMapKeys
-    # New squares lose the selection, which takes the choice with it: given back.
+    # New squares and tiles lose the selection, which takes the choice with it: given back.
     $at = $page.MapAt
+    $tile = $page.MapTile
     $list.ItemsSource = $map.Items
+    # While a /24 is open the tiles stay as they were, hidden, for the way back.
+    if ($map.Tiles) { if (-not [object]::ReferenceEquals($tiles.ItemsSource, $map.Tiles)) { $tiles.ItemsSource = $map.Tiles } }
+    elseif (-not $same) { $tiles.ItemsSource = $null }
     $root.FindName('dhcp_map_labels').ItemsSource = @(if ($map.Items) { Get-DhcpMapLabel $map.First $map.Last })
     $root.FindName('dhcp_map_legend').ItemsSource = @(if ($map.Items) { Get-DhcpMapLegend $map.Items })
+    $root.FindName('dhcp_map_scroll').Visibility = ConvertTo-Visibility ([bool]$map.Items)
+    $root.FindName('dhcp_map_legend').Visibility = ConvertTo-Visibility ([bool]$map.Items)
+    $root.FindName('dhcp_map_blocks_scroll').Visibility = ConvertTo-Visibility (-not $map.Items -and [bool]$map.Tiles)
+    $root.FindName('dhcp_map_back').Visibility = ConvertTo-Visibility (Test-DhcpMapOpen)
+    if (-not $old -or $old.Block -ne $map.Block) { $root.FindName('dhcp_map_scroll').ScrollToTop() }
     $page.MapAt = $at
-    if ($map.Items -and $null -ne $at) {
-        if (Get-DhcpMapItem $at) { Set-DhcpMapAt $at -Focus:$hadKeys }
-        else { $page.MapAt = $null }
+    $page.MapTile = $tile
+    if ($map.Items) {
+        if ($null -ne $at) {
+            if (Get-DhcpMapItem $at) { Set-DhcpMapAt $at -Focus:$hadKeys }
+            else { $page.MapAt = $null }
+        }
+        elseif ($hadKeys) { Set-DhcpMapFocus }
     }
-    elseif ($hadKeys -and $map.Items) { Set-DhcpMapFocus }
+    elseif ($map.Tiles) {
+        Update-DhcpMapColumn
+        Select-DhcpMapTile $page.MapTile
+        if ($hadKeys) { Set-DhcpMapFocus }
+    }
 }
 
 function Update-DhcpMap {
@@ -539,8 +777,7 @@ function Update-DhcpMap {
     $page = $script:DhcpPage
     $panel = $page.Root.FindName('dhcp_map')
     if ($page.Mode -ne 'Addresses') { $panel.Visibility = 'Collapsed'; return }
-    $key = "$($page.Selected)|$($page.MapBlock)|$($page.ReadVersion)"
-    if (-not $page.Map -or $page.Map.Key -cne $key) { Set-DhcpMapContent $key }
+    if (-not $page.Map -or $page.Map.Key -cne (Get-DhcpMapKey)) { Set-DhcpMapContent }
     $panel.Visibility = ConvertTo-Visibility (Test-DhcpMapDrawn)
     Update-DhcpMapText
     Update-DhcpAction
@@ -599,26 +836,64 @@ function Update-DhcpMapText([datetime]$Now = [datetime]::Now) {
     $button.IsEnabled = $null -ne $model.FirstFree
 }
 
+function Get-DhcpMapList {
+    # The list drawn: the tiles of a subnet's /24s, or the squares.
+    $map = $script:DhcpPage.Map
+    $script:DhcpPage.Root.FindName($(if ($map -and $map.Tiles -and -not $map.Items) { 'dhcp_map_blocks' } else { 'dhcp_map_cells' }))
+}
+
 function Test-DhcpMapKeys {
-    # Whether the map has the keys, which the tests can't give it.
-    $script:DhcpPage.Root.FindName('dhcp_map_cells').IsKeyboardFocusWithin
+    # Whether the squares or the tiles have the keys, which the tests can't give them.
+    $root = $script:DhcpPage.Root
+    $root.FindName('dhcp_map_cells').IsKeyboardFocusWithin -or $root.FindName('dhcp_map_blocks').IsKeyboardFocusWithin
+}
+
+function Test-DhcpMapWithin {
+    # Whether the keys are anywhere in the map, its buttons included, which the tests can't give it.
+    $script:DhcpPage.Root.FindName('dhcp_map').IsKeyboardFocusWithin
 }
 
 function Set-DhcpMapFocus {
-    # The keys on the square chosen, or on the first one when none is: the list itself has nowhere to go from. A square not
-    # drawn yet is laid out first.
-    $list = $script:DhcpPage.Root.FindName('dhcp_map_cells')
+    # The keys on the square or the tile chosen, or on the first one when none is: the list itself has nowhere to go from.
+    # One not drawn yet is laid out first.
+    $list = Get-DhcpMapList
     $index = [Math]::Max(0, $list.SelectedIndex)
     $list.UpdateLayout()
-    $square = $list.ItemContainerGenerator.ContainerFromIndex($index)
-    $null = if ($square) { $square.Focus() } else { $list.Focus() }
+    $item = $list.ItemContainerGenerator.ContainerFromIndex($index)
+    $null = if ($item) { $item.Focus(); $item.BringIntoView() } else { $list.Focus() }
+}
+
+function Test-DhcpMapOpen {
+    # Whether a /24 of a subnet shown as tiles is open.
+    $map = $script:DhcpPage.Map
+    [bool]($map -and $map.Large -and $map.Items)
+}
+
+function Select-DhcpMapTile($Number) {
+    # The tile of the /24 that starts at $Number chosen and brought into view; none for $null or for one there isn't.
+    $page = $script:DhcpPage
+    $list = $page.Root.FindName('dhcp_map_blocks')
+    if ($null -eq $Number) { $list.SelectedIndex = -1; return }
+    $index = [int](($Number -shr 8) - ($page.Map.Model.Network -shr 8))
+    if ($index -lt 0 -or $index -ge $list.Items.Count) { $page.MapTile = $null; return }
+    $list.SelectedIndex = $index
+    $list.UpdateLayout()
+    $container = $list.ItemContainerGenerator.ContainerFromIndex($index)
+    if ($container) { $container.BringIntoView() }
+}
+
+function Test-DhcpMapAddress($Number) {
+    # Whether the map drawn has an address (a number): it has a square for it, or a tile of its /24.
+    $map = $script:DhcpPage.Map
+    $null -ne $Number -and (Test-DhcpMapDrawn) -and $Number -ge $map.Model.Network -and $Number -le $map.Model.Last
 }
 
 function Set-DhcpMapAt([long]$Number, [switch]$Focus) {
-    # The square of an address chosen and brought into view; with -Focus, the keys go to it. Nothing for one that isn't
-    # drawn.
+    # The square of an address chosen and brought into view, its /24 opened first when it isn't drawn; with -Focus, the
+    # keys go to it. Nothing for an address the map doesn't have.
     $page = $script:DhcpPage
-    if (-not (Get-DhcpMapItem $Number)) { return }
+    if (-not (Test-DhcpMapAddress $Number)) { return }
+    if (-not (Get-DhcpMapItem $Number)) { Open-DhcpMapBlock $Number }
     $list = $page.Root.FindName('dhcp_map_cells')
     $page.MapAt = $Number
     $index = [int]($Number - $page.Map.First)

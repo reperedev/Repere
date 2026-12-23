@@ -292,6 +292,16 @@ Describe 'What the map draws' {
     }
 }
 
+Describe 'The tiles of a subnet''s /24s' {
+    It 'Puts 8 a row where the longest label is whole in an eighth of <Width> px, else 4' -ForEach @(
+        @{ Width = 700; Label = 77; Columns = 8 }
+        @{ Width = 700; Label = 78; Columns = 4 }
+        @{ Width = 600; Label = 86; Columns = 4 }
+    ) {
+        Get-DhcpMapColumn $Width $Label | Should -Be $Columns
+    }
+}
+
 Describe 'Where a key goes on the map' {
     # Offsets from the view's first address; a view of 256 addresses is 8 rows of 32 squares.
     It '<Key> from <From> goes to <To>, in a view of <Size>' -ForEach @(
