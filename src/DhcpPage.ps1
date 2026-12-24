@@ -2405,10 +2405,13 @@ function Update-DhcpAction {
     $open = $selected.Count -eq 1 -and [bool](Get-DhcpRowName $selected[0])
     foreach ($name in 'dhcp_open', 'dhcp_menu_open', 'dhcpr_menu_open', 'dhcp_map_menu_open') { $root.FindName($name).IsEnabled = $open }
     foreach ($name in 'dhcp_copy', 'dhcp_menu_group_copy', 'dhcpr_menu_group_copy', 'dhcp_map_menu_group_copy') { $root.FindName($name).IsEnabled = $selected.Count -gt 0 }
-    # On a square, the menu has only what it has to copy: a free address has no MAC nor name.
-    $root.FindName('dhcp_map_menu_copy_ip').IsEnabled = $selected.Count -gt 0
-    foreach ($property in 'MAC', 'Name') {
-        $root.FindName("dhcp_map_menu_copy_$($property.ToLowerInvariant())").IsEnabled = @($selected | Where-Object { "$($_.$property)" }).Count -gt 0
+    # On a square, the menu has only what it has to copy: a free address has no MAC nor name. Only while the map shows: on a
+    # grid, going over 65,000 rows selected for a menu that isn't there held the window 0.4 s at each change.
+    if ($page.Mode -eq 'Addresses') {
+        $root.FindName('dhcp_map_menu_copy_ip').IsEnabled = $selected.Count -gt 0
+        foreach ($property in 'MAC', 'Name') {
+            $root.FindName("dhcp_map_menu_copy_$($property.ToLowerInvariant())").IsEnabled = @($selected | Where-Object { "$($_.$property)" }).Count -gt 0
+        }
     }
     $root.FindName('dhcp_selection').Text = switch ($selected.Count) {
         0 { if ($page.Mode -eq 'Addresses') { '' } else { Tr 'Clic droit sur une ligne : toutes les actions' } }

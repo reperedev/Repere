@@ -3444,8 +3444,13 @@ Describe 'The page end to end, on the fake servers' {
             # The rows compared by their own hash codes, all the same, took 12 seconds; by reference, milliseconds.
             $page = $script:DhcpPage
             $page.Selected = 'dhcp-nord.nord.demo.local|172.21.0.0'
-            $sample = New-TestLeaseRow '172.21.0.1' 'poste-1' '02-21-00-00-00-01'
-            $make = { [object[]]@(foreach ($i in 1..60000) { $row = $sample.PSObject.Copy(); $row.IPAddress = "172.21.$($i -shr 8).$($i -band 255)"; $row }) }
+            $leases = @(foreach ($i in 1..60000) {
+                    [pscustomobject]@{
+                        IPAddress = "172.21.$($i -shr 8).$($i -band 255)"; ScopeId = '172.21.0.0'; ClientId = '02-21-00-00-00-01'; HostName = 'poste-1'
+                        AddressState = 'Active'; LeaseExpiryTime = $script:Now.AddDays(3); Description = $null
+                    }
+                })
+            $make = { [object[]]@(ConvertTo-DhcpLeaseRowList $leases 'dhcp-nord.nord.demo.local' 'Grand site' $script:Now) }
             Set-DhcpRow (& $make)
             $grid = $script:Root.FindName('dhcp_grid')
             $grid.SelectedItem = $page.Leases.Rows[5]
@@ -3454,6 +3459,12 @@ Describe 'The page end to end, on the fake servers' {
             Set-DhcpRow $new
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 4
             [object]::ReferenceEquals($grid.SelectedItem, $new[5]) | Should -BeTrue
+            # Ctrl+A: over a minute when the rows shared one hash code.
+            $watch.Restart()
+            $grid.SelectAll()
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 4
+            $grid.SelectedItems.Count | Should -Be 60000
+            $grid.UnselectAll()
         }
 
         It 'Asks a scope''s read that still waits for the figures too: one read' {
@@ -4354,10 +4365,13 @@ Describe 'The page end to end, on the fake servers' {
                 Update-DhcpView
             }
             function Get-TestTiles { @($script:Root.FindName('dhcp_map_blocks').Items) }
-            function Set-TestLayout([double]$Width = 1090) {
-                $script:Root.Measure([System.Windows.Size]::new($Width, 700))
-                $script:Root.Arrange([System.Windows.Rect]::new(0, 0, $Width, 700))
-                $script:Root.UpdateLayout()
+            function Set-TestLayout([double]$Width = 1090, [double]$Height = 700) {
+                # By the Border a window's test left the page in, when it did: WPF leaves what the page lays out again by itself
+                # (the squares, once their size is known) to a parent that was never laid out, and it isn't done.
+                $top = if ($script:Root.Parent -is [System.Windows.Controls.Border]) { $script:Root.Parent } else { $script:Root }
+                $top.Measure([System.Windows.Size]::new($Width, $Height))
+                $top.Arrange([System.Windows.Rect]::new(0, 0, $Width, $Height))
+                $top.UpdateLayout()
             }
             function Get-TestCell { $script:Root.FindName('dhcp_map').Resources['Dhcp.CellSize'] }
             function Test-TestSquareLayout([string]$Because) {
@@ -4617,12 +4631,10 @@ Describe 'The page end to end, on the fake servers' {
             $list = $script:Root.FindName('dhcp_map_cells')
             $script:DhcpPage.Map = $null
             $list.ItemsSource = $null
-            $script:Root.Measure([System.Windows.Size]::new(1200, 800))
+            Set-TestLayout 1200 800
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             Update-DhcpMap
-            $script:Root.Measure([System.Windows.Size]::new(1200, 800))
-            $script:Root.Arrange([System.Windows.Rect]::new(0, 0, 1200, 800))
-            $script:Root.UpdateLayout()
+            Set-TestLayout 1200 800
             $watch.Elapsed.TotalSeconds | Should -BeLessThan 2
             $list.ItemContainerGenerator.ContainerFromIndex(1023) | Should -Not -BeNullOrEmpty
             Test-TestSquareLayout 'a /22'

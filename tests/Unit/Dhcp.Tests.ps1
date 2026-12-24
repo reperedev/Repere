@@ -365,6 +365,37 @@ Describe 'The rows' {
         ConvertTo-DhcpShownName '' | Should -BeExactly ''
     }
 
+    It 'Gives each lease of a list its own values, whatever the others hold' {
+        # The values are worked out a column at a time: a line break in one, or one that's missing, mustn't shift the next.
+        $leases = @(
+            New-TestLease
+            New-TestLease -Address '10.0.1.200' -ClientId "line`nbreak" -HostName "ord`n02.demo.local" -State "Odd`nState" -Expires $script:Now.AddMinutes(-30)
+            New-TestLease -Address '10.10.100.9' -ClientId '' -HostName $null -Expires $null
+            New-TestLease -Address 'fe80::1' -ClientId 'été-1' -HostName ' ord-03. ' -State 'Expired' -Expires $script:Now.AddDays(-1)
+            New-TestLease -Address '10.0.1.7' -ClientId '0015.5D0A.1204' -HostName ('n' * 300) -State 'expired' -Expires $script:Now.AddMinutes(30)
+            [pscustomobject]@{ IPAddress = "not`nan address"; ScopeId = '10.0.1.0'; ClientId = $null; HostName = 'ORD-05'; AddressState = 'Declined'; LeaseExpiryTime = [datetime]::MaxValue; Description = "two`nlines" }
+            New-TestLease -Address '10.0.1.12' -HostName 'ord-06.demo.local'
+        )
+        $rows = @(ConvertTo-DhcpLeaseRowList $leases 'dhcp-01.demo.local' 'Postes' $script:Now)
+        $rows.Count | Should -Be $leases.Count
+        for ($i = 0; $i -lt $leases.Count; $i++) {
+            $alone = ConvertTo-DhcpLeaseRow $leases[$i] 'dhcp-01.demo.local' 'Postes' $script:Now
+            ($rows[$i] | ConvertTo-Json) | Should -BeExactly ($alone | ConvertTo-Json) -Because "lease $i"
+            # As the functions it does the work of say it.
+            $rows[$i].MAC | Should -BeExactly (Format-DhcpMac "$($leases[$i].ClientId)")
+            $rows[$i].MacKey | Should -BeExactly (ConvertTo-DhcpMacKey $rows[$i].MAC)
+            $rows[$i].AddressKey | Should -BeExactly (ConvertTo-DhcpAddressKey "$($leases[$i].IPAddress)")
+            $rows[$i].HostName | Should -BeExactly (ConvertTo-DhcpShownName "$($leases[$i].HostName)".Trim())
+            $rows[$i].StateText | Should -BeExactly (Get-DhcpStateText $leases[$i].AddressState)
+            $rows[$i].ExpiresText | Should -BeExactly (Format-DhcpExpiry $rows[$i].Expires $script:Now)
+            $rows[$i].Text | Should -BeExactly (Get-DhcpRowText $rows[$i])
+        }
+        $rows[-1].Name | Should -BeExactly 'ORD-06'
+        # A grid keeps its selection by hash code: rows that share one make Ctrl+A on a large scope hold the window for minutes.
+        @($rows | ForEach-Object { $_.GetHashCode() } | Select-Object -Unique).Count | Should -BeGreaterThan 1
+        @(ConvertTo-DhcpLeaseRowList @() 'dhcp-01.demo.local').Count | Should -Be 0
+    }
+
     It 'A reservation: used when its address has its lease, free when not' {
         $reservation = [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.8.11'); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = '00-17-c8-3a-5e-0b'; Name = 'IMP-ACCUEIL'; Description = 'RDC'; Type = 'Dhcp' }
         $used = ConvertTo-DhcpReservationRow $reservation 'dhcp-01.demo.local' 'Imprimantes' $true

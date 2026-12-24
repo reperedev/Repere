@@ -13,7 +13,8 @@ function Get-DhcpAddressMap {
     # The map of a scope ($Scope, the rail's row) from its read ($Read: Leases and Reservations) and its exclusions (Start
     # and End, both numbers, as Read-DhcpExclusion gives them): Network and Last, the subnet's first and last addresses;
     # Start and End, the range's; Rows, the lease or, without one, the reservation of each address that has one, by number;
-    # Exclusions; FirstFree, the range's first free address ($null when none is); LongestStart and LongestCount, its
+    # Exclusions; FirstFree, the range's first free address ($null when none is); Free, the first and last addresses of each
+    # stretch of free ones, one after the other, in order; LongestStart and LongestCount, its
     # longest stretch of free addresses (the first of those as long; $null and 0 when none is free). $null for a scope
     # whose addresses can't be read, or whose range ends before it starts.
     param($Scope, $Read, [object[]]$Exclusions = @())
@@ -47,20 +48,24 @@ function Get-DhcpAddressMap {
     $longest = 0L
     $longestAt = $null
     $count = $from.Length
-    for ($i = 0; $i -le $count; $i++) {
-        $stop = $end + 1
-        if ($i -lt $count -and $from[$i] -lt $stop) { $stop = $from[$i] }
-        $gap = $stop - $next
-        if ($gap -gt 0) {
-            if ($null -eq $free) { $free = $next }
-            if ($gap -gt $longest) { $longest = $gap; $longestAt = $next }
+    $edges = [long[]]@(
+        for ($i = 0; $i -le $count; $i++) {
+            $stop = $end + 1
+            if ($i -lt $count -and $from[$i] -lt $stop) { $stop = $from[$i] }
+            $gap = $stop - $next
+            if ($gap -gt 0) {
+                if ($null -eq $free) { $free = $next }
+                if ($gap -gt $longest) { $longest = $gap; $longestAt = $next }
+                $next
+                $stop - 1
+            }
+            if ($stop -gt $end) { break }
+            if ($to[$i] -ge $next) { $next = $to[$i] + 1 }
         }
-        if ($stop -gt $end) { break }
-        if ($to[$i] -ge $next) { $next = $to[$i] + 1 }
-    }
+    )
     [pscustomobject]@{
         Network = $network -band $mask; Last = ($network -band $mask) + (4294967295L - $mask); Start = $start; End = $end
-        Rows = $rows; Exclusions = @($Exclusions); FirstFree = $free; LongestStart = $longestAt; LongestCount = $longest
+        Rows = $rows; Exclusions = @($Exclusions); FirstFree = $free; Free = $edges; LongestStart = $longestAt; LongestCount = $longest
     }
 }
 
@@ -77,19 +82,16 @@ function Get-DhcpAddressState($Map, [long]$Number) {
 
 function Get-DhcpNextFree($Map, $After) {
     # The first free address after $After (a number, or $null for the range's first), round to the start of the range;
-    # $null when none is free. Free as Get-DhcpAddressState says it, but not asked address by address: in a full scope
-    # nearly all of them are taken, and that took 3 s for 65,000. An exclusion is stepped over whole.
-    if ($null -eq $Map.FirstFree) { return $null }
-    if ($null -ne $After) {
-        $rows, $exclusions, $end = $Map.Rows, $Map.Exclusions, $Map.End
-        for ($n = [Math]::Max($Map.Start, [long]$After + 1); $n -le $end; $n++) {
-            if ($rows.ContainsKey($n)) { continue }
-            $free = $true
-            foreach ($each in $exclusions) { if ($n -ge $each.Start -and $n -le $each.End) { $n = $each.End; $free = $false; break } }
-            if ($free) { return $n }
-        }
-    }
-    $Map.FirstFree
+    # $null when none is free. Free as Get-DhcpAddressState says it, but looked for among the stretches the map has (Free), not
+    # address by address: in a full scope of 65,000, going over those taken held the window 0.5 s at each press.
+    if ($null -eq $Map.FirstFree -or $null -eq $After) { return $Map.FirstFree }
+    $next = [long]$After + 1
+    $at = [Array]::BinarySearch($Map.Free, $next)
+    # The first or the last of a stretch, or within one: after an odd number of the edges.
+    if ($at -ge 0) { return $next }
+    $at = -bnot $at
+    if ($at % 2) { return $next }
+    if ($at -lt $Map.Free.Length) { $Map.Free[$at] } else { $Map.FirstFree }
 }
 
 function Get-DhcpMapBlock($Map) {
