@@ -403,9 +403,9 @@ function ConvertTo-Hsl([string]$Hex) {
 function ConvertFrom-Hsl([double]$H, [double]$S, [double]$L) {
     $S = $S / 100
     $L = $L / 100
-    $c = (1 - [Math]::Abs(2 * $l - 1)) * $s
+    $c = (1 - [Math]::Abs(2 * $L - 1)) * $S
     $x = $c * (1 - [Math]::Abs((($H / 60) % 2) - 1))
-    $m = $l - $c / 2
+    $m = $L - $c / 2
     $r, $g, $b = switch ([int][Math]::Floor(($H % 360) / 60)) {
         0 { $c, $x, 0 } 1 { $x, $c, 0 } 2 { 0, $c, $x } 3 { 0, $x, $c } 4 { $x, 0, $c } default { $c, 0, $x }
     }
@@ -608,10 +608,14 @@ function Get-SchemeSpec([string]$Key) {
     $script:Presets.Repere
 }
 
+# Every setting of apparence.json this version knows, those older ones wrote included (Accent, DarkStyle).
+$script:AppearanceSettings = 'Theme', 'Scheme', 'CustomThemes', 'Columns', 'UserColumns', 'GroupColumns', 'DhcpLeaseColumns', 'DhcpReservationColumns', 'DhcpRailWidth', 'FoldedDhcpServers',
+                             'FoldedSections', 'HiddenColumnFilters', 'FontFamily', 'FontWeight', 'TextScale', 'Density', 'Accent', 'DarkStyle'
+
 function Read-Appearance {
     try {
-        # Every setting this version knows, $null when the file doesn't have it (an older or newer Repère wrote it).
-        $saved = Read-JsonSetting $script:AppearancePath Theme, Scheme, CustomThemes, Columns, UserColumns, GroupColumns, DhcpLeaseColumns, DhcpReservationColumns, DhcpRailWidth, FoldedDhcpServers, FoldedSections, HiddenColumnFilters, FontFamily, FontWeight, TextScale, Density, Accent, DarkStyle
+        # Each $null when the file doesn't have it (an older or newer Repère wrote it).
+        $saved = Read-JsonSetting $script:AppearancePath $script:AppearanceSettings
         if (-not $saved) { return }
         if ($saved.Theme -in 'Système', 'Clair', 'Sombre') { $script:Appearance.Theme = $saved.Theme }
         foreach ($theme in @($saved.CustomThemes | Where-Object { $_ } | Select-Object Id, Name, Accent, Tint, Colors, Exact)) {
@@ -722,8 +726,9 @@ function Save-Appearance {
     if ($script:Appearance.TextScale -ne 1.0) { $settings.TextScale = $script:Appearance.TextScale }
     if ($script:Appearance.FontWeight -ne 'SemiBold') { $settings.FontWeight = $script:Appearance.FontWeight }
     if ($script:Appearance.Density -ne 'Normale') { $settings.Density = $script:Appearance.Density }
-    # Deep enough for a theme's own colors: CustomThemes, a theme, Colors, a mode, a color.
-    Save-JsonSetting $script:AppearancePath $settings -Depth 6
+    # Deep enough for a theme's own colors: CustomThemes, a theme, Colors, a mode, a color. What a newer Repère saved is
+    # kept; a setting back to its default goes.
+    Save-JsonSetting $script:AppearancePath $settings -Depth 6 -Merge -Known $script:AppearanceSettings
 }
 
 function Get-ThemeVariant {

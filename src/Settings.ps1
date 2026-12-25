@@ -59,8 +59,8 @@ function Read-JsonSetting([string]$Path, [string[]]$Property, [ref]$Unreadable, 
     if ($Property) { $saved | Select-Object $Property } else { $saved }
 }
 
-function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Merge, [switch]$PassThru, [switch]$Quiet) {
-    # -Merge: the file's other settings are kept as they are. Not being able to save (a read-only profile) mustn't get
+function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Merge, [switch]$PassThru, [switch]$Quiet, [string[]]$Known) {
+    # -Merge: the file's other settings are kept as they are, but those of $Known, which go when $Setting lacks them. Not being able to save (a read-only profile) mustn't get
     # in the way: said in the console and in a toast. -Quiet: in the console only, for what isn't a setting (a cache).
     # -PassThru: whether it was saved. The temporary file's name is this write's own, for two Repère open at once.
     $temporary = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
@@ -82,7 +82,7 @@ function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Mer
         }
         if ($Merge) {
             $settings = [ordered]@{}
-            if ($saved) { foreach ($property in $saved.PSObject.Properties) { $settings[$property.Name] = $property.Value } }
+            if ($saved) { foreach ($property in $saved.PSObject.Properties) { if ($property.Name -notin $Known) { $settings[$property.Name] = $property.Value } } }
             foreach ($key in $Setting.Keys) { $settings[$key] = $Setting[$key] }
             $Setting = $settings
         }

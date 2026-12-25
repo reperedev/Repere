@@ -122,7 +122,7 @@ function Get-DhcpModuleProblem {
     $text = Tr 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
     $fake = Get-DhcpFakeModule
     if ($fake) {
-        if ($env:REPERE_FAKEAD_DHCP_NOMODULE -or -not (Test-Path -LiteralPath $fake)) { return $text }
+        if ((Get-TestHook FAKEAD_DHCP_NOMODULE) -or -not (Test-Path -LiteralPath $fake)) { return $text }
         return ''
     }
     if (-not $script:DhcpModuleFound -and ($Now - $script:DhcpModuleCheckedAt).TotalSeconds -ge $script:DhcpModuleRecheckSeconds) {
@@ -1345,15 +1345,16 @@ function Get-DhcpServerListCache {
 function Get-DhcpServerChoice {
     # As parametres.json keeps them (DhcpAdded: DNS names, lower case). A server AD authorizes later isn't read until
     # it's added: a site with many servers isn't asked all at once. Empty when the file has none, can't be read or has
-    # something else than a list of names.
+    # something else than a list; what isn't a name in the list is left out.
     $saved = Read-JsonSetting $script:SettingsPath DhcpAdded
     if (-not $saved) { return @() }
     $value = $saved.DhcpAdded
-    if ($value -isnot [array] -or @($value | Where-Object { $_ -isnot [string] }).Count) { return @() }
+    if ($value -isnot [array]) { return @() }
     # A set, not Select-Object -Unique, which grows with the square of the names (13 s for 20,000, on the window's
     # thread).
     $seen = [System.Collections.Generic.HashSet[string]]::new()
     $names = foreach ($each in $value) {
+        if ($each -isnot [string]) { continue }
         $name = $each.Trim().TrimEnd('.').ToLowerInvariant()
         if ($name -and $seen.Add($name)) { $name }
     }

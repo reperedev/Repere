@@ -949,7 +949,9 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
     It 'no DhcpServer module: the card is left out, and nothing is read' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
         $state = New-TestState 'ORD-01' 'ord-01.demo.local'
+        $script:useFakeAD = $true
         Start-ComputerDhcpRead $state
+        $script:useFakeAD = $false
         $state.DhcpReading | Should -BeFalse
         $state.Dhcp | Should -BeNullOrEmpty
         Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
