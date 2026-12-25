@@ -872,6 +872,7 @@
         @('Déverrouillés', 'Unlocked'),
         @('Déverrouiller les comptes sélectionnés qui sont verrouillés', 'Unlock the selected accounts that are locked out'),
         @('Désactiver les comptes sélectionnés, ou les activer s''ils sont tous désactivés', 'Disable the selected accounts, or enable them if they''re all disabled'),
+        @('Activer {0} utilisateurs ?', 'Enable {0} users?'),
         @('Désactiver {0} utilisateurs ?', 'Disable {0} users?'),
         @('{0} : rien à faire', '{0}: nothing to do'),
         @('Repère ne désactive pas votre propre compte ({0}) : vous ne pourriez plus ouvrir de session.', 'Repère doesn''t disable your own account ({0}): you could no longer sign in.'),
@@ -1453,6 +1454,7 @@
         @('Non lu : {0}', 'Not read: {0}'),
         @('rien n''a été renvoyé', 'nothing came back'),
         # ComputerPage.ps1
+        @('DNS trop lent : {0} ordinateurs vérifiés sur {1} en {2} secondes. Précisez le nom.', 'DNS too slow: {0} computers checked out of {1} in {2} seconds. Enter a more precise name.'),
         @('Adresse IP (ex. 10.0.1.14)', 'IP address (e.g. 10.0.1.14)'),
         @('ID de la clé, au moins 8 caractères (ex. 6F1C2E7A)', 'Key ID, at least 8 characters (e.g. 6F1C2E7A)'),
         @('Nom contient… (facultatif)', 'Name contains… (optional)'),
@@ -1673,6 +1675,7 @@
         @('protégé contre la suppression accidentelle, non déplacé', 'protected from accidental deletion, not moved'),
         @('Ouvrir C$', 'Open C$'),
         @('Désactiver {0} ?', 'Disable {0}?'),
+        @('Activer {0} ordinateurs ?', 'Enable {0} computers?'),
         @('Désactiver {0} ordinateurs ?', 'Disable {0} computers?'),
         @('Un ordinateur désactivé ne peut plus s''authentifier au domaine : les utilisateurs du domaine ne peuvent plus s''y connecter. On peut le réactiver ensuite (Activer).', 'A disabled computer can no longer authenticate to the domain: domain users can no longer log on to it. It can be enabled again later (Enable).'),
         @('Description de {0}', 'Description of {0}'),

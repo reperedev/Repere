@@ -55,7 +55,7 @@ function Get-SccmReadPool {
     # Without the AD module, which takes time to load, except the fake one.
     $pool = $script:SccmReadPool
     if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
-    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de SCCM : $_" } }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "SCCM runspaces: $_" } }
     $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     if (Get-Variable useFakeAD -Scope Script -ValueOnly -ErrorAction Ignore) { $state.ImportPSModule($script:searchModule) }
     $script:SccmReadPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
@@ -270,7 +270,7 @@ function Set-ClipboardData([System.Windows.DataObject]$Data) {
         $true
     }
     catch {
-        Write-Verbose "Presse-papiers occupé : $_"
+        Write-Verbose "Clipboard busy: $_"
         $false
     }
 }
@@ -351,7 +351,7 @@ function Clear-SecretClipboard([switch]$Closing) {
             $secret.Timer.Interval = $secret.Delay
             return
         }
-        catch { Write-Verbose "Presse-papiers non effacé : $_" }
+        catch { Write-Verbose "Clipboard not cleared: $_" }
     }
     if ($Closing) { return }
     $secret.Failed++

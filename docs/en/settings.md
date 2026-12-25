@@ -23,7 +23,7 @@ Under the version number, **What's new** shows what the version brought. That wi
 - **Theme**: Repère's, then yours under **My themes**.
 - The text's **Font**, **Size** and **Weight**. **Default** puts them back as they were.
 - **Density**: how tall the rows are.
-- **Language**: French or English. **Restart Repère** applies it right away.
+- **Language**: French or English. **Restart Repère** applies it right away. Dates follow this language, not Windows' settings: `2026-01-15` and `09 h 30` in French, `1/15/2026` and `9:30 AM` in English. CSV exports keep `2026-01-15 09:30`.
 
 In Windows' high contrast, Repère takes Windows' colors, whatever the theme.
 

@@ -17,7 +17,7 @@ $script:LapsDialogXaml = @'
           <TextBlock Style="{StaticResource Txt.Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Text="Administrateur local (LAPS)"/>
         </StackPanel>
       </DockPanel>
-      <Button x:Name="laps_copy_all" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0" ToolTip="Tout, en texte : ordinateurs, comptes, expirations et mots de passe">
+      <Button x:Name="laps_copy_all" AutomationProperties.Name="Copier" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0" ToolTip="Tout, en texte : ordinateurs, comptes, expirations et mots de passe">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <StackPanel x:Name="caption_buttons" Grid.Column="2" Orientation="Horizontal" Margin="12,-12,0,-12"/>

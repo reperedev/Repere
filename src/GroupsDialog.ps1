@@ -63,7 +63,7 @@ function Get-DomainOfSid([string]$Sid, [string]$Default) {
         catch {
             $script:DomainSidMap["domain:$domain"] = [datetime]::UtcNow.AddMinutes(3)
             Set-DomainDown $domain $_
-            Write-Verbose "SID de $domain non lu : $_"
+            Write-Verbose "SID of $domain not read: $_"
         }
     }
     $prefix = $Sid.Substring(0, [Math]::Max(0, $Sid.LastIndexOf('-')))
@@ -126,7 +126,7 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
                     }
                     catch {
                         Set-DomainDown $server $_
-                        Write-Verbose "Groupes lus un par un ($server) : $_"
+                        Write-Verbose "Groups read one by one ($server): $_"
                     }
                 }
                 foreach ($key in $chunk) { if (-not $found.ContainsKey($key)) { & $read $key $server $Membership } }
@@ -233,7 +233,7 @@ $script:GroupsDialogXaml = @'
       </Border>
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-      <Button x:Name="groups_copy" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
+      <Button x:Name="groups_copy" AutomationProperties.Name="Copier" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Fermer"/>

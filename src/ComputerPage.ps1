@@ -594,18 +594,15 @@ function Show-SearchError([string]$Text, [string]$Details) {
 # Searches one domain, in a background runspace. Returns what it found, or its error, as one object. $OUName: only the
 # OUs whose name starts so, with theirs; $NamedOUs are those when already known (Tout afficher). $Address: the computer
 # the DNS names for it; without such a name, each computer the name's box finds is looked up, 300 at most, and Need says
-# what the name's box lacks for that (Name, NarrowerName). $KeyId: the computers holding a BitLocker key whose ID starts
-# so.
+# what the name's box lacks for that (Name, NarrowerName). $DnsTimeout: seconds for all these lookups. $KeyId: the
+# computers holding a BitLocker key whose ID starts so.
 $domainSearchScript = {
     param([string]$Domain, [string]$Filter, [string]$SearchBase, [string]$OUName, $NamedOUs, $CreatedBefore, [string]$Address, [string]$KeyId, [bool]$HasPrefix,
-          [string]$RowBuilder, [string]$SpecsPath, [datetime]$Today, [string[]]$TextProperties, [int]$Limit, [string[]]$SortBy, $Clock)
+          [string]$RowBuilder, [string]$SpecsPath, [datetime]$Today, [string[]]$TextProperties, [int]$Limit, [string[]]$SortBy, $Clock, [int]$DnsTimeout = 60)
     try {
         # Loaded once per runspace. The row builder first: its Tr says the errors below.
         if (-not (Get-Command New-ResultRow -ErrorAction SilentlyContinue)) { . ([scriptblock]::Create($RowBuilder)) }
         if (-not (Get-Command Get-WindowsRelease -ErrorAction SilentlyContinue)) { . $SpecsPath }
-        # The time limit counts from here, until AD's first object, or the end of a query that found none. The DNS
-        # lookups don't count as an answer.
-        if ($Clock) { $Clock.Started = [datetime]::UtcNow }
         $heard = { process { if ($Clock -and -not $Clock.Answered) { $Clock.Answered = $true }; $_ } end { if ($Clock) { $Clock.Answered = $true } } }
         $hostNames = @()
         $hasAddress = {
@@ -618,7 +615,7 @@ $domainSearchScript = {
                 Resolve-DnsName -Name $Address -Type PTR -QuickTimeout -ErrorAction Stop |
                     Where-Object { $_.PSObject.Properties['NameHost'] -and $_.NameHost } | ForEach-Object { [string]$_.NameHost }
             }
-            catch { Write-Verbose "Pas de nom DNS pour $Address : $_" })
+            catch { Write-Verbose "No DNS name for ${Address}: $_" })
             # A PTR record can be old: only a name that still gives the address counts.
             $hostNames = @($hostNames | Where-Object { & $hasAddress $_ })
             $plainFilter = $Filter
@@ -629,6 +626,9 @@ $domainSearchScript = {
                 return [pscustomobject]@{ Domain = $Domain; NamedOUs = $NamedOUs; Rows = @(); Error = $null; Need = 'Name'; Truncated = $false; Timing = $null }
             }
         }
+        # The time limit counts from here, until AD's first object, or the end of a query that found none: not from before
+        # the DNS lookups, or a slow DNS would read as a silent domain controller.
+        if ($Clock) { $Clock.Started = [datetime]::UtcNow }
         if ($KeyId) {
             # A recovery key is an object under its computer, named "<date>{<key ID>}".
             $keys = @(Get-ADObject -Server $Domain -LDAPFilter "(&(objectClass=msFVE-RecoveryInformation)(name=*{$KeyId*))" -ErrorAction Stop | & $heard)
@@ -689,7 +689,18 @@ $domainSearchScript = {
             if (@($computers).Count -gt 300) {
                 return [pscustomobject]@{ Domain = $Domain; NamedOUs = $NamedOUs; Rows = @(); Error = $null; Need = 'NarrowerName'; Truncated = $false; Timing = $null }
             }
-            $computers = @($computers | Where-Object { & $hasAddress $_.DNSHostName })
+            # One after the other: a runspace each would take longer than the lookups, but for a DNS that doesn't answer.
+            $lookups = [System.Diagnostics.Stopwatch]::StartNew()
+            $asked = @($computers)
+            $done = 0
+            $computers = @(foreach ($computer in $asked) {
+                if ($lookups.Elapsed.TotalSeconds -ge $DnsTimeout) { break }
+                if (& $hasAddress $computer.DNSHostName) { $computer }
+                $done++
+            })
+            if (-not $computers.Count -and $done -lt $asked.Count) {
+                throw ((Tr 'DNS trop lent : {0} ordinateurs vérifiés sur {1} en {2} secondes. Précisez le nom.') -f $done, $asked.Count, $DnsTimeout)
+            }
         }
         $queryTime = $watch.ElapsedMilliseconds
         $cache = @{}

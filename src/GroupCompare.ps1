@@ -120,10 +120,10 @@ $script:GroupCompareXaml = @'
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock x:Name="compare_status" Style="{StaticResource Txt.Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
-        <Button x:Name="compare_export" MinWidth="90" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)">
+        <Button x:Name="compare_export" AutomationProperties.Name="Exporter" MinWidth="90" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)">
           <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="compare_copy" MinWidth="90" Margin="8,0,0,0" ToolTip="Les trois listes, en texte">
+        <Button x:Name="compare_copy" AutomationProperties.Name="Copier" MinWidth="90" Margin="8,0,0,0" ToolTip="Les trois listes, en texte">
           <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsCancel="True" Content="Fermer"/>

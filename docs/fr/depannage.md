@@ -105,7 +105,11 @@ Aux lancements suivants, Repère se sert de la dernière liste lue et ne pose pl
 
 ### Rien ne s'ouvre après le double-clic
 
-Attendez une quinzaine de secondes : le premier lancement après le démarrage de Windows est plus long. Si l'écran de démarrage n'apparaît pas, lancez Repère.cmd depuis une invite de commandes pour lire le message.
+Attendez une quinzaine de secondes : le premier lancement après le démarrage de Windows est plus long. Si l'écran de démarrage n'apparaît pas, ouvrez une invite de commandes dans le dossier de Repère et lancez cette commande pour lire le message :
+
+```
+pwsh -ExecutionPolicy Bypass -File "src\Repere - Recherche PC AD par description.ps1"
+```
 
 ### La barre de l'écran de démarrage ne bouge pas
 

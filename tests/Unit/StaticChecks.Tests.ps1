@@ -29,28 +29,8 @@ BeforeAll {
 
     # What a screen reader can't say yet, from before these checks: how many in each file. A new one fails, and so does a
     # number left as it was once some are fixed: lower it with them, until the file leaves the list.
-    $script:UnnamedButtons = @{
-        'BitLockerDialog.ps1' = 2
-        'ComputerDetails.ps1' = 14
-        'GroupCompare.ps1' = 2
-        'GroupDetails.ps1' = 2
-        'GroupPage.ps1' = 7
-        'GroupsDialog.ps1' = 1
-        'LapsDialog.ps1' = 1
-        'NextName.ps1' = 1
-        'Repere - Recherche PC AD par description.ps1' = 19
-        'RestartDialog.ps1' = 1
-        'ShadowSession.ps1' = 1
-        'SpecsWindow.ps1' = 4
-        'Theme.ps1' = 1
-        'UserDetails.ps1' = 14
-        'UserPage.ps1' = 14
-    }
-    $script:UnnamedColumns = @{
-        'GroupPage.ps1' = 1
-        'Repere - Recherche PC AD par description.ps1' = 6
-        'UserPage.ps1' = 4
-    }
+    $script:UnnamedButtons = @{}
+    $script:UnnamedColumns = @{}
 }
 
 Describe 'The checks, on samples of the mistakes' {
