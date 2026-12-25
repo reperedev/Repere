@@ -1191,7 +1191,10 @@ function Invoke-DhcpQueue {
                 catch {
                     $why = $_.Exception.Message
                     try { Complete-DhcpRead $item $null $why $false }
-                    catch { Complete-DhcpQueueItem $page.Queue $item }
+                    catch {
+                        Complete-DhcpQueueItem $page.Queue $item
+                        Show-BackgroundError $_
+                    }
                 }
             }
         } while ($page.QueueAgain)
@@ -1482,7 +1485,7 @@ function Get-DhcpDefaultScope([switch]$NoWait) {
     }
     $first = [string]$group.Servers[0]
     if (@($unread | Where-Object { [string]::Compare($_.Name, $first, [System.StringComparison]::CurrentCultureIgnoreCase) -lt 0 }).Count) { return $null }
-    Get-DhcpScopeKey @($group.Scopes)[0]
+    Get-DhcpScopeKey ($group.Scopes | Select-Object -First 1)
 }
 
 function Get-DhcpScopeIndex {
@@ -2477,9 +2480,9 @@ function Update-DhcpExpiryCell([object[]]$Rows) {
     $page.ClockLeft = @()
     if (-not $changed.Count) { return }
     $grid = $page.Root.FindName('dhcp_grid')
-    $column = @($grid.Columns | Where-Object { $_.SortMemberPath -eq 'Expires' })[0]
+    $column = $grid.Columns | Where-Object { $_.SortMemberPath -eq 'Expires' } | Select-Object -First 1
     $panel = Find-DhcpVisual $grid ([System.Windows.Controls.Primitives.DataGridRowsPresenter])
-    if (-not $panel) { return }
+    if (-not $panel -or -not $column) { return }
     $selecting = $script:GridTexts[$grid.Name].Block
     $spoken = [System.Windows.Automation.AutomationProperties]::NameProperty
     for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($panel); $i++) {

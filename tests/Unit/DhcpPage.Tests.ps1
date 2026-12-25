@@ -1958,7 +1958,9 @@ Describe 'The page built offscreen' {
 
     It 'Says why DHCP cannot be read, instead of the page, and reads nothing' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        $script:useFakeAD = $true
         Enter-DhcpPage
+        $script:useFakeAD = $false
         $script:Root.FindName('dhcp_message').Visibility | Should -Be 'Visible'
         $script:Root.FindName('dhcp_main').Visibility | Should -Be 'Collapsed'
         $script:Root.FindName('dhcp_message_text').Text | Should -Be 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
@@ -3013,24 +3015,28 @@ Describe 'The page end to end, on the fake servers' {
     }
 
     It 'Copies the address, the MAC and the name of the rows selected, one a line, and says so' {
+        # Not the real clipboard: another program may hold it, or copy in between (3 runs in 60 failed for it).
+        Mock Set-ClipboardText { $script:Copied = $Text; $true }
         Enter-DhcpPage
         Wait-DhcpPage
         $grid = $script:Root.FindName('dhcp_grid')
         $rows = @($script:DhcpPage.Leases.Rows | Select-Object -First 2)
         $grid.SelectedItem = $rows[0]
         Copy-DhcpText 'IPAddress'
-        (Get-Clipboard) | Should -Be $rows[0].IPAddress
+        $script:Copied | Should -Be $rows[0].IPAddress
         $script:Notices[-1] | Should -Be "✔ $($rows[0].IPAddress)"
         $grid.SelectedItems.Add($rows[1])
         Copy-DhcpText 'MAC'
-        @(Get-Clipboard) | Should -Be $rows[0].MAC, $rows[1].MAC
+        @($script:Copied -split [Environment]::NewLine) | Should -Be $rows[0].MAC, $rows[1].MAC
         $script:Notices[-1] | Should -Be '✔ 2 adresses MAC copiées'
         $script:Root.FindName('dhcp_selection').Text | Should -Be '2 lignes sélectionnées'
         Copy-PageRow $script:DhcpPage.Leases
-        @(Get-Clipboard).Count | Should -Be 2
+        @($script:Copied -split [Environment]::NewLine).Count | Should -Be 2
     }
 
     It 'Copies a name Excel would take for a formula behind an apostrophe, as Exporter writes it' {
+        # Not the real clipboard: another program may hold it, or copy in between (3 runs in 60 failed for it).
+        Mock Set-ClipboardText { $script:Copied = $Text; $true }
         Enter-DhcpPage
         Wait-DhcpPage
         $grid = $script:Root.FindName('dhcp_grid')
@@ -3038,16 +3044,16 @@ Describe 'The page end to end, on the fake servers' {
         $row.Name = '=HYPERLINK("http://exemple.test","ORD-01")'
         $grid.SelectedItem = $row
         Copy-DhcpText 'Name'
-        (Get-Clipboard) | Should -BeExactly '''=HYPERLINK("http://exemple.test","ORD-01")'
+        $script:Copied | Should -BeExactly '''=HYPERLINK("http://exemple.test","ORD-01")'
         Copy-DhcpText 'IPAddress'
-        (Get-Clipboard) | Should -BeExactly $row.IPAddress
+        $script:Copied | Should -BeExactly $row.IPAddress
         # A value with a line break is one line: its second line would be a cell of its own, and a formula.
         $row.MAC = "AB`r`n=cmd|' /C calc'!A0"
         Copy-DhcpText 'MAC'
-        @(Get-Clipboard) | Should -BeExactly "AB =cmd|' /C calc'!A0"
+        @($script:Copied -split [Environment]::NewLine) | Should -BeExactly "AB =cmd|' /C calc'!A0"
         $row.MAC = "`r`n=1+1"
         Copy-DhcpText 'MAC'
-        @(Get-Clipboard) | Should -BeExactly ' =1+1' -Because 'a leading space: Excel takes it as text'
+        @($script:Copied -split [Environment]::NewLine) | Should -BeExactly ' =1+1' -Because 'a leading space: Excel takes it as text'
     }
 
     It 'Copies many rows as it would each of them, in their order, without the ones that have none' {
@@ -5086,7 +5092,11 @@ Describe 'The page end to end, on the fake servers' {
 
         It 'Asks the failover partner when the scope''s server doesn''t answer for them' {
             $scope = Get-DhcpSelectedScope
-            (Get-DhcpScopeRead $scope).PSObject.Properties.Remove('From')
+            # Its rows from its own server: when the partner's list came in first, they were read from the partner, and so
+            # would the exclusions be.
+            $read = Get-DhcpScopeRead $scope
+            $read.PSObject.Properties.Remove('From')
+            $read.Server = $scope.Server
             $env:REPERE_FAKEAD_DHCP_UNREACHABLE = $scope.Server
             Start-TestLog
             Show-TestAddress
@@ -7040,6 +7050,16 @@ Describe 'Actualiser and the queue, as the page keeps them' {
         $page.Queue.Servers['dhcp-big.demo.local'].Running | Should -BeNullOrEmpty
         $page.Queue.Wanted.Count | Should -Be 0
         $page.InQueue | Should -BeFalse
+    }
+
+    It 'Says an error thrown while a read that can''t start is handled, and frees its server' {
+        $null = Add-DhcpQueueItem $script:DhcpPage.Queue @{ Key = 'scope|a'; Kind = 'Scope'; Target = 'dhcp-01.demo.local'; Why = 'Plan' }
+        Mock Start-DhcpItemRead { throw 'pas de runspace' }
+        Mock Complete-DhcpRead { throw 'réponse perdue' }
+        Mock Write-Host { }
+        Invoke-DhcpQueue
+        $script:Notices | Should -Contain '✖ Le résultat n''a pas pu être affiché : réponse perdue'
+        @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0
     }
 
     It 'Invoke-DhcpQueue is free again after a start throws out of it' {
