@@ -221,6 +221,35 @@ Describe 'When a lease ends' {
         @(Update-DhcpExpiry $rows $Now).Count | Should -Be 0 -Because 'nothing changed since'
     }
 
+    It 'Update-DhcpExpiry says what Format-DhcpExpiry says at random dates, most of them near an hour, a day and midnight' {
+        $random = [Random]::new(5)
+        $wrong = [System.Collections.Generic.List[string]]::new()
+        foreach ($try in 1..20) {
+            $now = [datetime]::new(2026, 1, 1).AddTicks($random.NextInt64(500 * [timespan]::TicksPerDay))
+            # Every other one just before or after midnight.
+            if ($try % 2) { $now = $now.Date.AddTicks($random.NextInt64(-6000000000, 6000000000)) }
+            $rows = @(foreach ($i in 1..1000) {
+                    $center = @(0, [timespan]::TicksPerHour, [timespan]::TicksPerDay, (24 * [timespan]::TicksPerHour - $now.TimeOfDay.Ticks), $now.TimeOfDay.Ticks)[$i % 5]
+                    $spread = @([timespan]::TicksPerMinute, [timespan]::TicksPerHour, (3 * [timespan]::TicksPerDay))[$i % 3]
+                    $apart = $center + $random.NextInt64(-$spread, $spread)
+                    [pscustomobject]@{ Expires = $now.AddTicks($(if ($i % 7 -lt 3) { -$apart } else { $apart })); ExpiresText = ''; Late = $null }
+                })
+            $null = Update-DhcpExpiry $rows $now
+            foreach ($row in $rows) {
+                if ($row.ExpiresText -cne (Format-DhcpExpiry $row.Expires $now) -or $row.Late -ne ($row.Expires -lt $now)) { $wrong.Add("$($row.Expires.ToString('o')) at $($now.ToString('o')): $($row.ExpiresText)") }
+            }
+        }
+        $wrong | Select-Object -First 3 | Should -BeNullOrEmpty
+    }
+
+    It 'Update-DhcpExpiry gives back a lease that is past now, even when its text stays' {
+        $row = [pscustomobject]@{ Expires = $script:Now.AddMinutes(-5); ExpiresText = ''; Late = $false }
+        $null = Update-DhcpExpiry @($row) $script:Now
+        $row.Late = $false
+        @(Update-DhcpExpiry @($row) $script:Now).Count | Should -Be 1
+        $row.Late | Should -BeTrue
+    }
+
     It 'Format-DhcpDuration: the largest unit that holds it whole' -ForEach @(
         @{ Duration = [timespan]::FromDays(8); Expected = '8 jours' }
         @{ Duration = [timespan]::FromDays(1); Expected = '1 jour' }
@@ -331,13 +360,24 @@ Describe 'The rows' {
         $row.Expires | Should -Be $script:Now.AddDays(6).AddHours(3)
         $row.ExpiresText | Should -BeExactly 'dans 6 jours'
         $row.SearchText | Should -BeExactly 'ord-01 ord-01.demo.local 10.0.1.11'
-        $row.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'HostName', 'Name', 'State', 'StateText', 'Expires', 'ExpiresText', 'Description', 'SearchText', 'Late', 'Never', 'LookupName', 'Text'
+        $row.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'HostName', 'Name', 'State', 'StateText', 'Expires', 'ExpiresText', 'Description', 'SearchText', 'Late', 'Never', 'LookupName', 'Text', 'Number'
         # What the grid needs of a row is made with it: not late and not ending, the name AD is asked for, what the filters read.
         $row.Late | Should -BeFalse
         $row.Never | Should -BeFalse
         $row.LookupName | Should -BeExactly 'ord-01.demo.local'
         $row.Text | Should -BeExactly (Get-DhcpRowText $row)
         $row.Text | Should -BeExactly 'ord-01 ord-01.demo.local 10.0.1.11 00-15-5d-0a-12-01 00155d0a1201 actif'
+    }
+
+    It 'A lease has its address as a number, 0 when it isn''t an IPv4 one: <Address>' -ForEach @(
+        foreach ($address in '10.0.1.11', '0.0.0.1', '1.2.3.4', '127.255.0.128', '128.0.0.0', '172.21.255.254', '255.255.255.255') { @{ Address = $address; Number = $null } }
+        @{ Address = 'fe80::1'; Number = 0 }
+    ) {
+        $lease = New-TestLease
+        $lease.IPAddress = [System.Net.IPAddress]::Parse($Address)
+        $row = ConvertTo-DhcpLeaseRow $lease 's' '' $script:Now
+        $row.IPAddress | Should -BeExactly $Address
+        $row.Number | Should -Be $(if ($null -ne $Number) { $Number } else { ConvertTo-DhcpAddressNumber $Address })
     }
 
     It 'A lease: late when it ended before the read, never when it has no end' {

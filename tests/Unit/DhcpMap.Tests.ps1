@@ -234,6 +234,49 @@ Describe 'The map of a scope''s addresses' {
         $wrong | Should -BeNullOrEmpty
     }
 
+    It 'Counts each /24 as address by address, with exclusions that overlap, touch or go past the subnet, and rows anywhere' {
+        $random = [Random]::new(11)
+        $base = Get-TestNumber '10.0.4.0'
+        $wrong = [System.Collections.Generic.List[string]]::new()
+        foreach ($try in 1..60) {
+            # A /22, its range past it now and then, at either end.
+            $from = $base + $random.Next(-40, 300)
+            $to = $base + $random.Next(600, 1100)
+            $leases = @(for ($k = $random.Next(0, 200); $k -gt 0; $k--) { New-TestLease (Get-TestAddress ($base + $random.Next(-60, 1100))) })
+            $exclusions = @(for ($k = $random.Next(0, 6); $k -gt 0; $k--) {
+                    $at = $base + $random.Next(-60, 1060)
+                    $end = $at + $random.Next(0, 300)
+                    [pscustomobject]@{ Start = $at; End = $end }
+                    # One that touches it.
+                    if ($k % 2) { [pscustomobject]@{ Start = $end + 1; End = $end + 1 + $random.Next(0, 9) } }
+                })
+            $map = Get-DhcpAddressMap (New-TestScope '10.0.4.0' 22 (Get-TestAddress $from) (Get-TestAddress $to)) (New-TestRead $leases) $exclusions
+            $taken = 0, 0, 0, 0
+            $total = 0, 0, 0, 0
+            for ($n = $base; $n -lt $base + 1024; $n++) {
+                if ($n -lt $from -or $n -gt $to) { continue }
+                $block = ($n - $base) -shr 8
+                $total[$block]++
+                $in = $map.Rows.ContainsKey($n)
+                foreach ($each in $exclusions) { if ($n -ge $each.Start -and $n -le $each.End) { $in = $true } }
+                if ($in) { $taken[$block]++ }
+            }
+            $blocks = @(Get-DhcpMapBlock $map)
+            $said = "$(@($blocks | ForEach-Object Taken) -join ',') of $(@($blocks | ForEach-Object Total) -join ',')"
+            if ($said -cne "$($taken -join ',') of $($total -join ',')") { $wrong.Add("$try : $said for $($taken -join ',') of $($total -join ',')") }
+        }
+        $wrong | Should -BeNullOrEmpty
+    }
+
+    It 'Finds a lease read by its number, and one without by its address' {
+        $lease = ConvertTo-DhcpLeaseRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.1.14'); ScopeId = '10.0.1.0'; ClientId = ''; HostName = ''; AddressState = 'Active'; LeaseExpiryTime = $null; Description = '' }) 's' '' ([datetime]::Now)
+        $other = New-TestLease '10.0.1.15'
+        $map = Get-TestMap @($lease, $other) @((New-TestReservation '10.0.1.14'))
+        $map.Rows.Count | Should -Be 2
+        [object]::ReferenceEquals($map.Rows[(Get-TestNumber '10.0.1.14')], $lease) | Should -BeTrue
+        [object]::ReferenceEquals($map.Rows[(Get-TestNumber '10.0.1.15')], $other) | Should -BeTrue
+    }
+
     It 'Goes from one free address to the next, over what is taken or excluded, round to the first' {
         $map = Get-DhcpAddressMap (New-TestScope '10.0.1.0' 24 '10.0.1.10' '10.0.1.18') (New-TestRead @((New-TestLease '10.0.1.11'), (New-TestLease '10.0.1.18'))) @((New-TestExclusion '10.0.1.13' '10.0.1.15'))
         Get-TestNext $map | Should -BeExactly '10.0.1.10'
@@ -341,25 +384,47 @@ Describe 'The squares of the map' {
         $wrong | Should -BeNullOrEmpty
     }
 
-    It 'Keeps the squares drawn when new ones say the same, with the new rows' {
-        $old, $new = (Get-TestSquareList), (Get-TestSquareList)
-        Sync-DhcpMapSquare $old.Squares $new.Squares | Should -BeTrue
-        [object]::ReferenceEquals($old.Squares[14].Row, $new.Leases[0]) | Should -BeTrue
-        $old.Squares[20].Row | Should -BeNullOrEmpty
-    }
-
-    It 'Draws new ones for <Case>, and leaves the old rows alone' -ForEach @(
+    It 'Makes the squares drawn say what new ones do, <Case>' -ForEach @(
+        @{ Case = 'the same'; Change = {} }
         @{ Case = 'a name that changed'; Change = { $new.Squares = (Get-TestSquareList 'ORD-40').Squares } }
         @{ Case = 'a state that changed'; Change = { $new.Squares[14].State = 'Expired' } }
-        @{ Case = 'another number of squares'; Change = { $new.Squares = $new.Squares[0..127] } }
+        @{ Case = 'a lease that went away'; Change = { $new.Squares[14] = [DhcpMapSquare]@{ Number = $new.Squares[14].Number; Address = '10.0.1.14'; State = 'Free'; Spoken = '10.0.1.14, Libre' } } }
+        @{ Case = 'the addresses of another scope'; Change = { foreach ($square in $new.Squares) { $square.Number += 256; $square.Address = $square.Address.Replace('10.0.1.', '10.0.2.'); $square.Spoken = $square.Spoken.Replace('10.0.1.', '10.0.2.') } } }
     ) {
         $old, $new = (Get-TestSquareList), (Get-TestSquareList)
         . $Change
-        Sync-DhcpMapSquare $old.Squares $new.Squares | Should -BeFalse
+        $kept = @($old.Squares)
+        # Not laid out: there's no container to draw again.
+        $list = [System.Windows.Controls.ListBox]@{ ItemsSource = $old.Squares }
+        Sync-DhcpMapSquare $list $old.Squares $new.Squares | Should -BeTrue
+        $wrong = for ($i = 0; $i -lt 256; $i++) {
+            if (-not [object]::ReferenceEquals($list.Items[$i], $kept[$i])) { "$i isn't the one drawn" }
+            foreach ($name in 'Number', 'Address', 'State', 'Spoken') { if ($kept[$i].$name -cne $new.Squares[$i].$name) { "$i $name" } }
+            if (-not [object]::ReferenceEquals($kept[$i].Row, $new.Squares[$i].Row)) { "$i Row" }
+        }
+        $wrong | Should -BeNullOrEmpty
+    }
+
+    It 'Leaves the squares drawn as they are for <Case>' -ForEach @(
+        @{ Case = 'another number of them'; Change = { $new.Squares = $new.Squares[0..127] } }
+        @{ Case = 'another text of the one under the mouse, whose tooltip may be open'; Change = { $new.Squares = (Get-TestSquareList 'ORD-40').Squares; Mock Get-DhcpMapPointed { $old.Squares[14] } } }
+    ) {
+        $old, $new = (Get-TestSquareList), (Get-TestSquareList)
+        . $Change
+        $list = [System.Windows.Controls.ListBox]@{ ItemsSource = $old.Squares }
+        Sync-DhcpMapSquare $list $old.Squares $new.Squares | Should -BeFalse
+        $old.Squares[14].Spoken | Should -BeExactly '10.0.1.14, ORD-04, Actif'
         [object]::ReferenceEquals($old.Squares[15].Row, $old.Leases[1]) | Should -BeTrue
     }
 
-    It 'Has nothing to keep the first time' { Sync-DhcpMapSquare $null (Get-TestSquareList).Squares | Should -BeFalse }
+    It 'Changes the others while the one under the mouse says the same' {
+        $old, $new = (Get-TestSquareList), (Get-TestSquareList 'ORD-40')
+        Mock Get-DhcpMapPointed { $old.Squares[20] }
+        Sync-DhcpMapSquare ([System.Windows.Controls.ListBox]@{ ItemsSource = $old.Squares }) $old.Squares $new.Squares | Should -BeTrue
+        $old.Squares[14].Spoken | Should -BeExactly '10.0.1.14, ORD-40, Actif'
+    }
+
+    It 'Has nothing to keep the first time' { Sync-DhcpMapSquare ([System.Windows.Controls.ListBox]::new()) $null (Get-TestSquareList).Squares | Should -BeFalse }
 }
 
 Describe 'The size of the squares' {

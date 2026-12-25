@@ -82,9 +82,10 @@ BeforeAll {
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.ScopeIndex = $null; $page.Merged = @{}; $page.RailDrawn = $null; $page.RailSpare = $null; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
-        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false
+        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false; $page.MapFocused = $false
         foreach ($timer in $page.ViewTimer, $page.ScopeTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
         $page.ClockTurn = 0
+        $page.ClockLeft = @()
         if ($page.Root) {
             $page.Root.FindName('dhcp_query').Clear()
             $page.Root.FindName('dhcp_filter').Clear()
@@ -3693,14 +3694,14 @@ Describe 'The page end to end, on the fake servers' {
         Wait-DhcpPage
     }
 
-    It 'Filters a long list after a pause: 1,000 rows or more wait for the filter''s timer' {
-        $env:REPERE_FAKEAD_DHCP_LEASES = '1500'
+    It 'Filters a long list after a pause: 3,000 rows or more wait for the filter''s timer' {
+        $env:REPERE_FAKEAD_DHCP_LEASES = '3000'
         Enter-DhcpPage
         Wait-DhcpPage
         Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
         Wait-DhcpPage
         $all = @($script:DhcpPage.Leases.Rows).Count
-        $all | Should -Be 1500
+        $all | Should -Be 3000
         $script:Root.FindName('dhcp_filter').Text = 'poste-0001'
         $script:DhcpPage.FilterTimer.IsEnabled | Should -BeTrue -Because 'a long list is not filtered at each key'
         @($script:DhcpPage.Leases.View).Count | Should -Be $all -Because 'not yet'
@@ -3716,9 +3717,25 @@ Describe 'The page end to end, on the fake servers' {
         $kept | Should -Contain 'POSTE-00010'
         @($kept | Where-Object { $_ -notmatch 'poste-0001' }).Count | Should -Be 0
         $kept.Count | Should -BeLessThan 11
-        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux sur 1\D?500 · Grand site · lu '
+        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux sur 3\D?000 · Grand site · lu '
         $script:Root.FindName('dhcp_filter').Text = ''
         $script:DhcpPage.FilterTimer.Stop()
+    }
+
+    It 'Filters fewer than 3,000 rows at each key' {
+        $env:REPERE_FAKEAD_DHCP_LEASES = '2999'
+        Enter-DhcpPage
+        Wait-DhcpPage
+        Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
+        Wait-DhcpPage
+        @($script:DhcpPage.Leases.Rows).Count | Should -Be 2999
+        $script:Root.FindName('dhcp_filter').Text = 'poste-0001'
+        $script:DhcpPage.FilterTimer.IsEnabled | Should -BeFalse
+        $kept = @($script:DhcpPage.Leases.View | ForEach-Object Name)
+        $kept | Should -Contain 'POSTE-00010'
+        $kept.Count | Should -BeLessThan 11
+        $script:Root.FindName('dhcp_filter').Text = ''
+        @($script:DhcpPage.Leases.View).Count | Should -Be 2999
     }
 
     It 'Exports the reservations: named after the scope, with their own columns' {
@@ -4840,7 +4857,7 @@ Describe 'The page end to end, on the fake servers' {
             @{ When = 'still to be applied'; Apply = $false }
             @{ When = 'applied'; Apply = $true }
         ) {
-            $env:REPERE_FAKEAD_DHCP_LEASES = '1500'
+            $env:REPERE_FAKEAD_DHCP_LEASES = '3000'
             Invoke-DhcpRefresh
             Wait-DhcpPage
             Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
@@ -4857,7 +4874,7 @@ Describe 'The page end to end, on the fake servers' {
             Set-TestSearch $address
             $script:Root.FindName('dhcp_filter').Text | Should -BeExactly ''
             $page.FilterTimer.IsEnabled | Should -BeFalse -Because 'applied at once'
-            @($page.Leases.View).Count | Should -Be 1500
+            @($page.Leases.View).Count | Should -Be 3000
             Get-TestSelected | Should -Be $address
         }
 
@@ -4963,6 +4980,44 @@ Describe 'The page end to end, on the fake servers' {
             }
             function Get-TestBlockShown { if (Test-DhcpMapOpen) { (Get-TestSquares)[0].Address } else { 'tiles' } }
             function Get-TestContainer([int]$Index) { $script:Root.FindName('dhcp_map_blocks').ItemContainerGenerator.ContainerFromIndex($Index) }
+            function Get-TestSquareContainer([int]$Index) { $script:Root.FindName('dhcp_map_cells').ItemContainerGenerator.ContainerFromIndex($Index) }
+            function Get-TestDrawn {
+                # Each square as it's drawn: what it is, what its container says, and how it looks.
+                Set-TestLayout
+                $list = $script:Root.FindName('dhcp_map_cells')
+                for ($i = 0; $i -lt $list.Items.Count; $i++) {
+                    $item = $list.Items[$i]
+                    $container = Get-TestSquareContainer $i
+                    $square = Get-TestElement $container 'Square'
+                    $mark = Get-TestElement $container 'Mark'
+                    @($item.Number, $item.Address, $item.State, $item.Spoken, $(if ($item.Row) { $item.Row.Name }), $container.ToolTip, [System.Windows.Automation.AutomationProperties]::GetName($container), $container.IsSelected,
+                        $container.ActualWidth, $square.Background, $square.BorderBrush, $square.BorderThickness, $mark.Visibility, $mark.Data, $mark.Stroke, $mark.StrokeThickness) -join '|'
+                }
+            }
+            function Reset-TestMap {
+                # The map drawn anew, with new squares and the same one chosen.
+                $at = $script:DhcpPage.MapAt
+                $script:DhcpPage.Map = $null
+                $script:Root.FindName('dhcp_map_cells').ItemsSource = $null
+                $script:DhcpPage.MapAt = $at
+                Update-DhcpMap
+            }
+            function Set-TestLeases([scriptblock]$Change) {
+                # The scope shown read again, its leases copied and passed through $Change.
+                $before = Get-DhcpScopeRead (Get-DhcpSelectedScope)
+                $read = New-TestScopeRead $before.Server $before.ScopeId @($before.Leases | ForEach-Object { $_.PSObject.Copy() } | ForEach-Object $Change) $before.Reservations
+                Set-DhcpScopeCache $read
+                $script:DhcpPage.ReadVersion++
+                Update-DhcpView
+            }
+            function Set-TestBrush([string]$Shade) {
+                # The theme's colors a square is drawn with, each its own.
+                $i = 0
+                foreach ($name in 'Accent', 'SuccessText', 'WarnText', 'Surface', 'Control', 'ControlPressed', 'Faint', 'BorderStrong') {
+                    $i++
+                    $script:Root.Resources["R.$name"] = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString("#$Shade$($i)0"))
+                }
+            }
             function Get-TestElement($Element, [string]$Name) {
                 # An element of a template, by its name, in the tree of $Element.
                 if ($Element -is [System.Windows.FrameworkElement] -and $Element.Name -eq $Name) { return $Element }
@@ -5165,6 +5220,112 @@ Describe 'The page end to end, on the fake servers' {
             $script:DhcpPage.MapAt | Should -BeNullOrEmpty
             $script:Root.FindName('dhcp_map_cells').SelectedItem | Should -BeNullOrEmpty
             Get-TestAbove | Should -Match '^Plus longue plage libre : 10\.0\.8\.'
+        }
+
+        Context 'Squares changed in place' {
+            BeforeEach {
+                Set-TestBrush '1020'
+                Show-TestAddress
+                Set-TestLayout
+            }
+            AfterEach { foreach ($key in @($script:Root.Resources.Keys | Where-Object { $_ -like 'R.*' })) { $script:Root.Resources.Remove($key) } }
+
+            It 'After F5, in <Case>, the squares and the choice stay, and all of it is as if drawn anew' -ForEach @(
+                @{ Case = 'sight'; Before = {}; After = {} }
+                @{ Case = 'another theme since'; Before = {}; After = { Set-TestBrush 'A0B0' } }
+                @{ Case = 'a window made narrower since'; Before = {}; After = { Set-TestLayout 800; Set-TestLayout } }
+                @{ Case = 'a map hidden by Baux'; Before = { Set-DhcpMode 'Leases' }; After = { Set-DhcpMode 'Addresses' } }
+            ) {
+                $came = (Get-TestSquares)[17].Row
+                Set-TestLeases { if ($_.IPAddress -ne '10.0.1.17') { $_ } }
+                (Get-TestSquares)[17].State | Should -BeExactly 'Free'
+                Select-TestSquare '10.0.1.14'
+                $containers = @(foreach ($i in 0..255) { Get-TestSquareContainer $i })
+                . $Before
+                # A lease that ends, one renamed, one gone and one that wasn't there.
+                Set-TestLeases {
+                    if ($_.IPAddress -eq '10.0.1.14') { $_.State = 'Expired'; $_.StateText = 'Expiré'; $_; $came }
+                    elseif ($_.IPAddress -eq '10.0.1.15') { $_.Name = 'NEUF'; $_ }
+                    elseif ($_.IPAddress -ne '10.0.1.16') { $_ }
+                }
+                . $After
+                $drawn = Get-TestDrawn
+                $same = @(foreach ($i in 0..255) { if ([object]::ReferenceEquals((Get-TestSquareContainer $i), $containers[$i])) { $i } }).Count
+                $same | Should -Be 256
+                $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '10.0.1.14'
+                Get-TestAbove | Should -Match '^10\.0\.1\.14 : dernier bail, ORD-04 · Expiré '
+                @(foreach ($i in 14, 15, 16, 17) { (Get-TestSquareContainer $i).ToolTip }) | Should -Be @((Get-TestSquares)[14, 15, 16, 17].Spoken)
+                (Get-TestSquares)[15].Spoken | Should -BeLike '10.0.1.15, NEUF, *'
+                (Get-TestSquares)[16].Spoken | Should -BeExactly '10.0.1.16, Libre'
+                [object]::ReferenceEquals((Get-TestSquares)[17].Row, $came) | Should -BeTrue
+                Reset-TestMap
+                [object]::ReferenceEquals((Get-TestSquareContainer 14), $containers[14]) | Should -BeFalse -Because 'drawn anew, to compare'
+                Compare-Object $drawn (Get-TestDrawn) | Should -BeNullOrEmpty
+            }
+
+            It 'Changes squares that aren''t laid out yet' {
+                Reset-TestMap
+                $items = $script:DhcpPage.Map.Items
+                [System.Windows.Media.VisualTreeHelper]::GetChildrenCount((Get-TestSquareContainer 14)) | Should -Be 0 -Because 'its template isn''t there yet'
+                Set-TestLeases { if ($_.IPAddress -eq '10.0.1.14') { $_.Name = 'NEUF' }; $_ }
+                [object]::ReferenceEquals($script:DhcpPage.Map.Items, $items) | Should -BeTrue
+                $drawn = Get-TestDrawn
+                $drawn[14] | Should -BeLike '*|10.0.1.14, NEUF, Actif|NEUF|10.0.1.14, NEUF, Actif|10.0.1.14, NEUF, Actif|*'
+                Reset-TestMap
+                Compare-Object $drawn (Get-TestDrawn) | Should -BeNullOrEmpty
+            }
+
+            It 'Another scope as large takes them with nothing chosen, from the top, and no address of it is taken for a choice' {
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+                Wait-DhcpPage
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+                Wait-DhcpPage
+                Set-TestLayout 1090 300
+                Select-TestSquare '10.0.1.200'
+                $scroll = $script:Root.FindName('dhcp_map_scroll')
+                $scroll.ScrollToVerticalOffset(30)
+                $script:Root.UpdateLayout()
+                $scroll.VerticalOffset | Should -Be 30
+                $containers = @(foreach ($i in 0..255) { Get-TestSquareContainer $i })
+                $said = [System.Collections.Generic.List[string]]::new()
+                $note = { $said.Add("$($script:DhcpPage.MapAt)") }.GetNewClosure()
+                $list = $script:Root.FindName('dhcp_map_cells')
+                $script:DhcpPage.MapAnswered = $false
+                $list.Add_SelectionChanged($note)
+                try { Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0' }
+                finally { $list.Remove_SelectionChanged($note) }
+                $said | Should -Be @('') -Because 'the choice ends once, and none is made'
+                $script:DhcpPage.MapAnswered | Should -BeFalse
+                $script:DhcpPage.MapAt | Should -BeNullOrEmpty
+                $list.SelectedIndex | Should -Be -1
+                $script:Root.UpdateLayout()
+                $scroll.VerticalOffset | Should -Be 0
+                [object]::ReferenceEquals((Get-TestSquareContainer 200), $containers[200]) | Should -BeTrue
+                Get-TestAbove | Should -Match '^Plus longue plage libre : 10\.0\.8\.'
+                $drawn = Get-TestDrawn
+                $drawn[200] | Should -BeLike '*|10.0.8.200|*'
+                Reset-TestMap
+                Compare-Object $drawn (Get-TestDrawn) | Should -BeNullOrEmpty
+            }
+
+            It 'Another scope takes new squares once these have had the keys, which Tab would bring back to the last one' {
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+                Wait-DhcpPage
+                Set-TestLayout
+                $container = Get-TestSquareContainer 200
+                # As WPF says it, which the tests can't have it do.
+                $given = [System.Windows.Input.KeyboardFocusChangedEventArgs]::new([System.Windows.Input.Keyboard]::PrimaryDevice, 0, $null, $container)
+                $given.RoutedEvent = [System.Windows.Input.Keyboard]::GotKeyboardFocusEvent
+                $container.RaiseEvent($given)
+                $script:DhcpPage.MapFocused | Should -BeTrue
+                Set-TestLeases { if ($_.IPAddress -eq '10.0.8.20') { $_.Name = 'NEUF' }; $_ }
+                [object]::ReferenceEquals((Get-TestSquareContainer 200), $container) | Should -BeTrue -Because 'the same scope read again leaves the keys there'
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+                Set-TestLayout
+                (Get-TestSquares).Count | Should -Be 256
+                [object]::ReferenceEquals((Get-TestSquareContainer 200), $container) | Should -BeFalse
+                $script:DhcpPage.MapFocused | Should -BeFalse
+            }
         }
 
         It 'Keeps a square chosen whose lease went away, and says what it is now' {
@@ -5493,16 +5654,28 @@ Describe 'The page end to end, on the fake servers' {
             Should -Invoke Set-DhcpMapFocus
         }
 
-        It 'Keeps the tile chosen after F5, with the keys on it, and works out new tiles' {
+        It 'Keeps the tile chosen after F5, with the keys on it, and works out new tiles when <Case>' -ForEach @(
+            @{ Case = 'a /24 has another count'; Leases = 1501; New = $true }
+            @{ Case = 'none has, to keep those drawn'; Leases = 1500; New = $false }
+        ) {
             Show-TestGrandSite 1500
             Set-TestLayout
             $script:Root.FindName('dhcp_map_blocks').SelectedIndex = 42
             $tiles = $script:DhcpPage.Map.Tiles
             Mock Test-DhcpMapKeys { $true }
             Mock Set-DhcpMapFocus {}
+            $read = $script:DhcpPage.Map.Read
+            $taken = @($tiles | ForEach-Object Taken)
+            $env:REPERE_FAKEAD_DHCP_LEASES = "$Leases"
             Invoke-DhcpScopeRefresh
             Wait-DhcpPage
-            [object]::ReferenceEquals($script:DhcpPage.Map.Tiles, $tiles) | Should -BeFalse -Because 'read again'
+            [object]::ReferenceEquals($script:DhcpPage.Map.Read, $read) | Should -BeFalse -Because 'read again'
+            [object]::ReferenceEquals($script:DhcpPage.Map.Tiles, $tiles) | Should -Be (-not $New)
+            # The last lease is in the sixth /24.
+            $taken[5] += $Leases - 1500
+            @(Get-TestTiles | ForEach-Object Taken) | Should -Be $taken
+            @(Get-DhcpMapTile $script:DhcpPage.Map.Model | ForEach-Object { $_ } | ForEach-Object Taken) | Should -Be $taken
+            (Get-TestContainer 5).ToolTip | Should -BeExactly (Get-TestTiles)[5].Spoken
             Get-TestBlockShown | Should -BeExactly 'tiles'
             $script:Root.FindName('dhcp_map_blocks').SelectedItem.Label | Should -BeExactly '172.21.42.x'
             $script:DhcpPage.MapTile | Should -Be (ConvertTo-DhcpAddressNumber '172.21.42.0')
@@ -6079,8 +6252,52 @@ Describe 'The page end to end, on the fake servers' {
                 $script:Root.UpdateLayout()
                 [object]::ReferenceEquals((Get-TestExpireText '10.0.1.14'), $selected) | Should -BeTrue
                 [object]::ReferenceEquals((Get-TestExpireText '10.0.1.15'), $next) | Should -BeFalse
+                $selected.Text | Should -BeExactly 'dans 14 h'
             }
             finally { $state.Block = $null }
+            # Drawn once it's left, though its text is the same as at the call before.
+            $next = Get-TestExpireText '10.0.1.15'
+            Update-DhcpClock $row.Expires.AddMinutes(5)
+            $script:Root.UpdateLayout()
+            (Get-TestExpireText '10.0.1.14').Text | Should -BeExactly 'il y a 5 min'
+            [object]::ReferenceEquals((Get-TestExpireText '10.0.1.15'), $next) | Should -BeTrue -Because 'nothing of it changed'
+            $script:DhcpPage.ClockLeft | Should -BeNullOrEmpty
+        }
+
+        It 'Draws the cell of a lease that is past now, in its color, even when its text stays' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Show-TestGrid
+            $row = Get-TestLease '10.0.1.14'
+            $later = $row.Expires.AddMinutes(5)
+            Update-DhcpClock $later
+            # As if it had been drawn before its end, with the same text.
+            $row.Late = $false
+            Update-DhcpExpiryCell @($row)
+            $script:Root.UpdateLayout()
+            (Get-TestExpireText '10.0.1.14').Foreground.Color | Should -Not -Be $script:Amber.Color
+            Update-DhcpClock $later
+            $script:Root.UpdateLayout()
+            $drawn = Get-TestExpireText '10.0.1.14'
+            $drawn.Text | Should -BeExactly 'il y a 5 min'
+            $drawn.Foreground.Color | Should -Be $script:Amber.Color
+        }
+
+        It 'Shows the texts of now in a column hidden while they changed' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Show-TestGrid
+            $row = Get-TestLease '10.0.1.14'
+            $column = @($script:Root.FindName('dhcp_grid').Columns | Where-Object SortMemberPath -EQ 'Expires')[0]
+            $column.Visibility = 'Collapsed'
+            try {
+                $script:Root.UpdateLayout()
+                Update-DhcpClock $row.Expires.AddMinutes(5)
+                $script:Root.UpdateLayout()
+            }
+            finally { $column.Visibility = 'Visible' }
+            $script:Root.UpdateLayout()
+            foreach ($address in '10.0.1.14', '10.0.1.15') { (Get-TestExpireText $address).Text | Should -BeExactly (Get-TestLease $address).ExpiresText }
         }
 
         It 'Says how long ago the scope and the servers were read, the date and the time in the tooltips' {

@@ -99,6 +99,8 @@ $script:DhcpSubnets = [System.Runtime.CompilerServices.ConditionalWeakTable[obje
     [bool]$Never
     [string]$LookupName
     [string]$Text
+    # Its address as a number, for the map (Get-DhcpAddressMap); 0 when it isn't an IPv4 one.
+    [long]$Number
 }
 # The class itself, for the reads' runspaces (Get-DhcpReadVariable), which don't know it by its name.
 $script:DhcpLeaseRowType = [DhcpLeaseRow]
@@ -577,11 +579,12 @@ function Format-DhcpAge([datetime]$At, [datetime]$Now = [datetime]::Now) {
 function Update-DhcpExpiry([object[]]$Rows, [datetime]$Now = [datetime]::Now) {
     # The leases' rows as of $Now: what the Expire column says (ExpiresText) and whether it's past (Late), worked out again
     # for those that changed, which are given back. A lease's State stays as it was read: only a read changes it.
-    # Format-DhcpExpiry is called once per minute apart (under a day) or per calendar day (over), which is all its text
-    # depends on: 65,000 rows in 0.1 s, not 0.9.
+    # Format-DhcpExpiry is called once per minute apart (under an hour), per hour (under a day) or per calendar day (over),
+    # which is all its text depends on: 65,000 rows in 0.1 s, not 0.9.
     $texts = @{}
     # In ticks: numbers, as a text made for each row would take as long as the rest.
     $minute = 600000000
+    $hour = 36000000000
     $day = 864000000000
     $from = $Now.Ticks
     foreach ($row in $Rows) {
@@ -590,9 +593,13 @@ function Update-DhcpExpiry([object[]]$Rows, [datetime]$Now = [datetime]::Now) {
         $at = $when.Ticks
         $apart = $at - $from
         $late = $apart -lt 0
-        # The whole minutes apart, less 1 when past, as « il y a 1 min » isn't « dans 1 min »; from a day on, the midnight
-        # that ends its day, a bigger number than any of those.
-        $key = if ($apart -ge $day -or $apart -le -$day) { $at - $at % $day + $day } elseif ($late) { $apart - $apart % $minute - 1 } else { $apart - $apart % $minute }
+        # The whole minutes or hours apart, less 1 when past, as « il y a 1 min » isn't « dans 1 min »; from a day on, the
+        # midnight that ends its day, a bigger number than any of those.
+        if ($apart -ge $day -or $apart -le -$day) { $key = $at - $at % $day + $day }
+        else {
+            $step = if ($apart -ge $hour -or $apart -le -$hour) { $hour } else { $minute }
+            $key = $apart - $apart % $step - [int]$late
+        }
         $text = $texts[$key]
         if ($null -eq $text) { $text = $texts[$key] = Format-DhcpExpiry $when $Now }
         if ($row.ExpiresText -cne $text -or $row.Late -ne $late) { $row.ExpiresText = $text; $row.Late = $late; $row }
@@ -896,6 +903,12 @@ function ConvertTo-DhcpLeaseRowList {
         $row.Never = $null -eq $expires
         $row.LookupName = $lookup
         $row.Text = $texts[$i]
+        if ($each.IPAddress -is [System.Net.IPAddress] -and $each.IPAddress.AddressFamily -eq $ipv4) {
+            # Its four bytes the other way round, the first being the lowest of Address: a property, where a method called
+            # for each of 65,000 leases takes longer.
+            $bytes = $each.IPAddress.Address
+            $row.Number = (($bytes -band 0xFF) -shl 24) -bor (($bytes -band 0xFF00) -shl 8) -bor (($bytes -shr 8) -band 0xFF00) -bor ($bytes -shr 24)
+        }
         $row
     }
 }
