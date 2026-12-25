@@ -273,41 +273,33 @@ function Test-UserNotFound($Exception) {
     $Exception.GetType().Name -eq 'ADIdentityNotFoundException' -or "$($Exception.Message)" -match '^Cannot find an object with identity'
 }
 
-function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]$Folder) {
+function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]$Folder, $Gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)) {
     # On a search runspace. The account is refused again for what Read-UserRemoval would have skipped, whatever its row
     # said; without its record saved, nothing is deleted. When AD refuses it for the objects it holds, those are removed
     # first. Without $Self, it can't say which account is its own: refused. Children: how many objects it held.
-    # Unconfirmed: why $Server couldn't say it's gone.
+    # Unconfirmed: why $Server couldn't say it's gone. $Gone: the DNs of the objects removed, for the caller to say when
+    # the rest fails.
     if (-not $script:Self) { throw (Tr 'impossible de savoir quel compte ouvre Repère, non supprimé') }
     $user = Get-ADUser -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop
     $why = Get-UserRemovalRefusal $user (Get-DomainOfDN $DistinguishedName)
     if ($why) { throw ((Tr '{0}, non supprimé') -f $why) }
     $record = try { Save-UserRemovalRecord $user $Server $Folder } catch { throw ((Tr 'fiche non enregistrée, non supprimé : {0}') -f $_.Exception.Message) }
-    $children = 0
     try {
         try { Remove-ADUser -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop }
         catch {
             if (-not (Test-GroupRefusal $_.Exception $script:UserNotLeaf)) { throw }
             $held = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop)
-            $gone = 0
             foreach ($child in $held) {
                 try { Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Recursive -Confirm:$false -ErrorAction Stop }
-                catch {
-                    # Said, or the report would read as if nothing changed.
-                    $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé (1 objet enfant déjà supprimé) : {1}" }
-                            elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé ({2} objets enfants déjà supprimés) : {1}" }
-                            else { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé : {1}" }
-                    throw ($text -f $child.Name, $_.Exception.Message, $gone)
-                }
-                $gone++
+                catch { throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé : {1}") -f $child.Name, $_.Exception.Message) }
+                $null = $Gone.Add([string]$child.DistinguishedName)
             }
-            $children = $held.Count
             Remove-ADUser -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
         }
     }
     catch {
-        # No record of a delete that wasn't made.
-        Remove-Item -LiteralPath $record -ErrorAction Ignore
+        # No record of a delete that wasn't made, not even in part.
+        if (-not $Gone.Count) { Remove-Item -LiteralPath $record -ErrorAction Ignore }
         throw
     }
     $unconfirmed = $null
@@ -321,7 +313,7 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
     catch {
         if (-not (Test-UserNotFound $_.Exception)) { $unconfirmed = (Tr 'supprimé, mais {0} ne le confirme pas : {1}') -f $Server, (ConvertTo-FrenchError $_.Exception.Message) }
     }
-    @{ Children = $children; Record = $record; Unconfirmed = $unconfirmed }
+    @{ Children = $Gone.Count; Record = $record; Unconfirmed = $unconfirmed }
 }
 
 function Invoke-UserRemoval($Rows, [string]$Folder) {
@@ -330,12 +322,20 @@ function Invoke-UserRemoval($Rows, [string]$Folder) {
     $Rows = @($Rows)
     for ($i = 0; $i -lt $Rows.Count; $i++) {
         $row = $Rows[$i]
+        # Kept from the first DC to the one tried after it.
+        $gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $result = try {
             $done = @{}
-            $null = Invoke-UserChange $row.Domain { param($at) $done.Result = Remove-UserFromAD $row.DistinguishedName $at $Folder }
+            $null = Invoke-UserChange $row.Domain { param($at) $done.Result = Remove-UserFromAD $row.DistinguishedName $at $Folder $gone }
             @{ Problem = $null; Children = $done.Result.Children; Record = $done.Result.Record; Unconfirmed = $done.Result.Unconfirmed }
         }
-        catch { @{ Problem = $_.Exception.Message } }
+        catch {
+            # The objects removed stay removed: the report must not read as if nothing changed.
+            $format = if ($gone.Count -eq 1) { Tr '{0} (1 objet enfant déjà supprimé, fiche conservée)' }
+                      elseif ($gone.Count) { Tr '{0} ({1} objets enfants déjà supprimés, fiche conservée)' }
+                      else { '{0}' }
+            @{ Problem = $format -f $_.Exception.Message, $gone.Count }
+        }
         Add-WriteProgress $i $result
     }
     Remove-OldUserRemovalRecord $Folder

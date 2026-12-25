@@ -81,9 +81,10 @@ function ConvertTo-ReadComputer($Computers) {
 # By its error code, since its text is in Windows' language (Test-GroupRefusal).
 $script:ComputerNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213 }
 
-function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
+function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server, $Gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)) {
     # The computer first: one that AD refuses for any other reason than the objects it holds keeps everything. Those are
-    # then removed one at a time, then the computer. Returns how many it held.
+    # then removed one at a time, then the computer. Returns how many it held. $Gone: the DNs of those removed, for the
+    # caller to say when the rest fails.
 
     # Checked before anything is removed: the objects under a protected computer or a domain controller would go first,
     # even if AD then refused to delete it. This computer is known by its account's name, since its CN may differ, or
@@ -111,22 +112,17 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
     # BitLocker's keys last: a child that can't be deleted then leaves them where they are.
     $children = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop |
         Sort-Object { @($_.ObjectClass)[-1] -eq 'msFVE-RecoveryInformation' })
-    $gone = 0
     foreach ($child in $children) {
         try {
             Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Confirm:$false -ErrorAction Stop
         }
         catch {
-            # The objects removed before it stay removed: the report must not read as if nothing changed.
-            $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé (1 objet enfant déjà supprimé) : {1}" }
-                    elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé ({2} objets enfants déjà supprimés) : {1}" }
-                    else { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}" }
-            throw ($text -f $child.Name, $_.Exception.Message, $gone)
+            throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}") -f $child.Name, $_.Exception.Message)
         }
-        $gone++
+        $null = $Gone.Add([string]$child.DistinguishedName)
     }
     Remove-ADComputer -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
-    $children.Count
+    $Gone.Count
 }
 
 function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$NoPassword) {
@@ -1259,6 +1255,8 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
     # the DC stops answering before the end.
     $index = 0
     @{ Results = @(foreach ($computer in $Computers) {
+        # Kept from the first DC to the one tried after it.
+        $gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $change = {
             param([string]$At)
             switch ($Action) {
@@ -1276,7 +1274,7 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
                     $null = Move-ADObject -Server $At -Identity $computer.DistinguishedName -TargetPath $Value -ErrorAction Stop
                     0
                 }
-                'Remove' { Remove-ComputerFromAD $computer.DistinguishedName $At }
+                'Remove' { Remove-ComputerFromAD $computer.DistinguishedName $At $gone }
             }
         }
         $result = try {
@@ -1288,7 +1286,11 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
                         }
             @{ Problem = $null; Children = [int]$children }
         }
-        catch { @{ Problem = $_.Exception.Message; Children = 0 } }
+        catch {
+            # The objects removed stay removed: the report must not read as if nothing changed.
+            $format = if ($gone.Count -eq 1) { Tr '{0} (1 objet enfant déjà supprimé)' } elseif ($gone.Count) { Tr '{0} ({1} objets enfants déjà supprimés)' } else { '{0}' }
+            @{ Problem = $format -f $_.Exception.Message, $gone.Count; Children = 0 }
+        }
         Add-WriteProgress $index $result
         $index++
         $result

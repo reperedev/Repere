@@ -377,15 +377,15 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
         Should -Invoke Remove-ADUser -Times 2 -Exactly
     }
 
-    It 'Says how many of the objects it holds were removed before one that couldn''t be: they stay removed' {
+    It 'Keeps the record when objects it holds were removed before one that couldn''t be: they stay removed' {
         Mock Get-ADObject {
             'A', 'B', 'C' | ForEach-Object { [pscustomobject]@{ Name = $_; DistinguishedName = "CN=$_,CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local" } }
         } -ParameterFilter { $SearchBase }
         Mock Remove-ADObject { if ($Identity -like 'CN=C,*') { throw [System.Exception]::new('Access is denied') } }
         { Remove-UserFromAD 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } |
-            Should -Throw "impossible de supprimer l'objet C qu'il contient, non supprimé (2 objets enfants déjà supprimés) : Access is denied"
+            Should -Throw "impossible de supprimer l'objet C qu'il contient, non supprimé : Access is denied"
         Should -Invoke Remove-ADObject -Times 3 -Exactly
-        @(Get-ChildItem -LiteralPath $script:Folder -ErrorAction Ignore) | Should -BeNullOrEmpty
+        @(Get-ChildItem -LiteralPath $script:Folder) | Should -HaveCount 1
     }
 
     It 'Refuses again, on that DC, what Read-UserRemoval would have skipped, and removes nothing: <Login>' -TestCases @(
@@ -457,6 +457,36 @@ Describe 'Invoke-UserRemoval: each account in its domain, one failure not stoppi
         $script:WriteProgress[1].Record | Should -Exist
         $script:WriteProgress[2].Problem | Should -BeNullOrEmpty
         @(Get-Logged 'Remove-ADUser' | ForEach-Object Server) | Should -Be @('dc1.demo.local', 'dc1.demo.local', 'dc1.nord.demo.local')
+    }
+
+    It 'Says how many objects are gone, and that the record is kept, when the account itself then can''t be deleted' {
+        $folder = Join-Path $TestDrive 'fiches-partielles'
+        $script:Tried = 0
+        Mock Remove-ADUser {
+            if (++$script:Tried -eq 1) { throw [System.Exception]::new('The directory service can perform the requested operation only on a leaf object') }
+            throw [System.Exception]::new('Access is denied')
+        }
+        Invoke-UserRemoval @((Get-TestRow 'jbertrand'), (Get-TestRow 'lperrin')) $folder
+        $script:WriteProgress[0].Problem | Should -BeExactly 'Access is denied (1 objet enfant déjà supprimé, fiche conservée)'
+        # Counted for each account: nothing of this one is gone, its record neither kept nor said to be.
+        $script:WriteProgress[1].Problem | Should -BeExactly 'Access is denied'
+        @(Get-ChildItem -LiteralPath $folder).Name | Should -BeLike '*_jbertrand_demo.local.json'
+    }
+
+    It 'Still tries another DC when the first stops answering before the last delete, and says what the first removed if that fails too' {
+        $folder = Join-Path $TestDrive 'fiches-dc'
+        $script:Tried = 0
+        Mock Remove-ADUser {
+            if (++$script:Tried -eq 1) { throw [System.Exception]::new('The directory service can perform the requested operation only on a leaf object') }
+            if ($Server -eq 'dc1.demo.local') { throw [System.Exception]::new('Unable to contact the server.') }
+            throw [System.Exception]::new('Access is denied')
+        }
+        Invoke-UserRemoval @(Get-TestRow 'jbertrand') $folder
+        Should -Invoke Remove-ADUser -Times 1 -Exactly -ParameterFilter { $Server -ne 'dc1.demo.local' }
+        $script:WriteProgress[0].Problem | Should -BeExactly 'Access is denied (1 objet enfant déjà supprimé, fiche conservée)'
+        # Why the PDC isn't used, as Propriétés' lockout card says it: the DC's own error alone.
+        $script:DomainCache['demo.local'].PdcProblem | Should -BeExactly 'Unable to contact the server.'
+        @(Get-ChildItem -LiteralPath $folder) | Should -Not -BeNullOrEmpty
     }
 
     It 'Then removes the records over a year old, and keeps the new one' {

@@ -99,18 +99,44 @@ Describe 'Invoke-ComputerWrite: the change, one computer at a time' {
     }
 
     It 'Says how many of the objects it held were removed before one that couldn''t be: they stay removed (<Said>)' -ForEach @(
-        @{ FailAt = 1; Said = 'ordinateur non supprimé : Access is denied' }
-        @{ FailAt = 2; Said = 'ordinateur non supprimé (1 objet enfant déjà supprimé) : Access is denied' }
-        @{ FailAt = 3; Said = 'ordinateur non supprimé (2 objets enfants déjà supprimés) : Access is denied' }
+        @{ FailAt = 1; Said = 'Access is denied' }
+        @{ FailAt = 2; Said = 'Access is denied (1 objet enfant déjà supprimé)' }
+        @{ FailAt = 3; Said = 'Access is denied (2 objets enfants déjà supprimés)' }
     ) {
         # ORD-09 holds three BitLocker keys; AD refuses to delete the one at $FailAt.
         $script:FailAt = $FailAt
         $script:Tried = 0
         Mock Remove-ADObject { if (++$script:Tried -eq $script:FailAt) { throw [System.Exception]::new('Access is denied') } }
         $computer = Get-TestComputer 'ORD-09'
-        { Remove-ComputerFromAD $computer.DistinguishedName 'demo.local' } | Should -Throw "impossible de supprimer l'objet * qu'il contient, $Said"
+        (Invoke-ComputerWrite 'Remove' @($computer)).Results[0].Problem | Should -BeLike "impossible de supprimer l'objet * qu'il contient, ordinateur non supprimé : $Said"
         Should -Invoke Remove-ADObject -Times $FailAt -Exactly
         @(Get-ADComputer -Server demo.local -Filter "Name -eq 'ORD-09'") | Should -HaveCount 1
+    }
+
+    It 'Says how many of the objects it held are gone when the computer itself then can''t be deleted' {
+        $script:Tried = 0
+        Mock Remove-ADComputer {
+            if (++$script:Tried -eq 1) { throw [System.Exception]::new('The directory service can perform the requested operation only on a leaf object') }
+            throw [System.Exception]::new('Access is denied')
+        }
+        Mock Remove-ADObject { }
+        $write = Invoke-ComputerWrite 'Remove' @((Get-TestComputer 'ORD-09'), (Get-TestComputer 'ORD-02'))
+        $write.Results[0].Problem | Should -BeExactly 'Access is denied (3 objets enfants déjà supprimés)'
+        # Counted for each computer.
+        $write.Results[1].Problem | Should -BeExactly 'Access is denied'
+    }
+
+    It 'Still tries another DC when the first stops answering before the last delete, and says what the first removed if that fails too' {
+        $script:Tried = 0
+        Mock Remove-ADComputer {
+            if (++$script:Tried -eq 1) { throw [System.Exception]::new('The directory service can perform the requested operation only on a leaf object') }
+            if ($Server -eq 'dc1.demo.local') { throw [System.Exception]::new('Unable to contact the server.') }
+            throw [System.Exception]::new('Access is denied')
+        }
+        Mock Remove-ADObject { }
+        $write = Invoke-ComputerWrite 'Remove' @(Get-TestComputer 'ORD-09') $null 'dc1.demo.local'
+        Should -Invoke Remove-ADComputer -Times 1 -Exactly -ParameterFilter { $Server -eq 'demo.local' }
+        $write.Results[0].Problem | Should -BeExactly 'Access is denied (3 objets enfants déjà supprimés)'
     }
 
     It "Doesn't delete without knowing which computer is its own" {
