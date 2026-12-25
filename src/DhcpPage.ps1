@@ -113,6 +113,8 @@ $script:DhcpReservationPage = @{
 #                          from. While they're the same, a click changes two buttons (Update-DhcpRail -Choice). Known, each
 #                          group's view by the group itself, with the Text and the Selected they're of: a group that's still
 #                          there has only what changed worked out again (Update-DhcpRailView).
+#   RailSpare              the blocks Tout actualiser took out of the rail (Get-DhcpRailSpare's), each put back when its server
+#                          gives the same scopes again; $null once every server has answered.
 #   RailFocus              what had the keys in the rail when Tout actualiser emptied it (Get-DhcpRailFocus's), until it's back in it
 #                          (Restore-DhcpRailFocus).
 #   RailPinned             the header of the server whose scopes are scrolled, held at the top of the rail (Update-DhcpRailPin).
@@ -148,7 +150,7 @@ $script:DhcpPage = @{
     Groups = @(); Merged = @{}; ScopeIndex = $null; Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
     Answer = ''; AnswerScope = ''; AnswerSince = [datetime]::MinValue; Find = $null; SelectAddress = ''; SelectTried = @(); AnswerKept = $null; AnswerSaid = ''
     Queue = $null; Epoch = 0; Plan = @{}; Refreshing = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false; RowScope = @{}
-    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailDrawn = $null; ScopeWords = $null; ScopeTemplate = $null
+    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailDrawn = $null; RailSpare = $null; ScopeWords = $null; ScopeTemplate = $null
     SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; ScopeTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
     SplitterFocus = $null
     Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapKeys = $false; MapScope = ''; MapAnswered = $false
@@ -1171,6 +1173,8 @@ function Complete-DhcpList($List) {
     $page.ListProblem = $List.Problem
     $page.Servers = @($List.Servers)
     $page.NoFqdn = @(if ($List.PSObject.Properties['NoFqdn']) { $List.NoFqdn })
+    # No server to come back to the rail.
+    if ($List.Problem -or -not $page.Servers.Count) { $page.RailSpare = $null }
     Update-DhcpGroup
     Update-DhcpWork
     Update-DhcpView
@@ -1851,6 +1855,47 @@ function Update-DhcpRailView {
     $View.Shown = $found
 }
 
+function Get-DhcpRailLook {
+    # What the rail's look is made from besides its groups: the language, the theme's colors, the font and the density.
+    $root = $script:DhcpPage.Root
+    (Get-TextCulture).Name
+    foreach ($name in 'R.Surface', 'R.Text', 'R.Accent', 'R.FontFamily', 'R.FontWeight', 'R.FontWeightStrong', 'R.ItemPadding') { $root.TryFindResource($name) }
+}
+
+function Test-DhcpRailLook([object[]]$Look) {
+    # Whether the rail's look (Get-DhcpRailLook) is still $Look. A theme applied again counts as another: its colors are new.
+    $now = @(Get-DhcpRailLook)
+    if ($now.Count -ne $Look.Count) { return $false }
+    for ($i = 0; $i -lt $now.Count; $i++) { if (-not [object]::Equals($now[$i], $Look[$i])) { return $false } }
+    $true
+}
+
+function Get-DhcpRailSpare {
+    # The rail's blocks, for Tout actualiser, which empties it: Blocks, by their group's Id, each with the buttons it's found by, and
+    # the Look they have. A thousand buttons take the window a third of a second to make, and most servers give the same
+    # scopes again. With those of the Tout actualiser before that are still to come back, if any.
+    $page = $script:DhcpPage
+    $blocks = @{}
+    if ($page.RailSpare -and (Test-DhcpRailLook $page.RailSpare.Look)) { $blocks += $page.RailSpare.Blocks }
+    foreach ($id in $page.RailBlocks.Keys) { $blocks[$id] = @{ Kept = $page.RailBlocks[$id]; Items = $page.RailItems; State = $page.RailState } }
+    @{ Look = @(Get-DhcpRailLook); Blocks = $blocks }
+}
+
+function Restore-DhcpRailBlock([string]$Id, [string]$Key) {
+    # A group's block from before Tout actualiser, as RailBlocks has it and its buttons with it, when it's of the same structure
+    # ($Key); nothing otherwise. Its place in RailSpare is freed either way.
+    $page = $script:DhcpPage
+    $spare = if ($page.RailSpare) { $page.RailSpare.Blocks[$Id] }
+    if (-not $spare) { return }
+    $page.RailSpare.Blocks.Remove($Id)
+    if ($spare.Kept.Key -cne $Key) { return }
+    foreach ($scope in $spare.Kept.Scopes) {
+        $page.RailItems[$scope] = $spare.Items[$scope]
+        $page.RailState[$scope] = $spare.State[$scope]
+    }
+    $spare.Kept
+}
+
 function Update-DhcpRail {
     # The rail: a group's block built again when its structure changed (its server added, read or failed, a scope more), the
     # others kept, and the buttons kept updated in place, hidden or shown again by a search. Each text searched and each
@@ -1878,6 +1923,8 @@ function Update-DhcpRail {
     }
     # Put back once the rail is drawn whole.
     $page.RailDrawn = $null
+    # Every block anew, or another look: those from before Tout actualiser aren't used.
+    if ($page.RailSpare -and (-not $page.RailKey -or -not (Test-DhcpRailLook $page.RailSpare.Look))) { $page.RailSpare = $null }
     $page.ScopeWords = Get-DhcpScopeWord
     $holding = $null
     if (Test-DhcpWholeAddress $page.Query) { $holding = (Get-DhcpHolding $page.Query.Trim()).Keys }
@@ -1928,6 +1975,7 @@ function Update-DhcpRail {
         for ($i = 0; $i -lt $view.Count; $i++) {
             $group = $view[$i]
             $kept = $old[$order[$i]]
+            if (-not $kept) { $kept = Restore-DhcpRailBlock $order[$i] $keys[$i] }
             if ($kept -and $kept.Key -ceq $keys[$i]) {
                 $blocks[$order[$i]] = $kept
                 Update-DhcpGroupBlock $kept.Block $group
@@ -1970,6 +2018,8 @@ function Update-DhcpRail {
         View = $view; Groups = $page.Groups; Added = $page.Added; Query = $page.Query; Folded = $folded -join '|'
         Known = $views; Text = $text; Selected = $selected
     }
+    # Every server has answered: what didn't come back won't.
+    if ($page.RailSpare -and -not (Test-DhcpReadPending)) { $page.RailSpare = $null }
     Restore-DhcpRailFocus $page.Root.FindName('dhcp_rail')
     Update-DhcpFindNote $view
 }
@@ -3007,6 +3057,7 @@ function Invoke-DhcpRefresh {
     $page.Groups = @()
     $page.Servers = @()
     $page.NoFqdn = @()
+    $spare = Get-DhcpRailSpare
     $page.RailKey = ''
     # What's shown is the old model until the list comes back: the grid goes to its loading state, not the old rows that
     # copy and export would act on while the rail is empty.
@@ -3017,6 +3068,8 @@ function Invoke-DhcpRefresh {
     # Whoever just installed the DHCP tools can press Tout actualiser: the module is looked for again, not after the minute.
     Reset-DhcpModuleCheck
     Start-DhcpLoad
+    # Once the rail is empty, and only if the servers may come back: not when their list can't be read.
+    if ($page.ListReading) { $page.RailSpare = $spare }
 }
 
 function Invoke-DhcpScopeRefresh {

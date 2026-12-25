@@ -80,7 +80,7 @@ BeforeAll {
         $page.Groups = @(); $page.Selected = $null; $page.Query = ''; $page.SearchFolded = @(); $page.FoundFor = ''; $page.LeaseOf = ''; $page.LeaseAt = ''
         $page.Answer = ''; $page.AnswerScope = ''; $page.Find = $null; $page.AnswerSince = [datetime]::MinValue; $page.SelectAddress = ''; $page.SelectTried = @(); $page.AnswerKept = $null; $page.AnswerSaid = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
-        $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.ScopeIndex = $null; $page.Merged = @{}; $page.RailDrawn = $null; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
+        $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.ScopeIndex = $null; $page.Merged = @{}; $page.RailDrawn = $null; $page.RailSpare = $null; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
         $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false
         foreach ($timer in $page.ViewTimer, $page.ScopeTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
@@ -798,7 +798,7 @@ Describe 'The rail brought up to date is the one a build from nothing gives' {
         function Get-TestNewRailText {
             # The same of a rail built from nothing for what the page has now. The one there is put back as it was.
             $page = $script:DhcpPage
-            $names = 'RailKey', 'RailBlocks', 'RailOrder', 'RailItems', 'RailState', 'RailDrawn'
+            $names = 'RailKey', 'RailBlocks', 'RailOrder', 'RailItems', 'RailState', 'RailDrawn', 'RailSpare'
             $was = @{}
             foreach ($name in $names) { $was[$name] = $page[$name] }
             $blocks = @($script:Panel.Children)
@@ -889,6 +889,118 @@ Describe 'The rail brought up to date is the one a build from nothing gives' {
             if (-not $same) { @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText) -Because "that's the rail after $done" }
         }
         $done.Length | Should -Be 150
+    }
+
+    Context 'After Tout actualiser' {
+        BeforeEach {
+            # AD's list is read when the test says so (Send-TestList), and nothing else is.
+            Mock Start-BackgroundRead {}
+            . $script:RailSteps.a
+            . $script:RailSteps.b
+            . $script:RailSteps.n
+            $script:Before = @($script:Panel.Children)
+            $script:Look = @($script:DhcpPage.Servers)
+            $script:Text = @(Get-TestRailText)
+            function Send-TestList([object[]]$Servers = $script:Look, [string]$Problem = '') {
+                $list = [pscustomobject]@{ Servers = $Servers; Problem = $Problem; NoFqdn = @(); ReadAt = [datetime]::Now }
+                Complete-DhcpListRead @{ Epoch = $script:DhcpPage.Epoch } $list '' $false
+            }
+            function Test-TestBlock([int]$Index, [int]$Was) { [object]::ReferenceEquals($script:Panel.Children[$Index], $script:Before[$Was]) }
+        }
+
+        It 'A server that gives the same scopes again has its block back, with what changed in it, and one that doesn''t has a new one' {
+            Invoke-DhcpRefresh
+            $script:Panel.Children.Count | Should -Be 0
+            Send-TestList
+            . $script:RailSteps.d
+            Test-TestBlock 0 0 | Should -BeTrue
+            $script:DhcpPage.RailItems['dhcp-01.demo.local|10.1.1.0'].FindName('scope_count').Text | Should -Be '91 %'
+            @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText)
+            . $script:RailSteps.h
+            . $script:RailSteps.e
+            Test-TestBlock 1 1 | Should -BeFalse -Because 'one scope more, and another name'
+            @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText)
+            $script:DhcpPage.RailSpare | Should -Not -BeNullOrEmpty -Because 'a server is still read'
+            . $script:RailSteps.c
+            $script:DhcpPage.RailSpare | Should -BeNullOrEmpty
+            . $script:RailSteps.m
+            @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText)
+        }
+
+        It 'With nothing changed, the rail is the one it was' {
+            Invoke-DhcpRefresh
+            Send-TestList
+            . $script:RailSteps.b
+            . $script:RailSteps.a
+            Test-TestBlock 0 0 | Should -BeTrue
+            Test-TestBlock 1 1 | Should -BeTrue
+            @(Get-TestRailText) | Should -BeExactly $script:Text
+            . $script:RailSteps.o
+            @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText)
+        }
+
+        It 'Pressed again before every server is back, those that were and those that weren''t have their blocks back' {
+            Invoke-DhcpRefresh
+            Send-TestList
+            . $script:RailSteps.b
+            Invoke-DhcpRefresh
+            $script:Panel.Children.Count | Should -Be 0
+            Send-TestList
+            . $script:RailSteps.a
+            . $script:RailSteps.b
+            Test-TestBlock 0 0 | Should -BeTrue
+            Test-TestBlock 1 1 | Should -BeTrue
+            @(Get-TestRailText) | Should -BeExactly $script:Text
+        }
+
+        It 'No block comes back once <What> changed' -ForEach @(
+            @{ What = 'the theme'; Change = { $script:Root.Resources['R.Accent'] = [System.Windows.Media.SolidColorBrush]::new('Red') } }
+            @{ What = 'the density'; Change = { $script:Root.Resources['R.ItemPadding'] = [System.Windows.Thickness]::new(3) } }
+            @{ What = 'the font'; Change = { $script:Root.Resources['R.FontFamily'] = [System.Windows.Media.FontFamily]::new('Verdana') } }
+            @{ What = 'the language'; Change = { Mock Get-TextCulture { [System.Globalization.CultureInfo]::GetCultureInfo('de-DE') } } }
+            @{ What = 'the structure, emptied by another,'; Change = { $script:DhcpPage.RailKey = '' } }
+        ) {
+            try {
+                Invoke-DhcpRefresh
+                Send-TestList
+                . $Change
+                . $script:RailSteps.a
+                Test-TestBlock 0 0 | Should -BeFalse
+                $script:DhcpPage.RailSpare | Should -BeNullOrEmpty
+                @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText)
+            }
+            finally { foreach ($name in 'R.Accent', 'R.ItemPadding', 'R.FontFamily') { $script:Root.Resources.Remove($name) } }
+        }
+
+        It 'Nothing is held when no server can come back: <What>' -ForEach @(
+            @{ What = 'the list can''t be read'; Answer = { Send-TestList @() 'délai dépassé' } }
+            @{ What = 'the list ran out of time'; Answer = { Complete-DhcpListRead @{ Epoch = $script:DhcpPage.Epoch } $null '' $true } }
+            @{ What = 'the list is empty'; Answer = { Send-TestList @() } }
+            @{ What = 'every server fails'; Answer = { Send-TestList; foreach ($n in 1..3) { Send-TestServer $n @() 'le serveur ne répond pas' } } }
+        ) {
+            Invoke-DhcpRefresh
+            $script:DhcpPage.RailSpare.Blocks.Count | Should -Be 2
+            . $Answer
+            $script:DhcpPage.RailSpare | Should -BeNullOrEmpty
+        }
+
+        It 'Nothing is held when the list''s read can''t start, nor when DHCP can''t be read here' {
+            Mock Start-BackgroundRead { throw 'pas de pool' }
+            Invoke-DhcpRefresh
+            $script:DhcpPage.ListProblem | Should -Not -BeNullOrEmpty
+            $script:DhcpPage.RailSpare | Should -BeNullOrEmpty
+            Mock Get-DhcpModuleProblem { 'pas de module' }
+            Invoke-DhcpRefresh
+            $script:DhcpPage.RailSpare | Should -BeNullOrEmpty
+        }
+
+        It 'A server that fails gives up its block at once, while the others are still read' {
+            Invoke-DhcpRefresh
+            Send-TestList
+            Send-TestServer 1 @() 'le serveur ne répond pas'
+            @($script:DhcpPage.RailSpare.Blocks.Keys) | Should -Be 'dhcp-02.demo.local'
+            @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText)
+        }
     }
 
     It 'A server that comes in leaves the others'' scopes alone: none is worked out or updated again' {
