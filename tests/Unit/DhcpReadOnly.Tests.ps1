@@ -1,4 +1,4 @@
-﻿# DHCP is only ever read: no DhcpServer command but the six Get- cmdlets Repère uses, in the app and in the probe, and
+﻿# DHCP is only ever read: no DhcpServer command but the seven Get- cmdlets Repère uses, in the app and in the probe, and
 # no way to reach another (a command written as text, Invoke-Expression, a script block made from text, a call through
 # a variable that isn't a local script block). Then where the reads go: only to the servers AD lists, by name.
 using namespace System.Management.Automation.Language
@@ -9,7 +9,7 @@ BeforeDiscovery {
 
 BeforeAll {
     $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-    $script:Allowed = 'Get-DhcpServerInDC', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4Reservation'
+    $script:Allowed = 'Get-DhcpServerInDC', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics', 'Get-DhcpServerv4ExclusionRange', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4Reservation'
     # Repère's own functions named like the module's (a new one is added here on purpose, after checking the module has
     # no command of that name).
     $script:OwnServerNames = 'ConvertTo-DhcpServer', 'Get-DhcpServerCache', 'Get-DhcpServerChoice', 'Get-DhcpServerList', 'Get-DhcpServerListCache', 'Merge-DhcpServerScope',
@@ -23,15 +23,15 @@ BeforeAll {
     $script:AppFiles = @(Get-ChildItem (Join-Path $script:Root 'src') -Filter *.ps1)
     $script:Probe = Get-Item (Join-Path $script:Root 'tools\Test-DhcpRead.ps1')
     $script:Own = @(foreach ($file in $script:AppFiles) { (Get-TestAst $file.FullName).FindAll({ param($a) $a -is [FunctionDefinitionAst] }, $true).Name }) | Sort-Object -Unique
-    # The DHCP code: its two files, the probe, and the card's functions in ComputerDetails.ps1 (named *Dhcp*).
+    # The DHCP code: its four files, the probe, and the card's functions in ComputerDetails.ps1 (named *Dhcp*).
     $script:DhcpScopes = [System.Collections.Generic.List[object]]::new()
-    foreach ($name in 'Dhcp.ps1', 'DhcpPage.ps1') { $script:DhcpScopes.Add((Get-TestAst (Join-Path $script:Root "src\$name"))) }
+    foreach ($name in 'Dhcp.ps1', 'DhcpPage.ps1', 'DhcpAnswer.ps1', 'DhcpMap.ps1') { $script:DhcpScopes.Add((Get-TestAst (Join-Path $script:Root "src\$name"))) }
     $script:DhcpScopes.Add((Get-TestAst $script:Probe.FullName))
     foreach ($function in (Get-TestAst (Join-Path $script:Root 'src\ComputerDetails.ps1')).FindAll({ param($a) $a -is [FunctionDefinitionAst] -and $a.Name -match 'Dhcp' }, $true)) { $script:DhcpScopes.Add($function) }
 }
 
 Describe 'DHCP is only read' {
-    It 'calls no DhcpServer command but the six Get- cmdlets, in src and in the probe' {
+    It 'calls no DhcpServer command but the seven Get- cmdlets, in src and in the probe' {
         $found = foreach ($file in @($script:AppFiles) + $script:Probe) {
             foreach ($command in (Get-TestAst $file.FullName).FindAll({ param($a) $a -is [CommandAst] }, $true)) {
                 $name = $command.GetCommandName()
@@ -56,7 +56,7 @@ Describe 'DHCP is only read' {
         @($script:Own | Where-Object { $_ -match '^\w+-DhcpServer' -and $_ -notin $script:OwnServerNames }) | Should -BeNullOrEmpty
     }
 
-    It 'has a fake module that exports the six Get- cmdlets only' {
+    It 'has a fake module that exports the seven Get- cmdlets only' {
         $module = Import-Module (Join-Path $script:Root 'src\FakeAD\FakeDhcp.psm1') -PassThru -Force -Scope Local
         try { @($module.ExportedCommands.Keys | Sort-Object) | Should -Be @($script:Allowed | Sort-Object) }
         finally { Remove-Module $module }
@@ -93,7 +93,7 @@ Describe 'DHCP is only read' {
     }
 
     It 'starts on a runspace only its own reads, by a constant name' {
-        $reads = 'Get-DhcpServerList', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'Read-DhcpComputer', 'Read-ComputerDhcp'
+        $reads = 'Get-DhcpServerList', 'Read-DhcpServer', 'Read-DhcpScope', 'Read-DhcpExclusion', 'Find-DhcpLease', 'Read-DhcpComputer', 'Read-ComputerDhcp'
         $found = foreach ($scope in $script:DhcpScopes) {
             foreach ($command in $scope.FindAll({ param($a) $a -is [CommandAst] -and $a.GetCommandName() -in 'Start-BackgroundRead', 'Start-WindowRead' }, $true)) {
                 $elements = $command.CommandElements
@@ -121,7 +121,7 @@ Describe 'DHCP reads go only to the servers AD lists, by name' {
         function Start-BackgroundRead {
             # A stand-in with the real one's parameters, which only says whom it was asked to read.
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'The stand-in takes the real one''s parameters.')]
-            param($Command, $Arguments, $Functions, $Variables, $OnDone, $Context, $Timeout, $Pool)
+            param($Command, $Arguments, $Functions, $Variables, $OnDone, $Context, $Timeout, $Pool, $First)
             $script:Started.Add("$($Arguments[0])")
         }
         function Get-DhcpReadPool { $null }

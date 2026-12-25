@@ -3831,10 +3831,11 @@ function Get-ResultCellTip([string]$Name, [int]$Column) {
     }
 }
 
-function Invoke-DoubleClick($Element) {
+function Invoke-DoubleClick($Element, [int]$Clicks = 2) {
     # A double-click with the mouse in the middle of $Element, which UI Automation has no pattern for: the pointer
-    # there, two clicks, then back where it was. Only once UI Automation finds $Element (or its cell, or its row) under
-    # that point, so the clicks can't land in another window in front.
+    # there, two clicks, then back where it was. -Clicks 1: a single one. Only once UI Automation finds $Element (or its
+    # cell, or its row, or a part of it, as a tile's text) under that point, so the clicks can't land in another window in
+    # front.
     if (-not ('RepereMouse' -as [type])) {
         Add-Type @'
 using System;
@@ -3857,12 +3858,13 @@ public static class RepereMouse {
         $mine = [System.Windows.Automation.Automation]::Compare($part, $under)
         if ($part.Current.ControlType -eq [System.Windows.Automation.ControlType]::DataItem) { break }
     }
+    for ($part = $under; $part -and -not $mine; $part = $walker.GetParent($part)) { $mine = [System.Windows.Automation.Automation]::Compare($part, $Element) }
     if (-not $mine) { throw "Not '$($Element.Current.Name)' under the pointer at ($x, $y), but '$($under.Current.Name)' ($($under.Current.ClassName))." }
     $before = [RepereMouse+POINT]::new()
     [RepereMouse]::GetCursorPos([ref]$before) | Out-Null
     [RepereMouse]::SetCursorPos($x, $y) | Out-Null
     try {
-        for ($click = 0; $click -lt 2; $click++) {
+        for ($click = 0; $click -lt $Clicks; $click++) {
             [RepereMouse]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)  # MOUSEEVENTF_LEFTDOWN
             [RepereMouse]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)  # MOUSEEVENTF_LEFTUP
             Start-Sleep -Milliseconds 60
@@ -7444,7 +7446,8 @@ function Test-DhcpPage {
         if ($count -notmatch '^17 baux · Postes · lu (à l''instant|il y a \d+ min) sur DHCP-0[12]$') { $problems.Add("the count says '$count'") }
         $leases = (Find-Control 'dhcp_mode_leases').Current.Name
         $reservations = (Find-Control 'dhcp_mode_reservations').Current.Name
-        if ($leases -ne 'Baux (17)' -or $reservations -ne 'Réservations (1)') { $problems.Add("the toggle says '$leases' and '$reservations'") }
+        $addresses = (Find-Control 'dhcp_mode_addresses').Current.Name
+        if ($leases -ne 'Baux (17)' -or $reservations -ne 'Réservations (1)' -or $addresses -ne 'Adresses') { $problems.Add("the toggle says '$leases', '$reservations' and '$addresses'") }
         $open = Find-Control 'dhcp_open'
         if ($open.Current.IsEnabled) { $problems.Add('Ouvrir l''ordinateur is on with no row selected') }
     }
@@ -7459,6 +7462,9 @@ function Test-DhcpPage {
             if ($bad.Count) { $problems.Add("$($bad.Count) $class of $($names.Count) say: $($bad[0])") }
         }
         foreach ($id in 'dhcp_refresh', 'dhcp_refresh_scope', 'dhcp_export', 'dhcp_columns', 'dhcp_column_filters') { if (-not (Find-Control $id).Current.Name) { $problems.Add("$id has no name") } }
+        # An icon alone: its name is what says it.
+        $columns = (Find-Control 'dhcp_columns').Current.Name
+        if ($columns -ne 'Colonnes') { $problems.Add("the columns' button says '$columns'") }
     }
 
     Invoke-Check 'DHCP: Réservations shows the reservations of the scope, and Baux comes back' {
@@ -7755,6 +7761,181 @@ function Test-DhcpAnswer {
         (Find-Control 'dhcp_query').SetFocus()
         Send-Key 0x1B
         $null = Wait-Until { Find-DhcpRailItem 'Wi-Fi invités' 'Button' } 3 150
+    }
+}
+
+function Select-DhcpMode([string]$Mode) {
+    # Baux ('leases'), Réservations ('reservations') or Adresses ('addresses'), chosen as a screen reader does.
+    (Find-Control "dhcp_mode_$Mode").GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
+
+function Get-DhcpMapListItem([string]$AutomationId = 'dhcp_map_cells') {
+    # The squares of the DHCP page's map, or with 'dhcp_map_blocks' the tiles of its /24s, in the order of their addresses.
+    $isItem = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    @((Find-Control $AutomationId).FindAll($Descendants, $isItem))
+}
+
+function Get-DhcpMapChosen {
+    # What the square chosen in the map says, or nothing.
+    (Find-Control 'dhcp_map_cells').GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection() | ForEach-Object { $_.Current.Name }
+}
+
+function Wait-DhcpMapText([string]$Pattern) {
+    # The line above the map once it matches $Pattern, else what it says after a while: '(not shown)' without a map.
+    $said = @{ Text = '(not shown)' }
+    $null = Wait-Until {
+        $line = Find-ShownControl 'dhcp_map_text'
+        $said.Text = if ($line) { $line.Current.Name } else { '(not shown)' }
+        $said.Text -match $Pattern
+    } 10 150
+    $said.Text
+}
+
+function Test-DhcpMap {
+    # Adresses, the map of a scope, after Test-DhcpAnswer: Postes (from .10 to .209, .100 to .109 excluded, 17 leases, so
+    # .10 then .13 are its first free addresses), then Grand site, a /16 the session adds with 300 leases
+    # (REPERE_FAKEAD_DHCP_LEASES), whose /24s show as tiles first.
+    $tools = 'dhcp_grid', 'dhcp_columns', 'dhcp_column_filters', 'dhcp_export', 'dhcp_filter'
+
+    Invoke-Check 'DHCP: Adresses draws a square per address of Postes, with its line and legend, in place of the grid and its tools' {
+        param($problems)
+        Select-DhcpScopeButton 'Postes'
+        $null = Wait-Until { (Find-Control 'dhcp_count').Current.Name -like '17 baux · Postes · lu *' } 10 200
+        Select-DhcpMode 'addresses'
+        $said = Wait-DhcpMapText '^Plus longue plage libre : '
+        if ($said -ne 'Plus longue plage libre : 10.0.1.110 – 10.0.1.209 (100)') { $problems.Add("the line says '$said'") }
+        $names = @(Get-DhcpMapListItem | ForEach-Object { $_.Current.Name })
+        if ($names.Count -ne 256) { $problems.Add("$($names.Count) squares") }
+        foreach ($name in '10.0.1.0, Hors de la plage', '10.0.1.10, Libre', '10.0.1.11, ORD-01, Actif', '10.0.1.100, Exclue') {
+            if ($names -cnotcontains $name) { $problems.Add("no square says '$name'") }
+        }
+        # The legend's words are texts of the window: the list of items around them isn't in UI Automation.
+        $isText = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+        $texts = @($window.FindAll($Descendants, $isText) | ForEach-Object { $_.Current.Name })
+        $missing = @('Bail', 'Expiré', 'Réservation utilisée', 'Refusée ou offerte', 'Exclue', 'Libre', 'Hors de la plage' | Where-Object { $texts -cnotcontains $_ })
+        if ($missing.Count) { $problems.Add("not in the legend: $($missing -join ', ')") }
+        if ($texts -ccontains 'Réservation libre') { $problems.Add('the legend names a free reservation, which Postes has none of') }
+        $count = (Find-Control 'dhcp_count').Current.Name
+        if ($count -notmatch '^Postes · lu (à l''instant|il y a \d+ min) sur DHCP-0[12]$') { $problems.Add("the count says '$count'") }
+        $shown = @(@($tools) + 'dhcp_map_back' | Where-Object { Find-ShownControl $_ })
+        if ($shown.Count) { $problems.Add("still shown: $($shown -join ', ')") }
+        if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-adresses' }
+
+        Select-DhcpMode 'leases'
+        $null = Wait-Until { Find-ShownControl 'dhcp_grid' } 3 150
+        $missing = @($tools | Where-Object { -not (Find-ShownControl $_) })
+        if ($missing.Count) { $problems.Add("Baux does not bring back: $($missing -join ', ')") }
+        $shown = @('dhcp_map_cells', 'dhcp_map_text', 'dhcp_map_free' | Where-Object { Find-ShownControl $_ })
+        if ($shown.Count) { $problems.Add("in Baux, still shown: $($shown -join ', ')") }
+    }
+
+    Invoke-Check 'DHCP: Première adresse libre chooses 10.0.1.10, then Adresse libre suivante 10.0.1.13' {
+        param($problems)
+        Select-DhcpMode 'addresses'
+        $null = Wait-DhcpMapText '^Plus longue plage libre : '
+        $button = (Find-Control 'dhcp_map_free').Current.Name
+        if ($button -ne 'Première adresse libre') { $problems.Add("with no square chosen, the button says '$button'") }
+        foreach ($address in '10.0.1.10', '10.0.1.13') {
+            Invoke-Element (Find-Control 'dhcp_map_free')
+            $start = "^$([regex]::Escape($address)) : "
+            $said = Wait-DhcpMapText $start
+            if ($said -notmatch "${start}aucun bail · Dans la plage de Postes \(.+\)$") { $problems.Add("for $address, the line says '$said'") }
+            $chosen = @(Get-DhcpMapChosen) -join ' // '
+            if ($chosen -ne "$address, Libre") { $problems.Add("the square chosen is '$chosen', not $address") }
+            $selected = (Find-Control 'dhcp_selection').Current.Name
+            if ($selected -ne "$address sélectionné") { $problems.Add("the selection says '$selected'") }
+        }
+        $button = (Find-Control 'dhcp_map_free').Current.Name
+        if ($button -ne 'Adresse libre suivante') { $problems.Add("with a square chosen, the button says '$button'") }
+        if ((Find-Control 'dhcp_open').Current.IsEnabled) { $problems.Add('Ouvrir l''ordinateur is on for a free address') }
+    }
+
+    Invoke-Check 'DHCP: Tab goes into the squares, the arrows, Home and End go through them, and Ctrl+C copies the address' {
+        param($problems)
+        (Find-Control 'dhcp_map_free').SetFocus()
+        Send-Key 0x09
+        $focused = $AE::FocusedElement.Current
+        if ($focused.Name -notlike '10.0.1.*, *') { $problems.Add("Tab from the button goes to '$($focused.Name)' ($($focused.ClassName))") }
+        # End, Home, ↓ (32 further), →, ↑, ←, ↓ and →, from the square chosen.
+        foreach ($step in @(0x23, '10.0.1.255'), @(0x24, '10.0.1.0'), @(0x28, '10.0.1.32'), @(0x27, '10.0.1.33'), @(0x26, '10.0.1.1'), @(0x25, '10.0.1.0'), @(0x28, '10.0.1.32'), @(0x27, '10.0.1.33')) {
+            $key, $address = $step
+            Send-Key $key
+            $said = Wait-DhcpMapText "^$([regex]::Escape($address)) : "
+            $focused = $AE::FocusedElement.Current.Name
+            if ($said -notlike "$address : *" -or $focused -notlike "$address, *") {
+                $problems.Add("key $key should reach ${address}: the line says '$said', the keyboard is on '$focused'")
+                break
+            }
+        }
+        Set-Clipboard -Value 'avant'
+        Send-CtrlKey 0x43
+        $null = Wait-Until { (Get-Clipboard) -ne 'avant' } 3 150
+        if ((Get-Clipboard) -ne '10.0.1.33') { $problems.Add("Ctrl+C copied '$(Get-Clipboard)'") }
+    }
+
+    Invoke-Check 'DHCP: an address searched in Baux is chosen on the map once Adresses shows' {
+        param($problems)
+        Select-DhcpMode 'leases'
+        Search-Dhcp '10.0.1.14' 'Postes'
+        $null = Wait-DhcpAnswer '10.0.1.14 : ORD-04 · *'
+        $null = Wait-Until { (Find-Control 'dhcp_selection').Current.Name -eq 'ORD-04 sélectionné' } 10 150
+        Select-DhcpMode 'addresses'
+        $said = Wait-DhcpMapText '^10\.0\.1\.14 : '
+        if ($said -notlike '10.0.1.14 : ORD-04 · Actif · *') { $problems.Add("the line says '$said'") }
+        $chosen = @(Get-DhcpMapChosen) -join ' // '
+        if ($chosen -ne '10.0.1.14, ORD-04, Actif') { $problems.Add("the square chosen is '$chosen'") }
+        (Find-Control 'dhcp_query').SetFocus()
+        Send-Key 0x1B
+        $null = Wait-Until { Find-DhcpRailItem 'Grand site' 'Button' } 3 150
+    }
+
+    Invoke-Check 'DHCP: a /16 shows its /24s as tiles; a click opens one, a double-click on it opens no Propriétés, and Échap goes back to it' {
+        param($problems)
+        Select-DhcpMode 'addresses'
+        Select-DhcpScopeButton 'Grand site'
+        $null = Wait-Until { Find-ShownControl 'dhcp_map_blocks' } 15 200
+        $tiles = @(Get-DhcpMapListItem 'dhcp_map_blocks')
+        if ($tiles.Count -ne 256) { $problems.Add("$($tiles.Count) tiles") }
+        # The second one: its first squares are under its middle, leases all, for the double-click below.
+        $name = '172.21.1.x, 45 adresses prises sur 256'
+        if ($tiles[1].Current.Name -ne $name) { $problems.Add("the second tile says '$($tiles[1].Current.Name)'") }
+
+        Invoke-DoubleClick $tiles[1] -Clicks 1
+        $null = Wait-Until { Find-ShownControl 'dhcp_map_back' } 3 150
+        $back = Find-ShownControl 'dhcp_map_back'
+        if (-not $back) { throw 'A click on a tile does not open its /24.' }
+        if ($back.Current.Name -ne 'Toutes les /24') { $problems.Add("the button back says '$($back.Current.Name)'") }
+        $squares = @(Get-DhcpMapListItem)
+        if ($squares.Count -ne 256 -or $squares[0].Current.Name -notlike '172.21.1.0, *') { $problems.Add("the tile opens $($squares.Count) squares, the first '$($squares[0].Current.Name)'") }
+        Invoke-Element $back
+        $null = Wait-Until { Find-ShownControl 'dhcp_map_blocks' } 3 150
+
+        # Longer than Windows' time for a double-click, so that the next two clicks make one of their own.
+        Start-Sleep -Milliseconds 800
+        $tiles = @(Get-DhcpMapListItem 'dhcp_map_blocks')
+        Invoke-DoubleClick $tiles[1]
+        $null = Wait-Until { Find-ShownControl 'dhcp_map_back' } 3 150
+        # The second click lands on a square of the /24 the first one opened: one with a name, or nothing is proved.
+        $null = Wait-Until { (Find-Control 'dhcp_selection').Current.Name -like 'POSTE-*' } 3 150
+        $selected = (Find-Control 'dhcp_selection').Current.Name
+        if ($selected -notlike 'POSTE-* sélectionné') { $problems.Add("the second click chose no named square, so the check proves nothing: the selection says '$selected'") }
+        # Grand site's computers aren't in the AD: opening one would say so in the status bar rather than show a window.
+        $opened = Wait-Until {
+            $notice = Find-ShownControl 'action_notice'
+            ($notice -and $notice.Current.Name -like '*POSTE-*') -or @(Get-AppWindow | Where-Object { $_.Current.Name -like 'Propriétés*' }).Count
+        } 2 200
+        if ($opened) { $problems.Add('the double-click on the tile opened a computer') }
+
+        Send-Key 0x1B
+        $null = Wait-Until { $AE::FocusedElement.Current.Name -eq $name } 3 150
+        if (-not (Find-ShownControl 'dhcp_map_blocks') -or (Find-ShownControl 'dhcp_map_back')) { $problems.Add('Échap does not go back to the tiles') }
+        $focused = $AE::FocusedElement.Current.Name
+        if ($focused -ne $name) { $problems.Add("after Échap the keyboard is on '$focused'") }
+        Send-Key 0x1B
+        if (-not (Find-ShownControl 'dhcp_map_blocks') -or (Find-Control 'dhcp_title').Current.Name -ne 'Grand site') { $problems.Add('a second Échap leaves the tiles') }
+        # As the next checks have it.
+        Select-DhcpMode 'leases'
+        Select-DhcpScopeButton 'Postes'
     }
 }
 
@@ -11176,16 +11357,22 @@ try {
     }
 
     $sessionRun['DhcpPage'] = {
-        # DHCP: the tab, its rail of servers and scopes, a scope's leases and reservations, a search, an answer, the boxes, F5, Tout
-        # actualiser and Propriétés of a lease's computer, from the fake DHCP servers and the fake AD as they start. The fake
-        # DhcpServer module logs its calls, for the check of what F5 reads.
+        # DHCP: the tab, its rail of servers and scopes, a scope's leases and reservations, a search, an answer, the map of
+        # its addresses, the boxes, F5, Tout actualiser and Propriétés of a lease's computer, from the fake DHCP servers and
+        # the fake AD as they start, DHCP-NORD also with Grand site, a /16, for the map's tiles. The fake DhcpServer module
+        # logs its calls, for the check of what F5 reads.
         $env:REPERE_FAKEAD_DHCP_LOG = Join-Path ([IO.Path]::GetTempPath()) "repere-dhcp-$PID.log"
         Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction SilentlyContinue
-        Start-App
-        Test-DhcpPage
-        Test-DhcpAnswer
-        Test-DhcpKeyboard
-        Stop-App
+        $env:REPERE_FAKEAD_DHCP_LEASES = '300'
+        try {
+            Start-App
+            Test-DhcpPage
+            Test-DhcpAnswer
+            Test-DhcpMap
+            Test-DhcpKeyboard
+            Stop-App
+        }
+        finally { $env:REPERE_FAKEAD_DHCP_LEASES = $null }
         Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction SilentlyContinue
         $env:REPERE_FAKEAD_DHCP_LOG = $null
         # Then with entries in AD's list that aren't DNS names.

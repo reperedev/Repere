@@ -132,7 +132,7 @@ function Get-FailureKind {
     # WinRM), 'service stopped' (1753: its DHCP Server service isn't running), 'namespace' (a code it knows, that has no words
     # of its own), 'not found' (none of those, and a code Dhcp.ps1's Test-DhcpNotFound reads as nothing there for the call:
     # for an address (-For lease, the default) 20016, 20013 and 1168, for the failover (-For failover) 1168, 259, 20114,
-    # 20115, 1717 and 1745), or '' for an error with no code it knows.
+    # 20115, 1717 and 1745, for a scope's exclusions (-For exclusion) 1168 and 259), or '' for an error with no code it knows.
     # By the codes and types in it, never by its message, which is in Windows' language: a code is a number in an exception
     # or a CIM error, or in an id (0x80070490, 'DHCP 20013,Get-DhcpServerv4Lease', 'WIN32 1168,...'). Dhcp.ps1 takes 'not found', on a
     # call that may find nothing (a server without failover, an address without a lease), for nothing found, and any
@@ -192,7 +192,7 @@ function Get-FailureKind {
         # An HRESULT of FACILITY_WIN32 holds a Win32 code: 0x800706BA is 1722.
         if (($value -band 0xFFFF0000L) -eq 0x80070000L) { $value = $value -band 0xFFFF }
         if ($codes.ContainsKey($value)) { $kinds.Add($codes[$value]) }
-        $nothing = if ($For -eq 'failover') { 1168, 259, 20114, 20115, 1717, 1745 } else { 1168, 20013, 20016 }
+        $nothing = switch ($For) { 'failover' { 1168, 259, 20114, 20115, 1717, 1745 } 'exclusion' { 1168, 259 } default { 1168, 20013, 20016 } }
         if ($value -in $nothing) { $kinds.Add('not found') }
     }
     foreach ($kind in 'module', 'stale DNS', 'access denied', 'RPC', 'service stopped', 'namespace', 'not found') { if ($kind -in $kinds) { return $kind } }
@@ -356,7 +356,7 @@ function Get-Why($Step) {
 
 function Write-Step([string]$Label, $Step, [string]$Found, [switch]$MayFindNothing, [string]$For = 'lease') {
     # A step's line: how long it took, then what it found, or why not and what Dhcp.ps1 makes of it. A call that may find
-    # nothing (-MayFindNothing; $For is what it looks for, lease or failover: the codes that say so differ) and throws says
+    # nothing (-MayFindNothing; $For is what it looks for, lease, failover or exclusion: the codes that say so differ) and throws says
     # whether Dhcp.ps1 reads its error as nothing or as a failure. After one that kept the runspace, a new one.
     $text = if ($Step.Ok) { $Found } else { $Step.Text }
     if (-not $Step.Ok -and $Step.Failure) {
@@ -808,6 +808,17 @@ function Show-Scope {
         # Counted when it answered, or when Dhcp.ps1 would read its error as nothing found.
         if ($step.Ok -or $step.TimedOut -or ($case.Nothing -and (Get-FailureKind $step.Failure) -eq 'not found')) { Add-Measure 'find' $step.Ms $step.TimedOut }
     }
+
+    # The scope's exclusions, a read of Repère's own: how long it takes counts in none of the limits below. Last, as a call
+    # that kept the runspace would take with it the addresses the lookups above use.
+    $step = Invoke-Step -With @{ Name = $entry.Name; Id = $target.Scope.Id } -Script {
+        param([string]$Name, [string]$Id)
+        $rows = @(Get-DhcpServerv4ExclusionRange -ComputerName $Name -ScopeId $Id -ErrorAction Stop)
+        [pscustomobject]@{ Count = $rows.Count; Names = $(if ($rows.Count) { Get-PropertyName $rows[0] } else { @() }) }
+    }
+    $exclusions = $step.Value
+    Write-Step 'Get-DhcpServerv4ExclusionRange' $step $(if ($exclusions) { "$($exclusions.Count) range(s)" }) -MayFindNothing -For exclusion
+    if ($exclusions -and $exclusions.Count) { Write-Line "      property names: $(Hide-Name ($exclusions.Names -join ', '))" }
 }
 
 function Show-Summary {

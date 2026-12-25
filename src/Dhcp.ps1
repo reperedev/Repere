@@ -5,12 +5,12 @@
 # The servers are read through the DhcpServer module (RSAT's DHCP Server tools), whose cmdlets call the DHCP WMI provider on
 # this PC, which asks the server over RPC (not WinRM) when given -ComputerName: the servers authorized in AD
 # (Get-DhcpServerList), then for each server its scopes, how full they are and its failover relationships (Read-DhcpServer),
-# then a scope's leases and reservations (Read-DhcpScope), or the lease of one address (Find-DhcpLease). With the fake AD,
-# FakeAD\FakeDhcp.psm1 stands in for the module, cmdlet for cmdlet.
+# then a scope's leases and reservations (Read-DhcpScope) and what it excludes from its range (Read-DhcpExclusion), or the
+# lease of one address (Find-DhcpLease). With the fake AD, FakeAD\FakeDhcp.psm1 stands in for the module, cmdlet for cmdlet.
 #
 # What asks a server runs on runspaces of its own (Start-BackgroundRead -Pool (Get-DhcpReadPool), given Get-DhcpReadFunction
 # and Get-DhcpReadVariable): a server that doesn't answer holds its runspace until Windows gives up on it, which on the
-# search runspaces would hold up the searches and the Propriétés reads. Up to four, so that the servers are read side by
+# search runspaces would hold up the searches and the Propriétés reads. Up to eight, so that the servers are read side by
 # side; one read at a time per server is for the page to see to. Each read says why it failed (Problem, in French, or ''),
 # and never throws for a server's failure: only a read that ran out of time (Start-BackgroundRead -Timeout, Get-DhcpTimeout)
 # has no answer, and Get-DhcpTimeoutReason says it.
@@ -37,12 +37,14 @@ $script:DhcpServerSeconds = 60
 $script:DhcpScopeSeconds = 120
 # The lease of one address: one call, as the reads' own 30 seconds.
 $script:DhcpFindSeconds = 30
-# The runspaces the DHCP reads share, at most (Get-DhcpReadPool): one per server read at the same time. Four is the number
-# of servers a site usually has (two failover pairs); more would load the servers the page is told to be gentle with.
-$script:DhcpReadRunspaces = 4
+# The runspaces the DHCP reads share, at most (Get-DhcpReadPool): one per server read at the same time, opened as reads
+# need them. A server that's down holds its own for about 21 seconds: with four, the servers a site usually has (two
+# failover pairs), four that are down held up all the others. More load no server: each has one read at a time.
+$script:DhcpReadRunspaces = 8
 
-# What's been read, by server (its name, lower case): Server is the server read, Scopes the scope reads by ScopeId. Failed
-# reads are kept too, so a scope that can't be read isn't asked for again and again; Tout actualiser clears them.
+# What's been read, by server (its name, lower case): Server is the server read, Scopes the scope reads by ScopeId and
+# Exclusions the scopes' exclusion reads by ScopeId. Failed reads are kept too, so a scope that can't be read isn't asked
+# for again and again; Tout actualiser clears them.
 $script:DhcpCache = @{}
 # The servers authorized in AD, as Get-DhcpServerList gave them (its result object, Problem included): read once, by
 # whichever of the DHCP tab and Propriétés' Réseau card asks first, and kept for the other. Tout actualiser reads it again.
@@ -67,6 +69,41 @@ $script:DhcpModuleCheckedAt = [datetime]::MinValue
 $script:DhcpModuleRecheckSeconds = 60
 # The runspaces' pool, made by the first read that needs it (Get-DhcpReadPool).
 $script:DhcpReadPool = $null
+# The first labels of each list of servers and the name that has each (Get-DhcpDistinctName), made once for a list: by the
+# list itself, held weakly, so that they are never another list's and go when it does.
+$script:DhcpLabels = [System.Runtime.CompilerServices.ConditionalWeakTable[object[], hashtable]]::new()
+# The subnets and masks of each list of scopes as numbers (Get-DhcpHoldingScope), made once for a list and held as the labels are.
+$script:DhcpSubnets = [System.Runtime.CompilerServices.ConditionalWeakTable[object[], hashtable]]::new()
+
+# A lease as the grid lists it (ConvertTo-DhcpLeaseRowList says what each property is). A class, not a [pscustomobject]: those
+# all have the same hash code, and a grid keeps the rows selected by theirs, so Ctrl+A held the window 1.7 s on 10,000
+# leases and over a minute on 65,000; these take a fraction of one. It only holds values, so any runspace may use it. PSObject.Copy() doesn't copy one: it gives the
+# same row again.
+[NoRunspaceAffinity()] class DhcpLeaseRow {
+    [string]$Server
+    [string]$ScopeId
+    [string]$ScopeName
+    [string]$IPAddress
+    [string]$AddressKey
+    [string]$MAC
+    [string]$MacKey
+    [string]$HostName
+    [string]$Name
+    [string]$State
+    [string]$StateText
+    [object]$Expires
+    [string]$ExpiresText
+    [string]$Description
+    [string]$SearchText
+    [bool]$Late
+    [bool]$Never
+    [string]$LookupName
+    [string]$Text
+    # Its address as a number, for the map (Get-DhcpAddressMap); 0 when it isn't an IPv4 one.
+    [long]$Number
+}
+# The class itself, for the reads' runspaces (Get-DhcpReadVariable), which don't know it by its name.
+$script:DhcpLeaseRowType = [DhcpLeaseRow]
 
 function Get-DhcpTimeout {
     # The time limit of a read, in seconds, for Start-BackgroundRead's -Timeout: Kind is List (Get-DhcpServerList), Server
@@ -92,6 +129,23 @@ function Get-DhcpFakeModule {
     if ($module) { Join-Path (Split-Path $module) 'FakeDhcp.psm1' } else { '' }
 }
 
+function Test-DhcpModuleFile([string]$ModulePath = $env:PSModulePath) {
+    # Whether one of the module folders ($ModulePath: PSModulePath's) holds the DhcpServer module, in a folder of its name or
+    # in one of its versions there: a few files looked for, where Get-Module -ListAvailable goes through every module, 0.4 s
+    # of the window's thread. A folder that's gone or can't be read just doesn't hold it.
+    foreach ($folder in $ModulePath -split [System.IO.Path]::PathSeparator) {
+        if (-not [System.IO.Path]::IsPathFullyQualified($folder)) { continue }
+        $module = [System.IO.Path]::Combine($folder, 'DhcpServer')
+        if ([System.IO.File]::Exists([System.IO.Path]::Combine($module, 'DhcpServer.psd1'))) { return $true }
+        if (-not [System.IO.Directory]::Exists($module)) { continue }
+        $versions = try { [System.IO.Directory]::GetDirectories($module) } catch { Write-Verbose "Dossier de module illisible : $_" }
+        foreach ($version in $versions) {
+            if (([System.IO.Path]::GetFileName($version) -as [version]) -and [System.IO.File]::Exists([System.IO.Path]::Combine($version, 'DhcpServer.psd1'))) { return $true }
+        }
+    }
+    $false
+}
+
 function Get-DhcpModuleProblem {
     param([datetime]$Now = [datetime]::Now)
     # Why DHCP can't be read here, in words, or '' when it can: the DhcpServer module isn't installed (RSAT's DHCP Server
@@ -105,9 +159,10 @@ function Get-DhcpModuleProblem {
         return ''
     }
     if (-not $script:DhcpModuleFound -and ($Now - $script:DhcpModuleCheckedAt).TotalSeconds -ge $script:DhcpModuleRecheckSeconds) {
-        # -SkipEditionCheck: PowerShell 7 hides a module under System32\WindowsPowerShell whose manifest doesn't list Core,
-        # which Import-Module by name still loads (through the compatibility session), as DhcpServer is.
-        $script:DhcpModuleFound = [bool](Get-Module -ListAvailable -SkipEditionCheck -Name DhcpServer -ErrorAction Ignore)
+        # Its file first, the quick way; PowerShell's own search has the last word when it isn't there. -SkipEditionCheck:
+        # PowerShell 7 hides a module under System32\WindowsPowerShell whose manifest doesn't list Core, which Import-Module
+        # by name still loads (through the compatibility session), as DhcpServer is.
+        $script:DhcpModuleFound = (Test-DhcpModuleFile) -or [bool](Get-Module -ListAvailable -SkipEditionCheck -Name DhcpServer -ErrorAction Ignore)
         $script:DhcpModuleCheckedAt = $Now
     }
     if ($script:DhcpModuleFound) { '' } else { $text }
@@ -121,7 +176,7 @@ function Reset-DhcpModuleCheck {
 
 function Get-DhcpReadPool {
     # The runspaces the DHCP reads run on (Start-BackgroundRead -Pool), opened at the first: one can wait most of a minute
-    # for a server, and on the search runspaces it would hold one that searches and Propriétés reads wait for. Up to four
+    # for a server, and on the search runspaces it would hold one that searches and Propriétés reads wait for. Up to eight
     # (DhcpReadRunspaces), the servers being read side by side. With no module and no AD module, which no DHCP read uses
     # (the AD match runs on the search runspaces) and which would take its time to load first: the DhcpServer module is
     # loaded by each read (Import-DhcpModule), not here, so that a module that's installed but won't load is a read's
@@ -137,13 +192,14 @@ function Get-DhcpReadPool {
     $script:DhcpReadPool
 }
 
-function Stop-DhcpBackgroundRead {
+function Stop-DhcpBackgroundRead([switch]$Tab) {
     # When Repère closes: the DHCP reads still under way, the tab's and the Réseau cards' (on their two pools), stopped
     # without waiting. A call to a server that hangs would otherwise keep a hidden pwsh alive until it returns (45 s with
     # a DHCP service held on a domain controller; stopped, it ends in about 0.1 s). Only these: they read and change
     # nothing, whereas another background job may be a change in AD, which ends as it began. No OnDone runs once the
-    # window has closed. One still waiting for its runspaces is marked, and never starts.
-    $pools = @(foreach ($name in 'DhcpReadPool', 'ComputerDhcpReadPool') { Get-Variable -Name $name -Scope Script -ValueOnly -ErrorAction Ignore })
+    # window has closed. One still waiting for its runspaces is marked, and never starts. -Tab: the tab's alone, for Tout
+    # actualiser, which drops their answers; each OnDone then runs once its read has stopped, or ended if it can't be.
+    $pools = @(foreach ($name in @('DhcpReadPool') + @(if (-not $Tab) { 'ComputerDhcpReadPool' })) { Get-Variable -Name $name -Scope Script -ValueOnly -ErrorAction Ignore })
     foreach ($read in @($script:BackgroundReadList)) {
         if (-not @($pools | Where-Object { $_ -and [object]::ReferenceEquals($_, $read.Pool) }).Count) { continue }
         if (-not $read.Handle) { $read.Stopped = $true; continue }
@@ -196,20 +252,21 @@ function Get-DhcpReadFunction {
     # The functions a read needs on its runspace, as Start-BackgroundRead's -Functions: the reads themselves (the command
     # given is shipped with them) and what they call.
     'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Test-DhcpDnsName', 'ConvertTo-DhcpNoFqdnEntry', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'New-DhcpServerRead', 'New-DhcpScopeRead',
+    'Read-DhcpExclusion', 'ConvertTo-DhcpAddressNumber',
     'ConvertTo-DhcpScopeRow', 'ConvertTo-DhcpScopeFigure', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
     'ConvertTo-DhcpMacKey', 'ConvertTo-DhcpAddressKey', 'Get-DhcpStateText', 'Get-DhcpShortName', 'Get-DhcpLookupName', 'ConvertTo-DhcpShownName', 'Get-DhcpFailureReason',
     'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
-    'ConvertTo-DhcpLeaseRowList', 'Get-DhcpHostDomain'
+    'ConvertTo-DhcpLeaseRowList', 'ConvertTo-DhcpReservationRowList', 'ConvertTo-DhcpTextCase', 'Get-DhcpHostDomain'
 }
 
 function Get-DhcpReadVariable {
     # And its variables, as Start-BackgroundRead's -Variables: the module Import-DhcpModule loads (the fake one's path with
-    # the fake AD), and the forest's domains, which Get-DhcpHostDomain needs on the runspace.
+    # the fake AD), the forest's domains, which Get-DhcpHostDomain needs on the runspace, and the class of the leases' rows.
     $fake = Get-DhcpFakeModule
     # Get-Variable writes the list as one object: taken first, then each name.
     $forest = Get-Variable -Name domainList -Scope Script -ValueOnly -ErrorAction Ignore
     $domains = @($forest | Where-Object { $_ } | ForEach-Object { "$_" })
-    @{ DhcpModule = $(if ($fake) { $fake } else { 'DhcpServer' }); DhcpForestDomains = [string[]]$domains }
+    @{ DhcpModule = $(if ($fake) { $fake } else { 'DhcpServer' }); DhcpForestDomains = [string[]]$domains; DhcpLeaseRowType = $script:DhcpLeaseRowType }
 }
 
 function Get-DhcpFailureReason {
@@ -335,16 +392,23 @@ function Test-DhcpNotFound {
     #   isn't there (ERROR_DHCP_FO_RELATIONSHIP_DOES_NOT_EXIST, 20115, or 20114 in MS-DHCPM), end the list (ERROR_NO_MORE_ITEMS,
     #   259), or not know the call at all (a Windows Server 2008: RPC_S_UNKNOWN_IF, 1717, or RPC_S_PROCNUM_OUT_OF_RANGE,
     #   1745). Those last four are from Microsoft's documentation and not seen on a server yet.
+    # - Exclusion: a scope that excludes nothing gives nothing (Windows Server 2022), not an error; an older server may say
+    #   1168 or 259, neither seen on one yet. Not the code of a scope that isn't there (20005), nor the lease's: a database
+    #   that fails (20013), read as « excludes nothing », would have its excluded addresses pass for free ones.
     # Anything else is a failure, said as one: a code Repère knows (access denied, a server that doesn't answer, its service
     # stopped…), another DHCP server error (20121 and 20122 to 20124, the database…), a missing module, a read that was
     # stopped, and an error it doesn't know (a connection lost, a Kerberos refusal…), which isn't taken for a server that
     # has nothing: the card would say « no lease » for a server that failed. tools\Test-DhcpRead.ps1 shows the code a server
     # gives, and how it's read.
-    param($Failure, [ValidateSet('Lease', 'Failover')] [string]$For = 'Lease')
+    param($Failure, [ValidateSet('Lease', 'Failover', 'Exclusion')] [string]$For = 'Lease')
     $exception = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure.Exception } else { $Failure }
     if ($exception -is [System.Management.Automation.PipelineStoppedException] -or (Get-DhcpModuleFailure $Failure)) { return $false }
     if (@(Get-ErrorKind $Failure).Count) { return $false }
-    $nothing = if ($For -eq 'Failover') { 1168, 259, 20114, 20115, 1717, 1745 } else { 1168, 20013, 20016 }
+    $nothing = switch ($For) {
+        'Failover' { 1168, 259, 20114, 20115, 1717, 1745 }
+        'Exclusion' { 1168, 259 }
+        default { 1168, 20013, 20016 }
+    }
     foreach ($code in @(Get-DhcpErrorCode $Failure)) { if ($code -in $nothing) { return $true } }
     $false
 }
@@ -370,6 +434,19 @@ function ConvertTo-DhcpAddressKey([string]$Address) {
     catch { $Address }
 }
 
+function ConvertTo-DhcpAddressNumber([string]$Address) {
+    # An IPv4 address as a number, so that ranges of addresses can be put in order and counted; $null for anything else.
+    $ip = $null
+    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return $null }
+    $b = $ip.GetAddressBytes()
+    ([long]$b[0] -shl 24) -bor ([long]$b[1] -shl 16) -bor ([long]$b[2] -shl 8) -bor [long]$b[3]
+}
+
+function ConvertFrom-DhcpAddressNumber([long]$Number) {
+    # The IPv4 address a number stands for (ConvertTo-DhcpAddressNumber's), as text.
+    '{0}.{1}.{2}.{3}' -f (($Number -shr 24) -band 255), (($Number -shr 16) -band 255), (($Number -shr 8) -band 255), ($Number -band 255)
+}
+
 function Get-DhcpShortName([string]$Name) {
     # A server's name as the page says it: its first label, upper case (« DHCP-01 »); an address as it is.
     if ($Name -match '^\d{1,3}(?:\.\d{1,3}){3}$') { return $Name }
@@ -381,11 +458,22 @@ function Get-DhcpDistinctName {
     # $Servers (AD's list: Get-DhcpServerList's, checked or not, so that ticking a box doesn't change what a server is
     # called) has the same first label in another domain (dhcp-01.demo.local and dhcp-01.nord.demo.local), its whole name,
     # which is all that tells them apart. The page's rail and lines, the groups' failures and the Réseau card say it so.
+    # The list is gone over once, not for each server named: 300 servers named among 300 held the window 0.7 s.
     param([string]$Name, [object[]]$Servers = @())
     $short = Get-DhcpShortName $Name
-    if ($short -eq $Name) { return $short }
-    $same = @($Servers | Where-Object { $_ -and $_.Name -and "$($_.Name)" -ne $Name -and (Get-DhcpShortName "$($_.Name)") -eq $short })
-    if ($same.Count) { return $Name }
+    if ($short -eq $Name -or -not $Servers) { return $short }
+    $labels = $null
+    if (-not $script:DhcpLabels.TryGetValue($Servers, [ref]$labels)) {
+        # Each label's one name, or '' when servers of several names have it. Compared as -eq compares.
+        $labels = [hashtable]::new([System.StringComparer]::InvariantCultureIgnoreCase)
+        foreach ($server in $Servers) {
+            if (-not $server -or -not $server.Name) { continue }
+            $label = Get-DhcpShortName "$($server.Name)"
+            $labels[$label] = if (-not $labels.ContainsKey($label) -or $labels[$label] -eq "$($server.Name)") { "$($server.Name)" } else { '' }
+        }
+        $script:DhcpLabels.Add($Servers, $labels)
+    }
+    if ($labels.ContainsKey($short) -and $labels[$short] -ne $Name) { return $Name }
     $short
 }
 function Get-DhcpLookupName([string]$Name) {
@@ -491,18 +579,29 @@ function Format-DhcpAge([datetime]$At, [datetime]$Now = [datetime]::Now) {
 function Update-DhcpExpiry([object[]]$Rows, [datetime]$Now = [datetime]::Now) {
     # The leases' rows as of $Now: what the Expire column says (ExpiresText) and whether it's past (Late), worked out again
     # for those that changed, which are given back. A lease's State stays as it was read: only a read changes it.
-    # Format-DhcpExpiry is called once per minute apart (under a day) or per calendar day (over), which is all its text
-    # depends on: 65,000 rows in 0.2 s, not 0.9.
+    # Format-DhcpExpiry is called once per minute apart (under an hour), per hour (under a day) or per calendar day (over),
+    # which is all its text depends on: 65,000 rows in 0.1 s, not 0.9.
     $texts = @{}
+    # In ticks: numbers, as a text made for each row would take as long as the rest.
+    $minute = 600000000
+    $hour = 36000000000
+    $day = 864000000000
+    $from = $Now.Ticks
     foreach ($row in $Rows) {
         $when = $row.Expires
         if ($null -eq $when) { continue }
-        $minutes = ($when - $Now).TotalMinutes
-        $key = if ([Math]::Abs($minutes) -lt 1440) { [Math]::Truncate($minutes); if ($minutes -lt 0) { 'past' } } else { $when.Date }
-        $key = "$key"
+        $at = $when.Ticks
+        $apart = $at - $from
+        $late = $apart -lt 0
+        # The whole minutes or hours apart, less 1 when past, as « il y a 1 min » isn't « dans 1 min »; from a day on, the
+        # midnight that ends its day, a bigger number than any of those.
+        if ($apart -ge $day -or $apart -le -$day) { $key = $at - $at % $day + $day }
+        else {
+            $step = if ($apart -ge $hour -or $apart -le -$hour) { $hour } else { $minute }
+            $key = $apart - $apart % $step - [int]$late
+        }
         $text = $texts[$key]
         if ($null -eq $text) { $text = $texts[$key] = Format-DhcpExpiry $when $Now }
-        $late = $when -lt $Now
         if ($row.ExpiresText -cne $text -or $row.Late -ne $late) { $row.ExpiresText = $text; $row.Late = $late; $row }
     }
 }
@@ -692,6 +791,16 @@ function ConvertTo-DhcpLeaseRow {
     @(ConvertTo-DhcpLeaseRowList @($Lease) $Server $ScopeName $Now)[0]
 }
 
+function ConvertTo-DhcpTextCase([string[]]$Text, [switch]$Upper) {
+    # Texts in lower case, or in upper case with -Upper, in the order given: one call for all of them, joined by line breaks,
+    # where a call for each costs more than its work (ConvertTo-DhcpLeaseRowList). A text that has a line break of its own
+    # would shift those after it: they're then done one by one.
+    $joined = $Text -join "`n"
+    $given = @($(if ($Upper) { $joined.ToUpperInvariant() } else { $joined.ToLowerInvariant() }) -split "`n")
+    if ($given.Count -ne $Text.Count) { $given = foreach ($each in $Text) { if ($Upper) { $each.ToUpperInvariant() } else { $each.ToLowerInvariant() } } }
+    $given
+}
+
 function ConvertTo-DhcpLeaseRowList {
     # Leases as the grid lists them, from what Get-DhcpServerv4Lease gives, on $Server, in the scope called $ScopeName: a row
     # each, in the order given. Name is the host name's first label in upper case, as the Ordinateurs grid says computers; ''
@@ -708,117 +817,168 @@ function ConvertTo-DhcpLeaseRowList {
     # ORD-05 is not demo.local's whatever DHCP server says it.
     # What a server gives (names, descriptions, a client ID that isn't hex, a state this version doesn't know) is
     # neutralized and cut as ConvertTo-DhcpShownName does.
-    # One loop with what the helpers do written in it (Format-DhcpMac, ConvertTo-DhcpMacKey, ConvertTo-DhcpAddressKey,
-    # Get-DhcpLookupName, Get-DhcpRowText, which it works as: tools and tests pin each to its own function), as a call
-    # costs as much as its work in PowerShell: 21 % off a scope's 10,000 leases. And a row's Text is made from these values,
-    # never by reading the row's PSObject.Properties, which gives each row a member table of its own (3.7 KB).
+    # What the helpers do is written in it (Format-DhcpMac, ConvertTo-DhcpMacKey, ConvertTo-DhcpAddressKey,
+    # Get-DhcpLookupName, Get-DhcpRowText, which it works as: tools and tests pin each to its own function), and a column at a
+    # time, with operators: PowerShell 7.3 and later make each .NET method called cost 1 to 4 µs or more, whatever it does,
+    # and -replace on a whole column is one operation. 65,000 leases take 2.7 s, not 8.6 with some 25 methods called for
+    # each: call none in the loops over all the leases, but for the rare one that isn't as expected. And a row's Text is made
+    # from these values, never by reading the row's PSObject.Properties, which gives each row a member table of its own (3.7 KB).
     param([object[]]$Lease = @(), [string]$Server = '', [string]$ScopeName = '', [datetime]$Now = [datetime]::Now)
-    $rows = [System.Collections.Generic.List[object]]::new($Lease.Count)
+    if (-not $Lease.Count) { return }
     $domain = Get-DhcpHostDomain $Server
     $replacement = [string][char]0xFFFD
-    $control = [regex]::new('[\p{Cc}\p{Cf}]')
-    $separators = [regex]::new('[\s:.\-]')
-    $hexPairs = [regex]::new('^(?:[0-9a-f]{2})+$')
-    $computerName = [regex]::new('^[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_.-]+)?\z')
+    $hostNames = [string[]]@(foreach ($each in $Lease) { "$($each.HostName)" }) -creplace '^\s+|\s+\z', '' -creplace '[\p{Cc}\p{Cf}]', $replacement
+    $descriptions = [string[]]@(foreach ($each in $Lease) { "$($each.Description)" }) -creplace '[\p{Cc}\p{Cf}]', $replacement
+    for ($i = 0; $i -lt $Lease.Count; $i++) {
+        if ($hostNames[$i].Length -gt 255) { $hostNames[$i] = Limit-DhcpText $hostNames[$i] 255 }
+        if ($descriptions[$i].Length -gt 255) { $descriptions[$i] = Limit-DhcpText $descriptions[$i] 255 }
+    }
+    $names = @(ConvertTo-DhcpTextCase ($hostNames -creplace '(?s)\..*\z', '') -Upper)
+    $lookups = $hostNames -creplace '\.+\z', ''
+    # Each number of an address on three digits.
+    $addresses = [string[]]@(foreach ($each in $Lease) { "$($each.IPAddress)" })
+    $addressKeys = $addresses -creplace '(?<!\d)(\d)(?!\d)', '00$1' -creplace '(?<!\d)(\d\d)(?!\d)', '0$1'
+    $clientIds = [string[]]@(foreach ($each in $Lease) { "$($each.ClientId)" })
+    $macKeys = @(ConvertTo-DhcpTextCase ($clientIds -creplace '[\s:.\-]', ''))
+    $macs = @(ConvertTo-DhcpTextCase $macKeys -Upper) -creplace '(..)(?!\z)', '$1-'
+    $states = [string[]]@(foreach ($each in $Lease) { "$($each.AddressState)" })
     $stateTexts = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+    foreach ($state in [System.Collections.Generic.HashSet[string]]::new($states)) { $stateTexts[$state] = Get-DhcpStateText $state }
+    # An ID that isn't hex digits in pairs, and an address that isn't IPv4, as their own functions say them.
+    $ipv4 = [System.Net.Sockets.AddressFamily]::InterNetwork
+    for ($i = 0; $i -lt $Lease.Count; $i++) {
+        if ($macKeys[$i] -cnotmatch '^(?:[0-9a-f]{2})+$') { $macs[$i] = Format-DhcpMac $clientIds[$i]; $macKeys[$i] = ConvertTo-DhcpMacKey $macs[$i] }
+        $ip = $Lease[$i].IPAddress
+        if ($ip -isnot [System.Net.IPAddress] -or $ip.AddressFamily -ne $ipv4) { $addressKeys[$i] = ConvertTo-DhcpAddressKey $addresses[$i] }
+    }
+    $searches = @(ConvertTo-DhcpTextCase @(for ($i = 0; $i -lt $Lease.Count; $i++) { "$($names[$i]) $($hostNames[$i]) $($addresses[$i])" }))
+    $texts = @(ConvertTo-DhcpTextCase @(for ($i = 0; $i -lt $Lease.Count; $i++) {
+                $text = $searches[$i]
+                foreach ($part in $macs[$i], $macKeys[$i], $stateTexts[$states[$i]], $descriptions[$i]) { if ($part) { $text += " $part" } }
+                $text
+            }))
+    # An expiry's text is worked out once per minute apart (under a day) or per calendar day, as Update-DhcpExpiry does.
+    $expiryTexts = @{}
+    $never = Format-DhcpExpiry $null $Now
+    $type = $script:DhcpLeaseRowType
+    $i = -1
     foreach ($each in $Lease) {
-        $hostName = $control.Replace("$($each.HostName)".Trim(), $replacement)
-        if ($hostName.Length -gt 255) { $hostName = Limit-DhcpText $hostName 255 }
-        $dot = $hostName.IndexOf('.')
-        $name = $(if ($dot -ge 0) { $hostName.Substring(0, $dot) } else { $hostName }).ToUpperInvariant()
-        $ip = $each.IPAddress
-        $address = "$ip"
-        $bytes = if ($ip -is [System.Net.IPAddress] -and $ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) { $ip.GetAddressBytes() }
-        $addressKey = if ($bytes) { '{0:D3}.{1:D3}.{2:D3}.{3:D3}' -f $bytes[0], $bytes[1], $bytes[2], $bytes[3] } else { ConvertTo-DhcpAddressKey $address }
-        $clientId = "$($each.ClientId)"
-        $key = $separators.Replace($clientId, '').ToLowerInvariant()
-        $mac = if ($key.Length -ge 2 -and $hexPairs.IsMatch($key)) {
-            $upper = $key.ToUpperInvariant()
-            [string]::Join('-', @(for ($i = 0; $i -lt $upper.Length; $i += 2) { $upper.Substring($i, 2) }))
-        }
-        else { ConvertTo-DhcpShownName $clientId.Trim().ToUpperInvariant() }
-        $macKey = $separators.Replace($mac, '').ToLowerInvariant()
+        $i++
         $expires = $null
+        $late = $false
+        $expiresText = $never
         if ($null -ne $each.LeaseExpiryTime) {
             $date = [datetime]$each.LeaseExpiryTime
-            if ($date.Year -ge 1980 -and $date.Year -le 9000) { $expires = $date }
+            if ($date.Year -ge 1980 -and $date.Year -le 9000) {
+                $expires = $date
+                $late = $date -lt $Now
+                $apart = $date - $Now
+                $key = if ($apart.Days -eq 0) { "$late $($apart.Hours):$($apart.Minutes)" } else { "$($date.Year)-$($date.DayOfYear)" }
+                $expiresText = $expiryTexts[$key]
+                if ($null -eq $expiresText) { $expiresText = $expiryTexts[$key] = Format-DhcpExpiry $date $Now }
+            }
         }
-        $state = "$($each.AddressState)"
-        $stateText = $null
-        if (-not $stateTexts.TryGetValue($state, [ref]$stateText)) { $stateText = $stateTexts[$state] = Get-DhcpStateText $state }
+        $state = $states[$i]
         $lookup = ''
-        if ($state -ne 'Declined' -and $hostName -ne 'BAD_ADDRESS') {
-            $trimmed = $hostName.Trim().TrimEnd('.')
-            if ($computerName.IsMatch($trimmed)) { $lookup = if ($domain -and $trimmed.IndexOf('.') -lt 0) { "$trimmed.$domain" } else { $trimmed } }
+        if ($state -ne 'Declined' -and $hostNames[$i] -ne 'BAD_ADDRESS' -and $lookups[$i] -cmatch '^[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_.-]+)?\z') {
+            $lookup = if ($domain -and $lookups[$i] -cnotmatch '\.') { "$($lookups[$i]).$domain" } else { $lookups[$i] }
         }
-        $description = $control.Replace("$($each.Description)", $replacement)
-        if ($description.Length -gt 255) { $description = Limit-DhcpText $description 255 }
-        $search = "$name $hostName $address".ToLowerInvariant()
-        $text = $search
-        if ($mac) { $text += " $mac" }
-        if ($macKey) { $text += " $macKey" }
-        if ($stateText) { $text += " $stateText" }
-        if ($description) { $text += " $description" }
-        $rows.Add([pscustomobject]@{
-                Server       = $Server
-                ScopeId      = "$($each.ScopeId)"
-                ScopeName    = $ScopeName
-                IPAddress    = $address
-                AddressKey   = $addressKey
-                MAC          = $mac
-                MacKey       = $macKey
-                HostName     = $hostName
-                Name         = $name
-                State        = $state
-                StateText    = $stateText
-                Expires      = $expires
-                ExpiresText  = Format-DhcpExpiry $expires $Now
-                Description  = $description
-                SearchText   = $search
-                Late         = $null -ne $expires -and $expires -lt $Now
-                Never        = $null -eq $expires
-                LookupName   = $lookup
-                Text         = $text.ToLowerInvariant()
-            })
+        $row = $type::new()
+        $row.Server = $Server
+        $row.ScopeId = "$($each.ScopeId)"
+        $row.ScopeName = $ScopeName
+        $row.IPAddress = $addresses[$i]
+        $row.AddressKey = $addressKeys[$i]
+        $row.MAC = $macs[$i]
+        $row.MacKey = $macKeys[$i]
+        $row.HostName = $hostNames[$i]
+        $row.Name = $names[$i]
+        $row.State = $state
+        $row.StateText = $stateTexts[$state]
+        $row.Expires = $expires
+        $row.ExpiresText = $expiresText
+        $row.Description = $descriptions[$i]
+        $row.SearchText = $searches[$i]
+        $row.Late = $late
+        $row.Never = $null -eq $expires
+        $row.LookupName = $lookup
+        $row.Text = $texts[$i]
+        if ($each.IPAddress -is [System.Net.IPAddress] -and $each.IPAddress.AddressFamily -eq $ipv4) {
+            # Its four bytes the other way round, the first being the lowest of Address: a property, where a method called
+            # for each of 65,000 leases takes longer.
+            $bytes = $each.IPAddress.Address
+            $row.Number = (($bytes -band 0xFF) -shl 24) -bor (($bytes -band 0xFF00) -shl 8) -bor (($bytes -shr 8) -band 0xFF00) -bor ($bytes -shr 24)
+        }
+        $row
     }
-    $rows.ToArray()
 }
 
 function ConvertTo-DhcpReservationRow {
-    # A reservation as the grid lists it, from what Get-DhcpServerv4Reservation gives, on $Server, in the scope called
-    # $ScopeName. $InUse: whether its address has an active lease (the reservation's own, ActiveReservation), said
-    # « Utilisée », or « Libre » when it hasn't. Name is the reservation's name as DHCP has it, which its computer is
-    # looked up by when it's a computer's name, in the server's domain when it has none (as ConvertTo-DhcpLeaseRowList' rows,
-    # which tell of Late, Never, LookupName and Text, made here too: a reservation has no expiry, so it is never late, and
-    # never ends). Name and Description are neutralized and cut as a host name is.
+    # One reservation as the grid lists it: ConvertTo-DhcpReservationRowList' row, for one reservation (the card's). $InUse:
+    # whether its address has an active lease.
     param($Reservation, [string]$Server, [string]$ScopeName = '', [bool]$InUse = $false)
-    $name = ConvertTo-DhcpShownName ("$($Reservation.Name)".Trim())
-    $address = "$($Reservation.IPAddress)"
-    $mac = Format-DhcpMac "$($Reservation.ClientId)"
-    $macKey = ConvertTo-DhcpMacKey $mac
-    $stateText = if ($InUse) { Tr 'Utilisée' } else { Tr 'Libre' }
-    $description = ConvertTo-DhcpShownName "$($Reservation.Description)"
-    $search = "$name $address".ToLowerInvariant()
-    $lookup = Get-DhcpLookupName $name
+    $used = [System.Collections.Generic.HashSet[string]]::new()
+    if ($InUse) { $null = $used.Add("$($Reservation.IPAddress)") }
+    @(ConvertTo-DhcpReservationRowList @($Reservation) $Server $ScopeName $used)[0]
+}
+
+function ConvertTo-DhcpReservationRowList {
+    # Reservations as the grid lists them, from what Get-DhcpServerv4Reservation gives, on $Server, in the scope called
+    # $ScopeName: a row each, in the order given. $Used: the addresses that have an active lease (the reservation's own,
+    # ActiveReservation), whose reservations are said « Utilisée », and the others « Libre ». Name is the reservation's name as
+    # DHCP has it, which its computer is looked up by when it's a computer's name, in the server's domain when it has none (as
+    # ConvertTo-DhcpLeaseRowList' rows, which tell of Late, Never, LookupName and Text, made here too: a reservation has no
+    # expiry, so it is never late, and never ends). Name and Description are neutralized and cut as a host name is.
+    # A column at a time, for the reasons said there: 1,000 reservations take 0.1 s, not 0.4 with a call to each helper for
+    # each of them.
+    param([object[]]$Reservation = @(), [string]$Server = '', [string]$ScopeName = '', [System.Collections.Generic.HashSet[string]]$Used)
+    if (-not $Reservation.Count) { return }
     $domain = Get-DhcpHostDomain $Server
-    if ($lookup -and $domain -and -not $lookup.Contains('.')) { $lookup = "$lookup.$domain" }
-    [pscustomobject]@{
-        Server      = $Server
-        ScopeId     = "$($Reservation.ScopeId)"
-        ScopeName   = $ScopeName
-        IPAddress   = $address
-        AddressKey  = ConvertTo-DhcpAddressKey $address
-        MAC         = $mac
-        MacKey      = $macKey
-        Name        = $name
-        Description = $description
-        InUse       = $InUse
-        StateText   = $stateText
-        SearchText  = $search
-        Late        = $false
-        Never       = $true
-        LookupName  = $lookup
-        Text        = Join-DhcpRowText $search $mac $macKey $stateText $description
+    $usedText = Tr 'Utilisée'
+    $freeText = Tr 'Libre'
+    $replacement = [string][char]0xFFFD
+    $names = [string[]]@(foreach ($each in $Reservation) { "$($each.Name)" }) -creplace '^\s+|\s+\z', '' -creplace '[\p{Cc}\p{Cf}]', $replacement
+    $descriptions = [string[]]@(foreach ($each in $Reservation) { "$($each.Description)" }) -creplace '[\p{Cc}\p{Cf}]', $replacement
+    # Each number of an address on three digits.
+    $addresses = [string[]]@(foreach ($each in $Reservation) { "$($each.IPAddress)" })
+    $addressKeys = $addresses -creplace '(?<!\d)(\d)(?!\d)', '00$1' -creplace '(?<!\d)(\d\d)(?!\d)', '0$1'
+    $clientIds = [string[]]@(foreach ($each in $Reservation) { "$($each.ClientId)" })
+    $macKeys = @(ConvertTo-DhcpTextCase ($clientIds -creplace '[\s:.\-]', ''))
+    $macs = @(ConvertTo-DhcpTextCase $macKeys -Upper) -creplace '(..)(?!\z)', '$1-'
+    # What isn't as expected, as its own function says it.
+    $ipv4 = [System.Net.Sockets.AddressFamily]::InterNetwork
+    for ($i = 0; $i -lt $Reservation.Count; $i++) {
+        if ($names[$i].Length -gt 255) { $names[$i] = Limit-DhcpText $names[$i] 255 }
+        if ($descriptions[$i].Length -gt 255) { $descriptions[$i] = Limit-DhcpText $descriptions[$i] 255 }
+        if ($macKeys[$i] -cnotmatch '^(?:[0-9a-f]{2})+$') { $macs[$i] = Format-DhcpMac $clientIds[$i]; $macKeys[$i] = ConvertTo-DhcpMacKey $macs[$i] }
+        $ip = $Reservation[$i].IPAddress
+        if ($ip -isnot [System.Net.IPAddress] -or $ip.AddressFamily -ne $ipv4) { $addressKeys[$i] = ConvertTo-DhcpAddressKey $addresses[$i] }
+    }
+    $searches = @(ConvertTo-DhcpTextCase @(for ($i = 0; $i -lt $Reservation.Count; $i++) { "$($names[$i]) $($addresses[$i])" }))
+    for ($i = 0; $i -lt $Reservation.Count; $i++) {
+        $inUse = [bool]($Used -and $Used.Contains($addresses[$i]))
+        $stateText = if ($inUse) { $usedText } else { $freeText }
+        $lookup = $names[$i] -creplace '\.+\z', ''
+        if ($lookup -cnotmatch '^[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_.-]+)?\z') { $lookup = '' }
+        elseif ($domain -and $lookup -cnotmatch '\.') { $lookup = "$lookup.$domain" }
+        [pscustomobject]@{
+            Server      = $Server
+            ScopeId     = "$($Reservation[$i].ScopeId)"
+            ScopeName   = $ScopeName
+            IPAddress   = $addresses[$i]
+            AddressKey  = $addressKeys[$i]
+            MAC         = $macs[$i]
+            MacKey      = $macKeys[$i]
+            Name        = $names[$i]
+            Description = $descriptions[$i]
+            InUse       = $inUse
+            StateText   = $stateText
+            SearchText  = $searches[$i]
+            Late        = $false
+            Never       = $true
+            LookupName  = $lookup
+            Text        = Join-DhcpRowText $searches[$i] $macs[$i] $macKeys[$i] $stateText $descriptions[$i]
+        }
     }
 }
 
@@ -868,18 +1028,91 @@ function Test-DhcpInScope($Scope, [string]$Address) {
     $true
 }
 
+function Get-DhcpHoldingScope([object[]]$Scopes, [string]$Address) {
+    # The scopes whose subnet holds an IPv4 address, in the order given: those Test-DhcpInScope says yes to. For a site's
+    # whole list, which can be a thousand: the address is made a number once, and the subnets once for a list
+    # (Get-DhcpSubnet), as each text searched goes over the same one.
+    $ip = $null
+    if (-not $Scopes -or -not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return }
+    $number = [long][System.BitConverter]::ToUInt32($ip.GetAddressBytes(), 0)
+    $subnet = $null
+    if (-not $script:DhcpSubnets.TryGetValue($Scopes, [ref]$subnet)) {
+        $subnet = Get-DhcpSubnet $Scopes
+        $script:DhcpSubnets.Add($Scopes, $subnet)
+    }
+    $nets = $subnet.Net
+    $masks = $subnet.Mask
+    for ($i = 0; $i -lt $nets.Length; $i++) {
+        if ($masks[$i] -ge 0 -and ($number -band $masks[$i]) -eq $nets[$i]) { $Scopes[$i] }
+    }
+}
+
+function Get-DhcpSubnet([object[]]$Scopes) {
+    # The subnets of a list of scopes as numbers, in its order: Net and Mask, whose -1 is a scope that holds nothing (its id or
+    # its mask isn't an address). Each mask is read once however many scopes have it.
+    $four = [System.Net.Sockets.AddressFamily]::InterNetwork
+    $nets = [long[]]::new($Scopes.Count)
+    $all = [long[]]::new($Scopes.Count)
+    $masks = @{}
+    $net, $given = $null, $null
+    $at = -1
+    foreach ($scope in $Scopes) {
+        $at++
+        $all[$at] = -1
+        $text = "$($scope.Mask)"
+        $mask = $masks[$text]
+        if ($null -eq $mask) {
+            # -1: not a mask, and the scopes that have it hold nothing.
+            $mask = if ([System.Net.IPAddress]::TryParse($text, [ref]$given) -and $given.AddressFamily -eq $four) { [long][System.BitConverter]::ToUInt32($given.GetAddressBytes(), 0) } else { [long]-1 }
+            $masks[$text] = $mask
+        }
+        if ($mask -lt 0 -or -not [System.Net.IPAddress]::TryParse("$($scope.ScopeId)", [ref]$net) -or $net.AddressFamily -ne $four) { continue }
+        $all[$at] = $mask
+        $nets[$at] = [long][System.BitConverter]::ToUInt32($net.GetAddressBytes(), 0) -band $mask
+    }
+    @{ Net = $nets; Mask = $all }
+}
+
+function Get-DhcpSortedScope([object[]]$Scopes) {
+    # Scopes in address order, those of one address in the order given. By a number, not by a text made for each: each server's
+    # read brings hundreds. With an id that isn't an IPv4 address among them, by the texts (ConvertTo-DhcpAddressKey).
+    $order = [long[]]::new($Scopes.Count)
+    $ip = $null
+    for ($i = 0; $i -lt $order.Length; $i++) {
+        if (-not [System.Net.IPAddress]::TryParse("$($Scopes[$i].ScopeId)", [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+            return $Scopes | Sort-Object { ConvertTo-DhcpAddressKey $_.ScopeId }
+        }
+        $b = $ip.GetAddressBytes()
+        $number = ([long]$b[0] -shl 24) -bor ([long]$b[1] -shl 16) -bor ([long]$b[2] -shl 8) -bor [long]$b[3]
+        # Its place in the list last: it breaks the ties, and says which scope the number is.
+        $order[$i] = ($number -shl 24) -bor [long]$i
+    }
+    [Array]::Sort($order)
+    foreach ($each in $order) { $Scopes[$each -band 0xFFFFFF] }
+}
+
+function Test-DhcpSameSource([object[]]$Now, [object[]]$Before) {
+    # Whether two lists are of the very same objects, in the same order (Merge-DhcpServerScope's: what a group was made from).
+    if ($Now.Count -ne $Before.Count) { return $false }
+    for ($i = 0; $i -lt $Now.Count; $i++) { if (-not [object]::ReferenceEquals($Now[$i], $Before[$i])) { return $false } }
+    $true
+}
+
 function Merge-DhcpServerScope {
     # What the page lists, from the servers read ($Read: Read-DhcpServer's) and the servers authorized in AD ($Server:
     # Get-DhcpServerList's, to know a failover partner given by its address or its short name): one group for a server, or
     # for the servers that are in failover with each other, each with the scopes it has. A failover pair has the same scopes
     # on both: each is taken from one, the first by name that answered (Scope.Server, the one to read its leases from), with
     # its partner's name in Partner (a copy of the row, its partner as a server known by name, as the failover may give it
-    # by address) so that the other is asked only if it fails. A server that failed says so (Problem) when it's alone or all
+    # by address) so that the other is asked only if it fails. When one was read before their failover was set up, its row has
+    # no partner: the other's, which has one, is the one kept. A server that failed says so (Problem) when it's alone or all
     # its partners failed, and in Failed (« DHCP-02 : accès refusé ») when another one answered. A partner that wasn't read
     # (unchecked, or not in AD) is still in the group's Servers and Label: the relationship is there. Sub is what the
     # group's line says under its Label: « basculement » for a pair, the server's domain otherwise, the problem for a group
     # that couldn't be read. Groups are in the order of their first server's name, scopes in address order.
-    param([object[]]$Read = @(), [object[]]$Server = @())
+    # $Kept: the groups of the last call, by Id, for a caller that keeps them. A group whose servers' reads are the very ones it
+    # was made from is given again, the same object, so that what was worked out from it still holds.
+    param([object[]]$Read = @(), [object[]]$Server = @(), [hashtable]$Kept)
     $names = [System.Collections.Generic.List[string]]::new()
     $reads = @{}
     foreach ($each in $Read) { $key = "$($each.Server)".ToLowerInvariant(); if ($key -and -not $reads.ContainsKey($key)) { $reads[$key] = $each; $names.Add($key) } }
@@ -924,17 +1157,53 @@ function Merge-DhcpServerScope {
     foreach ($key in $parent.Keys) { $top = & $root $key; if (-not $members.ContainsKey($top)) { $members[$top] = [System.Collections.Generic.List[string]]::new() }; $members[$top].Add($key) }
     $groups = foreach ($top in $members.Keys) {
         $servers = @($members[$top] | Sort-Object)
+        if ($Kept) {
+            # Its scopes too: F5 gives a read others (Set-DhcpScopeFigure).
+            $from = [System.Collections.Generic.List[object]]::new()
+            $from.Add($Server)
+            foreach ($key in $servers) {
+                $each = $reads[$key]
+                $from.Add($each)
+                if ($each) { $from.Add($each.Scopes) }
+            }
+            $last = $Kept[$servers -join '+']
+            if ($last -and (Test-DhcpSameSource $from.ToArray() $last.From)) { $last.Group; continue }
+        }
         $answered = @($servers | Where-Object { $reads.ContainsKey($_) -and -not $reads[$_].Problem })
         $failed = @($servers | Where-Object { $reads.ContainsKey($_) -and $reads[$_].Problem })
+        # The scopes a server says it shares, as its partner has them: a partner read before the failover was set up has the
+        # same scope without knowing it. A partner's name is looked for once ($partners): every scope of a pair gives it again.
+        $partners = @{}
+        $shared = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($key in $answered) {
+            foreach ($scope in @($reads[$key].Scopes)) {
+                $given = "$($scope.Partner)"
+                if (-not $given) { continue }
+                if (-not $partners.ContainsKey($given)) { $partners[$given] = & $resolve $given }
+                $null = $shared.Add("$($partners[$given])|$($scope.ScopeId)")
+            }
+        }
         $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $scopes = foreach ($key in $answered) {
             foreach ($scope in @($reads[$key].Scopes)) {
-                # A scope in failover is on each partner: the first one's is kept.
-                $unique = if ($scope.Partner) { "failover|$($scope.ScopeId)" } else { "$key|$($scope.ScopeId)" }
-                if (-not $seen.Add($unique)) { continue }
+                if (-not $scope.Partner) {
+                    # Listed from the partner that knows of the failover: its row says which two servers have the scope, so
+                    # that each can be asked when the other fails.
+                    $own = "$key|$($scope.ScopeId)"
+                    if (-not $shared.Contains($own) -and $seen.Add($own)) { $scope }
+                    continue
+                }
+                # A scope in failover is on each partner: the first one's is kept. Told apart by the pair's first server, as
+                # the page's key is (Get-DhcpScopeKey), not by its address alone: in a chain of failovers (A-B, B-C, C-D),
+                # A-B and C-D may each have a scope of the same address.
+                $partner = $partners["$($scope.Partner)"]
+                $first = if ([string]::Compare($partner, $key, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { $partner } else { $key }
+                if (-not $seen.Add("$first|$($scope.ScopeId)")) { continue }
                 # A copy with its partner as a server's name that reads work with: the failover gave it as it is on the
                 # server (an address, a short name), and the page asks it for the scope's leases when the first fails.
-                if ($scope.Partner) { $copy = $scope.PSObject.Copy(); $copy.Partner = & $resolve "$($scope.Partner)"; $copy } else { $scope }
+                $copy = $scope.PSObject.Copy()
+                $copy.Partner = $partner
+                $copy
             }
         }
         $problem = ''
@@ -943,15 +1212,21 @@ function Merge-DhcpServerScope {
             $problem = if ($reasons.Count -eq 1) { $reasons[0] } else { (@($failed | ForEach-Object { (Tr '{0} : {1}') -f (Get-DhcpDistinctName $_ $Server), $reads[$_].Problem }) -join (Tr ' ; ')) }
         }
         $sub = if ($problem) { $problem } elseif ($servers.Count -gt 1) { Tr 'basculement' } elseif ($servers[0].Contains('.')) { ($servers[0] -split '\.', 2)[1] } else { '' }
-        [pscustomobject]@{
+        $group = [pscustomobject]@{
             Id      = $servers -join '+'
             Servers = $servers
             Label   = @($servers | ForEach-Object { Get-DhcpDistinctName $_ $Server }) -join ' ⇄ '
             Sub     = $sub
             Problem = $problem
             Failed  = @(if ($answered.Count) { $failed | ForEach-Object { (Tr '{0} : {1}') -f (Get-DhcpDistinctName $_ $Server), $reads[$_].Problem } })
-            Scopes  = @($scopes | Sort-Object { ConvertTo-DhcpAddressKey $_.ScopeId })
+            Scopes  = @(Get-DhcpSortedScope @($scopes))
         }
+        if ($Kept) { $Kept[$group.Id] = @{ From = $from.ToArray(); Group = $group } }
+        $group
+    }
+    if ($Kept) {
+        $ids = @($groups | ForEach-Object { $_.Id })
+        foreach ($id in @($Kept.Keys)) { if ($id -notin $ids) { $Kept.Remove($id) } }
     }
     @($groups | Sort-Object { $_.Servers[0] })
 }
@@ -1028,7 +1303,7 @@ function Read-DhcpScope {
             if ($state -ne 'InactiveReservation') { $given.Add($lease) }
         }
         $leaseRows = @(ConvertTo-DhcpLeaseRowList $given.ToArray() $Server $ScopeName $now)
-        $reservationRows = @($reservations | ForEach-Object { ConvertTo-DhcpReservationRow $_ $Server $ScopeName $used.Contains("$($_.IPAddress)") })
+        $reservationRows = @(ConvertTo-DhcpReservationRowList $reservations $Server $ScopeName $used)
         $figure = if ($Figures) { ConvertTo-DhcpScopeFigure $(if ($statistics.Count) { $statistics[0] }) }
     }
     catch {
@@ -1040,6 +1315,39 @@ function Read-DhcpScope {
     $read.Reservations = $reservationRows
     $read.Figures = $figure
     $read.ReadAt = $now
+    $read
+}
+
+function Read-DhcpExclusion {
+    # The ranges a scope excludes from what its server hands out: Exclusions, each as Start and End, both numbers
+    # (ConvertTo-DhcpAddressNumber), in address order, none for a scope that has none, and Problem ('' or why). Read apart
+    # from the scope's leases (Read-DhcpScope), so that a server that fails here costs only this. For a scope with no
+    # exclusion the real cmdlet gives nothing (Windows Server 2022); an error that only says nothing was found
+    # (Test-DhcpNotFound -For Exclusion) counts as none too. A range that can't be read fails the whole read (« réponse illisible du serveur »):
+    # left out, its addresses would pass for free ones. On a DHCP runspace, with $Server its DNS name.
+    param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$ScopeId)
+    $read = [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Exclusions = @(); Problem = ''; ReadAt = [datetime]::Now }
+    $stage = ''
+    try {
+        Import-DhcpModule
+        $ranges = try { @(Get-DhcpServerv4ExclusionRange -ComputerName $Server -ScopeId $ScopeId -ErrorAction Stop) }
+        catch { if (Test-DhcpNotFound $_ -For Exclusion) { @() } else { throw } }
+        $stage = 'rows'
+        $exclusions = @(foreach ($range in $ranges) {
+                $start = ConvertTo-DhcpAddressNumber "$($range.StartRange)"
+                $end = ConvertTo-DhcpAddressNumber "$($range.EndRange)"
+                if ($null -eq $start -or $null -eq $end -or $end -lt $start) { throw 'Unreadable exclusion range' }
+                [pscustomobject]@{ Start = $start; End = $end }
+            })
+    }
+    catch {
+        if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+        $read.Problem = if ($stage -eq 'rows') { Tr 'réponse illisible du serveur' } else { Get-DhcpFailureReason $_ }
+        $read.ReadAt = [datetime]::Now
+        return $read
+    }
+    $read.Exclusions = @($exclusions | Sort-Object Start, End)
+    $read.ReadAt = [datetime]::Now
     $read
 }
 
@@ -1078,12 +1386,12 @@ function Find-DhcpLease {
 }
 
 function Get-DhcpCacheEntry([string]$Server, [switch]$Create) {
-    # A server's place in the cache: Server (its read) and Scopes (its scope reads by ScopeId), made when asked for with
-    # -Create, $null without it when there's none.
+    # A server's place in the cache: Server (its read), Scopes (its scope reads by ScopeId) and Exclusions (its scopes'
+    # exclusion reads by ScopeId), made when asked for with -Create, $null without it when there's none.
     $key = $Server.ToLowerInvariant()
     if (-not $script:DhcpCache.ContainsKey($key)) {
         if (-not $Create) { return $null }
-        $script:DhcpCache[$key] = @{ Server = $null; Scopes = @{} }
+        $script:DhcpCache[$key] = @{ Server = $null; Scopes = @{}; Exclusions = @{} }
     }
     $script:DhcpCache[$key]
 }
@@ -1124,9 +1432,28 @@ function Get-DhcpScopeCache([string]$Server, [string]$ScopeId) {
     if ($entry -and $entry.Scopes.ContainsKey($ScopeId)) { $entry.Scopes[$ScopeId] }
 }
 
-function Get-DhcpCachedScopeId([string]$Server) {
-    # The scopes of a server whose leases were read, in address order: what Tout actualiser reads again after the scopes.
+function Set-DhcpExclusionCache($Read) {
+    # Keeps a scope's exclusion read (Read-DhcpExclusion's, failed or not), apart from the scope's own read.
+    (Get-DhcpCacheEntry $Read.Server -Create).Exclusions[[string]$Read.ScopeId] = $Read
+}
+
+function Get-DhcpExclusionCache([string]$Server, [string]$ScopeId) {
+    # A scope's exclusion read as it was kept, or $null when it wasn't read.
     $entry = Get-DhcpCacheEntry $Server
+    if ($entry -and $entry.Exclusions.ContainsKey($ScopeId)) { $entry.Exclusions[$ScopeId] }
+}
+
+function Clear-DhcpExclusionCache([string]$Server, [string]$ScopeId) {
+    # Forgets one scope's exclusions, so that they're asked for again; the rest of what was read of its server stays.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry) { $entry.Exclusions.Remove($ScopeId) }
+}
+
+function Get-DhcpCachedScopeId([string]$Server, [switch]$Unsorted) {
+    # The scopes of a server whose leases were read, in address order: what Tout actualiser reads again after the scopes.
+    # -Unsorted: in any order, for a caller that makes a set of them (Get-DhcpRefreshPlan).
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry -and $Unsorted) { return @($entry.Scopes.Keys) }
     if ($entry) { @($entry.Scopes.Keys | Sort-Object { ConvertTo-DhcpAddressKey $_ }) } else { @() }
 }
 
@@ -1234,8 +1561,9 @@ function Get-DhcpAddedServer {
     # The servers (Get-DhcpServerList's rows) to read, in the tab and on the card: those added ($Added, as saved), or every
     # one on a small site.
     param([object[]]$Servers = @(), [string[]]$Added = @())
-    $names = @(Resolve-DhcpAdded $Servers $Added)
-    @($Servers | Where-Object { Test-DhcpAdded $_.Name $names })
+    # A set, not Test-DhcpAdded for each server: it goes over every name added.
+    $names = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Resolve-DhcpAdded $Servers $Added), [System.StringComparer]::OrdinalIgnoreCase)
+    @(foreach ($server in $Servers) { if ($names.Contains("$($server.Name)".Trim().TrimEnd('.'))) { $server } })
 }
 
 function Read-DhcpComputer {

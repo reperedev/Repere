@@ -84,6 +84,41 @@ Describe 'New-RowFilter' {
     }
 }
 
+Describe 'Select-FilteredRow and New-RowSetFilter: the rows found once, for a page whose rows stay as they are' {
+    It 'Lets through what the predicate run on each row does: <Case>' -ForEach @(
+        @{ Case = 'no filter'; Set = {}; Query = ''; Expected = 'ORD-01, ORD-02, ORD-03, ORD-04' }
+        @{ Case = 'the filter box'; Set = {}; Query = 'accueil'; Expected = 'ORD-01, ORD-03' }
+        @{ Case = 'values, whatever their case'; Set = { Set-Filter $state 'State' 'ACTIF'; Set-Filter $state 'OS' 'win 10 22h2' }; Query = ''; Expected = 'ORD-03' }
+        @{ Case = 'a missing and an empty value, by the empty label'; Set = { Set-Filter $state 'Description' '(vide)' }; Query = ''; Expected = 'ORD-02, ORD-04' }
+        @{ Case = 'a text contained, whatever its case'; Set = { Set-ContainsFilter $state 'Description' 'CUEIL' }; Query = ''; Expected = 'ORD-01, ORD-03' }
+        @{ Case = 'a text the empty label contains'; Set = { Set-ContainsFilter $state 'Description' 'vid' }; Query = ''; Expected = 'ORD-02, ORD-04' }
+        @{ Case = 'before a date, or never'; Set = { Set-AgeFilter $state '2026-07-31 00:00' $true $true }; Query = ''; Expected = 'ORD-02, ORD-03' }
+        @{ Case = 'since a date, without never'; Set = { Set-AgeFilter $state '2026-07-31 00:00' $false $false }; Query = ''; Expected = 'ORD-01, ORD-04' }
+        @{ Case = 'the box and two columns'; Set = { Set-Filter $state 'State' 'Actif'; Set-ContainsFilter $state 'OS' '10' }; Query = 'accueil'; Expected = 'ORD-03' }
+        @{ Case = 'nothing kept'; Set = { Set-ContainsFilter $state 'Name' 'zz' }; Query = ''; Expected = '' }
+    ) {
+        $state = New-FilterState $Rows
+        . $Set
+        $state.Holder.Query = $Query
+        $filter = New-RowFilter $state
+        @($Rows | Where-Object { $filter.Invoke($_) } | ForEach-Object Name) -join ', ' | Should -BeExactly $Expected -Because 'the predicate says so'
+        $kept = Select-FilteredRow $Rows $Query $state.List
+        @($kept | ForEach-Object Name) -join ', ' | Should -BeExactly $Expected
+        # As a grid's view has it, sorted.
+        $view = [System.Windows.Data.ListCollectionView]::new([System.Collections.ObjectModel.ObservableCollection[object]]::new([object[]]$Rows))
+        $view.SortDescriptions.Add([System.ComponentModel.SortDescription]::new('Name', 'Ascending'))
+        $view.Filter = New-RowSetFilter $state $Rows
+        @($view | ForEach-Object Name) -join ', ' | Should -BeExactly $Expected
+    }
+
+    It 'Tells apart two rows with the same values' {
+        $state = New-FilterState $Rows
+        $twins = (New-Row 'ORD-09' 'Actif' 'x' 'Win' ''), (New-Row 'ORD-09' 'Actif' 'x' 'Win' '')
+        (New-RowSetFilter $state $twins[0..0]).Invoke($twins[0]) | Should -BeTrue
+        (New-RowSetFilter $state $twins[0..0]).Invoke($twins[1]) | Should -BeFalse
+    }
+}
+
 Describe 'Get-ColumnFilterChoice' {
     It 'Lists each value once whatever its case, with its count, the empty one first, and all ticked without a filter' {
         $state = New-FilterState $Rows

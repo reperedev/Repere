@@ -2,13 +2,14 @@
 
 *[Français](../fr/dhcp.md) · [Guide](guide.md) · [Back to the README](../../README.en.md)*
 
-Which device has an IP address, and how full a scope is. **Repère only reads**: nothing changes on the servers.
+Which device has an IP address, how full a scope is, and where to look for a free address. **Repère only reads**: nothing changes on the servers.
 
 - [Get started](#get-started)
 - [The DHCP page](#the-dhcp-page)
 - [Who has this IP address?](#who-has-this-ip-address)
 - [Find a device](#find-a-device)
 - [Read a scope](#read-a-scope)
+- [Find a free address](#find-a-free-address)
 - [From a computer's Properties](#from-a-computers-properties)
 - [Read again](#read-again)
 
@@ -36,8 +37,8 @@ Does the page say a module is missing, or that access is denied? See [Troublesho
 5. **Refresh all**: reads every server again (Ctrl+F5).
 6. **Refresh**: reads this scope again (F5).
 7. **Open computer**: its **Properties** in AD. A double-click does the same.
-8. **Leases** or **Reservations**.
-9. **Filter results**: searches within this scope.
+8. **Leases**, **Reservations** or **Addresses**.
+9. **Filter results**: searches within this scope's leases or reservations.
 
 To widen the list of servers, drag its right edge. Double-click that edge to get the original width back.
 
@@ -63,7 +64,7 @@ To widen the list of servers, drag its right edge. Double-click that edge to get
 | **…: declined address** | A device found the address already taken: look for a conflict. |
 | **…: not read** | The server didn't answer. The reason follows. |
 
-> **"No lease" doesn't mean "free".** A device set up with a static address doesn't show in DHCP, and the address may be excluded from the range. Check before you give it out.
+> **"No lease" doesn't mean "free".** A device set up with a static address doesn't show in DHCP, and the address may be excluded from the range. Check before you give it out: see [Find a free address](#find-a-free-address).
 
 - **Check also** names another scope that holds the address: the lease may be there.
 - **read 3 h ago**: the server no longer answers, and this comes from the last reading.
@@ -101,6 +102,35 @@ A reservation is **In use** or **Free**.
 - **Export** saves the rows shown as CSV. The file holds every device's name and MAC address: keep it where only your team can read it.
 - **inactive**, beside a scope: it hands out no addresses.
 - **failover: partner down**, or another state under the scope's name: one of the two servers has a problem. Tell whoever looks after them.
+
+## Find a free address
+
+1. Click the scope, then **Addresses**, beside **Leases** and **Reservations**. Each square is an address; the legend, at the bottom, says what it is.
+2. Click **First free address**. **Next free address** goes on to the next one, then back to the start of the range.
+
+   ![The Addresses view of the Postes scope: a square per address, the excluded range, the first free address chosen and the legend](images/dhcp-adresses.png)
+
+3. Before you use it, check it from a computer on the same subnet:
+
+   ```
+   ping 10.0.1.10
+   arp -a 10.0.1.10
+   ```
+
+> **"Free" means no lease and no reservation.** A device set up with a static address doesn't show in DHCP. A ping with no answer isn't enough, since a device may ignore it: if `arp -a` shows a physical address, the address is taken. A device that's switched off answers neither.
+
+- **For a device you set up by hand**, take an address that is **Outside the range** or **Excluded**, and check it the same way. DHCP can give out a **Free** address at any time.
+- **For a device that needs the same address every time**, a reservation is better. Repère doesn't create any: it only reads.
+
+On the map:
+
+- The line above gives the longest free stretch, or says what the chosen square is.
+- **Reservation not in use** isn't **Free**: the address is kept for its device.
+- The arrows go from square to square, and Ctrl+C copies the address. Enter or a double-click opens the computer; a right-click copies the IP address, the MAC address or the name. The other keys: [Keyboard shortcuts](tips.md#keyboard-shortcuts).
+- An address you search for on the left is chosen on the map too.
+- Repère reads the scope's exclusions when you open **Addresses**; F5 reads them again. **Exclusions not read**? See [Troubleshooting](troubleshooting.md#exclusions-not-read--an-address-shown-as-free-may-be-excluded).
+
+**A scope larger than a /22** (more than 1,024 addresses) first shows a tile per /24, with how many of its addresses are taken, or **full** when none is free. Click a tile (or press Enter) to see its addresses; **All /24s** or Esc goes back to the tiles. The free address button goes from one block to the next by itself. Beyond a /14, there's no map: **Scope too large for the map.**
 
 ## From a computer's Properties
 

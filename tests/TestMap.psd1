@@ -42,9 +42,11 @@
         'src/Sccm.ps1'                                     = @{ Unit = 'Sccm', 'NextName', 'PCSpecs', 'Notices'; UI = 'SpecsSccm', 'NextName', 'SettingsSave' }
 
         # What reads the DHCP servers (the DHCP tab, a computer's Propriétés), the tab, and the fake module that stands in for theirs.
-        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage'; UI = 'DhcpPage', 'ComputerDetail' }
+        'src/Dhcp.ps1'                                     = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage', 'DhcpMap'; UI = 'DhcpPage', 'ComputerDetail' }
         'src/FakeAD/FakeDhcp.psm1'                         = @{ Unit = 'Dhcp', 'DhcpReadOnly', 'ComputerDhcp', 'DhcpPage', 'DhcpProbe'; UI = 'DhcpPage', 'ComputerDetail' }
         'src/DhcpPage.ps1'                                 = @{ Unit = 'DhcpPage', 'Dhcp', 'DhcpReadOnly'; UI = 'DhcpPage' }
+        'src/DhcpAnswer.ps1'                               = @{ Unit = 'DhcpPage', 'DhcpReadOnly'; UI = 'DhcpPage' }
+        'src/DhcpMap.ps1'                                  = @{ Unit = 'DhcpMap', 'DhcpReadOnly', 'DhcpPage'; UI = 'DhcpPage' }
 
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }

@@ -21,6 +21,9 @@ $script:ComputerPasswordStaleDays = 60
 # What the DHCP read may spend on the DNS before it asks any server, in seconds (Get-ComputerDhcpTimeout): Resolve-DnsName
 # waits for a DNS server that doesn't answer for several seconds, which is why it runs there and not on the window's thread.
 $script:ComputerDhcpDnsSeconds = 10
+# The servers a site usually has (two failover pairs): what the read's time limit leaves room for when AD's list isn't read
+# yet (Get-ComputerDhcpTimeout).
+$script:ComputerDhcpUsualServers = 4
 # The runspaces the card's reads share, at most (Get-ComputerDhcpReadPool): the card's own, so that the cards and the DHCP
 # tab never wait on each other. Two: a window reads one computer, and a second lets a read stuck after its time limit end
 # on its own while the next goes on, as SCCM's pool does.
@@ -575,7 +578,7 @@ function Get-ComputerAsMember($Row, [string]$Group, [hashtable]$Account) {
 
 function Get-ComputerDhcpReadPool {
     # The runspaces the Réseau card's reads run on (Start-BackgroundRead -Pool), opened at the first read: not the DHCP
-    # tab's (Get-DhcpReadPool), as five slow cards would then hold its four runspaces and the tab's list would wait for
+    # tab's (Get-DhcpReadPool), as slow cards would then hold its runspaces and the tab's list would wait for
     # them, and the reverse. Made as that pool is (no AD module, which no DHCP read uses; the DhcpServer module is loaded by
     # each read). The rule « one read at a time per server » is the tab's (its queue, DhcpPage.ps1), not the card's: the
     # card's reads are single light calls, outside that queue, and two cards may ask the same server together. One that
@@ -742,9 +745,9 @@ function Get-ComputerDhcpTimeout($List, [string[]]$Added = @()) {
     # has to be read: $List is $null) and a call's for each server it may ask, one after the other. A server that doesn't
     # answer takes most of a call's limit (21 seconds before Windows gives up), so the limit has to leave room for each of
     # them: the card, which waits for nothing else, then says what it found, not a time out. Without the list, the
-    # servers a site usually has (DhcpReadRunspaces).
+    # servers a site usually has (ComputerDhcpUsualServers).
     $seconds = $script:ComputerDhcpDnsSeconds
-    $count = $script:DhcpReadRunspaces
+    $count = $script:ComputerDhcpUsualServers
     if ($List) { $count = @(Get-DhcpAddedServer @($List.Servers) $Added).Count } else { $seconds += Get-DhcpTimeout 'List' }
     $seconds + (Get-DhcpTimeout 'Find') * [Math]::Max(1, $count)
 }

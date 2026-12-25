@@ -604,6 +604,81 @@ Describe 'The empty grid says why it is empty' {
         @($page.View).Count | Should -Be 2
     }
 
+    It 'Filters again the rows of a page that get others (<Prefix>): the ones found before are of no use then' -ForEach @(
+        @{ Prefix = 'group' }, @{ Prefix = 'user' }
+    ) {
+        $page = New-CountPage $Prefix @([pscustomobject]@{ Name = 'Bertrand'; Text = 'bertrand' }, [pscustomobject]@{ Name = 'Durand'; Text = 'durand' })
+        $grid = [System.Windows.Controls.DataGrid]@{ Name = "$($Prefix)_grid"; CanUserAddRows = $false; ItemsSource = $page.Rows }
+        $page.Root.RegisterName($grid.Name, $grid)
+        $page.Filter = 'dur'
+        $page.ColumnFilter = @{ Holder = $page; QueryKey = 'Filter'; List = @(); Active = [ordered]@{} }
+        $page.RowFilter = New-RowFilter $page.ColumnFilter
+        Update-PageFilter $page
+        @($page.View | ForEach-Object Name) | Should -Be 'Durand'
+        Set-PageRow $page @([pscustomobject]@{ Name = 'Dupont'; Text = 'dupont' }, [pscustomobject]@{ Name = 'Dury'; Text = 'dury' }, [pscustomobject]@{ Name = 'Durand'; Text = 'durand' })
+        @($page.View | ForEach-Object Name) | Should -Be 'Dury', 'Durand'
+        # The box emptied before the rows came, then the rows without a filter.
+        $page.Filter = ''
+        Set-PageRow $page @([pscustomobject]@{ Name = 'Dupont'; Text = 'dupont' }, [pscustomobject]@{ Name = 'Dury'; Text = 'dury' })
+        @($page.View | ForEach-Object Name) | Should -Be 'Dupont', 'Dury'
+        Update-PageFilter $page
+        $page.View.Filter | Should -BeNullOrEmpty
+    }
+
+    It 'Follows a user changed in place once the view is refreshed, as Déverrouiller does' {
+        $page = New-CountPage 'user' @([pscustomobject]@{ Name = 'Bertrand'; State = 'Verrouillé' }, [pscustomobject]@{ Name = 'Durand'; State = 'Verrouillé' })
+        $page.Filter = ''
+        $page.ColumnFilter = @{ Holder = $page; QueryKey = 'Filter'; Active = [ordered]@{}; List = @(@{ Kind = 'Contains'; Property = 'State'; Text = 'verrou'; Empty = '' }) }
+        $page.RowFilter = New-RowFilter $page.ColumnFilter
+        Update-PageFilter $page
+        @($page.View).Count | Should -Be 2
+        $page.Rows[0].State = 'Actif'
+        $page.View.Refresh()
+        @($page.View | ForEach-Object Name) | Should -Be 'Durand'
+    }
+
+    It 'Finds the rows once only for pages that exist, and never for the users, whose rows change in place' {
+        foreach ($prefix in $script:FixedRowPages) { $prefix | Should -BeIn @($script:DhcpLeasePage.Prefix, $script:DhcpReservationPage.Prefix, $script:GroupPage.Prefix) }
+        $script:FixedRowPages | Should -Not -Contain $script:UserPage.Prefix
+    }
+
+    It 'Keeps the sort chosen by a header, and its arrow, when the page gets new rows' {
+        $page = New-CountPage 'user' @([pscustomobject]@{ Name = 'Bertrand' }, [pscustomobject]@{ Name = 'Durand' })
+        $grid = [System.Windows.Controls.DataGrid]@{ Name = 'user_grid'; CanUserAddRows = $false; AutoGenerateColumns = $false }
+        $column = [System.Windows.Controls.DataGridTextColumn]@{ SortMemberPath = 'Name' }
+        $grid.Columns.Add($column)
+        $grid.ItemsSource = $page.Rows
+        $page.Root.RegisterName($grid.Name, $grid)
+        # As a click on the header does: the grid sorts its own items, which are the view's.
+        $grid.Items.SortDescriptions.Add([System.ComponentModel.SortDescription]::new('Name', 'Descending'))
+        @($page.View | ForEach-Object Name) | Should -Be 'Durand', 'Bertrand'
+        Set-PageRow $page @([pscustomobject]@{ Name = 'Dupont' }, [pscustomobject]@{ Name = 'Dury' }, [pscustomobject]@{ Name = 'Abel' })
+        @($page.View | ForEach-Object Name) | Should -Be 'Dury', 'Dupont', 'Abel'
+        $column.SortDirection | Should -Be 'Descending'
+        # And with no sort, the order given.
+        $grid.Items.SortDescriptions.Clear()
+        Set-PageRow $page @([pscustomobject]@{ Name = 'Dury' }, [pscustomobject]@{ Name = 'Abel' })
+        @($page.View | ForEach-Object Name) | Should -Be 'Dury', 'Abel'
+    }
+    It 'Gives the rows selected in the order they were, as a copy; an empty list for none' {
+        $rows = @(foreach ($name in 'a', 'b', 'c') { [pscustomobject]@{ Name = $name } })
+        $page = New-CountPage 'user' $rows
+        $grid = [System.Windows.Controls.DataGrid]@{ Name = 'user_grid'; CanUserAddRows = $false; ItemsSource = $page.Rows }
+        $page.Root.RegisterName($grid.Name, $grid)
+        $selected = Get-PageSelection $page
+        , $selected | Should -BeOfType [object[]]
+        $selected.Count | Should -Be 0
+        $null = $grid.SelectedItems.Add($rows[2])
+        $selected = Get-PageSelection $page
+        , $selected | Should -BeOfType [object[]]
+        $selected.Count | Should -Be 1
+        $null = $grid.SelectedItems.Add($rows[0])
+        $selected = Get-PageSelection $page
+        $grid.UnselectAll()
+        @($selected | ForEach-Object Name) | Should -Be 'c', 'a'
+        [object]::ReferenceEquals($selected[0], $rows[2]) | Should -BeTrue
+    }
+
     It 'Says the search found nothing when it did, and what to type before the first search' {
         $page = New-CountPage 'user' @()
         Update-PageCount $page

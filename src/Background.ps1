@@ -11,13 +11,16 @@
 $script:BackgroundReadList = [System.Collections.Generic.List[object]]::new()
 $script:BackgroundReadTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $script:BackgroundReadTimer.Interval = [timespan]::FromMilliseconds(40)
+# How long, in milliseconds, one tick goes on handling the reads that ended before it leaves the rest to the next
+# (Complete-BackgroundRead): twenty DHCP servers that answer together would hold the window for a second.
+$script:BackgroundTurnLimit = 50
 # An OnDone can open a window that waits (ShowDialog), from which a read or a change starts: WPF's timer doesn't tick
 # again until its Tick handler returns, so what the window started would only end once it's closed. Started again
 # first, it goes on ticking meanwhile.
 $script:BackgroundReadTimer.Add_Tick({
     $script:BackgroundReadTimer.Stop()
     $script:BackgroundReadTimer.Start()
-    Complete-BackgroundRead
+    Complete-BackgroundRead -Most $script:BackgroundTurnLimit
 })
 
 # How long a read may wait for its DC, in seconds, counted from when it starts on a runspace (one waiting for a free
@@ -40,6 +43,11 @@ function Get-ReadTimeout([int]$Count = 1) {
 # The reads stopped at their time limit: each one's PowerShell and the handle of its result, disposed once it ends. A
 # call stuck on a DC may only return on its own, so it isn't waited for.
 $script:BackgroundStopping = [System.Collections.Generic.List[object]]::new()
+
+# What's to do once the reads a tick collects are handled, by name (Add-BackgroundTurnEnd), and how many calls of
+# Complete-BackgroundRead are under way: one inside another when an OnDone opened a window that waits.
+$script:BackgroundTurnEnd = [ordered]@{}
+$script:BackgroundTurns = 0
 
 function Get-ReadTimeoutProblem([int]$Seconds) {
     # What a read's OnDone is told when its DC didn't answer in time.
@@ -70,13 +78,30 @@ function Get-SccmReadPool {
 }
 $script:SccmReadPool = $null
 
+# The functions' texts sent to the runspaces, by their names (Get-BackgroundText).
+$script:BackgroundTexts = @{}
+
+function Get-BackgroundText([string]$Name) {
+    # What defines a function on a runspace: its text, kept as long as the function is the same one, which its script block
+    # tells (the tests define some again). Looked up and made again for each read, the forty of a DHCP read took 5 ms of the
+    # window's thread.
+    $block = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Function').ScriptBlock
+    $kept = $script:BackgroundTexts[$Name]
+    if (-not $kept -or -not [object]::ReferenceEquals($kept.Block, $block)) {
+        $kept = @{ Block = $block; Text = "function $Name {$([Environment]::NewLine)$block$([Environment]::NewLine)}" }
+        $script:BackgroundTexts[$Name] = $kept
+    }
+    $kept.Text
+}
+
 function Start-BackgroundRead {
     # Runs $Command with $Arguments on a search runspace (with -Sccm, one of SCCM's reads, Get-SccmReadPool's; with -Pool,
     # on that runspace pool, as the DHCP reads do with Get-DhcpReadPool's, which loads what they ask the servers with), with
     # $Functions defined there and $Variables as its script-scope variables; then, on the window's thread, & $OnDone
     # $Context $Result $Problem $TimedOut ($Problem: the error's message, or $null). $Timeout: the most seconds it may
     # run ($script:ReadTimeout by default, 0 for no limit). Past it, the read is stopped, and $OnDone gets no result,
-    # Get-ReadTimeoutProblem as its problem and $TimedOut $true.
+    # Get-ReadTimeoutProblem as its problem and $TimedOut $true. -First: the user waits for this one (the rows of what's
+    # shown), so once it has ended it's handled before the others that ended too.
     param(
         [Parameter(Mandatory)] [string]$Command,
         [object[]]$Arguments = @(),
@@ -86,7 +111,8 @@ function Start-BackgroundRead {
         $Context,
         [int]$Timeout = $script:ReadTimeout,
         [switch]$Sccm,
-        $Pool
+        $Pool,
+        [switch]$First
     )
     # ConvertTo-FrenchError (Errors.ps1) on every one: a read says why a part of it couldn't be read.
     $Functions = @($Functions) + 'ConvertTo-FrenchError'
@@ -95,8 +121,8 @@ function Start-BackgroundRead {
     # (its Defined, kept between reads: a script runs in the runspace's global scope). Parsed at every read, a DHCP read's
     # 56 KB of functions took 31 ms; the script itself is the same for every read, which PowerShell parses once.
     $definitions = [ordered]@{ ' row builder' = [string]$script:rowBuilderScript }
-    foreach ($name in @($Command) + $Functions | Select-Object -Unique) {
-        $definitions[$name] = "function $name {$([Environment]::NewLine)$((Get-Item "function:$name").Definition)$([Environment]::NewLine)}"
+    foreach ($name in @($Command) + $Functions) {
+        if (-not $definitions.Contains($name)) { $definitions[$name] = Get-BackgroundText $name }
     }
     # When it starts on its runspace, for its time limit (Test-ReadTimedOut).
     $clock = [hashtable]::Synchronized(@{ Started = $null })
@@ -119,7 +145,7 @@ foreach ($name in $Variables.Keys) { Set-Variable -Scope Script -Name $name -Val
     $null = $shell.AddScript($script).AddArgument($Variables).AddArgument($Arguments).AddArgument($definitions).AddArgument($Command).AddArgument($clock)
     # Asked while the runspaces are still opening (right after launch): started by the timer once they have.
     $handle = if ("$($Pool.RunspacePoolStateInfo.State)" -notin 'BeforeOpen', 'Opening') { $shell.BeginInvoke() }
-    $script:BackgroundReadList.Add(@{ Shell = $shell; Handle = $handle; OnDone = $OnDone; Context = $Context; Timeout = $Timeout; Clock = $clock; Stopped = $false; Pool = $Pool })
+    $script:BackgroundReadList.Add(@{ Shell = $shell; Handle = $handle; OnDone = $OnDone; Context = $Context; Timeout = $Timeout; Clock = $clock; Stopped = $false; Pool = $Pool; First = [bool]$First })
     $script:BackgroundReadTimer.Start()
 }
 
@@ -134,7 +160,45 @@ function Show-BackgroundError($ErrorRecord) {
     catch { Write-Host ((Tr 'Erreur : {0}') -f $_) }
 }
 
+function Set-ReadStopped($Read) {
+    # A read that ended because it was stopped, before its OnDone runs: its context says so (ReadStopped), when it's a
+    # hashtable. Its problem alone doesn't tell: it's the stop's message, in Windows' language. A read that failed by itself,
+    # or came in before the stop did, isn't marked.
+    if ($Read.Context -is [hashtable]) { $Read.Context['ReadStopped'] = $true }
+}
+
+function Add-BackgroundTurnEnd([string]$Name, [scriptblock]$Do) {
+    # For an OnDone whose work is worth doing once for all the reads that ended together: & $Do is run when the tick has
+    # handled them, once however many asked for it under that $Name, and whatever becomes of the others (stopped, failed, an
+    # OnDone that throws or shows nothing). Returns $false, and keeps nothing, when no tick is under way: the caller then
+    # does it itself. Kept until it's run: the timer goes on ticking for it (Complete-BackgroundRead).
+    if (-not $script:BackgroundTurns) { return $false }
+    $script:BackgroundTurnEnd[$Name] = $Do
+    $script:BackgroundReadTimer.Start()
+    $true
+}
+
 function Complete-BackgroundRead {
+    # What the timer does at each tick. $Most: how many milliseconds the reads that ended may take in one go (0: all of them
+    # are handled); the rest wait for the next tick, the window answering in between.
+    param([int]$Most = 0)
+    $script:BackgroundTurns++
+    try { Complete-BackgroundTurn $Most }
+    finally { $script:BackgroundTurns-- }
+    # What the reads handled left to do together. One tick inside another does it too: the window that waits may stay open.
+    foreach ($name in @($script:BackgroundTurnEnd.Keys)) {
+        $do = $script:BackgroundTurnEnd[$name]
+        if (-not $do) { continue }
+        $script:BackgroundTurnEnd.Remove($name)
+        try { & $do }
+        catch { Show-BackgroundError $_ }
+    }
+    # Going on while a read stopped hasn't ended, so it's disposed of.
+    if (-not $script:BackgroundReadList.Count -and -not $script:BackgroundStopping.Count -and -not $script:BackgroundTurnEnd.Count) { $script:BackgroundReadTimer.Stop() }
+}
+
+function Complete-BackgroundTurn([int]$Most) {
+    # Complete-BackgroundRead's reads: those past their limit, those stopped, those to start, then those that ended.
     # The reads that ran out of time: stopped without waiting for them, and their OnDone told why at once. An OnDone
     # that fails is said (Show-BackgroundError), and the others still run.
     foreach ($read in @($script:BackgroundReadList | Where-Object { Test-ReadTimedOut $_ })) {
@@ -152,6 +216,7 @@ function Complete-BackgroundRead {
     foreach ($read in @($script:BackgroundReadList | Where-Object { -not $_.Handle -and $_.Stopped })) {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
         $read.Shell.Dispose()
+        Set-ReadStopped $read
         try { & $read.OnDone $read.Context $null ([System.Management.Automation.PipelineStoppedException]::new().Message) $false }
         catch { Show-BackgroundError $_ }
     }
@@ -168,29 +233,41 @@ function Complete-BackgroundRead {
             catch { Show-BackgroundError $_ }
         }
     }
-    # The reads that ended: their result (the last object written), or their error, to their OnDone.
-    foreach ($read in @($script:BackgroundReadList | Where-Object { $_.Handle -and $_.Handle.IsCompleted })) {
-        # Already collected by a tick that ran while an OnDone's window was open (ShowDialog lets the timer run).
-        if (-not $script:BackgroundReadList.Remove($read)) { continue }
-        $result, $problem = $null, $null
-        try {
-            $result = @($read.Shell.EndInvoke($read.Handle)) | Select-Object -Last 1
-            # A hashtable comes back inside a PSObject.
-            if ($result -is [psobject] -and $result.PSObject.BaseObject -is [hashtable]) { $result = $result.PSObject.BaseObject }
+    # The reads that ended: their result (the last object written), or their error, to their OnDone. Those the user waits for
+    # first (-First), then the others, each in the order they were started. Past $Most, the rest is for the next tick, but
+    # at least one of each kind is handled at every tick: reads that go on ending, first or not, never keep another waiting.
+    $ended = @($script:BackgroundReadList | Where-Object { $_.Handle -and $_.Handle.IsCompleted })
+    $turn = [System.Diagnostics.Stopwatch]::StartNew()
+    foreach ($first in $true, $false) {
+        $any = $false
+        foreach ($read in $ended) {
+            if ($read.First -ne $first) { continue }
+            if ($any -and $Most -gt 0 -and $turn.ElapsedMilliseconds -ge $Most) { break }
+            # Already collected by a tick that ran while an OnDone's window was open (ShowDialog lets the timer run).
+            if (-not $script:BackgroundReadList.Remove($read)) { continue }
+            $any = $true
+            $result, $problem = $null, $null
+            try {
+                $result = @($read.Shell.EndInvoke($read.Handle)) | Select-Object -Last 1
+                # A hashtable comes back inside a PSObject.
+                if ($result -is [psobject] -and $result.PSObject.BaseObject -is [hashtable]) { $result = $result.PSObject.BaseObject }
+            }
+            catch {
+                $why = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+                $problem = $why.Message
+                if ($why -is [System.Management.Automation.PipelineStoppedException]) { Set-ReadStopped $read }
+            }
+            finally { $read.Shell.Dispose() }
+            try { & $read.OnDone $read.Context $result $problem $false }
+            catch { Show-BackgroundError $_ }
         }
-        catch { $problem = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message } }
-        finally { $read.Shell.Dispose() }
-        try { & $read.OnDone $read.Context $result $problem $false }
-        catch { Show-BackgroundError $_ }
     }
-    # Going on while a read stopped hasn't ended, so it's disposed of.
-    if (-not $script:BackgroundReadList.Count -and -not $script:BackgroundStopping.Count) { $script:BackgroundReadTimer.Stop() }
 }
 
 function Stop-BackgroundRead($Context) {
     # The reads under way for $Context (a Propriétés window that closed), or with it as their context's State (its
     # members' search): stopped, so a slow DC doesn't keep a runspace busy for nothing. Their OnDone still runs, with
-    # the stop as their problem, once the timer collects them. One still waiting for the runspaces to open is marked,
+    # the stop as their problem (and ReadStopped in their context, Set-ReadStopped), once the timer collects them. One still waiting for the runspaces to open is marked,
     # and never started: it would hold what it waits on (SCCM's turn) for nothing.
     $mine = {
         param($read)

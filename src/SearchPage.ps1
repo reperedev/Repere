@@ -22,14 +22,19 @@
 #   Export        Exporter's Title and FileName; its Fields and Last, what the columns write (Get-ExportField).
 #   Setting, Hidden, Columns   its columns (Initialize-PageColumn).
 #   FilterSpecs   what its columns' filters read (a script block giving Initialize-ColumnFilter's Specs), and
-#                 ColumnFilter, its filters once made (ColumnFilter.ps1); RowFilter, the view's predicate from them, set
-#                 on the view only while something filters (Set-PageViewFilter).
+#                 ColumnFilter, its filters once made (ColumnFilter.ps1); RowFilter, the predicate made from them. The
+#                 view has one only while something filters (Set-PageViewFilter).
 # Dot-sourced by the main script, after Theme.ps1 (Expand-Icon, Save-Appearance) and before UserPage.ps1 and
 # GroupPage.ps1; uses the main script's search runspaces ($searchPool), domains and dialogs, and ComputerPage.ps1's row
 # builder.
 
 # The pages built, by prefix: their controls' handlers find their page by name (Get-ControlPage).
 $script:SearchPages = @{}
+# The pages, by prefix, whose rows stay as they were given: only a search or a read brings others, all at once
+# (Set-PageRow). Their view gets the set of the rows that pass (New-RowSetFilter), which wouldn't follow a row changed in
+# place. The leases' Expire does change with time: whatever changes it filters again (Update-DhcpClock). Not Utilisateurs:
+# Déverrouiller, among others, changes its rows (Sync-PageRow), then only refreshes the view.
+$script:FixedRowPages = 'dhcp', 'dhcpr', 'group'
 # The rows a search shows per domain at most, every page's (the computers' too): a search that finds more says so, and
 # Tout afficher runs it again without the limit. A one-letter prefix or « Description contient e » would otherwise make
 # a DC send a whole domain. $env:REPERE_SEARCH_LIMIT, for the UI tests, sets another (the sample data is small), with the
@@ -938,11 +943,14 @@ function Set-PageRow($Page, [object[]]$Rows) {
     # each. The new view keeps the old one's filter and sort, which the grid forgets when it gets new rows.
     $grid = $Page.Root.FindName("$($Page.Prefix)_grid")
     $old = $Page.View
+    # Taken now: the grid empties the old view's sorts as soon as it has other rows.
+    $sorts = @($old.SortDescriptions)
     $Page.Rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new([object[]]$Rows)
     $grid.ItemsSource = $Page.Rows
     $Page.View = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Page.Rows)
-    $Page.View.Filter = $old.Filter
-    foreach ($sort in @($old.SortDescriptions)) {
+    # The old filter may be a set of the old rows (Set-PageViewFilter).
+    if ($Page.Prefix -in $script:FixedRowPages) { $null = Set-PageViewFilter $Page } else { $Page.View.Filter = $old.Filter }
+    foreach ($sort in $sorts) {
         $Page.View.SortDescriptions.Add($sort)
         foreach ($column in $grid.Columns) {
             if ($column.SortMemberPath -eq $sort.PropertyName) { $column.SortDirection = $sort.Direction }
@@ -1093,10 +1101,16 @@ function Protect-SpreadsheetText([object[]]$Values) {
     , $protected
 }
 
+function ConvertTo-CellText([object[]]$Values) {
+    # Values on their way to the clipboard, for Excel, as text: a line break or a tab in one would make it two rows or two
+    # columns once pasted, and a formula would be evaluated (behind an apostrophe, as Protect-SpreadsheetText puts it).
+    # The operators take all the values at once: a row's (Format-RowLine) or a whole column's (Get-RowClipboardText).
+    , ([string[]]@(foreach ($value in $Values) { "$value" }) -replace '^(?=[=+\-@\t\r])', "'" -replace '\s*[\r\n\t]+\s*', ' ')
+}
+
 function Format-RowLine([object[]]$Values) {
-    # A row's values on one line of the clipboard, a tab between each, for Excel: a line break or a tab in a value would
-    # make it two rows or two columns once pasted, and a formula would be evaluated (Protect-SpreadsheetText).
-    @((Protect-SpreadsheetText $Values) | ForEach-Object { "$_" -replace '\s*[\r\n\t]+\s*', ' ' }) -join "`t"
+    # A row's values on one line of the clipboard, a tab between each (ConvertTo-CellText).
+    (ConvertTo-CellText $Values) -join "`t"
 }
 
 filter Protect-CsvValue {
@@ -1116,14 +1130,15 @@ function Get-ExportField($Columns, [System.Collections.IDictionary]$Fields = @{}
     # Visibility and DisplayIndex). A column writes the row property it sorts by (its SortMemberPath), except those
     # in $Fields, by key: what the grid shows there isn't the value (an icon, an age, a short name), or isn't all of
     # it, so each gives the fields it writes instead (a Header of its own, or the column's; a Value, a row property or
-    # a script block given the row). $Last: written after them whatever is shown, for what tells a row apart and
+    # a script block given the row; and, where a long list needs it, Values, a script block given all the rows, for the
+    # same values at once, one a row). $Last: written after them whatever is shown, for what tells a row apart and
     # where it is once in a spreadsheet, the distinguished name. A column hidden in the grid stays out of the file:
     # what was hidden on purpose isn't wanted there either.
     $list = [System.Collections.Generic.List[object]]::new()
     foreach ($column in @($Columns | Where-Object { "$($_.Visibility)" -eq 'Visible' } | Sort-Object { [int]$_.DisplayIndex })) {
         $key = [string]$column.SortMemberPath
         $specs = if ($null -ne $Fields -and $Fields.Contains($key)) { $Fields[$key] } else { @{ Value = $key } }
-        foreach ($spec in @($specs)) { $list.Add(@{ Header = $(if ($spec['Header']) { [string]$spec['Header'] } else { [string]$column.Header }); Value = $spec['Value'] }) }
+        foreach ($spec in @($specs)) { $list.Add(@{ Header = $(if ($spec['Header']) { [string]$spec['Header'] } else { [string]$column.Header }); Value = $spec['Value']; Values = $spec['Values'] }) }
     }
     foreach ($spec in @($Last)) {
         # Unless a column shows it already.
@@ -1141,16 +1156,86 @@ function ConvertTo-ExportRow($Rows, [object[]]$Fields) {
     }
 }
 
-function Get-RowClipboardText($Rows, [object[]]$Fields) {
-    # Copier les lignes: the rows as Exporter writes them, a line each and a tab between the columns (Format-RowLine),
-    # to paste into Excel or a ticket. Without the header: a paste goes under the rows already there.
-    $lines = foreach ($line in @(ConvertTo-ExportRow $Rows $Fields)) {
-        $properties = @($line.PSObject.Properties)
-        $values = [object[]]::new($properties.Count)
-        for ($i = 0; $i -lt $properties.Count; $i++) { $values[$i] = $properties[$i].Value }
-        Format-RowLine $values
+function Get-RowColumn($Rows, [object[]]$Fields) {
+    # What ConvertTo-ExportRow writes, as columns: each header with an array of its values, one a row. With no object made
+    # and no function called for each row: 10,000 leases took a second.
+    $list = @($Rows)
+    # A header given twice is one column, with the last one's value, as in a row of the export.
+    $byHeader = [ordered]@{}
+    foreach ($field in $Fields) { $byHeader[$field.Header] = $field }
+    foreach ($entry in $byHeader.GetEnumerator()) {
+        $value = $entry.Value.Value
+        $all = $entry.Value['Values']
+        $values = [object[]]::new($list.Count)
+        $i = 0
+        if ($all) { foreach ($each in & $all $list) { $values[$i++] = $each } }
+        elseif ($value -is [scriptblock]) { foreach ($row in $list) { $values[$i++] = & $value $row } }
+        else { foreach ($row in $list) { $values[$i++] = $row.$value } }
+        [pscustomobject]@{ Header = $entry.Key; Values = $values }
     }
-    @($lines) -join [Environment]::NewLine
+}
+
+function Join-RowColumn([object[]]$Columns, [int]$Count, [string]$Separator) {
+    # The lines of $Count rows from the texts of their columns, an array each. All the texts, each with what follows it, are
+    # joined once, not a line at a time.
+    $width = 2 * $Columns.Count
+    if (-not $Count -or -not $width) { return '' }
+    $parts = [string[]]::new($width * $Count)
+    for ($c = 0; $c -lt $Columns.Count; $c++) {
+        $after = if ($c -lt $Columns.Count - 1) { $Separator } else { [Environment]::NewLine }
+        $at = 2 * $c
+        foreach ($text in $Columns[$c]) {
+            $parts[$at] = $text
+            $parts[$at + 1] = $after
+            $at += $width
+        }
+    }
+    # No line break after the last one.
+    $parts[-1] = ''
+    [string]::Concat($parts)
+}
+
+function Get-RowClipboardText($Rows, [object[]]$Fields) {
+    # Copier les lignes: the rows as Exporter writes them, a line each and a tab between the columns (ConvertTo-CellText),
+    # to paste into Excel or a ticket. Without the header: a paste goes under the rows already there.
+    $list = @($Rows)
+    $columns = @(foreach ($column in Get-RowColumn $list $Fields) { , (ConvertTo-CellText $column.Values) })
+    Join-RowColumn $columns $list.Count "`t"
+}
+
+function ConvertTo-CsvText([string[]]$Texts, [char]$Delimiter) {
+    # Texts as ConvertTo-Csv -UseQuotes AsNeeded writes them: in quotes when they hold a quote, the delimiter or a line feed.
+    $special = '["\n]|' + [regex]::Escape($Delimiter)
+    if (@($Texts -match $special).Count) {
+        for ($i = 0; $i -lt $Texts.Count; $i++) {
+            if ($Texts[$i] -match $special) { $Texts[$i] = '"' + $Texts[$i].Replace('"', '""') + '"' }
+        }
+    }
+    , $Texts
+}
+
+function ConvertTo-RowCsv($Rows, [object[]]$Fields, [char]$Delimiter) {
+    # Exporter's file for one row or more, as one text: what ConvertTo-ExportRow | Protect-CsvValue | ConvertTo-Csv -UseQuotes
+    # AsNeeded gives, a column at a time. $null when a value isn't a text, which ConvertTo-Csv writes in ways of its own.
+    $list = @($Rows)
+    $columns = @(Get-RowColumn $list $Fields)
+    foreach ($column in $columns) {
+        foreach ($value in $column.Values) { if ($null -ne $value -and $value -isnot [string]) { return $null } }
+    }
+    $texts = @(foreach ($column in $columns) {
+            # Never a formula, as Protect-SpreadsheetText has it.
+            , (ConvertTo-CsvText ([string[]]$column.Values -replace '^(?=[=+\-@\t\r])', "'") $Delimiter)
+        })
+    $header = (ConvertTo-CsvText @($columns | ForEach-Object Header) $Delimiter) -join $Delimiter
+    $count = $list.Count
+    if ($texts.Count -eq 1) {
+        # ConvertTo-Csv writes no line with nothing on it: an empty value's, when it's alone.
+        $filled = [string[]]@($texts[0] -ne '')
+        $texts = @(, $filled)
+        $count = $filled.Count
+    }
+    if (-not $count) { return $header }
+    $header + [Environment]::NewLine + (Join-RowColumn $texts $count $Delimiter)
 }
 
 function Get-PageExportField($Page) {
@@ -1186,7 +1271,10 @@ function Export-PageRow($Page) {
     }
     $time = $Page.Root.FindName("$($Page.Prefix)_time")
     try {
-        $lines = ConvertTo-ExportRow $rows (Get-PageExportField $Page) | Protect-CsvValue | ConvertTo-Csv -Delimiter (Get-Culture).TextInfo.ListSeparator -UseQuotes AsNeeded
+        $fields = Get-PageExportField $Page
+        $delimiter = (Get-Culture).TextInfo.ListSeparator
+        $lines = ConvertTo-RowCsv $rows $fields $delimiter
+        if ($null -eq $lines) { $lines = ConvertTo-ExportRow $rows $fields | Protect-CsvValue | ConvertTo-Csv -Delimiter $delimiter -UseQuotes AsNeeded }
         Set-Content -LiteralPath $path -Value $lines -Encoding utf8BOM -ErrorAction Stop
         $time.Text = if ($rows.Count -eq 1) { Tr '· 1 ligne exportée' } else { (Tr '· {0} lignes exportées') -f $rows.Count }
         # The file's path in place of the search's times, which go with the text they explained.
@@ -1199,8 +1287,11 @@ function Export-PageRow($Page) {
 }
 
 function Get-PageSelection($Page) {
-    # The selected rows, as a copy: actions change the rows.
-    , @($Page.Root.FindName("$($Page.Prefix)_grid").SelectedItems | ForEach-Object { $_ })
+    # The selected rows, as a copy: actions change the rows. Copied at once: Ctrl+A in a DHCP scope selects 65,000.
+    $items = $Page.Root.FindName("$($Page.Prefix)_grid").SelectedItems
+    $rows = [object[]]::new($items.Count)
+    $items.CopyTo($rows, 0)
+    , $rows
 }
 
 function Show-PageDetail($Page) {
@@ -1387,12 +1478,15 @@ function Update-PageColumn($Page) {
 }
 
 function Set-PageViewFilter($Page) {
-    # The view's predicate (RowFilter, New-RowFilter's) only while the filter box or a column filter narrows the rows: a view
-    # with one runs it on every row at each refresh, 70 ms at 56,000 rows (a DHCP scope) to let them all through. $true
-    # when it changed: the view has filtered its rows again then, and needs no refresh.
+    # The view's predicate only while the filter box or a column filter narrows the rows: a view with one runs it on every
+    # row at each refresh, 70 ms at 56,000 rows (a DHCP scope) to let them all through. On a page whose rows stay as they
+    # were given ($FixedRowPages), the rows that pass are found now (New-RowSetFilter); on another, each time (RowFilter,
+    # New-RowFilter's). $true when it changed: the view has filtered its rows again then, and needs no refresh.
     $state = $Page['ColumnFilter']
     if (-not $state -or -not $Page['RowFilter']) { return $false }
-    $wanted = if ($state.Holder[$state.QueryKey] -or @($state.List).Count) { $Page.RowFilter }
+    $wanted = if ($state.Holder[$state.QueryKey] -or @($state.List).Count) {
+        if ($Page.Prefix -in $script:FixedRowPages) { New-RowSetFilter $state $Page.Rows } else { $Page.RowFilter }
+    }
     if ([object]::ReferenceEquals($Page.View.Filter, $wanted)) { return $false }
     $Page.View.Filter = $wanted
     $true

@@ -113,6 +113,7 @@ Repère ne demande à SCCM que les noms qu'il va proposer. Un nom que SCCM a est
 |---|---|
 | Vous ouvrez la page | la liste des serveurs de l'AD, puis les serveurs ajoutés et leurs étendues |
 | Vous choisissez une étendue | ses baux et ses réservations |
+| Vous regardez une étendue dans **Adresses** | ses exclusions (`Get-DhcpServerv4ExclusionRange`), une fois ; F5 et **Tout actualiser** les font relire |
 | Vous cherchez une adresse IP complète | cette adresse d'abord, si son étendue n'est pas lue ou l'est depuis plus d'une minute, puis l'étendue au besoin |
 | **Actualiser** (F5) | les baux, les réservations et les adresses utilisées de l'étendue affichée ; sans étendue affichée, tout |
 | **Tout actualiser** (Ctrl+F5) | la liste des serveurs, les serveurs ajoutés et les étendues déjà lues |
@@ -124,14 +125,14 @@ Un serveur replié est lu quand même : pour qu'il ne le soit plus, retirez-le.
 
 ### Charge et délais
 
-- Une seule lecture à la fois par serveur, et quatre serveurs au plus en même temps. La carte **Réseau (DHCP)** lit à part.
+- Une seule lecture à la fois par serveur, et huit serveurs au plus en même temps. La carte **Réseau (DHCP)** lit à part.
 - Chaque serveur d'une paire en basculement donne ses étendues, en trois petits appels chacun. Les baux ne sont demandés qu'à l'un des deux : le premier par son nom, l'autre seulement s'il échoue.
 - Les noms des baux sont cherchés dans l'AD, 50 par requête et par domaine.
 - Une liste de serveurs illisible est relue après 5 minutes. Un serveur qui a échoué pour la carte n'est pas redemandé avant 5 minutes, sauf par F5 ou **Tout actualiser**.
 
 | Lecture | Abandonnée après |
 |---|---|
-| La liste des serveurs, ou une adresse | 30 secondes |
+| La liste des serveurs, une adresse ou des exclusions | 30 secondes |
 | Un serveur | 60 secondes |
 | Une étendue | 120 secondes |
 | La carte **Réseau (DHCP)** | 10 secondes pour le DNS, plus 30 par serveur ajouté |
@@ -141,7 +142,6 @@ Un serveur injoignable met une vingtaine de secondes à échouer.
 ### Ce que Repère ne montre pas
 
 - Les étendues DHCPv6 et de multidiffusion.
-- Les adresses exclues d'une plage.
 - Les serveurs que l'AD autorise sous une adresse IP ou un nom court : voir [Dépannage](depannage.md#-entrées-de-lad-sans-fqdn-jamais-lues).
 
 ### Les adresses utilisées

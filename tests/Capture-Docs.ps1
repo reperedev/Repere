@@ -544,6 +544,21 @@ $script:Captures = [ordered]@{
             @{ Of = Find-DhcpRailItem 'Postes' 'Button' }, @{ Of = Find-Control 'dhcp_refresh' }, @{ Of = Find-Control 'dhcp_refresh_scope' }
             @{ Of = Find-Control 'dhcp_open' }, @{ Of = Find-Control 'dhcp_mode_leases' }, @{ Of = Find-Control 'dhcp_filter'; Dx = -36 })
     }
+    'dhcp-adresses'    = {
+        # Adresses: the map of Postes, its first free address chosen.
+        if (-not (Find-ShownControl 'dhcp_query')) { Invoke-Element (Find-Control 'tab_dhcp') }
+        $null = Wait-Until { Find-DhcpRailItem 'Nord – Postes' 'Button' } 20 200
+        Select-DhcpScopeButton 'Postes'
+        Select-DhcpMode 'addresses'
+        if (-not (Wait-Until { Find-ShownControl 'dhcp_map_cells' } 15 200)) { throw "The map of Postes didn't show." }
+        Invoke-Element (Find-Control 'dhcp_map_free')
+        # The line starts with the address in both languages.
+        if ((Wait-DhcpMapText '^10\.0\.1\.10\s?:') -notmatch '^10\.0\.1\.10\s?:') { throw "The first free address wasn't chosen." }
+        Start-Sleep -Milliseconds 500
+        Save-Screenshot 'dhcp-adresses'
+        # Baux again, as the next captures have it.
+        Select-DhcpMode 'leases'
+    }
     'dhcp-adresse'     = {
         # 10.0.1.14 searched on the left: the answer above its scope, its row selected. Down to the row after it.
         if (-not (Find-ShownControl 'dhcp_query')) { Invoke-Element (Find-Control 'tab_dhcp') }

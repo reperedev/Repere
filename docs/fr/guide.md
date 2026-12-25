@@ -36,6 +36,7 @@ Ce guide s'adresse à ceux qui utilisent Repère au quotidien. Pour l'installer 
 |---|---|
 | savoir quel appareil a une adresse IP | [Qui a cette adresse IP ?](dhcp.md#qui-a-cette-adresse-ip-) |
 | savoir si une étendue est pleine | [Lire une étendue](dhcp.md#lire-une-étendue) |
+| trouver une adresse libre | [Trouver une adresse libre](dhcp.md#trouver-une-adresse-libre) |
 | changer le thème, la taille du texte ou la langue | [Apparence](parametres.md#apparence) |
 | gagner du temps | [Astuces et raccourcis](astuces.md) |
 | comprendre un message | [Dépannage](depannage.md) |
