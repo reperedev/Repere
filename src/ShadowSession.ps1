@@ -78,7 +78,7 @@ function Get-SessionQueryProblem([string]$Text) {
 
 function Select-ShadowSession($Sessions) {
     # $null selects none.
-    @($Sessions | Where-Object Active)[0]
+    $Sessions | Where-Object Active | Select-Object -First 1
 }
 
 $script:ShadowDialogXaml = @'

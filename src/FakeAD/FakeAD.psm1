@@ -21,6 +21,8 @@
 #   on throws, as Unregister-ScheduledTask -Confirm:$false did over DCOM (#316), for any other such failure.
 # - $env:REPERE_FAKEAD_RECYCLE_BIN: 'off' for a forest without AD's Recycle Bin: a deleted user becomes a tombstone,
 #   which keeps its SID and login but loses its groups and most attributes ([MS-ADTS] 3.1.1.5.5.6.1). On by default.
+# - $env:REPERE_FAKEAD_NO_GC: when set, no global catalog is found.
+# - $env:REPERE_FAKEAD_NO_REMOTING: when set, WinRM answers and PowerShell's remoting is refused.
 # - $env:REPERE_FAKEAD_HOSTILE_USER: when set, demo.local also has « piege », a disabled account whose display name is
 #   markup, a binding and format placeholders, for what a window shows of a name: as text, never read.
 #

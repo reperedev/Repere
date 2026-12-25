@@ -154,12 +154,12 @@ $script:GroupCompareXaml = @'
 </Border>
 '@
 
-# By pair of users (their DNs, whatever their case): the window, or $true while they're read.
+# By pair of users (their DNs, whatever their case and which comes first): the window, or $true while they're read.
 $script:GroupCompareWindows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
 
 function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
     if (-not $Owner) { $Owner = $script:win }
-    $key = "$($RowA.Domain)|$($RowA.DistinguishedName)|$($RowB.Domain)|$($RowB.DistinguishedName)"
+    $key = @("$($RowA.Domain)|$($RowA.DistinguishedName)", "$($RowB.Domain)|$($RowB.DistinguishedName)" | Sort-Object) -join '|'
     $open = $null
     if ($script:GroupCompareWindows.TryGetValue($key, [ref]$open)) {
         # Being read: nothing to bring forward yet.
