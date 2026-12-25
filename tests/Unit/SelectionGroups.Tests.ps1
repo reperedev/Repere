@@ -152,6 +152,18 @@ Describe 'Read-SelectionDirectGroup and Remove-SelectionGroupMember, with the fa
         @(Read-FakeADLog | Where-Object Command -eq 'Get-ADObject').Count | Should -Be 2
     }
 
+    It 'Reads which are privileged with one search per domain, however many groups' {
+        $members = Get-TestUserMember 'jbertrand', 'jebertrand', 'mdurand'
+        $adminGroup = Get-ADGroup -Server 'demo.local' -LDAPFilter '(name=Admins du domaine)' -Properties member
+        $members += @(ConvertTo-GroupMember @([pscustomobject]@{ Name = 'Admin'; Login = 'admin'; Domain = 'demo.local'; DistinguishedName = [string]@($adminGroup.member)[0] }) 'User')
+        Clear-FakeADLog
+        $groups = (Read-SelectionDirectGroup $members).Groups
+        $groups.Count | Should -BeGreaterThan 3
+        ($groups | Where-Object Name -eq 'Admins du domaine').Privileged | Should -BeTrue
+        ($groups | Where-Object Name -eq 'GG-VPN').Privileged | Should -BeFalse
+        @(Read-FakeADLog | Where-Object Command -eq 'Get-ADGroup') | Should -HaveCount @($groups.Domain | Select-Object -Unique).Count
+    }
+
     It 'Takes those of the selection in a group out of it with one call, the others left in' {
         $members = Get-TestUserMember 'jbertrand', 'jebertrand'
         $read = Read-SelectionDirectGroup $members
@@ -306,6 +318,21 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         $script:Reports | Should -HaveCount 1
         $script:Reports[0] | Should -BeLike "Ajouter à un groupe | ✔ pbertrand : * $($north.Name) | ⚠ pbertrand (GG-Ventes) : pas de réponse*vérifiez"
         $script:ADWrites.Count | Should -Be 0
+    }
+}
+
+Describe 'Show-SelectionGroupRemoveDialog: the members whose groups couldn''t be read' {
+    It 'Puts them in the box that scrolls, not in the message' {
+        function Show-Dialog { param($Title, $Heading, $Names, $Icon, $Tone, $Message, $Content, $PickFrom, $Details, $DetailsLabel, $OkText, [switch]$CancelIsDefault, $TypeToConfirm, $Owner, $State, $OnOk) $script:Dialog = @{ Message = $Message; Details = $Details } }
+        $script:TypeToConfirmAbove = 25
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+        $members = @(@{ Label = 'ORD-01'; Name = 'ORD-01'; Kind = 'Computer'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01' }, @{ Label = 'ORD-02'; Name = 'ORD-02'; Kind = 'Computer'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-02' })
+        $groups = @(@{ Name = 'GG'; DistinguishedName = 'CN=GG'; Domain = 'demo.local'; Privileged = $false; Members = @($members[0]) })
+        Show-SelectionGroupRemoveDialog $members $groups @('✖ ORD-02 : groupes non lus (x)')
+        $script:Dialog.Details | Should -BeExactly '✖ ORD-02 : groupes non lus (x)'
+        $script:Dialog.Message | Should -Not -BeLike '*non lus*'
     }
 }
 

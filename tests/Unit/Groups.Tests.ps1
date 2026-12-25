@@ -922,3 +922,18 @@ Describe 'Domain local groups of other domains, reached through nesting (AGDLP)'
         (Compare-UserGroup $read.A $read.B | Where-Object Name -eq 'DL-Imprimantes-Nord').Side | Should -BeExactly 'A'
     }
 }
+
+Describe 'Get-GroupMemberReport: a change to a group''s members that partly failed' {
+    It 'Gives the failures, then those <What>' -ForEach @(
+        @{ What = 'added'; Result = @{ Added = @('Luc Lefebvre'); Failed = @('✖ X : refusé') } }
+        @{ What = 'removed'; Result = @{ Removed = @('Luc Lefebvre'); Failed = @('✖ X : refusé') } }
+    ) {
+        Get-GroupMemberReport $Result | Should -Be @('✖ X : refusé', '✔ Luc Lefebvre')
+    }
+
+    It 'Is shown in a list that scrolls, not in the text of a dialog, on the page and in Propriétés' {
+        foreach ($file in 'GroupPage.ps1', 'GroupDetails.ps1') {
+            (Get-RepereScriptAst (Join-Path $script:RepereSource $file)).Extent.Text | Should -Not -Match '-Message \(\$result\.Failed'
+        }
+    }
+}

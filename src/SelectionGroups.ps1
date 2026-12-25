@@ -247,9 +247,15 @@ function Read-SelectionDirectGroup($Members) {
         }
     }
     # For the dialog's note when the technician's own account is among the members. One that can't be read isn't marked.
-    foreach ($group in $groups.Values) {
-        $privileged = try { Get-ADGroup -Server $group.Domain -Identity $group.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
-        $group.Privileged = [bool]($privileged -and (Test-PrivilegedGroup $privileged))
+    # 100 per search: one call per group could outlast the read's time limit.
+    foreach ($group in $groups.Values) { $group.Privileged = $false }
+    foreach ($domain in @($groups.Values | Group-Object { $_.Domain })) {
+        $all = @($domain.Group)
+        for ($start = 0; $start -lt $all.Count; $start += 100) {
+            $filter = Get-SelectionDnFilter @($all[$start..([Math]::Min($start + 99, $all.Count - 1))])
+            $found = try { @(Get-ADGroup -Server $domain.Name -LDAPFilter $filter -Properties adminCount -ErrorAction Stop) } catch { @() }
+            foreach ($object in $found) { if ($groups.ContainsKey([string]$object.DistinguishedName)) { $groups[[string]$object.DistinguishedName].Privileged = Test-PrivilegedGroup $object } }
+        }
     }
     @{ Groups = @($groups.Values | Sort-Object { $_.Name }); Unread = $read.Unread }
 }
@@ -466,10 +472,9 @@ function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
     }
     $own = @($Members | Where-Object { $_.Kind -eq 'User' -and (Test-OwnAccount $_.Row) })
     if ($own.Count) { $message += "`n`n" + (Get-GroupRemovalNote $own[0].Label @($Groups | Where-Object { $_.Privileged } | ForEach-Object { $_.Name })) }
-    if ($Unread.Count) { $message += "`n`n" + ($Unread -join "`n") }
     $typed = if ($Members.Count -gt $script:TypeToConfirmAbove) { [string]$Members.Count }
     Show-Dialog -Title $title -Heading (Get-SelectionGroupHeading $Members -Remove) -Names $(if (-not $one) { @($Members | ForEach-Object { $_.Label }) }) `
-        -Icon 'users' -Tone 'danger' -Message $message -Content $content -PickFrom $list -OkText (Tr 'Retirer') -CancelIsDefault -TypeToConfirm $typed -Owner $script:win `
+        -Icon 'users' -Tone 'danger' -Message $message -Content $content -PickFrom $list -Details ($Unread -join "`n") -DetailsLabel (Tr 'Groupes non lus') -OkText (Tr 'Retirer') -CancelIsDefault -TypeToConfirm $typed -Owner $script:win `
         -State @{ Members = $Members; Content = $content } -OnOk {
         param($dialog)
         $groups = @($dialog.Content.FindName('group_remove_results').SelectedItems)

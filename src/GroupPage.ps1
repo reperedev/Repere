@@ -280,7 +280,7 @@ function Invoke-GroupMemberAdd {
         Update-OpenGroupDetail @($row)
         $text = Get-GroupMemberAddText $row $result
         if ($text) { Show-ActionNotice (Tr 'Ajouter des membres') "✔ $text" }
-        if ($result.Failed) { Show-Dialog -Title (Tr 'Ajouter des membres') -Message ($result.Failed -join "`n") -Owner $script:win }
+        if ($result.Failed) { Show-ActionReport (Get-GroupMemberReport $result) (Tr 'Ajouter des membres') -Owner $script:win }
     }
 }
 
