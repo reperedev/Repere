@@ -840,6 +840,25 @@ Describe 'A report line for a change that may have been made' {
     }
 }
 
+Describe 'Errors that do not stop a background read (Complete-BackgroundRead)' {
+    BeforeAll { Start-TestPool }
+    AfterAll {
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    It 'Are written to the console, the read giving its result and no problem' {
+        function Get-TestPart { Write-Error 'part {0} not read'; 'lu' }
+        Mock Write-Host { $script:Written = "$Object" }
+        $done = @{}
+        Start-BackgroundRead -Command 'Get-TestPart' -OnDone { param($context, $read, $problem) $done.Read = $read; $done.Problem = $problem }.GetNewClosure()
+        Wait-Read
+        $done.Read | Should -BeExactly 'lu'
+        $done.Problem | Should -BeNullOrEmpty
+        $script:Written | Should -BeExactly 'Lecture en arrière-plan : part {0} not read'
+    }
+}
+
 Describe 'Closing Repère while a change is under way in AD' {
     BeforeAll {
         # The main script's own Closing handlers, on a window that's never shown: closing it raises them all the same.

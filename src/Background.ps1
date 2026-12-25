@@ -233,7 +233,11 @@ function Complete-BackgroundTurn([int]$Most) {
                 $problem = $why.Message
                 if ($why -is [System.Management.Automation.PipelineStoppedException]) { Set-ReadStopped $read }
             }
-            finally { $read.Shell.Dispose() }
+            finally {
+                # Errors that didn't stop it: in the console only, its result says nothing of them.
+                foreach ($record in @($read.Shell.Streams.Error)) { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $record) }
+                $read.Shell.Dispose()
+            }
             try { & $read.OnDone $read.Context $result $problem $false }
             catch { Show-BackgroundError $_ }
         }
