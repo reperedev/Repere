@@ -244,7 +244,7 @@ function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dial
     }
     Copy-BitLockerKeyText $Button $Read.Text $Read.Keys $Read.NoPassword $Read.Unread
 }
-# Above this many, the number has to be typed: one OK can't delete a whole search.
+# Above this many, the number has to be typed: one OK can't delete, disable or enable a whole search.
 $script:TypeToConfirmAbove = [int]((Get-TestHook TYPE_TO_CONFIRM_ABOVE) ?? 25)
 
 function Get-DomainControllerDN([string]$Domain) {
@@ -1353,6 +1353,19 @@ function Set-ComputerEnabled($Computers, [bool]$Enabled, [hashtable]$Detail) {
     } -Outcome $(if ($Enabled) { (Tr 'Activé'), (Tr 'Activés') } else { (Tr 'Désactivé'), (Tr 'Désactivés') }) -Detail $Detail
 }
 
+function Request-ComputerEnable($Computers) {
+    # One computer at once; several after a confirmation, since some may be disabled on purpose.
+    $selected = @($Computers | Where-Object { -not $_.IsOn })
+    if (-not $selected.Count) { return }
+    if ($selected.Count -eq 1) { Set-ComputerEnabled $selected $true; return }
+    $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
+    Show-Dialog -Title (Tr 'Activer') -Heading ((Tr 'Activer {0} ordinateurs ?') -f $selected.Count) -Names @($selected | ForEach-Object { $_.ComputerName }) -Icon 'checkcircle' `
+        -OkText (Tr 'Activer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
+        param($state)
+        Set-ComputerEnabled $state.Selected $true
+    }
+}
+
 function Request-ComputerDisable($Computers, [hashtable]$Detail) {
     # Annuler is the default: reversible, but it cuts the computer off the domain.
     $owner = if ($Detail) { $Detail.Window }
@@ -1361,7 +1374,8 @@ function Request-ComputerDisable($Computers, [hashtable]$Detail) {
         $names = @($selected | ForEach-Object { $_.ComputerName })
         $heading = if ($names.Count -eq 1) { (Tr 'Désactiver {0} ?') -f $names[0] } else { (Tr 'Désactiver {0} ordinateurs ?') -f $names.Count }
         $message = (Tr "Un ordinateur désactivé ne peut plus s'authentifier au domaine : les utilisateurs du domaine ne peuvent plus s'y connecter. On peut le réactiver ensuite (Activer).") + (Get-ComputerGuardNote $skipped)
-        Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault `
+        $typed = if ($names.Count -gt $script:TypeToConfirmAbove) { [string]$names.Count }
+        Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault -TypeToConfirm $typed `
             -Owner $(if ($detail) { $detail.Window }) -State @{ Selected = $selected; Detail = $detail } -OnOk {
             param($state)
             Set-ComputerEnabled $state.Selected $false $state.Detail
@@ -1816,11 +1830,8 @@ $actions.CShare = {
 }
 
 $actions.Enable = {
-    # Enabling is harmless, so there's no confirmation.
-    $all = Get-SelectedComputer
-    $selected = @($all | Where-Object { -not $_.IsOn })
-    if (-not $selected.Count) { return }
-    Set-ComputerEnabled $selected $true
+    $selected = Get-SelectedComputer
+    Request-ComputerEnable $selected
 }
 
 $actions.Disable = {

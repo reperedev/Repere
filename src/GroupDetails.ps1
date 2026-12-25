@@ -611,8 +611,9 @@ function Remove-GroupMember($State) {
         $privileged = if (Test-PrivilegedGroup $State.Detail.Group) { [string]$row.Name }
         $message += "`n`n" + (Get-GroupRemovalNote $own[0].Login $privileged)
     }
+    $typed = if ($members.Count -gt $script:TypeToConfirmAbove) { [string]$members.Count }
     Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($members.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
-        -Message $message -OkText (Tr 'Retirer') -CancelIsDefault -State @{ Detail = $State; Members = $members } -OnOk {
+        -Message $message -OkText (Tr 'Retirer') -CancelIsDefault -TypeToConfirm $typed -State @{ Detail = $State; Members = $members } -OnOk {
         param($dialog)
         $state = $dialog.Detail
         Start-GroupMemberWrite $false $state.Row $dialog.Members $state.Window $state {

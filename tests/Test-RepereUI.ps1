@@ -1604,7 +1604,7 @@ function Test-ResultMenu {
     }
 
     # ORD-06 and ORD-10 ("Salle ..."), both enabled. With ORD-10 disabled, Activer is greyed out for ORD-06, so if
-    # the wrong row gets selected, Activer (which has no confirmation) can't run on it.
+    # the wrong row gets selected, Activer (which has no confirmation for one computer) can't run on it.
     $ord10DN = 'CN=ORD-10,OU=Postes,DC=demo,DC=local'
     Invoke-PrefixSearch '' 'salle'
 
@@ -1640,7 +1640,7 @@ function Test-ResultMenu {
         if (-not $states[$menuItems[4]] -or $states[$menuItems[5]]) { $problems.Add("for a disabled computer, Activer is $($states[$menuItems[4]]) and Désactiver is $($states[$menuItems[5]])") }
     }
 
-    Invoke-Check 'Activer enables the computer, without confirmation' {
+    Invoke-Check 'Activer enables one computer, without confirmation' {
         param($problems)
         $queriesBefore = @(Get-LoggedQuery).Count
         Select-ResultRow 'ORD-10'
@@ -4544,7 +4544,7 @@ function Test-Safeguard {
     # What Repère never does, run with ORD-10 as the computer it runs on (named SALLE-REU2: its CN isn't its name),
     # jebertrand as its user, and Supprimer asking for the count above 2 computers: DC1 (a domain controller) and
     # ORD-10 are never disabled, deleted or moved, the deletion shows every object it removes, and jebertrand can't
-    # disable their own account. Nothing is changed but two other Bertrands, disabled last.
+    # disable their own account. Nothing is changed but two other Bertrands, disabled then enabled last.
     $changes = 'Disable-ADAccount', 'Remove-ADComputer', 'Remove-ADUser', 'Remove-ADObject', 'Move-ADObject'
     Select-Domain 'demo.local'
 
@@ -4656,6 +4656,25 @@ function Test-Safeguard {
         if ($notice -ne 'Désactivés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
         $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Disable-ADAccount' | ForEach-Object Identity | Sort-Object)
         if (($sent -join ' | ') -ne 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local | CN=Paul Bertrand,OU=Utilisateurs,DC=nord,DC=demo,DC=local') { $problems.Add("disabled: $($sent -join ' | ')") }
+    }
+
+    Invoke-Check 'Activer asks first for several users: Annuler enables no one, OK enables them' {
+        param($problems)
+        Select-UserRow 'Julie Bertrand'
+        Select-UserRow 'Paul Bertrand' -Add
+        $queriesBefore = @(Get-LoggedQuery).Count
+        foreach ($answer in 'dialog_cancel', 'dialog_ok') {
+            Invoke-Element (Find-Control 'user_toggle')
+            $dialog = Wait-Dialog 'Activer'
+            $text = Get-DialogText $dialog
+            if ($text -notlike 'Activer 2 utilisateurs ?*Julie Bertrand*') { $problems.Add("Activer asked '$text'") }
+            Close-Dialog $dialog $answer
+            if ($answer -eq 'dialog_cancel' -and @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count) { $problems.Add('Annuler enabled an account') }
+        }
+        $notice = Wait-ActionNotice 'Activés : ✔ 2 utilisateurs'
+        if ($notice -ne 'Activés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count
+        if ($sent -ne 2) { $problems.Add("accounts enabled: $sent") }
         Invoke-Element (Find-Control 'tab_computers')
     }
 

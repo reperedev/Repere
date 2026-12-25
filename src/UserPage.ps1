@@ -732,11 +732,18 @@ function Complete-UserAccountWrite($Write, $Outcome) {
 }
 
 function Invoke-UserEnable {
-    # Enabling gives the account back, so there's no confirmation. The selection held first: piped as it comes, the list
-    # would go through as one object.
+    # One account at once; several after a confirmation, since some may be disabled on purpose. The selection held
+    # first: piped as it comes, the list would go through as one object.
     $all = Get-PageSelection $script:UserPage
     $selected = @($all | Where-Object { -not $_.IsEnabled })
-    if ($selected.Count) { Set-UserEnabled $selected $true }
+    if (-not $selected.Count) { return }
+    if ($selected.Count -eq 1) { Set-UserEnabled $selected $true; return }
+    $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
+    Show-Dialog -Title (Tr 'Activer') -Heading ((Tr 'Activer {0} utilisateurs ?') -f $selected.Count) -Names @($selected | ForEach-Object { $_.Name }) -Icon 'checkcircle' `
+        -OkText (Tr 'Activer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
+        param($state)
+        Set-UserEnabled $state.Selected $true
+    }
 }
 
 function Invoke-UserDisable {
@@ -759,7 +766,8 @@ function Invoke-UserDisable {
     $sensitive = Get-SensitiveDisableNote $selected
     if ($sensitive) { $message += "`n`n" + $sensitive }
     if ($own.Count) { $message += "`n`n" + ((Tr 'Laissé de côté : {0} (votre compte).') -f $own[0].Login) }
-    Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault -State @{ Selected = $selected } -OnOk {
+    $typed = if ($names.Count -gt $script:TypeToConfirmAbove) { [string]$names.Count }
+    Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
         param($state)
         Set-UserEnabled $state.Selected $false
     }
