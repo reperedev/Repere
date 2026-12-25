@@ -6723,6 +6723,286 @@ Describe 'Actualiser and the queue, as the page keeps them' {
         $page.Queue.Wanted.Contains('scope|dhcp-01.demo.local|10.0.1.0') | Should -BeTrue
     }
 
+    Context 'Servers that answer together' {
+        BeforeEach {
+            $page = $script:DhcpPage
+            $page.Servers = @($script:AllServers | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+            function Get-TestGiven($Given) { if ($Given -is [string]) { throw $Given }; $Given }
+            function Start-TestEnded($Item, $Given) {
+                # The read of an item, running on its server as the queue has it, that ends at once with $Given (a text: its failure).
+                $Item += @{ Epoch = $script:DhcpPage.Epoch }
+                $null = $script:DhcpPage.Queue.Wanted.Add($Item.Key)
+                (Get-DhcpQueueSlot $script:DhcpPage.Queue $Item.Target).Running = $Item
+                Start-BackgroundRead -Command 'Get-TestGiven' -Arguments $Given -Pool (Get-DhcpReadPool) -Context $Item -OnDone { param($context, $result, $problem, $timedOut) Complete-DhcpRead $context $result $problem $timedOut }
+                $Item
+            }
+            function Start-TestServer([string]$Name, [string[]]$Ids = @()) {
+                $read = New-DhcpServerRead $Name
+                $read.Scopes = @($Ids | ForEach-Object { New-TestScopeRow $Name $_ "Étendue $_" })
+                Start-TestEnded @{ Key = "server|$Name"; Kind = 'Server'; Target = $Name; Why = 'Server' } $read
+            }
+            function Wait-TestEnded {
+                # Started once the runspaces have opened, then ended, none of them handled yet.
+                for ($i = 0; $i -lt 400 -and "$($script:DhcpReadPool.RunspacePoolStateInfo.State)" -ne 'Opened'; $i++) { Start-Sleep -Milliseconds 20 }
+                foreach ($read in @($script:BackgroundReadList | Where-Object { -not $_.Handle })) { $read.Handle = $read.Shell.BeginInvoke() }
+                for ($i = 0; $i -lt 400 -and @($script:BackgroundReadList | Where-Object { -not $_.Handle.IsCompleted }).Count; $i++) { Start-Sleep -Milliseconds 20 }
+            }
+            $script:Drawn = 0
+            Mock Update-DhcpView { $script:Drawn++ }
+            Mock Start-DhcpItemRead {}
+        }
+        AfterEach { $script:BackgroundReadTimer.Stop() }
+
+        It 'Change the rail once, after the last of them, their servers free at once' {
+            $null = Start-TestServer 'dhcp-01.demo.local' '10.0.1.0'
+            $null = Start-TestServer 'dhcp-02.demo.local' '10.0.2.0'
+            $null = Start-TestServer 'dhcp-03.demo.local' '10.0.3.0'
+            $null = Add-DhcpQueueItem $page.Queue @{ Key = 'scope|waits'; Kind = 'Scope'; Target = 'dhcp-02.demo.local'; Why = 'Plan'; Epoch = $page.Epoch }
+            Wait-TestEnded
+            $page.ReadVersion = 0
+            Complete-BackgroundRead
+            $script:Drawn | Should -Be 1
+            $page.ReadVersion | Should -Be 4 -Because 'three answers, and the groups made once'
+            @($page.Groups | Where-Object { @($_.Scopes).Count }).Count | Should -Be 3
+            $page.Queue.Servers['dhcp-02.demo.local'].Running.Key | Should -Be 'scope|waits'
+            $page.Selected | Should -BeExactly 'dhcp-01.demo.local|10.0.1.0'
+            Complete-BackgroundRead
+            $script:Drawn | Should -Be 1
+        }
+
+        It 'Change it when a tick has no time for them all, and again for the rest' {
+            foreach ($i in 1..3) { $null = Start-TestServer "dhcp-0$i.demo.local" "10.0.$i.0" }
+            Wait-TestEnded
+            foreach ($read in $script:BackgroundReadList) { $read.OnDone = { param($context, $result) Complete-DhcpRead $context $result $null $false; Start-Sleep -Milliseconds 15 } }
+            foreach ($seen in 1..3) {
+                # No time left after its first read.
+                Complete-BackgroundRead -Most 5
+                $script:Drawn | Should -Be $seen
+                @($page.Groups | Where-Object { @($_.Scopes).Count }).Count | Should -Be $seen
+            }
+        }
+
+        It 'Change it whatever becomes of the other one: <Case>' -ForEach @(
+            foreach ($case in 'stopped', 'before Tout actualiser', 'its answer can''t be handled', 'given to the partner', 'a scope left', 'failed', 'out of time', 'none') {
+                foreach ($last in $true, $false) { @{ Case = "$case, $(if ($last) { 'after it' } else { 'before it' })"; What = $case; Last = $last } }
+            }
+        ) {
+            $other = {
+                switch ($What) {
+                    'none' { }
+                    'failed' { $null = Start-TestEnded @{ Key = 'server|dhcp-02.demo.local'; Kind = 'Server'; Target = 'dhcp-02.demo.local'; Why = 'Server' } 'hors service' }
+                    { $_ -in 'given to the partner', 'a scope left' } {
+                        $item = Start-TestEnded @{ Key = 'scope|dhcp-02.demo.local|10.0.2.0'; Kind = 'Scope'; Target = 'dhcp-02.demo.local'; Why = 'Select'; Server = 'dhcp-02.demo.local'; ScopeId = '10.0.2.0'; ScopeName = 'x'; Partner = 'dhcp-03.demo.local' } 'hors service'
+                        if ($_ -eq 'a scope left') { $item.Left = $true; $item.ReadStopped = $true }
+                    }
+                    default {
+                        $item = Start-TestServer 'dhcp-02.demo.local' '10.0.2.0'
+                        if ($_ -eq 'before Tout actualiser') { $item.Epoch-- }
+                    }
+                }
+            }
+            if (-not $Last) { . $other }
+            $null = Start-TestServer 'dhcp-01.demo.local' '10.0.1.0'
+            if ($Last) { . $other }
+            if ($What -eq 'its answer can''t be handled') { Mock Set-DhcpServerCache { throw 'boom' } -ParameterFilter { $Read.Server -eq 'dhcp-02.demo.local' } }
+            Wait-TestEnded
+            $second = $script:BackgroundReadList | Where-Object { $_.Context.Target -eq 'dhcp-02.demo.local' }
+            if ($What -in 'stopped', 'out of time') {
+                # Never started, and stopped before it was; or past its limit: neither gives an answer.
+                $second.Handle = $null
+                $second.Stopped = $What -eq 'stopped'
+                if ($What -eq 'out of time') {
+                    $second.Shell = [powershell]::Create().AddScript('Start-Sleep -Seconds 30')
+                    $second.Handle = $second.Shell.BeginInvoke()
+                    $second.Timeout = 1
+                    $second.Clock.Started = [datetime]::UtcNow.AddMinutes(-1)
+                }
+            }
+            Complete-BackgroundRead
+            @($page.Groups | Where-Object { 'dhcp-01.demo.local' -in $_.Servers }).Scopes.ScopeId | Should -Be '10.0.1.0'
+            $page.Selected | Should -BeExactly 'dhcp-01.demo.local|10.0.1.0'
+            $page.Queue.Servers['dhcp-01.demo.local'].Running.Key | Should -BeExactly 'scope|dhcp-01.demo.local|10.0.1.0'
+            $script:Drawn | Should -BeGreaterThan 0
+            $script:BackgroundTurnEnd.Count | Should -Be 0
+            foreach ($read in @($script:BackgroundStopping)) { $null = $read.Handle.AsyncWaitHandle.WaitOne(10000) }
+            Complete-BackgroundRead
+        }
+    }
+
+    Context 'A scope left for another of its server while it''s read' {
+        BeforeEach {
+            # dhcp-01 has five scopes, dhcp-02 is its partner for the third; the first is chosen, and its read under way.
+            $page = $script:DhcpPage
+            $page.Servers = @($script:AllServers | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+            foreach ($name in $script:AllServers) { Set-DhcpServerCache (New-DhcpServerRead $name) }
+            (Get-DhcpServerCache 'dhcp-01.demo.local').Scopes = @(1..5 | ForEach-Object { New-TestScopeRow 'dhcp-01.demo.local' "10.0.$_.0" "Étendue $_" 'dhcp-02.demo.local' })
+            Mock Start-DhcpItemRead {}
+            $script:StopAsked = [System.Collections.Generic.List[string]]::new()
+            Mock Stop-BackgroundRead { $script:StopAsked.Add($Context.Key) }
+            Update-DhcpGroup
+            Update-DhcpWork
+            $slot = $page.Queue.Servers['dhcp-01.demo.local']
+            $first = $slot.Running
+            $first.ScopeId | Should -Be '10.0.1.0'
+            $first.Why | Should -Be 'Select'
+            function Complete-TestStop($Item) {
+                # Its read has stopped, as Complete-BackgroundRead tells it.
+                $Item.ReadStopped = $true
+                Complete-DhcpRead $Item $null 'Le pipeline a été arrêté.' $false
+            }
+        }
+
+        It 'Is asked to stop, once, and its server is asked for the next only when it has' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.3.0'
+            @($script:StopAsked) | Should -Be 'scope|dhcp-01.demo.local|10.0.1.0'
+            [object]::ReferenceEquals($slot.Running, $first) | Should -BeTrue -Because 'one read at a time for a server'
+            Complete-TestStop $first
+            $slot.Running.ScopeId | Should -Be '10.0.3.0'
+            Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty -Because 'nothing was learnt of it: no failure is said either'
+            (Get-DhcpQueueSlot $page.Queue 'dhcp-02.demo.local').Running | Should -BeNullOrEmpty -Because 'nor is its partner asked'
+            $page.Queue.Wanted.Count | Should -Be 1
+            # Chosen again, it's read.
+            Complete-DhcpRead $slot.Running (New-TestScopeRead 'dhcp-01.demo.local' '10.0.3.0') $null $false
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+            $slot.Running.ScopeId | Should -Be '10.0.1.0'
+        }
+
+        It 'Is read again when it was chosen again before its read had stopped' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+            $slot.Pending.Count | Should -Be 0
+            Complete-TestStop $first
+            $slot.Running.ScopeId | Should -Be '10.0.1.0'
+            [object]::ReferenceEquals($slot.Running, $first) | Should -BeFalse
+            # Its new read is stopped too if it's left again.
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            $script:StopAsked.Count | Should -Be 2
+            Complete-TestStop $slot.Running
+            Complete-DhcpRead $slot.Running (New-TestScopeRead 'dhcp-01.demo.local' '10.0.2.0') $null $false
+            $page.Queue.Wanted.Count | Should -Be 0
+        }
+
+        It 'Is read again with its figures when F5 was pressed on it before its read had stopped<Then>' -ForEach @(
+            @{ Then = ''; Left = $false }, @{ Then = ', after the one shown by then'; Left = $true }
+        ) {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+            Invoke-DhcpScopeRefresh
+            if ($Left) { Select-DhcpScope 'dhcp-01.demo.local|10.0.3.0' }
+            $page.Refreshing.Count | Should -Be 1
+            Complete-TestStop $first
+            if ($Left) {
+                $slot.Running.ScopeId | Should -Be '10.0.3.0'
+                Complete-DhcpRead $slot.Running (New-TestScopeRead 'dhcp-01.demo.local' '10.0.3.0') $null $false
+            }
+            $slot.Running.ScopeId | Should -Be '10.0.1.0'
+            $slot.Running.Figures | Should -BeTrue
+            $page.Refreshing.Count | Should -Be 1
+            Complete-DhcpRead $slot.Running (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') $null $false
+            $page.Refreshing.Count | Should -Be 0
+            $page.Queue.Wanted.Count | Should -Be 0 -Because 'one read was enough'
+        }
+
+        It 'Is kept when its read came in all the same: the call couldn''t be stopped' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            $script:StopAsked.Count | Should -Be 1
+            Complete-DhcpRead $first (New-TestScopeRead 'dhcp-01.demo.local' '10.0.1.0') $null $false
+            (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0').Problem | Should -BeExactly ''
+            $slot.Running.ScopeId | Should -Be '10.0.2.0'
+        }
+
+        It 'Has a failure of its own said, whatever its words, its partner asked first' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            # The very words of a stop, which isn't one: the context doesn't say so.
+            Complete-DhcpRead $first $null ([System.Management.Automation.PipelineStoppedException]::new().Message) $false
+            $slot.Running.ScopeId | Should -Be '10.0.2.0'
+            $partner = $page.Queue.Servers['dhcp-02.demo.local'].Running
+            $partner.ScopeId | Should -Be '10.0.1.0'
+            $partner['Left'] | Should -BeNullOrEmpty
+            Complete-DhcpRead $partner $null 'hors service' $false
+            (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0').Problem | Should -Match 'hors service'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+            $page.Queue.Wanted.Contains($first.Key) | Should -BeFalse -Because 'it was read, and failed'
+        }
+
+        It 'Says so when it runs out of time, as any read' {
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            Set-DhcpServerCache (New-DhcpServerRead 'dhcp-02.demo.local' 'hors service')
+            Complete-DhcpRead $first $null 'x' $true
+            (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0').Problem | Should -Match 'pas de réponse en'
+        }
+
+        It 'Goes on when it isn''t only the choice that asked for it, or nothing waits for its server: <Case>' -ForEach @(
+            @{ Case = 'Tout actualiser''s' }, @{ Case = 'F5''s' }, @{ Case = 'F5 pressed on it' }, @{ Case = 'its failover partner''s turn' }
+            @{ Case = 'the other scope already read' }, @{ Case = 'the other scope on another server' }, @{ Case = 'from before Tout actualiser' }
+        ) {
+            $to = 'dhcp-01.demo.local|10.0.2.0'
+            switch ($Case) {
+                'Tout actualiser''s' { $first.Why = 'Plan' }
+                'F5''s' { $first.Why = 'Refresh' }
+                'F5 pressed on it' { Invoke-DhcpScopeRefresh }
+                'its failover partner''s turn' { $first.FirstServer = 'dhcp-02.demo.local' }
+                'the other scope already read' { Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.2.0') }
+                'the other scope on another server' {
+                    (Get-DhcpServerCache 'dhcp-nord.nord.demo.local').Scopes = @(New-TestScopeRow 'dhcp-nord.nord.demo.local' '10.0.9.0' 'Nord')
+                    Update-DhcpGroup
+                    $to = 'dhcp-nord.nord.demo.local|10.0.9.0'
+                }
+                'from before Tout actualiser' { $first.Epoch = $page.Epoch - 1 }
+            }
+            Select-DhcpScope $to
+            $page.Selected | Should -BeExactly $to
+            $script:StopAsked.Count | Should -Be 0
+            $first['Left'] | Should -BeNullOrEmpty
+        }
+
+        It 'Leaves the rail''s foot saying nothing is read any more, when the one shown by then needs no read' {
+            Set-DhcpScopeCache (New-TestScopeRead 'dhcp-01.demo.local' '10.0.3.0')
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.2.0'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.3.0'
+            $slot.Pending.Count | Should -Be 0
+            $script:Root.FindName('dhcp_rail_footer').Text | Should -BeExactly 'Lecture de DHCP-01…'
+            Complete-TestStop $first
+            $script:Root.FindName('dhcp_rail_footer').Text | Should -Not -Match 'Lecture'
+        }
+    }
+
+    It 'A scope left while its server holds the answer: the next comes at once, and nothing is said of the first' {
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $page = $script:DhcpPage
+        $script:Notices.Clear()
+        $env:REPERE_FAKEAD_DHCP_DELAY = '20'
+        Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+        for ($i = 0; $i -lt 100 -and @($script:BackgroundReadList | Where-Object { -not $_.Clock.Started }).Count; $i++) { Start-Sleep -Milliseconds 50 }
+        Start-Sleep -Milliseconds 300
+        Remove-Item Env:\REPERE_FAKEAD_DHCP_DELAY
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Select-DhcpScope 'dhcp-01.demo.local|10.0.12.0'
+        Wait-DhcpPage
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 15 -Because 'the read under way would have taken 20 s'
+        (Get-DhcpScopeRead (Get-DhcpSelectedScope)).Problem | Should -BeExactly ''
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.4.0' | Should -BeNullOrEmpty
+        $script:Notices.Count | Should -Be 0
+        $page.Queue.Wanted.Count | Should -Be 0
+        Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+        Wait-DhcpPage
+        (Get-DhcpScopeRead (Get-DhcpSelectedScope)).Problem | Should -BeExactly ''
+    }
+
+    It 'What the scope shown or the address answered waits for is handled first, not the servers nor Tout actualiser''s scopes' {
+        $script:Asked = @{}
+        Mock Start-BackgroundRead { $script:Asked[$Context.Key] = [bool]$First }
+        foreach ($item in @(
+                @{ Key = 'server'; Kind = 'Server'; Why = 'Server' }, @{ Key = 'plan'; Kind = 'Scope'; Why = 'Plan' }, @{ Key = 'shown'; Kind = 'Scope'; Why = 'Select' }
+                @{ Key = 'F5'; Kind = 'Scope'; Why = 'Refresh' }, @{ Key = 'answer'; Kind = 'Find'; Why = 'Answer' }, @{ Key = 'map'; Kind = 'Exclusion'; Why = 'Map' })) {
+            Start-DhcpItemRead ($item + @{ Target = 'dhcp-01.demo.local'; ScopeId = '10.0.1.0'; ScopeName = 'Postes'; Address = '10.0.1.20' })
+        }
+        @($script:Asked.Keys | Where-Object { $script:Asked[$_] } | Sort-Object) | Should -Be 'answer', 'F5', 'map', 'shown'
+        @($script:Asked.Keys | Where-Object { -not $script:Asked[$_] } | Sort-Object) | Should -Be 'plan', 'server'
+    }
+
     It 'A list read that cannot start is a list that could not be read, not a tab reading for good' {
         $page = $script:DhcpPage
         Mock Start-BackgroundRead { throw 'pas de pool' } -ParameterFilter { $Command -eq 'Get-DhcpServerList' }

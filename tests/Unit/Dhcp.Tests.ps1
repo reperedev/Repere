@@ -480,6 +480,47 @@ Describe 'The rows' {
         (ConvertTo-DhcpReservationRow $reservation 's').LookupName | Should -BeExactly ''
     }
 
+    It 'Gives each reservation of a list its own values, whatever the others hold' {
+        # A column at a time, as the leases: nothing in one may shift the next, and each value is what its own function says.
+        $wide = [char]::ConvertFromUtf32(0x1F5A8)
+        $odd = @(
+            @{ Address = '10.0.8.11'; Mac = '00-17-c8-3a-5e-0b'; Name = 'IMP-ACCUEIL'; Description = 'RDC' }
+            @{ Address = '10.0.8.200'; Mac = "line`nbreak"; Name = "imp`ndeux"; Description = "two`nlines" }
+            @{ Address = '10.10.100.9'; Mac = ''; Name = $null; Description = $null }
+            @{ Address = 'fe80::1'; Mac = 'été-1'; Name = "$([char]0xA0) imp-03. `t"; Description = '' }
+            @{ Address = '10.0.8.7'; Mac = '0017.C83A.5E12'; Name = 'n' * 300; Description = ('d' * 253) + $wide + 'fin' }
+            @{ Address = '10.0.8.12'; Mac = '00:17:C8:3a:5e:1f:'; Name = "imp$([char]0x202E)xcod"; Description = 'Étage 2' }
+            @{ Address = '10.0.8.13'; Mac = $null; Name = 'Imprimante RDC'; Description = 'İstanbul' }
+            @{ Address = '10.0.8.14'; Mac = 'abc'; Name = 'IMP_4.nord.demo.local..'; Description = "  espaces  " }
+            @{ Address = '10.0.8.15'; Mac = '  0017c83a5e20 '; Name = '...'; Description = '$1 {0}' }
+        )
+        $reservations = @(foreach ($one in $odd) { [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse($one.Address); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = $one.Mac; Name = $one.Name; Description = $one.Description; Type = 'Dhcp' } })
+        $reservations += [pscustomobject]@{ IPAddress = "not`nan address"; ScopeId = '10.0.8.0'; ClientId = '00-17-C8-3A-5E-21'; Name = 'IMP-9'; Description = 'texte' }
+        $used = [System.Collections.Generic.HashSet[string]]::new([string[]]('10.0.8.11', '10.0.8.12', 'fe80::1'))
+        $rows = @(ConvertTo-DhcpReservationRowList $reservations 'dhcp-01.demo.local' 'Imprimantes' $used)
+        $rows.Count | Should -Be $reservations.Count
+        for ($i = 0; $i -lt $rows.Count; $i++) {
+            $row, $given = $rows[$i], $reservations[$i]
+            $inUse = $used.Contains("$($given.IPAddress)")
+            ($row | ConvertTo-Json) | Should -BeExactly (ConvertTo-DhcpReservationRow $given 'dhcp-01.demo.local' 'Imprimantes' $inUse | ConvertTo-Json) -Because "reservation $i"
+            $row.InUse | Should -BeExactly $inUse -Because "reservation $i"
+            $row.StateText | Should -BeExactly $(if ($inUse) { 'Utilisée' } else { 'Libre' })
+            $row.IPAddress | Should -BeExactly "$($given.IPAddress)"
+            $row.AddressKey | Should -BeExactly (ConvertTo-DhcpAddressKey "$($given.IPAddress)")
+            $row.MAC | Should -BeExactly (Format-DhcpMac "$($given.ClientId)") -Because "reservation $i"
+            $row.MacKey | Should -BeExactly (ConvertTo-DhcpMacKey $row.MAC) -Because "reservation $i"
+            $row.Name | Should -BeExactly (ConvertTo-DhcpShownName "$($given.Name)".Trim()) -Because "reservation $i"
+            $row.Description | Should -BeExactly (ConvertTo-DhcpShownName "$($given.Description)") -Because "reservation $i"
+            $row.SearchText | Should -BeExactly "$($row.Name) $($row.IPAddress)".ToLowerInvariant() -Because "reservation $i"
+            $lookup = Get-DhcpLookupName $row.Name
+            $row.LookupName | Should -BeExactly $(if ($lookup -and -not $lookup.Contains('.')) { "$lookup.demo.local" } else { $lookup }) -Because "reservation $i"
+            $row.Text | Should -BeExactly (Get-DhcpRowText $row) -Because "reservation $i"
+        }
+        @(ConvertTo-DhcpReservationRowList @($reservations[0]) 'dhcp-01.demo.local' 'Imprimantes' $used).Name | Should -BeExactly 'IMP-ACCUEIL'
+        @(ConvertTo-DhcpReservationRowList @() 'dhcp-01.demo.local').Count | Should -Be 0
+        (ConvertTo-DhcpReservationRowList @($reservations[0]) 'dhcp-01.demo.local').InUse | Should -BeFalse -Because 'no address was said to be used'
+    }
+
     It 'The name an AD lookup goes by: the host name of a lease, the name of a reservation, none when it isn''t a computer''s' {
         Get-DhcpRowName (ConvertTo-DhcpLeaseRow (New-TestLease) 's') | Should -BeExactly 'ord-01.demo.local'
         Get-DhcpRowName (ConvertTo-DhcpLeaseRow (New-TestLease -HostName '') 's') | Should -BeExactly ''

@@ -1259,7 +1259,11 @@ function Update-DhcpWork {
         # Scopes gone through while a server is busy: those left before their turn came aren't read for nothing. One chosen
         # again is asked again.
         Remove-DhcpQueueItem $page.Queue 'Scope' "scope|$($page.Selected)" -Why 'Select'
-        if ($shown -and -not (Get-DhcpScopeRead $shown)) { Request-DhcpScope $shown 'Select' -Front; $shown = $null }
+        if ($shown -and -not (Get-DhcpScopeRead $shown)) {
+            Stop-DhcpLeftScope $shown
+            Request-DhcpScope $shown 'Select' -Front
+            $shown = $null
+        }
         $unreadAnswer = $scopes["$($page.AnswerScope)"]
         if ($unreadAnswer) {
             $cached = Get-DhcpScopeRead $unreadAnswer
@@ -1270,6 +1274,20 @@ function Update-DhcpWork {
         Request-DhcpFind $unreadAnswer
     }
     Invoke-DhcpQueue
+}
+
+function Stop-DhcpLeftScope($Shown) {
+    # The scope shown waits for the server it's read from ($Shown), which still reads the one the user left: that read is
+    # asked to stop, once, rather than waited for. Its server is asked nothing more until it has ended (Complete-DhcpRead),
+    # which a call that can't be stopped does in its own time. As for those taken out of the line, not one Tout actualiser or
+    # F5 wants, nor one handed to the failover partner, whose first server was already asked.
+    $page = $script:DhcpPage
+    $running = (Get-DhcpQueueSlot $page.Queue $Shown.Server).Running
+    if (-not $running -or $running.Kind -ne 'Scope' -or $running.Why -ne 'Select' -or $running.Epoch -ne $page.Epoch) { return }
+    $key = $running.Key -replace '^scope\|', ''
+    if ($key -eq (Get-DhcpScopeKey $Shown) -or $running['Left'] -or $running['FirstServer'] -or $page.Refreshing.ContainsKey($key)) { return }
+    $running.Left = $true
+    Stop-BackgroundRead $running
 }
 
 function Invoke-DhcpQueue {
@@ -1305,8 +1323,11 @@ function Invoke-DhcpQueue {
 }
 
 function Start-DhcpItemRead($Item) {
-    # One read, on the DHCP runspaces, limited in time (a server that doesn't answer is a failed read, not a wait).
+    # One read, on the DHCP runspaces, limited in time (a server that doesn't answer is a failed read, not a wait). What's
+    # asked for the scope shown or the address answered goes before the servers and Tout actualiser's scopes when they come in
+    # together: its rows don't wait for the rail.
     $common = @{ Functions = (Get-DhcpReadFunction); Variables = (Get-DhcpReadVariable); Pool = (Get-DhcpReadPool); Context = $Item
+                 First = $Item.Kind -ne 'Server' -and $Item.Why -ne 'Plan'
                  OnDone = { param($context, $result, $problem, $timedOut) Complete-DhcpRead $context $result $problem $timedOut } }
     if ($Item.Kind -eq 'Server') {
         Start-BackgroundRead -Command 'Read-DhcpServer' -Arguments @($Item.Target) -Timeout (Get-DhcpTimeout Server) @common
@@ -1343,6 +1364,8 @@ function Resolve-DhcpFailover($Item, $Read) {
         # Which one failed first and why, for the line that says it can't be read if the partner fails too.
         $next.FirstServer = $Item.Target
         $next.FirstProblem = $Read.Problem
+        # Left while its first server was asked, whose call couldn't be stopped: the partner's read is a new one.
+        $next.Remove('Left')
         (Get-DhcpQueueSlot $page.Queue $next.Target).Pending.Insert(0, $next)
         return
     }
@@ -1370,6 +1393,18 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
     if ($Item.Epoch -ne $page.Epoch) {
         Complete-DhcpQueueItem $page.Queue $Item -KeepWanted
         Invoke-DhcpQueue
+        return
+    }
+    if ($Item['Left'] -and $Item['ReadStopped']) {
+        # A scope left whose read was stopped (Stop-DhcpLeftScope): nothing was learnt of it, so nothing is kept or said. It's
+        # read again when it's chosen again, which it may be by now, and for F5 pressed on it meanwhile, with its figures. One
+        # that failed or came in all the same goes on below, as any read.
+        Complete-DhcpQueueItem $page.Queue $Item
+        $again = $page.Refreshing[($Item.Key -replace '^scope\|', '')]
+        if ($again) { Request-DhcpScope $again 'Refresh' -Front -Figures }
+        Update-DhcpWork
+        # The rail's foot says which servers are still read.
+        Update-DhcpViewSoon $Item
         return
     }
     $keepWanted = $false
@@ -1444,10 +1479,9 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
     }
     $page.ReadVersion++
     if ($Item.Kind -eq 'Server') {
-        # The groups are made from the servers' reads (Merge-DhcpServerScope), and its scopes may be ones to read.
-        Update-DhcpGroup
-        Update-DhcpWork
-        Update-DhcpView
+        # Servers that answered together change the rail once. Meanwhile, this one's next read starts.
+        if (Add-BackgroundTurnEnd 'DhcpServer' ${function:Update-DhcpAnswered}) { Invoke-DhcpQueue }
+        else { Update-DhcpAnswered }
         return
     }
     if ($Item.Kind -eq 'Exclusion') {
@@ -1498,6 +1532,14 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
     Update-DhcpViewSoon $Item
 }
 
+function Update-DhcpAnswered {
+    # What a server's answer, or that of several, changes: the groups are made from the servers' reads
+    # (Merge-DhcpServerScope), and their scopes may be ones to read.
+    Update-DhcpGroup
+    Update-DhcpWork
+    Update-DhcpView
+}
+
 # ---- What's shown. ----
 
 function Update-DhcpGroup {
@@ -1512,9 +1554,13 @@ function Update-DhcpGroup {
     $added = @(Resolve-DhcpAdded $page.Servers $page.Saved)
     # A server not added is never read, so Merge-DhcpServerScope makes no group for it: it gets one of its own, for Ajouter
     # des serveurs… (a pair of failover that isn't known to be one is two entries until one of them is read).
-    $known = @($groups | ForEach-Object { $_.Servers } | ForEach-Object { "$_".ToLowerInvariant() })
+    # Sets, not Test-DhcpAdded for each server: it goes over every name added (Get-DhcpAddedServer).
+    $known = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($group in $groups) { foreach ($name in $group.Servers) { $null = $known.Add("$name") } }
+    $asked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $added) { $null = $asked.Add("$name".Trim().TrimEnd('.')) }
     $extra = foreach ($server in $page.Servers) {
-        if ("$($server.Name)".ToLowerInvariant() -in $known -or (Test-DhcpAdded $server.Name $added) -or (Get-DhcpServerCache $server.Name)) { continue }
+        if ($known.Contains("$($server.Name)") -or $asked.Contains("$($server.Name)".Trim().TrimEnd('.')) -or (Get-DhcpServerCache $server.Name)) { continue }
         [pscustomobject]@{
             Id = $server.Name; Servers = @($server.Name); Label = Get-DhcpDistinctName $server.Name $script:DhcpPage.Servers
             Sub = $(if ($server.Name.Contains('.')) { ($server.Name -split '\.', 2)[1] } else { '' }); Problem = ''; Failed = @(); Scopes = @()

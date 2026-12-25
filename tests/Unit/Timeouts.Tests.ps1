@@ -172,6 +172,129 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         $script:win.Cursor | Should -BeNullOrEmpty
     }
 
+    Context 'Several reads that ended together' {
+        BeforeAll {
+            function Start-TestRead([string]$Name, [switch]$First, [int]$Takes = 0) {
+                # A read that ends at once, whose OnDone says its name and takes that many milliseconds.
+                Start-BackgroundRead -Command 'Get-QuickRead' -First:$First -Context @{ Name = $Name; Takes = $Takes } -OnDone {
+                    param($context)
+                    $script:Turns.Add($context.Name)
+                    if ($context.Takes) { Start-Sleep -Milliseconds $context.Takes }
+                }
+            }
+            function Wait-Ended { for ($i = 0; $i -lt 400 -and @($script:BackgroundReadList | Where-Object { -not $_.Handle.IsCompleted }).Count; $i++) { Start-Sleep -Milliseconds 20 } }
+        }
+        BeforeEach { $script:Turns = [System.Collections.Generic.List[string]]::new() }
+        AfterEach { $script:BackgroundReadTimer.Stop() }
+
+        It 'Handles the one the user waits for first, the others in the order they were started' {
+            foreach ($name in 'A', 'B') { Start-TestRead $name }
+            Start-TestRead 'shown' -First
+            Start-TestRead 'C'
+            Start-TestRead 'answer' -First
+            Wait-Ended
+            Complete-BackgroundRead
+            @($script:Turns) | Should -Be 'shown', 'answer', 'A', 'B', 'C'
+        }
+
+        It 'Leaves to the next tick those past the time a tick may take, at least one each time, none lost, in order' {
+            foreach ($name in 'A', 'B', 'C', 'D') { Start-TestRead $name -Takes 20 }
+            Wait-Ended
+            Complete-BackgroundRead -Most 10
+            @($script:Turns) | Should -Be 'A'
+            Complete-BackgroundRead -Most 10
+            @($script:Turns) | Should -Be 'A', 'B'
+            $script:BackgroundReadTimer.IsEnabled | Should -BeTrue -Because 'two are left'
+            Complete-BackgroundRead -Most 60000
+            @($script:Turns) | Should -Be 'A', 'B', 'C', 'D'
+            $script:BackgroundReadList.Count | Should -Be 0
+            $script:BackgroundReadTimer.IsEnabled | Should -BeFalse
+            # Without a time, as before: all of them.
+            foreach ($name in 'E', 'F') { Start-TestRead $name -Takes 20 }
+            Wait-Ended
+            Complete-BackgroundRead
+            @($script:Turns | Select-Object -Last 2) | Should -Be 'E', 'F'
+        }
+
+        It 'Never keeps the others waiting for reads that go on ending first' {
+            foreach ($name in 'A', 'B', 'C') { Start-TestRead $name }
+            foreach ($i in 1..3) {
+                foreach ($each in 1, 2) { Start-TestRead "first $i-$each" -First -Takes 5 }
+                Wait-Ended
+                Complete-BackgroundRead -Most 1
+            }
+            @($script:Turns | Where-Object { $_ -notlike 'first*' }) | Should -Be 'A', 'B', 'C' -Because 'one of them at each tick'
+            Complete-BackgroundRead
+            $script:Turns.Count | Should -Be 9
+        }
+
+        It 'Does once, after them, what several ask to be done together, even when one of them fails' {
+            $again = { $script:Turns.Add('together'); if ($script:TurnFails) { throw 'raté' } }
+            $script:TurnTogether = $again
+            $script:TurnFails = $false
+            Add-BackgroundTurnEnd 'test' $again | Should -BeFalse -Because 'no tick is under way: the caller does it'
+            $ask = { param($context) $script:Turns.Add($context.Name); $script:TurnKept = Add-BackgroundTurnEnd 'test' $script:TurnTogether; if ($context['Fails']) { throw 'raté' } }
+            foreach ($one in @{ Name = 'A' }, @{ Name = 'B' }, @{ Name = 'C'; Fails = $true }) { Start-BackgroundRead -Command 'Get-QuickRead' -Context $one -OnDone $ask }
+            Start-TestRead 'D'
+            Wait-Ended
+            $script:Shown.Clear()
+            Complete-BackgroundRead
+            @($script:Turns) | Should -Be 'A', 'B', 'C', 'D', 'together'
+            $script:TurnKept | Should -BeTrue
+            $script:Shown.Count | Should -Be 1 -Because 'C''s failure is said'
+            Complete-BackgroundRead
+            $script:Turns.Count | Should -Be 5 -Because 'it''s done once'
+            # What fails is said, and what the next tick asks for is still done.
+            foreach ($fails in $true, $false) {
+                $script:TurnFails = $fails
+                Start-BackgroundRead -Command 'Get-QuickRead' -Context @{ Name = 'E' } -OnDone $ask
+                Wait-Ended
+                { Complete-BackgroundRead } | Should -Not -Throw
+            }
+            @($script:Turns | Select-Object -Last 4) | Should -Be 'E', 'together', 'E', 'together'
+            $script:Shown.Count | Should -Be 2
+            $script:BackgroundReadTimer.IsEnabled | Should -BeFalse
+        }
+
+        It 'Does it while a window another of them opened stays open' {
+            # ShowDialog's loop, as a dispatcher frame.
+            $script:TurnFrame = [System.Windows.Threading.DispatcherFrame]::new()
+            $script:TurnSeen = $null
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { $null = Add-BackgroundTurnEnd 'test' { $script:Turns.Add('together'); $script:TurnFrame.Continue = $false } }
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone {
+                $limit = [System.Windows.Threading.DispatcherTimer]@{ Interval = [timespan]::FromSeconds(5) }
+                $limit.Add_Tick({ $script:TurnFrame.Continue = $false })
+                $limit.Start()
+                [System.Windows.Threading.Dispatcher]::PushFrame($script:TurnFrame)
+                $limit.Stop()
+                $script:TurnSeen = $script:Turns.Count
+            }
+            Wait-Ended
+            Complete-BackgroundRead
+            $script:TurnSeen | Should -Be 1 -Because 'it didn''t wait for the window to close'
+            $script:Turns.Count | Should -Be 1
+            $script:BackgroundTurns | Should -Be 0
+        }
+
+        It 'Lets the window answer between two of the timer''s ticks' {
+            $script:TurnFrame = [System.Windows.Threading.DispatcherFrame]::new()
+            # Something asked of the window while A is handled is answered before B is.
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone {
+                $script:Turns.Add('A')
+                Start-Sleep -Milliseconds ($script:BackgroundTurnLimit + 20)
+                $null = [System.Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [action]{ $script:Turns.Add('click') })
+            }
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { $script:Turns.Add('B'); $script:TurnFrame.Continue = $false }
+            Wait-Ended
+            $limit = [System.Windows.Threading.DispatcherTimer]@{ Interval = [timespan]::FromSeconds(10) }
+            $limit.Add_Tick({ $script:TurnFrame.Continue = $false })
+            $limit.Start()
+            [System.Windows.Threading.Dispatcher]::PushFrame($script:TurnFrame)
+            $limit.Stop()
+            @($script:Turns) | Should -Be 'A', 'click', 'B'
+        }
+    }
+
     It 'Never starts a read waiting for the runspaces that an OnDone stopped earlier in the same tick' {
         # Both wait for runspaces still to open; the first, stopped, stops the second from its OnDone, in the tick
         # that finds them open.
@@ -197,6 +320,7 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
             $script:BackgroundReadList.Contains($second) | Should -BeFalse
             $script:StopTest.Done.Read | Should -BeNullOrEmpty
             $script:StopTest.Done.Problem | Should -BeExactly ([System.Management.Automation.PipelineStoppedException]::new().Message)
+            $script:StopTest.Second.ReadStopped | Should -BeTrue
         }
         finally {
             # A read the test left, when it failed: not for the next test's ticks to collect.
@@ -292,6 +416,31 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         Clear-Stopped
         $done.Count | Should -Be 1
         $script:BackgroundStopping.Count | Should -Be 0
+    }
+
+    It 'Says in the context of a read that it was stopped: not of one that failed, came in or ran out of time' {
+        function Stop-ByItself { throw 'raté' }
+        $script:StopSaid = @{}
+        $say = { param($context, $read, $problem, $timedOut) $script:StopSaid[$context.Name] = @{ Stopped = [bool]$context['ReadStopped']; Problem = $problem; TimedOut = $timedOut } }
+        $slow, $late, $failed, $ended = foreach ($name in 'slow', 'late', 'failed', 'ended') { @{ Name = $name } }
+        Start-BackgroundRead -Command 'Wait-SlowRead' -Context $slow -OnDone $say
+        Wait-ReadStarted
+        Start-BackgroundRead -Command 'Wait-SlowRead' -Timeout 1 -Context $late -OnDone $say
+        Wait-ReadTimedOut (Get-LastRead)
+        Complete-BackgroundRead
+        Clear-Stopped
+        # These two have ended by the time they're asked to stop: nothing to stop.
+        Start-BackgroundRead -Command 'Stop-ByItself' -Context $failed -OnDone $say
+        Start-BackgroundRead -Command 'Get-QuickRead' -Context $ended -OnDone $say
+        for ($i = 0; $i -lt 200 -and @($script:BackgroundReadList | Where-Object { $_.Context.Name -ne 'slow' -and -not $_.Handle.IsCompleted }).Count; $i++) { Start-Sleep -Milliseconds 20 }
+        foreach ($context in $slow, $failed, $ended) { Stop-BackgroundRead $context }
+        Wait-Read
+        $script:StopSaid.Count | Should -Be 4
+        @($script:StopSaid.Keys | Where-Object { $script:StopSaid[$_].Stopped }) | Should -Be 'slow'
+        $script:StopSaid.slow.Problem | Should -Not -BeNullOrEmpty
+        $script:StopSaid.failed.Problem | Should -BeExactly 'raté'
+        $script:StopSaid.late.TimedOut | Should -BeTrue
+        $script:StopSaid.ended.Problem | Should -BeNullOrEmpty
     }
 
     It 'Sends a function as it is now: its text is kept while it''s the same one, and made again once it''s another' {
