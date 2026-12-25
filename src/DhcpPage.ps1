@@ -45,6 +45,18 @@ $script:DhcpLeasePage = @{
                 Fields = @{ AddressKey = @{ Value = 'IPAddress' }; MacKey = @{ Value = 'MAC' }; Expires = @{ Value = {
                     param($Row)
                     if ($null -ne $Row.Expires) { ([datetime]$Row.Expires).ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) }
+                }; Values = {
+                    # The same for all the rows, each minute written once.
+                    param($Rows)
+                    $texts = @{}
+                    foreach ($row in $Rows) {
+                        if ($null -eq $row.Expires) { $null; continue }
+                        $ticks = $row.Expires.Ticks
+                        $minute = $ticks - $ticks % 600000000
+                        $text = $texts[$minute]
+                        if ($null -eq $text) { $text = $texts[$minute] = ([datetime]$row.Expires).ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) }
+                        $text
+                    }
                 } } }; Last = @() }
     # What each column's filter reads: the address and the MAC as shown, not their sort keys.
     FilterSpecs = { @{ Name = @{ Mode = 'Text' }; AddressKey = @{ Mode = 'Text'; Property = 'IPAddress' }; MacKey = @{ Mode = 'Text'; Property = 'MAC' }

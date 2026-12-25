@@ -1130,14 +1130,15 @@ function Get-ExportField($Columns, [System.Collections.IDictionary]$Fields = @{}
     # Visibility and DisplayIndex). A column writes the row property it sorts by (its SortMemberPath), except those
     # in $Fields, by key: what the grid shows there isn't the value (an icon, an age, a short name), or isn't all of
     # it, so each gives the fields it writes instead (a Header of its own, or the column's; a Value, a row property or
-    # a script block given the row). $Last: written after them whatever is shown, for what tells a row apart and
+    # a script block given the row; and, where a long list needs it, Values, a script block given all the rows, for the
+    # same values at once, one a row). $Last: written after them whatever is shown, for what tells a row apart and
     # where it is once in a spreadsheet, the distinguished name. A column hidden in the grid stays out of the file:
     # what was hidden on purpose isn't wanted there either.
     $list = [System.Collections.Generic.List[object]]::new()
     foreach ($column in @($Columns | Where-Object { "$($_.Visibility)" -eq 'Visible' } | Sort-Object { [int]$_.DisplayIndex })) {
         $key = [string]$column.SortMemberPath
         $specs = if ($null -ne $Fields -and $Fields.Contains($key)) { $Fields[$key] } else { @{ Value = $key } }
-        foreach ($spec in @($specs)) { $list.Add(@{ Header = $(if ($spec['Header']) { [string]$spec['Header'] } else { [string]$column.Header }); Value = $spec['Value'] }) }
+        foreach ($spec in @($specs)) { $list.Add(@{ Header = $(if ($spec['Header']) { [string]$spec['Header'] } else { [string]$column.Header }); Value = $spec['Value']; Values = $spec['Values'] }) }
     }
     foreach ($spec in @($Last)) {
         # Unless a column shows it already.
@@ -1155,20 +1156,86 @@ function ConvertTo-ExportRow($Rows, [object[]]$Fields) {
     }
 }
 
-function Get-RowClipboardText($Rows, [object[]]$Fields) {
-    # Copier les lignes: the rows as Exporter writes them, a line each and a tab between the columns (ConvertTo-CellText),
-    # to paste into Excel or a ticket. Without the header: a paste goes under the rows already there.
-    # A column at a time, with no object made and no function called for each row: 10,000 leases took a second.
+function Get-RowColumn($Rows, [object[]]$Fields) {
+    # What ConvertTo-ExportRow writes, as columns: each header with an array of its values, one a row. With no object made
+    # and no function called for each row: 10,000 leases took a second.
     $list = @($Rows)
     # A header given twice is one column, with the last one's value, as in a row of the export.
     $byHeader = [ordered]@{}
-    foreach ($field in $Fields) { $byHeader[$field.Header] = $field.Value }
-    $columns = @(foreach ($entry in $byHeader.GetEnumerator()) {
-            $value = $entry.Value
-            , (ConvertTo-CellText @(if ($value -is [scriptblock]) { foreach ($row in $list) { "$(& $value $row)" } } else { foreach ($row in $list) { "$($row.$value)" } }))
+    foreach ($field in $Fields) { $byHeader[$field.Header] = $field }
+    foreach ($entry in $byHeader.GetEnumerator()) {
+        $value = $entry.Value.Value
+        $all = $entry.Value['Values']
+        $values = [object[]]::new($list.Count)
+        $i = 0
+        if ($all) { foreach ($each in & $all $list) { $values[$i++] = $each } }
+        elseif ($value -is [scriptblock]) { foreach ($row in $list) { $values[$i++] = & $value $row } }
+        else { foreach ($row in $list) { $values[$i++] = $row.$value } }
+        [pscustomobject]@{ Header = $entry.Key; Values = $values }
+    }
+}
+
+function Join-RowColumn([object[]]$Columns, [int]$Count, [string]$Separator) {
+    # The lines of $Count rows from the texts of their columns, an array each. All the texts, each with what follows it, are
+    # joined once, not a line at a time.
+    $width = 2 * $Columns.Count
+    if (-not $Count -or -not $width) { return '' }
+    $parts = [string[]]::new($width * $Count)
+    for ($c = 0; $c -lt $Columns.Count; $c++) {
+        $after = if ($c -lt $Columns.Count - 1) { $Separator } else { [Environment]::NewLine }
+        $at = 2 * $c
+        foreach ($text in $Columns[$c]) {
+            $parts[$at] = $text
+            $parts[$at + 1] = $after
+            $at += $width
+        }
+    }
+    # No line break after the last one.
+    $parts[-1] = ''
+    [string]::Concat($parts)
+}
+
+function Get-RowClipboardText($Rows, [object[]]$Fields) {
+    # Copier les lignes: the rows as Exporter writes them, a line each and a tab between the columns (ConvertTo-CellText),
+    # to paste into Excel or a ticket. Without the header: a paste goes under the rows already there.
+    $list = @($Rows)
+    $columns = @(foreach ($column in Get-RowColumn $list $Fields) { , (ConvertTo-CellText $column.Values) })
+    Join-RowColumn $columns $list.Count "`t"
+}
+
+function ConvertTo-CsvText([string[]]$Texts, [char]$Delimiter) {
+    # Texts as ConvertTo-Csv -UseQuotes AsNeeded writes them: in quotes when they hold a quote, the delimiter or a line feed.
+    $special = '["\n]|' + [regex]::Escape($Delimiter)
+    if (@($Texts -match $special).Count) {
+        for ($i = 0; $i -lt $Texts.Count; $i++) {
+            if ($Texts[$i] -match $special) { $Texts[$i] = '"' + $Texts[$i].Replace('"', '""') + '"' }
+        }
+    }
+    , $Texts
+}
+
+function ConvertTo-RowCsv($Rows, [object[]]$Fields, [char]$Delimiter) {
+    # Exporter's file for one row or more, as one text: what ConvertTo-ExportRow | Protect-CsvValue | ConvertTo-Csv -UseQuotes
+    # AsNeeded gives, a column at a time. $null when a value isn't a text, which ConvertTo-Csv writes in ways of its own.
+    $list = @($Rows)
+    $columns = @(Get-RowColumn $list $Fields)
+    foreach ($column in $columns) {
+        foreach ($value in $column.Values) { if ($null -ne $value -and $value -isnot [string]) { return $null } }
+    }
+    $texts = @(foreach ($column in $columns) {
+            # Never a formula, as Protect-SpreadsheetText has it.
+            , (ConvertTo-CsvText ([string[]]$column.Values -replace '^(?=[=+\-@\t\r])', "'") $Delimiter)
         })
-    $lines = for ($i = 0; $i -lt $list.Count; $i++) { @(foreach ($column in $columns) { $column[$i] }) -join "`t" }
-    @($lines) -join [Environment]::NewLine
+    $header = (ConvertTo-CsvText @($columns | ForEach-Object Header) $Delimiter) -join $Delimiter
+    $count = $list.Count
+    if ($texts.Count -eq 1) {
+        # ConvertTo-Csv writes no line with nothing on it: an empty value's, when it's alone.
+        $filled = [string[]]@($texts[0] -ne '')
+        $texts = @(, $filled)
+        $count = $filled.Count
+    }
+    if (-not $count) { return $header }
+    $header + [Environment]::NewLine + (Join-RowColumn $texts $count $Delimiter)
 }
 
 function Get-PageExportField($Page) {
@@ -1204,7 +1271,10 @@ function Export-PageRow($Page) {
     }
     $time = $Page.Root.FindName("$($Page.Prefix)_time")
     try {
-        $lines = ConvertTo-ExportRow $rows (Get-PageExportField $Page) | Protect-CsvValue | ConvertTo-Csv -Delimiter (Get-Culture).TextInfo.ListSeparator -UseQuotes AsNeeded
+        $fields = Get-PageExportField $Page
+        $delimiter = (Get-Culture).TextInfo.ListSeparator
+        $lines = ConvertTo-RowCsv $rows $fields $delimiter
+        if ($null -eq $lines) { $lines = ConvertTo-ExportRow $rows $fields | Protect-CsvValue | ConvertTo-Csv -Delimiter $delimiter -UseQuotes AsNeeded }
         Set-Content -LiteralPath $path -Value $lines -Encoding utf8BOM -ErrorAction Stop
         $time.Text = if ($rows.Count -eq 1) { Tr '· 1 ligne exportée' } else { (Tr '· {0} lignes exportées') -f $rows.Count }
         # The file's path in place of the search's times, which go with the text they explained.
