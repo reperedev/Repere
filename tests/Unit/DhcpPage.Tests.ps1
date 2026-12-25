@@ -5361,16 +5361,28 @@ Describe 'The page end to end, on the fake servers' {
             Should -Invoke Set-DhcpMapFocus
         }
 
-        It 'Keeps the tile chosen after F5, with the keys on it, and works out new tiles' {
+        It 'Keeps the tile chosen after F5, with the keys on it, and works out new tiles when <Case>' -ForEach @(
+            @{ Case = 'a /24 has another count'; Leases = 1501; New = $true }
+            @{ Case = 'none has, to keep those drawn'; Leases = 1500; New = $false }
+        ) {
             Show-TestGrandSite 1500
             Set-TestLayout
             $script:Root.FindName('dhcp_map_blocks').SelectedIndex = 42
             $tiles = $script:DhcpPage.Map.Tiles
             Mock Test-DhcpMapKeys { $true }
             Mock Set-DhcpMapFocus {}
+            $read = $script:DhcpPage.Map.Read
+            $taken = @($tiles | ForEach-Object Taken)
+            $env:REPERE_FAKEAD_DHCP_LEASES = "$Leases"
             Invoke-DhcpScopeRefresh
             Wait-DhcpPage
-            [object]::ReferenceEquals($script:DhcpPage.Map.Tiles, $tiles) | Should -BeFalse -Because 'read again'
+            [object]::ReferenceEquals($script:DhcpPage.Map.Read, $read) | Should -BeFalse -Because 'read again'
+            [object]::ReferenceEquals($script:DhcpPage.Map.Tiles, $tiles) | Should -Be (-not $New)
+            # The last lease is in the sixth /24.
+            $taken[5] += $Leases - 1500
+            @(Get-TestTiles | ForEach-Object Taken) | Should -Be $taken
+            @(Get-DhcpMapTile $script:DhcpPage.Map.Model | ForEach-Object { $_ } | ForEach-Object Taken) | Should -Be $taken
+            (Get-TestContainer 5).ToolTip | Should -BeExactly (Get-TestTiles)[5].Spoken
             Get-TestBlockShown | Should -BeExactly 'tiles'
             $script:Root.FindName('dhcp_map_blocks').SelectedItem.Label | Should -BeExactly '172.21.42.x'
             $script:DhcpPage.MapTile | Should -Be (ConvertTo-DhcpAddressNumber '172.21.42.0')

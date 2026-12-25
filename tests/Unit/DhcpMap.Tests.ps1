@@ -234,6 +234,49 @@ Describe 'The map of a scope''s addresses' {
         $wrong | Should -BeNullOrEmpty
     }
 
+    It 'Counts each /24 as address by address, with exclusions that overlap, touch or go past the subnet, and rows anywhere' {
+        $random = [Random]::new(11)
+        $base = Get-TestNumber '10.0.4.0'
+        $wrong = [System.Collections.Generic.List[string]]::new()
+        foreach ($try in 1..60) {
+            # A /22, its range past it now and then, at either end.
+            $from = $base + $random.Next(-40, 300)
+            $to = $base + $random.Next(600, 1100)
+            $leases = @(for ($k = $random.Next(0, 200); $k -gt 0; $k--) { New-TestLease (Get-TestAddress ($base + $random.Next(-60, 1100))) })
+            $exclusions = @(for ($k = $random.Next(0, 6); $k -gt 0; $k--) {
+                    $at = $base + $random.Next(-60, 1060)
+                    $end = $at + $random.Next(0, 300)
+                    [pscustomobject]@{ Start = $at; End = $end }
+                    # One that touches it.
+                    if ($k % 2) { [pscustomobject]@{ Start = $end + 1; End = $end + 1 + $random.Next(0, 9) } }
+                })
+            $map = Get-DhcpAddressMap (New-TestScope '10.0.4.0' 22 (Get-TestAddress $from) (Get-TestAddress $to)) (New-TestRead $leases) $exclusions
+            $taken = 0, 0, 0, 0
+            $total = 0, 0, 0, 0
+            for ($n = $base; $n -lt $base + 1024; $n++) {
+                if ($n -lt $from -or $n -gt $to) { continue }
+                $block = ($n - $base) -shr 8
+                $total[$block]++
+                $in = $map.Rows.ContainsKey($n)
+                foreach ($each in $exclusions) { if ($n -ge $each.Start -and $n -le $each.End) { $in = $true } }
+                if ($in) { $taken[$block]++ }
+            }
+            $blocks = @(Get-DhcpMapBlock $map)
+            $said = "$(@($blocks | ForEach-Object Taken) -join ',') of $(@($blocks | ForEach-Object Total) -join ',')"
+            if ($said -cne "$($taken -join ',') of $($total -join ',')") { $wrong.Add("$try : $said for $($taken -join ',') of $($total -join ',')") }
+        }
+        $wrong | Should -BeNullOrEmpty
+    }
+
+    It 'Finds a lease read by its number, and one without by its address' {
+        $lease = ConvertTo-DhcpLeaseRow ([pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.1.14'); ScopeId = '10.0.1.0'; ClientId = ''; HostName = ''; AddressState = 'Active'; LeaseExpiryTime = $null; Description = '' }) 's' '' ([datetime]::Now)
+        $other = New-TestLease '10.0.1.15'
+        $map = Get-TestMap @($lease, $other) @((New-TestReservation '10.0.1.14'))
+        $map.Rows.Count | Should -Be 2
+        [object]::ReferenceEquals($map.Rows[(Get-TestNumber '10.0.1.14')], $lease) | Should -BeTrue
+        [object]::ReferenceEquals($map.Rows[(Get-TestNumber '10.0.1.15')], $other) | Should -BeTrue
+    }
+
     It 'Goes from one free address to the next, over what is taken or excluded, round to the first' {
         $map = Get-DhcpAddressMap (New-TestScope '10.0.1.0' 24 '10.0.1.10' '10.0.1.18') (New-TestRead @((New-TestLease '10.0.1.11'), (New-TestLease '10.0.1.18'))) @((New-TestExclusion '10.0.1.13' '10.0.1.15'))
         Get-TestNext $map | Should -BeExactly '10.0.1.10'

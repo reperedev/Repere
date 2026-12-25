@@ -331,13 +331,24 @@ Describe 'The rows' {
         $row.Expires | Should -Be $script:Now.AddDays(6).AddHours(3)
         $row.ExpiresText | Should -BeExactly 'dans 6 jours'
         $row.SearchText | Should -BeExactly 'ord-01 ord-01.demo.local 10.0.1.11'
-        $row.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'HostName', 'Name', 'State', 'StateText', 'Expires', 'ExpiresText', 'Description', 'SearchText', 'Late', 'Never', 'LookupName', 'Text'
+        $row.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'ScopeName', 'IPAddress', 'AddressKey', 'MAC', 'MacKey', 'HostName', 'Name', 'State', 'StateText', 'Expires', 'ExpiresText', 'Description', 'SearchText', 'Late', 'Never', 'LookupName', 'Text', 'Number'
         # What the grid needs of a row is made with it: not late and not ending, the name AD is asked for, what the filters read.
         $row.Late | Should -BeFalse
         $row.Never | Should -BeFalse
         $row.LookupName | Should -BeExactly 'ord-01.demo.local'
         $row.Text | Should -BeExactly (Get-DhcpRowText $row)
         $row.Text | Should -BeExactly 'ord-01 ord-01.demo.local 10.0.1.11 00-15-5d-0a-12-01 00155d0a1201 actif'
+    }
+
+    It 'A lease has its address as a number, 0 when it isn''t an IPv4 one: <Address>' -ForEach @(
+        foreach ($address in '10.0.1.11', '0.0.0.1', '1.2.3.4', '127.255.0.128', '128.0.0.0', '172.21.255.254', '255.255.255.255') { @{ Address = $address; Number = $null } }
+        @{ Address = 'fe80::1'; Number = 0 }
+    ) {
+        $lease = New-TestLease
+        $lease.IPAddress = [System.Net.IPAddress]::Parse($Address)
+        $row = ConvertTo-DhcpLeaseRow $lease 's' '' $script:Now
+        $row.IPAddress | Should -BeExactly $Address
+        $row.Number | Should -Be $(if ($null -ne $Number) { $Number } else { ConvertTo-DhcpAddressNumber $Address })
     }
 
     It 'A lease: late when it ended before the read, never when it has no end' {

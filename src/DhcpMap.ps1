@@ -40,6 +40,8 @@ function Get-DhcpAddressMap {
     # 0.7 s for 65,000 rows; the split takes 0.15 s.
     foreach ($list in $Read.Reservations, $Read.Leases) {
         foreach ($row in $list) {
+            # A lease read has its address as a number.
+            if ($row -is $script:DhcpLeaseRowType -and $row.Number) { $rows[$row.Number] = $row; continue }
             $part = $row.IPAddress.Split('.')
             if ($part.Count -ne 4) { continue }
             try { $rows[16777216L * $part[0] + 65536 * $part[1] + 256 * $part[2] + $part[3]] = $row } catch { continue }
@@ -107,7 +109,7 @@ function Get-DhcpNextFree($Map, $After) {
 function Get-DhcpMapBlock($Map) {
     # The /24s that hold part of the subnet, in address order: Start and End (the /24's part of the subnet), Label
     # (« 10.0.4.x »), and Total and Taken, the addresses of the range in it and those of them that have a lease or a
-    # reservation or are excluded, each counted once. The rows are gone over once, not the addresses: a /16 has 65,536.
+    # reservation or are excluded, each counted once. Neither the rows nor the addresses are gone over: a /16 has 65,536.
     # One object a /24: a caller counts them with @(). Not for a subnet Get-DhcpMapView calls TooLarge.
     $head = $Map.Network -shr 8
     $count = ($Map.Last -shr 8) - $head + 1
@@ -125,24 +127,20 @@ function Get-DhcpMapBlock($Map) {
         else { $starts.Add($from); $ends.Add($to) }
     }
     $excluded = $starts.ToArray()
-    $taken = [int[]]::new($count)
-    foreach ($number in $Map.Rows.Keys) {
-        if ($number -lt $low -or $number -gt $high) { continue }
-        if ($excluded.Length) {
-            # The last exclusion that starts at or before the address: counted below if it holds it.
-            $i = [Array]::BinarySearch($excluded, $number)
-            if ($i -lt 0) { $i = (-bnot $i) - 1 }
-            if ($i -ge 0 -and $number -le $ends[$i]) { continue }
-        }
-        $taken[($number -shr 8) - $head]++
-    }
+    # The addresses that have a row, in order: between two of them there are as many as between their places.
+    $numbers = [long[]]::new($Map.Rows.Count)
+    $Map.Rows.Keys.CopyTo($numbers, 0)
+    [Array]::Sort($numbers)
     for ($block = 0; $block -lt $count; $block++) {
         $first = ($head + $block) -shl 8
         $from = [Math]::Max($first, $low)
         $to = [Math]::Min($first + 255, $high)
-        $used = $taken[$block]
+        $used = Get-DhcpNumberCount $numbers $from $to
         for ($i = 0; $i -lt $excluded.Length; $i++) {
-            $used += [Math]::Max(0L, [Math]::Min($ends[$i], $to) - [Math]::Max($excluded[$i], $from) + 1)
+            # What's excluded of this /24, in place of the rows that lie in it.
+            $since = [Math]::Max($excluded[$i], $from)
+            $until = [Math]::Min($ends[$i], $to)
+            if ($until -ge $since) { $used += $until - $since + 1 - (Get-DhcpNumberCount $numbers $since $until) }
         }
         [pscustomobject]@{
             Start = [Math]::Max($first, [long]$Map.Network); End = [Math]::Min($first + 255, [long]$Map.Last)
@@ -150,6 +148,16 @@ function Get-DhcpMapBlock($Map) {
             Taken = [int]$used; Total = [int][Math]::Max(0L, $to - $from + 1)
         }
     }
+}
+
+function Get-DhcpNumberCount([long[]]$Numbers, [long]$From, [long]$To) {
+    # How many of $Numbers, in order and each there once, go from $From to $To; 0 when $To is before $From.
+    if ($To -lt $From) { return 0 }
+    $first = [Array]::BinarySearch($Numbers, $From)
+    if ($first -lt 0) { $first = -bnot $first }
+    $next = [Array]::BinarySearch($Numbers, $To + 1)
+    if ($next -lt 0) { $next = -bnot $next }
+    $next - $first
 }
 
 function Get-DhcpMapView($Map, $Block) {
@@ -739,6 +747,13 @@ function Get-DhcpMapTile($Map) {
     , $tiles
 }
 
+function Test-DhcpMapTile([object[]]$Drawn, [object[]]$Tiles) {
+    # Whether the tiles drawn say what new ones ($Tiles) do: Spoken has all a tile shows, its /24 and both its figures.
+    if (-not $Drawn -or $Drawn.Count -ne $Tiles.Count) { return $false }
+    for ($i = 0; $i -lt $Tiles.Count; $i++) { if ($Drawn[$i].Spoken -cne $Tiles[$i].Spoken) { return $false } }
+    $true
+}
+
 function Get-DhcpMapColumn([double]$Width, [double]$Label) {
     # How many tiles a row of $Width takes: 8, or 4 where a label $Label wide wouldn't be whole in an eighth of it, with the
     # 10 px a tile has around its text (its margins, edge and padding).
@@ -858,7 +873,11 @@ function Set-DhcpMapContent {
                 $page.MapBlock = $null
                 $page.MapAt = $null
                 $map.Block = $null
-                if (-not $map.Tiles) { $map.Tiles = Get-DhcpMapTile $map.Model }
+                if (-not $map.Tiles) {
+                    $map.Tiles = Get-DhcpMapTile $map.Model
+                    # F5 that counts what was there: the same tiles, which the list then doesn't draw again.
+                    if ($old -and $old.ScopeKey -eq $map.ScopeKey -and (Test-DhcpMapTile $old.Tiles $map.Tiles)) { $map.Tiles = $old.Tiles }
+                }
             }
         }
     }

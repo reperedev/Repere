@@ -97,6 +97,8 @@ $script:DhcpLabels = [System.Runtime.CompilerServices.ConditionalWeakTable[objec
     [bool]$Never
     [string]$LookupName
     [string]$Text
+    # Its address as a number, for the map (Get-DhcpAddressMap); 0 when it isn't an IPv4 one.
+    [long]$Number
 }
 # The class itself, for the reads' runspaces (Get-DhcpReadVariable), which don't know it by its name.
 $script:DhcpLeaseRowType = [DhcpLeaseRow]
@@ -894,6 +896,12 @@ function ConvertTo-DhcpLeaseRowList {
         $row.Never = $null -eq $expires
         $row.LookupName = $lookup
         $row.Text = $texts[$i]
+        if ($each.IPAddress -is [System.Net.IPAddress] -and $each.IPAddress.AddressFamily -eq $ipv4) {
+            # Its four bytes the other way round, the first being the lowest of Address: a property, where a method called
+            # for each of 65,000 leases takes longer.
+            $bytes = $each.IPAddress.Address
+            $row.Number = (($bytes -band 0xFF) -shl 24) -bor (($bytes -band 0xFF00) -shl 8) -bor (($bytes -shr 8) -band 0xFF00) -bor ($bytes -shr 24)
+        }
         $row
     }
 }
