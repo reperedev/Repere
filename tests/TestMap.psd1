@@ -77,12 +77,15 @@
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }
         'tests/Unit/TestSetup.ps1'                         = @{ Unit = '*'; UI = @() }
         'tests/Unit/StaticAnalysis.ps1'                    = @{ Unit = 'StaticChecks', 'Language'; UI = @() }
+        # Every session only when UISelection.ps1 can't tell which ones the change goes through.
         'tests/Test-RepereUI.ps1'                          = @{ Unit = 'TestMap'; UI = '*' }
         # Which sessions run, where CI runs them.
         'tests/UISessions.psd1'                            = @{ Unit = 'TestMap'; UI = '*' }
         '.github/workflows/lint.yml'                       = @{ Unit = 'TestMap'; UI = '*' }
         'tests/TestMap.psd1'                               = @{ Unit = 'TestMap'; UI = @() }
         'tests/Test-Changed.ps1'                           = @{ Unit = 'TestMap'; UI = @() }
+        'tests/Get-UnitShard.ps1'                          = @{ Unit = 'TestMap'; UI = @() }
+        'tests/UISelection.ps1'                            = @{ Unit = 'TestMap'; UI = @() }
         '.githooks/pre-push'                               = @{ Unit = 'TestMap'; UI = @() }
         'PSScriptAnalyzerSettings.psd1'                    = @{ Unit = 'StaticChecks'; UI = @() }
     }
