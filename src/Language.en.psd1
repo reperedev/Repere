@@ -1449,6 +1449,7 @@
         @('Non lu : {0}', 'Not read: {0}'),
         @('rien n''a été renvoyé', 'nothing came back'),
         # ComputerPage.ps1
+        @('DNS trop lent : {0} ordinateurs vérifiés sur {1} en {2} secondes. Précisez le nom.', 'DNS too slow: {0} computers checked out of {1} in {2} seconds. Enter a more precise name.'),
         @('Adresse IP (ex. 10.0.1.14)', 'IP address (e.g. 10.0.1.14)'),
         @('ID de la clé, au moins 8 caractères (ex. 6F1C2E7A)', 'Key ID, at least 8 characters (e.g. 6F1C2E7A)'),
         @('Nom contient… (facultatif)', 'Name contains… (optional)'),

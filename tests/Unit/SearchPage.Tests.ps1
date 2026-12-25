@@ -548,6 +548,32 @@ Describe 'Ordinateurs › OU dont le nom commence par: the OUs each search looks
             @($search.Answer.Rows.ComputerName) -join ',' | Should -BeExactly 'ORD-04'
         }
     }
+
+    Context 'Adresse IP with a slow DNS' {
+        BeforeAll {
+            function Search-SlowDns([int]$Seconds) {
+                # The three computers of the OUs named Communs…, looked up one by one: 10.0.1.14 has no PTR record.
+                $script:DnsClock = New-SearchClock
+                & $script:DomainSearch -Domain 'demo.local' -Filter "Name -like 'ORD*'" -SearchBase '' -OUName 'Communs' -NamedOUs $null -CreatedBefore $null -Address '10.0.1.14' -KeyId '' `
+                    -HasPrefix $true -RowBuilder '' -SpecsPath $script:SpecsCollectorPath -Today (Get-Date) -TextProperties @() -Limit 0 -SortBy 'ComputerName' -Clock $script:DnsClock -DnsTimeout $Seconds
+            }
+        }
+
+        It 'Counts the domain controller''s time from after the DNS lookups' {
+            $script:StartedByDns = $null
+            Mock Resolve-DnsName { $script:StartedByDns = [bool]$script:DnsClock.Started; throw 'no answer' } -ParameterFilter { $Type -eq 'PTR' }
+            $null = Search-SlowDns 60
+            $script:StartedByDns | Should -BeFalse
+            $script:DnsClock.Started | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Stops the lookups at their time limit, and says the DNS is slow' {
+            Mock Resolve-DnsName { if ($Type -ne 'PTR') { Start-Sleep -Milliseconds 1100 }; throw 'no answer' }
+            $answer = Search-SlowDns 1
+            $answer.Error | Should -BeExactly 'DNS trop lent : 1 ordinateurs vérifiés sur 3 en 1 secondes. Précisez le nom.'
+            $answer.Rows | Should -HaveCount 0
+        }
+    }
 }
 
 Describe 'The empty grid says why it is empty' {
