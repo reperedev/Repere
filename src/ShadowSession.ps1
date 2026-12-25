@@ -11,7 +11,8 @@ $script:SessionQueryScript = {
         Import-Module $FakeModule
         return [pscustomobject]@{ Text = (quser "/server:$HostName" 2>&1 | Out-String); TimedOut = $false }
     }
-    $start = [System.Diagnostics.ProcessStartInfo]::new('quser.exe')
+    # By its full path, as Get-WindowsProgram gives it.
+    $start = [System.Diagnostics.ProcessStartInfo]::new([System.IO.Path]::Combine([Environment]::SystemDirectory, 'quser.exe'))
     $start.ArgumentList.Add("/server:$HostName")
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true

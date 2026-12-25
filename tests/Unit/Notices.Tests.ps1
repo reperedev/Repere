@@ -217,3 +217,62 @@ Describe 'What the bar keeps, and gives back' {
         $script:win.Cursor | Should -BeNullOrEmpty
     }
 }
+
+Describe 'New-ReportList: the report of a change to many objects' {
+    BeforeAll {
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        foreach ($name in 'New-ReportList', 'Split-ReportLine') {
+            $definition = $main.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+
+        function Get-ReportPanel($Element) {
+            # The panel holding the rows laid out.
+            for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Element); $i++) {
+                $child = [System.Windows.Media.VisualTreeHelper]::GetChild($Element, $i)
+                if ($child -is [System.Windows.Controls.VirtualizingStackPanel]) { return $child }
+                $found = Get-ReportPanel $child
+                if ($found) { return $found }
+            }
+        }
+    }
+
+    It 'Has every line, lays out only those in view, and copies them all' {
+        $lines = @(1..600 | ForEach-Object { "✖ ORD-$_ : protégé contre la suppression accidentelle" })
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $content = New-ReportList $lines
+        $content.Measure([System.Windows.Size]::new(560, [double]::PositiveInfinity))
+        $content.Arrange([System.Windows.Rect]::new(0, 0, 560, $content.DesiredSize.Height))
+        # About 0.2 s; a row's XAML parsed for each line would take several.
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 3
+        $list = $content.FindName('report_lines')
+        $list.Items | Should -HaveCount 600
+        $list.Items[599].Child.Children[1].Text | Should -BeExactly 'ORD-600'
+        $content.DesiredSize.Height | Should -BeLessThan 420
+        (Get-ReportPanel $list).Children.Count | Should -BeLessThan 60
+
+        Mock Set-ClipboardText { $script:Copied = $Text; $true }
+        Mock Show-CopyFeedback { $script:Feedback = $Copied }
+        $button = $content.FindName('report_copy')
+        $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+        $script:Copied | Should -BeExactly ($lines -join "`r`n")
+        $script:Feedback | Should -BeTrue
+    }
+
+    It 'Splits « <Line> » into its name and what is said of it' -ForEach @(
+        @{ Line = '✖ ORD-07 : protégé'; Name = 'ORD-07'; Detail = 'protégé' }
+        @{ Line = '✖ jean dupont : refusé : accès (5)'; Name = 'jean dupont'; Detail = 'refusé : accès (5)' }
+        @{ Line = '✖ jean dupont: refused'; Name = 'jean dupont'; Detail = 'refused' }
+        @{ Line = '⚠ jbertrand (GG-VPN) : à vérifier'; Name = 'jbertrand (GG-VPN)'; Detail = 'à vérifier' }
+        @{ Line = '✔ ORD-09 (avec 2 objets enfants)'; Name = 'ORD-09'; Detail = '(avec 2 objets enfants)' }
+        @{ Line = '✔ jean dupont'; Name = 'jean dupont'; Detail = '' }
+        @{ Line = 'ORD-08 : Personne'; Name = 'ORD-08'; Detail = 'Personne' }
+        @{ Line = '✖ {x} {{icon:key}} : <a>'; Name = '{x} {{icon:key}}'; Detail = '<a>' }
+    ) {
+        Set-StrictMode -Version Latest
+        $row = (New-ReportList @($Line)).FindName('report_lines').Items[0]
+        $row.Child.Children[1].Text | Should -BeExactly $Name
+        $row.Child.Children[2].Text | Should -BeExactly $Detail
+        $row.Child.Children[2].TextWrapping | Should -Be 'Wrap'
+    }
+}

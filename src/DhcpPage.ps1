@@ -3147,7 +3147,7 @@ function Initialize-DhcpPage($HostControl) {
     $page.ScopeTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.ScopeTimer.Interval = [timespan]::FromSeconds(1)
     $page.ScopeTimer.Add_Tick({ Select-DhcpScopeLate })
-    $script:win.Add_Closing({ $script:DhcpPage.ScopeTimer.Stop() })
+    $script:win.Add_Closing({ param($window, $e) if (-not $e.Cancel) { $script:DhcpPage.ScopeTimer.Stop() } })
     $page.FilterTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.FilterTimer.Interval = [timespan]::FromMilliseconds(200)
     $page.FilterTimer.Add_Tick({

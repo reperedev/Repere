@@ -929,7 +929,7 @@ function Show-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, $SccmRe
     $controls['spec_open_folder'].Add_Click({
         param($control)
         $file = (Get-SpecsState $control).LastExport
-        if ($file -and (Test-Path -LiteralPath $file)) { Start-Process explorer.exe -ArgumentList "/select,`"$file`"" }
+        if ($file -and (Test-Path -LiteralPath $file)) { Start-Process (Get-WindowsProgram 'explorer.exe') -ArgumentList "/select,`"$file`"" }
     })
     $controls['software_filter'].Add_TextChanged({
         param($box)

@@ -382,8 +382,14 @@ function Show-GroupMemberAddDialog($State) {
         if ($open) { Update-GroupDetail $state }
         $text = Get-GroupMemberAddText $state.Row $result
         if ($text -and $open) { Show-DetailNotice $state $text }
-        if ($result.Failed) { Show-Dialog -Title (Tr 'Ajouter des membres') -Message ($result.Failed -join "`n") -Owner (Get-DetailOwner $state) }
+        if ($result.Failed) { Show-ActionReport (Get-GroupMemberReport $result) (Tr 'Ajouter des membres') -Owner (Get-DetailOwner $state) }
     }
+}
+
+function Get-GroupMemberReport($Result) {
+    # Those that failed, then those added or removed, for Show-ActionReport to count.
+    $done = if ($Result.ContainsKey('Added')) { $Result.Added } else { $Result.Removed }
+    @($Result.Failed) + @($done | ForEach-Object { "✔ $_" })
 }
 
 function Get-GroupListedMember($State) {
@@ -635,7 +641,7 @@ function Remove-GroupMember($State) {
                 $text = if ($removed.Count -eq 1) { Tr '{0} retiré de {1}.' } else { Tr '{0} retirés de {1}.' }
                 Show-DetailNotice $state ($text -f (Join-FrenchList $removed), $state.Row.Name)
             }
-            if ($result.Failed.Count) { Show-Dialog -Title (Tr 'Retirer du groupe') -Message ($result.Failed -join "`n") -Owner (Get-DetailOwner $state) }
+            if ($result.Failed.Count) { Show-ActionReport (Get-GroupMemberReport $result) (Tr 'Retirer du groupe') -Owner (Get-DetailOwner $state) }
         }
     }
 }

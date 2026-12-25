@@ -94,6 +94,12 @@ function Get-RepereRestartStart([string]$PwshPath, [string]$ScriptPath, [System.
     @{ FilePath = $program; Arguments = $command.Substring("`"$program`" ".Length) }
 }
 
+function Get-WindowsProgram([string]$Name) {
+    # Its full path: started by its name alone, a program of that name in the current folder can come before Windows'.
+    $folder = if ($Name -eq 'explorer.exe') { [Environment]::GetFolderPath('Windows') } else { [Environment]::SystemDirectory }
+    [System.IO.Path]::Combine($folder, $Name)
+}
+
 $script:RestartRequested = $false
 
 function Request-RepereRestart {

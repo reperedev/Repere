@@ -1007,3 +1007,101 @@ Describe 'A report line for a change that may have been made' {
         $script:Shown[-1] | Should -BeExactly 'Report: Supprimer des clés BitLocker | ✔ ORD-01 : clé AAAA | ⚠ ORD-02 : clé BBBB peut-être supprimée (pas de réponse du contrôleur de domaine après 130 secondes), vérifiez'
     }
 }
+
+Describe 'Errors that do not stop a background read (Complete-BackgroundRead)' {
+    BeforeAll { Start-TestPool }
+    AfterAll {
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    It 'Are written to the console, the read giving its result and no problem' {
+        function Get-TestPart { Write-Error 'part {0} not read'; 'lu' }
+        Mock Write-Host { $script:Written = "$Object" }
+        $done = @{}
+        Start-BackgroundRead -Command 'Get-TestPart' -OnDone { param($context, $read, $problem) $done.Read = $read; $done.Problem = $problem }.GetNewClosure()
+        Wait-Read
+        $done.Read | Should -BeExactly 'lu'
+        $done.Problem | Should -BeNullOrEmpty
+        $script:Written | Should -BeExactly 'Lecture en arrière-plan : part {0} not read'
+    }
+}
+
+Describe 'Closing Repère while a change is under way in AD' {
+    BeforeAll {
+        # The main script's own Closing handlers, on a window that's never shown: closing it raises them all the same.
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        $script:ClosingHandlers = @($main.FindAll({
+            param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '$win' -and "$($node.Member)" -eq 'Add_Closing' }, $true) |
+            ForEach-Object { $_.Arguments[0].ScriptBlock.GetScriptBlock() })
+        # What the last handler does, noted.
+        $script:Stopped = [System.Collections.Generic.List[string]]::new()
+        foreach ($name in 'Save-WindowSetting', 'Clear-SecretClipboard', 'Exit-WinRMLease', 'Stop-DhcpBackgroundRead') {
+            Set-Item "function:$name" ([scriptblock]::Create("`$script:Stopped.Add('$name')"))
+        }
+        # In place of the dialog: what it was given, then the answer.
+        function Show-Dialog {
+            param([string]$Title, [string]$Heading, [string]$Message, [string]$Icon, [string]$Tone, [string]$OkText, [switch]$CancelIsDefault, $Owner, [hashtable]$State, [scriptblock]$OnOk)
+            $script:Asked.Add(@{ Heading = $Heading; CancelIsDefault = [bool]$CancelIsDefault; Stopped = $script:Stopped.Count })
+            if ($script:WhileAsked) { & $script:WhileAsked }
+            if ($script:Leave) { & $OnOk $State }
+        }
+        $script:MainWindow = $script:win
+    }
+
+    BeforeEach {
+        $script:Asked = [System.Collections.Generic.List[object]]::new()
+        $script:WhileAsked = $null
+        $script:Leave = $false
+        $script:Stopped.Clear()
+        $script:Settings = @{ Exiting = $false; Window = $null }
+        $script:win = [System.Windows.Window]::new()
+        foreach ($handler in $script:ClosingHandlers) { $script:win.Add_Closing($handler) }
+        $script:Gone = @{ Closed = $false }
+        $gone = $script:Gone
+        $script:win.Add_Closed({ $gone.Closed = $true }.GetNewClosure())
+        $script:ADWrites.Clear()
+    }
+
+    AfterEach { $script:ADWrites.Clear() }
+    AfterAll { $script:win = $script:MainWindow }
+
+    It 'Asks nothing without one' {
+        $script:win.Close()
+        $script:Asked | Should -HaveCount 0
+        $script:Stopped | Should -Contain 'Exit-WinRMLease'
+        $script:Gone.Closed | Should -BeTrue
+    }
+
+    It 'Asks before anything is stopped, staying by default; staying stops nothing, and the next close asks again' {
+        $null = $script:ADWrites.Add('Enabled|demo.local|CN=X')
+        $script:win.Close()
+        $script:Asked | Should -HaveCount 1
+        $script:Asked[0].Heading | Should -BeExactly 'Quitter Repère maintenant ?'
+        $script:Asked[0].CancelIsDefault | Should -BeTrue
+        $script:Stopped | Should -HaveCount 0
+        $script:Settings.Exiting | Should -BeFalse
+        $script:Gone.Closed | Should -BeFalse
+        $script:win.Close()
+        $script:Asked | Should -HaveCount 2
+    }
+
+    It 'Closes when told to quit all the same' {
+        $null = $script:ADWrites.Add('Enabled|demo.local|CN=X')
+        $script:Leave = $true
+        $script:win.Close()
+        $script:Asked[0].Stopped | Should -Be 0
+        $script:Stopped | Should -Contain 'Exit-WinRMLease'
+        $script:Gone.Closed | Should -BeTrue
+    }
+
+    It 'Refuses a second close while it asks, even once the change is over' {
+        $null = $script:ADWrites.Add('Enabled|demo.local|CN=X')
+        $script:Second = $null
+        $script:WhileAsked = { $script:ADWrites.Clear(); $script:Second = Confirm-RepereExit }
+        $script:win.Close()
+        $script:Second | Should -BeFalse
+        $script:Asked | Should -HaveCount 1
+        $script:Gone.Closed | Should -BeFalse
+    }
+}

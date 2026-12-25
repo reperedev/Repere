@@ -82,10 +82,11 @@ Describe 'Add-SelectionGroupMember, with the fake AD' {
     }
 
     It 'Counts one found already in by AD as done, and tries the others alone' {
-        $pending = @(foreach ($login in 'a', 'b', 'c') { @{ Member = @{ Label = $login }; As = $login } })
+        $pending = @(foreach ($login in 'a', 'b', 'c') { @{ Member = @{ Label = $login; Domain = 'demo.local'; DistinguishedName = "CN=$login" }; As = $login } })
+        $group = @{ Name = 'G'; DistinguishedName = 'CN=G,DC=demo,DC=local' }
         $script:Calls = 0
         $change = { param($Accounts) $script:Calls++; if (@($Accounts) -contains 'b') { throw 'The specified account name is already a member of the group' } }
-        $lines = @(Invoke-GroupMemberBatch $pending $change '✔ {0} : ajouté à {1}' '✖ {0} : non ajouté à {1} ({2})' 'G' $script:GroupAlreadyIn)
+        $lines = @(Invoke-GroupMemberBatch $pending $change '✔ {0} : ajouté à {1}' '✖ {0} : non ajouté à {1} ({2})' $group $script:GroupAlreadyIn)
         $lines | Should -Be @('✔ a : ajouté à G', '✔ b : ajouté à G', '✔ c : ajouté à G')
         $script:Calls | Should -Be 4
     }
@@ -151,6 +152,18 @@ Describe 'Read-SelectionDirectGroup and Remove-SelectionGroupMember, with the fa
         @(Read-FakeADLog | Where-Object Command -eq 'Get-ADObject').Count | Should -Be 2
     }
 
+    It 'Reads which are privileged with one search per domain, however many groups' {
+        $members = Get-TestUserMember 'jbertrand', 'jebertrand', 'mdurand'
+        $adminGroup = Get-ADGroup -Server 'demo.local' -LDAPFilter '(name=Admins du domaine)' -Properties member
+        $members += @(ConvertTo-GroupMember @([pscustomobject]@{ Name = 'Admin'; Login = 'admin'; Domain = 'demo.local'; DistinguishedName = [string]@($adminGroup.member)[0] }) 'User')
+        Clear-FakeADLog
+        $groups = (Read-SelectionDirectGroup $members).Groups
+        $groups.Count | Should -BeGreaterThan 3
+        ($groups | Where-Object Name -eq 'Admins du domaine').Privileged | Should -BeTrue
+        ($groups | Where-Object Name -eq 'GG-VPN').Privileged | Should -BeFalse
+        @(Read-FakeADLog | Where-Object Command -eq 'Get-ADGroup') | Should -HaveCount @($groups.Domain | Select-Object -Unique).Count
+    }
+
     It 'Takes those of the selection in a group out of it with one call, the others left in' {
         $members = Get-TestUserMember 'jbertrand', 'jebertrand'
         $read = Read-SelectionDirectGroup $members
@@ -174,7 +187,7 @@ Describe 'Show-SelectionGroupRemove, when the groups can''t be read' {
         Set-StrictMode -Version Latest
         $script:win = [System.Windows.Window]::new()
         $script:SelectionGroupReading = $false
-        Mock Get-GroupServerMap { throw 'Le serveur est indisponible' }
+        Mock Start-BackgroundRead { throw 'Le serveur est indisponible' }
         $script:Reported = $null
         Mock Show-ActionReport { $script:Reported = @($Lines) }
         $members = @(
@@ -189,6 +202,137 @@ Describe 'Show-SelectionGroupRemove, when the groups can''t be read' {
         $script:win.Cursor | Should -Be ([System.Windows.Input.Cursors]::AppStarting)
         Exit-BusyWindow $script:win
         $script:win.Cursor | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Start-SelectionGroupChange, in the background: tracked as the other changes are' {
+    BeforeAll {
+        # The main script's, not loaded here: what the report is given.
+        $script:Reports = [System.Collections.Generic.List[string]]::new()
+        function Show-ActionReport([string[]]$Lines, [string]$Title, $Owner, [string]$Many) { $script:Reports.Add("$Title | $($Lines -join ' | ')") }
+        function Wait-GroupChange {
+            for ($i = 0; $i -lt 300 -and @($script:BackgroundReadList | Where-Object { -not $_.Handle.IsCompleted }).Count; $i++) { Start-Sleep -Milliseconds 50 }
+            Complete-BackgroundRead
+        }
+        # Before the pool, whose runspaces keep the AD they find as they open.
+        Import-RepereFakeAD
+        $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+        $state.ImportPSModule((Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'))
+        $script:rowBuilderScript = $script:LanguageScript
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
+        $script:searchPool.Open()
+        $script:win = [pscustomobject]@{ Cursor = $null }
+    }
+
+    AfterAll {
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    BeforeEach {
+        $script:Reports.Clear()
+        $script:DomainCache.Clear()
+        Mock Update-OpenUserDetail {}
+    }
+
+    AfterEach {
+        $env:REPERE_FAKEAD_SLOW = $null
+        $script:WriteTimeoutFirst = 45
+        $script:WriteTimeoutEach = 5
+        foreach ($read in @($script:BackgroundStopping)) { $null = $read.Handle.AsyncWaitHandle.WaitOne(10000) }
+        Complete-BackgroundRead
+        $script:ADWrites.Clear()
+    }
+
+    It 'Holds a key per member and group while it runs, ignores the same change, then reports and frees them' {
+        $members = Get-TestUserMember 'lperrin', 'jbertrand'
+        $group = Get-TestGroupItem 'GG-Ventes'
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=500'
+        Start-SelectionGroupChange @($group) $members 'Ajouter à un groupe'
+        $script:ADWrites.Count | Should -Be 2
+        # Propriétés' key for the same change.
+        $script:ADWrites.Contains("Group|demo.local|$($members[0].DistinguishedName)|$($group.DistinguishedName)") | Should -BeTrue
+        $reads = $script:BackgroundReadList.Count
+        Start-SelectionGroupChange @($group) $members 'Ajouter à un groupe'
+        $script:BackgroundReadList.Count | Should -Be $reads
+        Wait-GroupChange
+        $script:Reports | Should -Be @('Ajouter à un groupe | ✔ lperrin : ajouté à GG-Ventes | ✔ jbertrand : ajouté à GG-Ventes')
+        $script:ADWrites.Count | Should -Be 0
+        $script:win.Cursor | Should -BeNullOrEmpty
+
+        $env:REPERE_FAKEAD_SLOW = $null
+        $taken = [pscustomobject]@{ Name = $group.Name; DistinguishedName = $group.DistinguishedName; Members = $members }
+        Start-SelectionGroupChange @($taken) $members "Retirer d'un groupe" -Remove
+        Wait-GroupChange
+        $script:Reports[-1] | Should -BeLike "Retirer d'un groupe | ✔ lperrin : retiré de GG-Ventes | ✔ jbertrand : retiré de GG-Ventes"
+    }
+
+    It "Looks each domain's PDC up in the background, for a change and for the groups to leave, and keeps it" {
+        $members = Get-TestUserMember 'jbertrand', 'pbertrand'
+        # Called on the window's thread, it throws; the runspace has its own.
+        $script:ServerText = Get-BackgroundText 'Get-UserServer'
+        Mock Get-BackgroundText { $script:ServerText } -ParameterFilter { $Name -eq 'Get-UserServer' }
+        Mock Get-UserServer { throw 'On the window''s thread' }
+        Start-SelectionGroupChange @(Get-TestGroupItem 'GG-VPN') @($members[0]) 'Ajouter à un groupe'
+        Wait-GroupChange
+        $script:Reports | Should -Be @('Ajouter à un groupe | ✔ jbertrand : déjà dans GG-VPN')
+        $script:DomainCache['demo.local'].Pdc | Should -BeExactly 'dc1.demo.local'
+
+        $script:DomainCache.Clear()
+        $script:SelectionGroupReading = $false
+        Mock Show-SelectionGroupRemoveDialog { $script:Offered = @{ Members = $Members; Groups = $Groups; Unread = $Unread } }
+        Show-SelectionGroupRemove $members
+        Wait-GroupChange
+        $script:Reports | Should -HaveCount 1
+        $script:Offered.Members | Should -HaveCount 2
+        $script:Offered.Groups.Name | Should -Contain 'GG-VPN'
+        $script:Offered.Unread | Should -BeNullOrEmpty
+        $script:DomainCache['nord.demo.local'].Pdc | Should -BeExactly 'dc1.nord.demo.local'
+        $script:SelectionGroupReading | Should -BeFalse
+    }
+
+    It 'Leaves out only the members already being changed, for that group only' {
+        $members = Get-TestUserMember 'mdurand', 'jbertrand'
+        $sales, $desk = (Get-TestGroupItem 'GG-Ventes'), (Get-TestGroupItem 'GG-Accueil')
+        $null = $script:ADWrites.Add("Group|demo.local|$($members[0].DistinguishedName)|$($sales.DistinguishedName)")
+        Mock Start-ADWrite { $script:Asked = @{ Keys = $Keys; Groups = $Context.Groups } }
+        Start-SelectionGroupChange @($sales, $desk) $members 'Ajouter à un groupe'
+        $script:Asked.Keys | Should -HaveCount 3
+        $script:Asked.Groups[0].Members.Label | Should -Be @('jbertrand')
+        $script:Asked.Groups[1].Members.Label | Should -Be @('mdurand', 'jbertrand')
+    }
+
+    It 'Says ⚠ only for the members whose change is not known when the DC stops answering' {
+        $member = Get-TestUserMember 'pbertrand'
+        $north = Get-ADGroup -Server 'nord.demo.local' -LDAPFilter '(objectCategory=group)' | Select-Object -First 1
+        $groups = @([pscustomobject]@{ Name = [string]$north.Name; DistinguishedName = [string]$north.DistinguishedName }, (Get-TestGroupItem 'GG-Ventes'))
+        foreach ($domain in 'demo.local', 'nord.demo.local') { $script:DomainCache[$domain] = @{ Pdc = "dc1.$domain"; Policy = $null; PdcDown = $null; PdcProblem = $null; Fallback = $null } }
+        $script:WriteTimeoutFirst = 2
+        $script:WriteTimeoutEach = 0
+        # The north answers at once; demo.local takes longer than the limit.
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=8000'
+        Start-SelectionGroupChange $groups $member 'Ajouter à un groupe'
+        $read = $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
+        for ($i = 0; $i -lt 300 -and -not ((Test-ReadTimedOut $read) -and $read.Context.Progress.Count); $i++) { Start-Sleep -Milliseconds 50 }
+        Complete-BackgroundRead
+        $script:Reports | Should -HaveCount 1
+        $script:Reports[0] | Should -BeLike "Ajouter à un groupe | ✔ pbertrand : * $($north.Name) | ⚠ pbertrand (GG-Ventes) : pas de réponse*vérifiez"
+        $script:ADWrites.Count | Should -Be 0
+    }
+}
+
+Describe 'Show-SelectionGroupRemoveDialog: the members whose groups couldn''t be read' {
+    It 'Puts them in the box that scrolls, not in the message' {
+        function Show-Dialog { param($Title, $Heading, $Names, $Icon, $Tone, $Message, $Content, $PickFrom, $Details, $DetailsLabel, $OkText, [switch]$CancelIsDefault, $TypeToConfirm, $Owner, $State, $OnOk) $script:Dialog = @{ Message = $Message; Details = $Details } }
+        $script:TypeToConfirmAbove = 25
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+        $members = @(@{ Label = 'ORD-01'; Name = 'ORD-01'; Kind = 'Computer'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01' }, @{ Label = 'ORD-02'; Name = 'ORD-02'; Kind = 'Computer'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-02' })
+        $groups = @(@{ Name = 'GG'; DistinguishedName = 'CN=GG'; Domain = 'demo.local'; Privileged = $false; Members = @($members[0]) })
+        Show-SelectionGroupRemoveDialog $members $groups @('✖ ORD-02 : groupes non lus (x)')
+        $script:Dialog.Details | Should -BeExactly '✖ ORD-02 : groupes non lus (x)'
+        $script:Dialog.Message | Should -Not -BeLike '*non lus*'
     }
 }
 
@@ -221,8 +365,8 @@ Describe 'Get-SelectionGroupSummary and Get-SelectionGroupHeading' {
 }
 
 Describe "The selection's groups read and changed on each domain's PDC (#256)" {
-    # Where a user's Propriétés reads its groups. The servers chosen on the window's thread (Get-GroupServerMap) as
-    # Start-SelectionGroupChange gives them to its runspace, then what the change found kept there (Register-GroupServerDown).
+    # Where a user's Propriétés reads its groups. The servers chosen (Get-GroupServerMap) as
+    # Invoke-OnGroupDomain does on the change's runspace, then what the change found kept there (Register-GroupServerDown).
     BeforeEach {
         Import-RepereFakeAD
         $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'fakead.log'

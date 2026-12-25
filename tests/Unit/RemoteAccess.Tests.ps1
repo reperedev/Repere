@@ -602,9 +602,9 @@ Describe 'Repère closing puts WinRM back where only its windows used it (Comput
 
     It 'Is wired in the main window''s Closing' {
         $main = Get-RepereScriptAst $script:RepereMainScript
-        $closing = $main.Find({
+        $closing = $main.FindAll({
             param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '$win' -and "$($node.Member)" -eq 'Add_Closing' }, $true)
-        $closing.Arguments[0].Extent.Text | Should -Match '\bExit-WinRMLease\b'
+        @($closing | Where-Object { $_.Arguments[0].Extent.Text -match '\bExit-WinRMLease\b' }) | Should -HaveCount 1
     }
 }
 
