@@ -72,6 +72,8 @@ $script:DhcpReadPool = $null
 # The first labels of each list of servers and the name that has each (Get-DhcpDistinctName), made once for a list: by the
 # list itself, held weakly, so that they are never another list's and go when it does.
 $script:DhcpLabels = [System.Runtime.CompilerServices.ConditionalWeakTable[object[], hashtable]]::new()
+# The subnets and masks of each list of scopes as numbers (Get-DhcpHoldingScope), made once for a list and held as the labels are.
+$script:DhcpSubnets = [System.Runtime.CompilerServices.ConditionalWeakTable[object[], hashtable]]::new()
 
 # A lease as the grid lists it (ConvertTo-DhcpLeaseRowList says what each property is). A class, not a [pscustomobject]: those
 # all have the same hash code, and a grid keeps the rows selected by theirs, so Ctrl+A held the window 1.7 s on 10,000
@@ -984,14 +986,35 @@ function Test-DhcpInScope($Scope, [string]$Address) {
 
 function Get-DhcpHoldingScope([object[]]$Scopes, [string]$Address) {
     # The scopes whose subnet holds an IPv4 address, in the order given: those Test-DhcpInScope says yes to. For a site's
-    # whole list, which can be a thousand: the address is made a number once, and each mask once however many scopes have it.
+    # whole list, which can be a thousand: the address is made a number once, and the subnets once for a list
+    # (Get-DhcpSubnet), as each text searched goes over the same one.
     $ip = $null
-    $four = [System.Net.Sockets.AddressFamily]::InterNetwork
-    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne $four) { return }
+    if (-not $Scopes -or -not [System.Net.IPAddress]::TryParse($Address, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { return }
     $number = [long][System.BitConverter]::ToUInt32($ip.GetAddressBytes(), 0)
+    $subnet = $null
+    if (-not $script:DhcpSubnets.TryGetValue($Scopes, [ref]$subnet)) {
+        $subnet = Get-DhcpSubnet $Scopes
+        $script:DhcpSubnets.Add($Scopes, $subnet)
+    }
+    $nets = $subnet.Net
+    $masks = $subnet.Mask
+    for ($i = 0; $i -lt $nets.Length; $i++) {
+        if ($masks[$i] -ge 0 -and ($number -band $masks[$i]) -eq $nets[$i]) { $Scopes[$i] }
+    }
+}
+
+function Get-DhcpSubnet([object[]]$Scopes) {
+    # The subnets of a list of scopes as numbers, in its order: Net and Mask, whose -1 is a scope that holds nothing (its id or
+    # its mask isn't an address). Each mask is read once however many scopes have it.
+    $four = [System.Net.Sockets.AddressFamily]::InterNetwork
+    $nets = [long[]]::new($Scopes.Count)
+    $all = [long[]]::new($Scopes.Count)
     $masks = @{}
     $net, $given = $null, $null
+    $at = -1
     foreach ($scope in $Scopes) {
+        $at++
+        $all[$at] = -1
         $text = "$($scope.Mask)"
         $mask = $masks[$text]
         if ($null -eq $mask) {
@@ -1000,8 +1023,10 @@ function Get-DhcpHoldingScope([object[]]$Scopes, [string]$Address) {
             $masks[$text] = $mask
         }
         if ($mask -lt 0 -or -not [System.Net.IPAddress]::TryParse("$($scope.ScopeId)", [ref]$net) -or $net.AddressFamily -ne $four) { continue }
-        if (([long][System.BitConverter]::ToUInt32($net.GetAddressBytes(), 0) -band $mask) -eq ($number -band $mask)) { $scope }
+        $all[$at] = $mask
+        $nets[$at] = [long][System.BitConverter]::ToUInt32($net.GetAddressBytes(), 0) -band $mask
     }
+    @{ Net = $nets; Mask = $all }
 }
 
 function Merge-DhcpServerScope {

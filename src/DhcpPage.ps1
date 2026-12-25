@@ -909,6 +909,24 @@ function Test-DhcpFoundScope($Scope, [string]$Text) {
     Test-DhcpInScope $Scope ((@($parts) + @('0') * (4 - $parts.Count)) -join '.')
 }
 
+function Get-DhcpFoundFlag([object[]]$Scopes, [string]$Text) {
+    # Whether the rail's search finds each of a list of scopes, in its order: what Test-DhcpFoundScope says, for a text that isn't
+    # a full address. A search goes over every scope of the site: what depends on the text alone is worked out once.
+    $contains = [System.StringComparison]::OrdinalIgnoreCase
+    $holding = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    if ($Text -match '^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){1,2}\.?$') {
+        $parts = @($Text.TrimEnd('.').Split('.'))
+        $first = (@($parts) + @('0') * (4 - $parts.Count)) -join '.'
+        foreach ($scope in Get-DhcpHoldingScope $Scopes $first) { $null = $holding.Add($scope) }
+    }
+    $flags = [bool[]]::new($Scopes.Count)
+    $at = 0
+    foreach ($scope in $Scopes) {
+        $flags[$at++] = "$($scope.Name)".Contains($Text, $contains) -or "$($scope.Prefix)".Contains($Text, $contains) -or $holding.Contains($scope)
+    }
+    , $flags
+}
+
 function Test-DhcpFoundServer([string[]]$Servers, [string]$Text) {
     # Whether the rail's search finds a group by one of its servers: the text is in the server's short name, or its whole name
     # starts with it. Not in the domain alone, which every server of a site has: its scopes would all be found.
@@ -947,10 +965,12 @@ function Get-DhcpRailView {
         $found = $all
         $closed = Test-DhcpFolded $group.Servers $Folded
         $keys = Get-DhcpGroupKey $group
-        $at = 0
+        $flags = if (-not $all -and -not $whole) { Get-DhcpFoundFlag $group.Scopes $text }
+        $at = -1
         $scopes = @(foreach ($scope in $group.Scopes) {
-                    $key = $keys[$at++]
-                    $match = $all -or $(if ($whole) { $Holding -contains $key } else { Test-DhcpFoundScope $scope $text })
+                    $at++
+                    $key = $keys[$at]
+                    $match = $all -or $(if ($whole) { $Holding -contains $key } else { $flags[$at] })
                     if ($match) { $found = $true }
                     [pscustomobject]@{
                         Key = $key; Name = $scope.Name; Prefix = $scope.Prefix; Percent = [int]$scope.Percent; Active = [bool]$scope.Active
@@ -1536,7 +1556,7 @@ function Get-DhcpDefaultScope([switch]$NoWait) {
 function Get-DhcpScopeIndex {
     # The scopes of the servers added by key (Scopes: an ordered dictionary, in the rail's order), so that one is found without
     # going over a thousand. Kept while Groups and Added are the very lists it was made from: a read or a change of the servers
-    # makes new ones (Update-DhcpGroup). Holding: Get-DhcpHolding's, which goes with it.
+    # makes new ones (Update-DhcpGroup). List: their rows alone. Holding: Get-DhcpHolding's, which goes with it.
     $page = $script:DhcpPage
     $index = $page.ScopeIndex
     if ($index -and [object]::ReferenceEquals($index.Groups, $page.Groups) -and [object]::ReferenceEquals($index.Added, $page.Added)) { return $index }
@@ -1550,7 +1570,7 @@ function Get-DhcpScopeIndex {
             if (-not $scopes.Contains($key)) { $scopes[$key] = $scope }
         }
     }
-    $page.ScopeIndex = @{ Groups = $page.Groups; Added = $page.Added; Scopes = $scopes; Holding = $null }
+    $page.ScopeIndex = @{ Groups = $page.Groups; Added = $page.Added; Scopes = $scopes; List = [object[]]@($scopes.Values); Holding = $null }
     $page.ScopeIndex
 }
 
@@ -1559,7 +1579,7 @@ function Get-DhcpHolding([string]$Address) {
     # an address, which a search asks for three times (the scope to show, the rail, the card), and again with new groups.
     $index = Get-DhcpScopeIndex
     if (-not $index.Holding -or $index.Holding.Address -cne $Address) {
-        $holding = @(Get-DhcpHoldingScope @($index.Scopes.Values) $Address)
+        $holding = @(Get-DhcpHoldingScope $index.List $Address)
         $index.Holding = [pscustomobject]@{ Address = $Address; Scopes = $holding; Keys = @($holding | ForEach-Object { Get-DhcpScopeKey $_ }) }
     }
     $index.Holding

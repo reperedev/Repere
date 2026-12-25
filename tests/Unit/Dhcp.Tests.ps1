@@ -486,6 +486,8 @@ Describe 'Which scope an address is in' {
             for ($i = 0; $i -lt $one.Count; $i++) { [object]::ReferenceEquals($all[$i], $one[$i]) | Should -BeTrue -Because "'$address'" }
         }
         @(Get-DhcpHoldingScope @() '10.0.7.200').Count | Should -Be 0
+        # Another list has its own subnets, whatever was kept of this one.
+        @(Get-DhcpHoldingScope @($scopes[4], $scopes[0]) '10.0.8.1' | ForEach-Object ScopeId) | Should -Be '10.0.8.0'
     }
 }
 

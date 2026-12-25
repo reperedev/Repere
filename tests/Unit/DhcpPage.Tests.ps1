@@ -513,6 +513,27 @@ Describe 'What the rail''s search finds' {
     }
 }
 
+Describe 'What the rail''s search finds among many scopes' {
+    It 'Is what it finds one by one: <Text>' -ForEach @(
+        foreach ($text in 'invit', 'POSTES', '10.0.4', '10.0.6', '10.0.6.', '10.0.', '10.', '10', '4', '/22', '10.0.600', '10.010', '10.8', '0.0', 'zzz', '.', '(', '*') { @{ Text = $text } }
+    ) {
+        $scopes = @(
+            New-TestScopeRow 'dhcp-01.demo.local' '10.0.4.0' 'Wi-Fi invités'
+            New-TestScopeRow 'dhcp-01.demo.local' '10.0.1.0' 'Postes (nord)'
+            New-TestScopeRow 'dhcp-01.demo.local' '10.8.0.0' 'Étage 10.0.6'
+            New-TestScopeRow 'dhcp-01.demo.local' '10.0.7.0' ''
+        )
+        $scopes[0].Mask = '255.255.252.0'
+        $scopes[0].Prefix = '10.0.4.0/22'
+        $scopes[3].Mask = 'pas un masque'
+        # Two rows of the same values are two scopes.
+        $scopes += $scopes[1].PSObject.Copy()
+        $flags = Get-DhcpFoundFlag $scopes $Text
+        $flags | Should -Be @($scopes | ForEach-Object { Test-DhcpFoundScope $_ $Text })
+        (Get-DhcpFoundFlag @() $Text).Count | Should -Be 0
+    }
+}
+
 Describe 'What Filtrer les résultats looks for in a row' {
     BeforeAll {
         $script:FilterRow = New-TestLeaseRow '10.0.1.11' 'ord-01.demo.local' '00-15-5d-0a-12-01'
