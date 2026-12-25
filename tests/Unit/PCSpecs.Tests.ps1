@@ -620,6 +620,13 @@ Describe 'Format-PCSpecReport' {
         & $sections (Get-PCSpec 'ord-04.demo.local') | Should -Be @('[Général]', '[Réseau]', '[Processeur]', '[Mémoire]', '[Disques]', '[Écrans]', '[Logiciels]', '[Alertes]')
     }
 
+    It 'Names the part an error comes from by its title, not by its key' {
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.Errors = @{ Disk = 'Délai dépassé' }
+        $lines = @((Format-PCSpecReport $specs) -split "`r?`n")
+        ($lines | Where-Object { $_ -match 'Délai dépassé' }) | Should -Match '^\s*Disques : Délai dépassé$'
+    }
+
     It 'Writes « Label : value » with no padding, and a value on several lines under its label (#315)' {
         # Padded columns only line up in a monospace font; pasted in Teams or Outlook they don't.
         $lines = @((Format-PCSpecReport (Get-PCSpec 'ord-01.demo.local') 'Network') -split "`r?`n")

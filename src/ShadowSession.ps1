@@ -25,7 +25,7 @@ $script:SessionQueryScript = {
         $errors = $process.StandardError.ReadToEndAsync()
         $output = $process.StandardOutput.ReadToEndAsync()
         if ($TimeoutSeconds -gt 0 -and -not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $process.Kill() } catch { Write-Verbose "quser déjà terminé : $_" }
+            try { $process.Kill() } catch { Write-Verbose "quser already ended: $_" }
             return [pscustomobject]@{ Text = ''; TimedOut = $true }
         }
         $process.WaitForExit()

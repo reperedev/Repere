@@ -522,7 +522,7 @@ function Get-ComputerDhcpReadPool {
     # that broke is replaced.
     $pool = $script:ComputerDhcpReadPool
     if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
-    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de la carte DHCP : $_" } }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "DHCP card runspaces: $_" } }
     $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     $script:ComputerDhcpReadPool = [runspacefactory]::CreateRunspacePool(1, $script:ComputerDhcpReadRunspaces, $state, $Host)
     $null = $script:ComputerDhcpReadPool.BeginOpen($null, $null)

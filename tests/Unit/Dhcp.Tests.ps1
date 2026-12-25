@@ -1566,9 +1566,9 @@ Describe 'The fake DhcpServer module' {
         $null = Get-DhcpServerInDC
         $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0 -AllLeases
         $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11
-        try { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } catch { Write-Verbose "refusé : $_" }
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } catch { Write-Verbose "refused: $_" }
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
-        try { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop } catch { Write-Verbose "absent : $_" }
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop } catch { Write-Verbose "absent: $_" }
         @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be @(
             'Get-DhcpServerInDC'
             'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -AllLeases -ScopeId 10.0.8.0'

@@ -55,7 +55,7 @@ function Get-DomainOfSid([string]$Sid, [string]$Default) {
         catch {
             $script:DomainSidMap["domain:$domain"] = [datetime]::UtcNow.AddMinutes(3)
             Set-DomainDown $domain $_
-            Write-Verbose "SID de $domain non lu : $_"
+            Write-Verbose "SID of $domain not read: $_"
         }
     }
     $prefix = $Sid.Substring(0, [Math]::Max(0, $Sid.LastIndexOf('-')))
@@ -118,7 +118,7 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
                     }
                     catch {
                         Set-DomainDown $server $_
-                        Write-Verbose "Groupes lus un par un ($server) : $_"
+                        Write-Verbose "Groups read one by one ($server): $_"
                     }
                 }
                 foreach ($key in $chunk) { if (-not $found.ContainsKey($key)) { & $read $key $server $Membership } }

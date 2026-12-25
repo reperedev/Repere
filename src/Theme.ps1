@@ -673,7 +673,7 @@ function Read-Appearance {
     }
     catch {
         # A value that isn't what this version expects: keep the defaults from there.
-        Write-Verbose "Apparence par défaut : $_"
+        Write-Verbose "Default appearance: $_"
     }
 }
 

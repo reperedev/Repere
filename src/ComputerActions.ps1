@@ -486,7 +486,7 @@ $onlineCheckScript = {
                 try {
                     $watch = [System.Diagnostics.Stopwatch]::StartNew()
                     while ($true) {
-                        $port = @($attempts | Where-Object { $_.Task.Status -eq 'RanToCompletion' } | ForEach-Object { $_.Port })[0]
+                        $port = $attempts | Where-Object { $_.Task.Status -eq 'RanToCompletion' } | ForEach-Object { $_.Port } | Select-Object -First 1
                         $pending = @($attempts | Where-Object { -not $_.Task.IsCompleted })
                         $left = 1000 - $watch.ElapsedMilliseconds
                         if ($port -or -not $pending.Count -or $left -le 0) { break }

@@ -484,7 +484,7 @@ function Stop-App {
             $handle = [IntPtr]$script:window.Current.NativeWindowHandle
             $script:window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
         }
-        catch { Write-Verbose "Fenêtre déjà fermée : $_" }
+        catch { Write-Verbose "Window already closed: $_" }
         $script:window = $null
     }
     if ($script:app) {
@@ -690,7 +690,7 @@ function Stop-RunningSearch {
     # After a failed check: Annuler if a search still runs, so the next check doesn't start during it.
     $cancelButton = Find-ShownControl 'cancel_search'
     if ($cancelButton) {
-        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler déjà parti : $_" }
+        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler already gone: $_" }
     }
     Wait-SearchEnd
 }

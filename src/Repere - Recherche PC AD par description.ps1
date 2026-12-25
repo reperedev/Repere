@@ -973,11 +973,11 @@ $win.Icon = $windowIcon
 $win.Add_ContentRendered({ param($window) Close-RepereSplash $window })
 # What a pin of the taskbar button starts: Repère with its options, not PowerShell.
 $script:relaunchCommand = try { Get-RepereRelaunchCommand (Get-Process -Id $PID).Path $PSCommandPath $PSBoundParameters }
-catch { Write-Verbose "Épinglage non configuré : $_" }
+catch { Write-Verbose "Pinning not set up: $_" }
 $win.Add_SourceInitialized({
     if (-not $script:relaunchCommand) { return }
     try { Set-RepereRelaunch $script:win $script:relaunchCommand (Get-RepereTaskbarIcon "$PSScriptRoot\compass.ico") }
-    catch { Write-Verbose "Épinglage non configuré : $_" }
+    catch { Write-Verbose "Pinning not set up: $_" }
 })
 $win.Width = 1180
 $win.Height = 760
@@ -1733,7 +1733,7 @@ if (-not $NoUpdateCheck -and (-not $useFakeAD -or $script:updateAnswer)) {
         $win.Add_ContentRendered({
             Start-BackgroundAction $script:updateCheckScript @{ Answer = "$script:updateAnswer" } 20 {
                 param($output, $failure)
-                if ($failure) { Write-Verbose "Nouvelle version non vérifiée : $failure"; return }
+                if ($failure) { Write-Verbose "New version not checked: $failure"; return }
                 $release = @($output)[0]
                 if (-not $script:updateAnswer) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
                 Update-ReleaseNotice (Get-NewerRelease $release $script:RepereVersion)

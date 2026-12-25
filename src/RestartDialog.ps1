@@ -278,7 +278,7 @@ function Update-ShutdownJob {
         $code = $null
         if ($job.Process.HasExited) { $code = $job.Process.ExitCode }
         elseif ($job.Watch.Elapsed.TotalSeconds -ge 60) {
-            try { $job.Process.Kill() } catch { Write-Verbose "shutdown.exe déjà terminé : $_" }
+            try { $job.Process.Kill() } catch { Write-Verbose "shutdown.exe already ended: $_" }
             $code = -1
         }
         if ($null -eq $code) { continue }

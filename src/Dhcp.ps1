@@ -107,7 +107,7 @@ function Test-DhcpModuleFile([string]$ModulePath = $env:PSModulePath) {
         $module = [System.IO.Path]::Combine($folder, 'DhcpServer')
         if ([System.IO.File]::Exists([System.IO.Path]::Combine($module, 'DhcpServer.psd1'))) { return $true }
         if (-not [System.IO.Directory]::Exists($module)) { continue }
-        $versions = try { [System.IO.Directory]::GetDirectories($module) } catch { Write-Verbose "Dossier de module illisible : $_" }
+        $versions = try { [System.IO.Directory]::GetDirectories($module) } catch { Write-Verbose "Module folder unreadable: $_" }
         foreach ($version in $versions) {
             if (([System.IO.Path]::GetFileName($version) -as [version]) -and [System.IO.File]::Exists([System.IO.Path]::Combine($version, 'DhcpServer.psd1'))) { return $true }
         }
@@ -145,7 +145,7 @@ function Get-DhcpReadPool {
     # is disposed of for a new one.
     $pool = $script:DhcpReadPool
     if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
-    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de DHCP : $_" } }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "DHCP runspaces: $_" } }
     $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     $script:DhcpReadPool = [runspacefactory]::CreateRunspacePool(1, $script:DhcpReadRunspaces, $state, $Host)
     $null = $script:DhcpReadPool.BeginOpen($null, $null)
@@ -162,7 +162,7 @@ function Stop-DhcpBackgroundRead([switch]$Tab) {
         if (-not @($pools | Where-Object { $_ -and [object]::ReferenceEquals($_, $read.Pool) }).Count) { continue }
         if (-not $read.Handle) { $read.Stopped = $true; continue }
         if ($read.Handle.IsCompleted) { continue }
-        try { $null = $read.Shell.BeginStop($null, $null) } catch { Write-Verbose "Lecture DHCP non arrêtée : $_" }
+        try { $null = $read.Shell.BeginStop($null, $null) } catch { Write-Verbose "DHCP read not stopped: $_" }
     }
 }
 

@@ -171,7 +171,7 @@ function Add-SelectionGroupMember($Groups, $Members) {
                         $values = (Invoke-OnGroupServer $groupDomain { param($Identity, $Server) Get-ADGroup -Server $Server -Identity $Identity -Properties member -ErrorAction Stop } $dn).member
                         foreach ($value in @($values)) { $null = $present.Add([string]$value) }
                     }
-                    catch { Write-Verbose "Membres de $dn non lus : $_" }
+                    catch { Write-Verbose "Members of $dn not read: $_" }
                 }
                 $sid = if ($as -isnot [string] -and $as.PSObject.Properties['SID']) { [string]$as.SID }
                 $present.Contains($member.DistinguishedName) -or ($sid -and $present.Contains("CN=$sid,CN=ForeignSecurityPrincipals,$root"))

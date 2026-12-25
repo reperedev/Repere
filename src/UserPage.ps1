@@ -571,7 +571,10 @@ function Initialize-UserPage($HostControl) {
     })
     $root.FindName('user_menu_copy_name').Add_Click({ Copy-PageText $script:UserPage 'Name' })
     $root.FindName('user_menu_copy_mail').Add_Click({ Copy-PageText $script:UserPage 'Mail' })
-    $root.FindName('user_menu_computers').Add_Click({ Find-UserComputer @(Get-PageSelection $script:UserPage)[0].Name })
+    $root.FindName('user_menu_computers').Add_Click({
+        $selected = Get-PageSelection $script:UserPage
+        if ($selected.Count -eq 1) { Find-UserComputer $selected[0].Name }
+    })
     foreach ($name in 'user_compare', 'user_menu_compare') {
         $root.FindName($name).Add_Click({
             $selected = Get-PageSelection $script:UserPage
