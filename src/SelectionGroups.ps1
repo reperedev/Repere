@@ -80,7 +80,7 @@ $script:GroupServers = @{}
 $script:GroupServersDown = @{}
 
 function Get-GroupServerMap($Domains) {
-    # On the window's thread: each domain's DC (Get-UserServer), so the window read again shows the change (#256).
+    # On a search runspace: each domain's DC (Get-UserServer), so the window read again shows the change (#256).
     $map = @{}
     foreach ($domain in @($Domains | Where-Object { $_ } | Select-Object -Unique)) { $map[$domain] = Get-UserServer $domain }
     $map
@@ -103,6 +103,15 @@ function Invoke-OnGroupServer([string]$Domain, [scriptblock]$Call, $Value) {
         $script:GroupServers[$Domain] = $other
         & $Call $Value $other
     }
+}
+
+function Invoke-OnGroupDomain([string[]]$Domains, [string]$Command, [object[]]$Arguments) {
+    # On a search runspace, each domain's DC looked up there: a wait, the first time. As one object, since a read gives
+    # back the last one written. Cache: for the window's $DomainCache (Merge-DomainCache).
+    $script:GroupServers = Get-GroupServerMap $Domains
+    $script:GroupServersDown = @{}
+    $result = @(& $Command @Arguments)
+    @{ Result = $result; Down = $script:GroupServersDown; Cache = $script:DomainCache }
 }
 
 function Register-GroupServerDown($Down) {
@@ -242,7 +251,7 @@ function Read-SelectionDirectGroup($Members) {
         $privileged = try { Get-ADGroup -Server $group.Domain -Identity $group.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
         $group.Privileged = [bool]($privileged -and (Test-PrivilegedGroup $privileged))
     }
-    @{ Groups = @($groups.Values | Sort-Object { $_.Name }); Unread = $read.Unread; Down = $script:GroupServersDown }
+    @{ Groups = @($groups.Values | Sort-Object { $_.Name }); Unread = $read.Unread }
 }
 
 function Remove-SelectionGroupMember($Groups) {
@@ -301,11 +310,6 @@ function Complete-SelectionGroupChange($Members, [string[]]$Lines, [string]$Titl
     Show-ActionReport @($Lines) $Title -Many (Get-SelectionGroupSummary $Members $GroupNames -Remove:$Remove)
 }
 
-function Invoke-SelectionGroupChange([string]$Command, [object[]]$Arguments) {
-    # On a search runspace, as one object: a read gives back the last one written.
-    @{ Lines = @(& $Command @Arguments); Down = $script:GroupServersDown }
-}
-
 function Start-SelectionGroupChange($Groups, $Members, [string]$Title, [switch]$Remove) {
     # A member already being added to a group, or taken out of it, is left out for that group. $Groups with -Remove: each
     # with its own Members.
@@ -322,13 +326,13 @@ function Start-SelectionGroupChange($Groups, $Members, [string]$Title, [switch]$
     $command = if ($Remove) { 'Remove-SelectionGroupMember' } else { 'Add-SelectionGroupMember' }
     $arguments = if ($Remove) { @(, $pending) } else { @($pending, $changed) }
     # Its time limit: a call per group then per member at worst.
-    $null = Start-ADWrite -Keys $keys -Command 'Invoke-SelectionGroupChange' -Arguments @($command, $arguments) -Count $keys.Count `
-        -Functions $command, 'Get-GroupMemberObject', 'Read-SelectionMemberOf', 'Read-SelectionAccount', 'Get-SelectionDnFilter', 'Invoke-GroupMemberBatch', 'Add-GroupMemberLine', 'Get-GroupWriteKey', 'Test-GroupRefusal', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer' `
-        -Variables @{ GroupDenied = $script:GroupDenied; GroupAlreadyIn = $script:GroupAlreadyIn; GroupNotIn = $script:GroupNotIn; GroupServers = Get-GroupServerMap $domains; GroupServersDown = @{} } `
+    $null = Start-ADWrite -Keys $keys -Command 'Invoke-OnGroupDomain' -Arguments @($domains, $command, $arguments) -Count $keys.Count `
+        -Functions $command, 'Get-GroupMemberObject', 'Read-SelectionMemberOf', 'Read-SelectionAccount', 'Get-SelectionDnFilter', 'Invoke-GroupMemberBatch', 'Add-GroupMemberLine', 'Get-GroupWriteKey', 'Test-GroupRefusal', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Get-GroupServerMap' `
+        -Variables @{ GroupDenied = $script:GroupDenied; GroupAlreadyIn = $script:GroupAlreadyIn; GroupNotIn = $script:GroupNotIn } `
         -Context @{ Groups = $pending; Members = $changed; Title = $Title; Remove = [bool]$Remove } -OnDone {
         param($write, $outcome)
         if ($outcome.Result) { Register-GroupServerDown $outcome.Result.Down }
-        $lines = if ($outcome.Result) { $outcome.Result.Lines } else { Get-GroupChangeLine $write.Groups $outcome }
+        $lines = if ($outcome.Result) { $outcome.Result.Result } else { Get-GroupChangeLine $write.Groups $outcome }
         Complete-SelectionGroupChange $write.Members @($lines) $write.Title @($write.Groups | ForEach-Object { $_.Name }) -Remove:$write.Remove
     }
 }
@@ -383,9 +387,10 @@ function Show-SelectionGroupRemove($Members) {
     Enter-BusyWindow $script:win
     try {
         # Read where the changes go, so a group just left isn't offered again.
-        $servers = @{ GroupServers = Get-GroupServerMap @($Members | ForEach-Object { $_.Domain }); GroupServersDown = @{} }
-        Start-BackgroundRead -Command 'Read-SelectionDirectGroup' -Arguments @(, $Members) -Functions 'Read-SelectionMemberOf', 'Get-SelectionDnFilter', 'Get-DnName', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Test-ServerDown', 'Get-DomainFallback', 'Test-PrivilegedGroup', 'Test-AdminGroupSid' `
-            -Variables ((Get-DetailReadVariable) + $servers) -Context @{ Members = $Members } -OnDone {
+        $sent = $script:DomainCache.Clone()
+        Start-BackgroundRead -Command 'Invoke-OnGroupDomain' -Arguments @(@($Members | ForEach-Object { $_.Domain }), 'Read-SelectionDirectGroup', @(, $Members)) `
+            -Functions 'Read-SelectionDirectGroup', 'Get-GroupServerMap', 'Get-UserServer', 'Get-PdcFallback', 'Read-SelectionMemberOf', 'Get-SelectionDnFilter', 'Get-DnName', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Test-ServerDown', 'Get-DomainFallback', 'Test-PrivilegedGroup', 'Test-AdminGroupSid' `
+            -Variables ((Get-DetailReadVariable) + @{ DomainCache = $sent.Clone() }) -Context @{ Members = $Members; Sent = $sent } -OnDone {
             param($context, $read, $problem)
             $script:SelectionGroupReading = $false
             Exit-BusyWindow $script:win
@@ -394,9 +399,11 @@ function Show-SelectionGroupRemove($Members) {
                 Show-ActionReport @($context.Members | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Label, $why }) (Tr "Retirer d'un groupe")
                 return
             }
+            Merge-DomainCache $context.Sent $read.Cache
             Register-GroupServerDown $read.Down
-            $unread = @($read.Unread | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Member.Label, $_.Problem })
-            Show-SelectionGroupRemoveDialog $context.Members @($read.Groups) $unread
+            $groups = $read.Result | Select-Object -First 1
+            $unread = @($groups.Unread | ForEach-Object { (Tr '✖ {0} : groupes non lus ({1})') -f $_.Member.Label, $_.Problem })
+            Show-SelectionGroupRemoveDialog $context.Members @($groups.Groups) $unread
         }
     }
     catch {

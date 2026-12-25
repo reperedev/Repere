@@ -175,7 +175,7 @@ Describe 'Show-SelectionGroupRemove, when the groups can''t be read' {
         Set-StrictMode -Version Latest
         $script:win = [System.Windows.Window]::new()
         $script:SelectionGroupReading = $false
-        Mock Get-GroupServerMap { throw 'Le serveur est indisponible' }
+        Mock Start-BackgroundRead { throw 'Le serveur est indisponible' }
         $script:Reported = $null
         Mock Show-ActionReport { $script:Reported = @($Lines) }
         $members = @(
@@ -255,6 +255,30 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         $script:Reports[-1] | Should -BeLike "Retirer d'un groupe | ✔ lperrin : retiré de GG-Ventes | ✔ jbertrand : retiré de GG-Ventes"
     }
 
+    It "Looks each domain's PDC up in the background, for a change and for the groups to leave, and keeps it" {
+        $members = Get-TestUserMember 'jbertrand', 'pbertrand'
+        # Called on the window's thread, it throws; the runspace has its own.
+        $script:ServerText = Get-BackgroundText 'Get-UserServer'
+        Mock Get-BackgroundText { $script:ServerText } -ParameterFilter { $Name -eq 'Get-UserServer' }
+        Mock Get-UserServer { throw 'On the window''s thread' }
+        Start-SelectionGroupChange @(Get-TestGroupItem 'GG-VPN') @($members[0]) 'Ajouter à un groupe'
+        Wait-GroupChange
+        $script:Reports | Should -Be @('Ajouter à un groupe | ✔ jbertrand : déjà dans GG-VPN')
+        $script:DomainCache['demo.local'].Pdc | Should -BeExactly 'dc1.demo.local'
+
+        $script:DomainCache.Clear()
+        $script:SelectionGroupReading = $false
+        Mock Show-SelectionGroupRemoveDialog { $script:Offered = @{ Members = $Members; Groups = $Groups; Unread = $Unread } }
+        Show-SelectionGroupRemove $members
+        Wait-GroupChange
+        $script:Reports | Should -HaveCount 1
+        $script:Offered.Members | Should -HaveCount 2
+        $script:Offered.Groups.Name | Should -Contain 'GG-VPN'
+        $script:Offered.Unread | Should -BeNullOrEmpty
+        $script:DomainCache['nord.demo.local'].Pdc | Should -BeExactly 'dc1.nord.demo.local'
+        $script:SelectionGroupReading | Should -BeFalse
+    }
+
     It 'Leaves out only the members already being changed, for that group only' {
         $members = Get-TestUserMember 'mdurand', 'jbertrand'
         $sales, $desk = (Get-TestGroupItem 'GG-Ventes'), (Get-TestGroupItem 'GG-Accueil')
@@ -314,8 +338,8 @@ Describe 'Get-SelectionGroupSummary and Get-SelectionGroupHeading' {
 }
 
 Describe "The selection's groups read and changed on each domain's PDC (#256)" {
-    # Where a user's Propriétés reads its groups. The servers chosen on the window's thread (Get-GroupServerMap) as
-    # Start-SelectionGroupChange gives them to its runspace, then what the change found kept there (Register-GroupServerDown).
+    # Where a user's Propriétés reads its groups. The servers chosen (Get-GroupServerMap) as
+    # Invoke-OnGroupDomain does on the change's runspace, then what the change found kept there (Register-GroupServerDown).
     BeforeEach {
         Import-RepereFakeAD
         $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'fakead.log'
