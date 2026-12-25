@@ -155,6 +155,13 @@ function Show-BackgroundError($ErrorRecord) {
     catch { Write-Host ((Tr 'Erreur : {0}') -f $_) }
 }
 
+function Set-ReadStopped($Read) {
+    # A read that ended because it was stopped, before its OnDone runs: its context says so (ReadStopped), when it's a
+    # hashtable. Its problem alone doesn't tell: it's the stop's message, in Windows' language. A read that failed by itself,
+    # or came in before the stop did, isn't marked.
+    if ($Read.Context -is [hashtable]) { $Read.Context['ReadStopped'] = $true }
+}
+
 function Complete-BackgroundRead {
     # What the timer does at each tick. $Most: how many milliseconds the reads that ended may take in one go (0: all of them
     # are handled); the rest wait for the next tick, the window answering in between.
@@ -176,6 +183,7 @@ function Complete-BackgroundRead {
     foreach ($read in @($script:BackgroundReadList | Where-Object { -not $_.Handle -and $_.Stopped })) {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
         $read.Shell.Dispose()
+        Set-ReadStopped $read
         try { & $read.OnDone $read.Context $null ([System.Management.Automation.PipelineStoppedException]::new().Message) $false }
         catch { Show-BackgroundError $_ }
     }
@@ -211,7 +219,11 @@ function Complete-BackgroundRead {
                 # A hashtable comes back inside a PSObject.
                 if ($result -is [psobject] -and $result.PSObject.BaseObject -is [hashtable]) { $result = $result.PSObject.BaseObject }
             }
-            catch { $problem = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message } }
+            catch {
+                $why = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+                $problem = $why.Message
+                if ($why -is [System.Management.Automation.PipelineStoppedException]) { Set-ReadStopped $read }
+            }
             finally { $read.Shell.Dispose() }
             try { & $read.OnDone $read.Context $result $problem $false }
             catch { Show-BackgroundError $_ }
@@ -224,7 +236,7 @@ function Complete-BackgroundRead {
 function Stop-BackgroundRead($Context) {
     # The reads under way for $Context (a Propriétés window that closed), or with it as their context's State (its
     # members' search): stopped, so a slow DC doesn't keep a runspace busy for nothing. Their OnDone still runs, with
-    # the stop as their problem, once the timer collects them. One still waiting for the runspaces to open is marked,
+    # the stop as their problem (and ReadStopped in their context, Set-ReadStopped), once the timer collects them. One still waiting for the runspaces to open is marked,
     # and never started: it would hold what it waits on (SCCM's turn) for nothing.
     $mine = {
         param($read)

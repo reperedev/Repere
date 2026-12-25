@@ -272,6 +272,7 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
             $script:BackgroundReadList.Contains($second) | Should -BeFalse
             $script:StopTest.Done.Read | Should -BeNullOrEmpty
             $script:StopTest.Done.Problem | Should -BeExactly ([System.Management.Automation.PipelineStoppedException]::new().Message)
+            $script:StopTest.Second.ReadStopped | Should -BeTrue
         }
         finally {
             # A read the test left, when it failed: not for the next test's ticks to collect.
@@ -367,6 +368,31 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         Clear-Stopped
         $done.Count | Should -Be 1
         $script:BackgroundStopping.Count | Should -Be 0
+    }
+
+    It 'Says in the context of a read that it was stopped: not of one that failed, came in or ran out of time' {
+        function Stop-ByItself { throw 'raté' }
+        $script:StopSaid = @{}
+        $say = { param($context, $read, $problem, $timedOut) $script:StopSaid[$context.Name] = @{ Stopped = [bool]$context['ReadStopped']; Problem = $problem; TimedOut = $timedOut } }
+        $slow, $late, $failed, $ended = foreach ($name in 'slow', 'late', 'failed', 'ended') { @{ Name = $name } }
+        Start-BackgroundRead -Command 'Wait-SlowRead' -Context $slow -OnDone $say
+        Wait-ReadStarted
+        Start-BackgroundRead -Command 'Wait-SlowRead' -Timeout 1 -Context $late -OnDone $say
+        Wait-ReadTimedOut (Get-LastRead)
+        Complete-BackgroundRead
+        Clear-Stopped
+        # These two have ended by the time they're asked to stop: nothing to stop.
+        Start-BackgroundRead -Command 'Stop-ByItself' -Context $failed -OnDone $say
+        Start-BackgroundRead -Command 'Get-QuickRead' -Context $ended -OnDone $say
+        for ($i = 0; $i -lt 200 -and @($script:BackgroundReadList | Where-Object { $_.Context.Name -ne 'slow' -and -not $_.Handle.IsCompleted }).Count; $i++) { Start-Sleep -Milliseconds 20 }
+        foreach ($context in $slow, $failed, $ended) { Stop-BackgroundRead $context }
+        Wait-Read
+        $script:StopSaid.Count | Should -Be 4
+        @($script:StopSaid.Keys | Where-Object { $script:StopSaid[$_].Stopped }) | Should -Be 'slow'
+        $script:StopSaid.slow.Problem | Should -Not -BeNullOrEmpty
+        $script:StopSaid.failed.Problem | Should -BeExactly 'raté'
+        $script:StopSaid.late.TimedOut | Should -BeTrue
+        $script:StopSaid.ended.Problem | Should -BeNullOrEmpty
     }
 
     It 'Sends a function as it is now: its text is kept while it''s the same one, and made again once it''s another' {

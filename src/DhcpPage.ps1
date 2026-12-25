@@ -1198,7 +1198,11 @@ function Update-DhcpWork {
         # Scopes gone through while a server is busy: those left before their turn came aren't read for nothing. One chosen
         # again is asked again.
         Remove-DhcpQueueItem $page.Queue 'Scope' "scope|$($page.Selected)" -Why 'Select'
-        if ($shown -and -not (Get-DhcpScopeRead $shown)) { Request-DhcpScope $shown 'Select' -Front; $shown = $null }
+        if ($shown -and -not (Get-DhcpScopeRead $shown)) {
+            Stop-DhcpLeftScope $shown
+            Request-DhcpScope $shown 'Select' -Front
+            $shown = $null
+        }
         $unreadAnswer = $scopes["$($page.AnswerScope)"]
         if ($unreadAnswer) {
             $cached = Get-DhcpScopeRead $unreadAnswer
@@ -1209,6 +1213,20 @@ function Update-DhcpWork {
         Request-DhcpFind $unreadAnswer
     }
     Invoke-DhcpQueue
+}
+
+function Stop-DhcpLeftScope($Shown) {
+    # The scope shown waits for the server it's read from ($Shown), which still reads the one the user left: that read is
+    # asked to stop, once, rather than waited for. Its server is asked nothing more until it has ended (Complete-DhcpRead),
+    # which a call that can't be stopped does in its own time. As for those taken out of the line, not one Tout actualiser or
+    # F5 wants, nor one handed to the failover partner, whose first server was already asked.
+    $page = $script:DhcpPage
+    $running = (Get-DhcpQueueSlot $page.Queue $Shown.Server).Running
+    if (-not $running -or $running.Kind -ne 'Scope' -or $running.Why -ne 'Select' -or $running.Epoch -ne $page.Epoch) { return }
+    $key = $running.Key -replace '^scope\|', ''
+    if ($key -eq (Get-DhcpScopeKey $Shown) -or $running['Left'] -or $running['FirstServer'] -or $page.Refreshing.ContainsKey($key)) { return }
+    $running.Left = $true
+    Stop-BackgroundRead $running
 }
 
 function Invoke-DhcpQueue {
@@ -1285,6 +1303,8 @@ function Resolve-DhcpFailover($Item, $Read) {
         # Which one failed first and why, for the line that says it can't be read if the partner fails too.
         $next.FirstServer = $Item.Target
         $next.FirstProblem = $Read.Problem
+        # Left while its first server was asked, whose call couldn't be stopped: the partner's read is a new one.
+        $next.Remove('Left')
         (Get-DhcpQueueSlot $page.Queue $next.Target).Pending.Insert(0, $next)
         return
     }
@@ -1312,6 +1332,18 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
     if ($Item.Epoch -ne $page.Epoch) {
         Complete-DhcpQueueItem $page.Queue $Item -KeepWanted
         Invoke-DhcpQueue
+        return
+    }
+    if ($Item['Left'] -and $Item['ReadStopped']) {
+        # A scope left whose read was stopped (Stop-DhcpLeftScope): nothing was learnt of it, so nothing is kept or said. It's
+        # read again when it's chosen again, which it may be by now, and for F5 pressed on it meanwhile, with its figures. One
+        # that failed or came in all the same goes on below, as any read.
+        Complete-DhcpQueueItem $page.Queue $Item
+        $again = $page.Refreshing[($Item.Key -replace '^scope\|', '')]
+        if ($again) { Request-DhcpScope $again 'Refresh' -Front -Figures }
+        Update-DhcpWork
+        # The rail's foot says which servers are still read.
+        Update-DhcpViewSoon $Item
         return
     }
     $keepWanted = $false
