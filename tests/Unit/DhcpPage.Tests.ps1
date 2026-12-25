@@ -792,6 +792,22 @@ Describe 'A scope found by its key' {
         @((Get-DhcpHolding '10.0.1.7').Scopes).Count | Should -Be 0
     }
 
+    It 'The keys of a group''s scopes are worked out once, and again when it has other scopes' {
+        $a = New-TestScopeRow 'dhcp-02.demo.local' '10.0.1.0' 'Postes' 'DHCP-01.demo.local'
+        $b = New-TestScopeRow 'dhcp-02.demo.local' '10.0.4.0' 'Wi-Fi invités'
+        $group = New-TestGroup @('dhcp-01.demo.local', 'dhcp-02.demo.local') @($a, $b)
+        $same = New-TestGroup @('dhcp-01.demo.local', 'dhcp-02.demo.local') @($b)
+        (Get-DhcpGroupKey $group) | Should -BeExactly @((Get-DhcpScopeKey $a), (Get-DhcpScopeKey $b))
+        (Get-DhcpGroupKey $same) | Should -BeExactly (Get-DhcpScopeKey $b) -Because 'another group has its own, even with the same servers'
+        Mock Get-DhcpScopeKey { throw 'worked out again' }
+        (Get-DhcpGroupKey $group) | Should -BeExactly 'dhcp-01.demo.local|10.0.1.0', 'dhcp-02.demo.local|10.0.4.0'
+        Mock Get-DhcpScopeKey { 'autre' }
+        $group.Scopes = @($a)
+        (Get-DhcpGroupKey $group) | Should -BeExactly 'autre'
+        $group.Scopes = @()
+        (Get-DhcpGroupKey $group).Count | Should -Be 0
+    }
+
     It 'What Tout actualiser reads again is asked in the rail''s order, the scope shown first' {
         Mock Start-DhcpItemRead {}
         $page = $script:DhcpPage
@@ -5376,7 +5392,7 @@ Describe 'The page end to end, on the fake servers' {
                 $scope.StartRange = '192.168.0.1'
                 $scope.EndRange = '192.168.255.254'
                 # New groups, as a read makes: the rows of those shown never change.
-                $script:DhcpPage.Groups = @($script:DhcpPage.Groups)
+                $script:DhcpPage.Groups = @($script:DhcpPage.Groups | ForEach-Object { $_.PSObject.Copy() })
                 Set-DhcpScopeCache (New-TestScopeRead $scope.Server '192.168.0.0')
                 $script:DhcpPage.Selected = Get-DhcpScopeKey $scope
                 $script:DhcpPage.ReadVersion++

@@ -1335,9 +1335,11 @@ function Clear-DhcpExclusionCache([string]$Server, [string]$ScopeId) {
     if ($entry) { $entry.Exclusions.Remove($ScopeId) }
 }
 
-function Get-DhcpCachedScopeId([string]$Server) {
+function Get-DhcpCachedScopeId([string]$Server, [switch]$Unsorted) {
     # The scopes of a server whose leases were read, in address order: what Tout actualiser reads again after the scopes.
+    # -Unsorted: in any order, for a caller that makes a set of them (Get-DhcpRefreshPlan).
     $entry = Get-DhcpCacheEntry $Server
+    if ($entry -and $Unsorted) { return @($entry.Scopes.Keys) }
     if ($entry) { @($entry.Scopes.Keys | Sort-Object { ConvertTo-DhcpAddressKey $_ }) } else { @() }
 }
 

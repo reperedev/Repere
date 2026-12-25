@@ -768,6 +768,20 @@ function Get-DhcpScopeKey($Scope) {
     "$server|$($Scope.ScopeId)".ToLowerInvariant()
 }
 
+# The keys of each group's scopes (Get-DhcpGroupKey), by the group itself, held weakly: they go when it does.
+$script:DhcpGroupKeys = [System.Runtime.CompilerServices.ConditionalWeakTable[object, hashtable]]::new()
+
+function Get-DhcpGroupKey($Group) {
+    # The keys of a group's scopes (Get-DhcpScopeKey), in its order, worked out once for a group: a click, a search and each
+    # server's read ask for those of the whole site. A read gives a group other scopes, never others in the same list.
+    $kept = $null
+    if (-not $script:DhcpGroupKeys.TryGetValue($Group, [ref]$kept) -or -not [object]::ReferenceEquals($kept.Scopes, $Group.Scopes)) {
+        $kept = @{ Scopes = $Group.Scopes; Keys = [string[]]@(foreach ($scope in $Group.Scopes) { Get-DhcpScopeKey $scope }) }
+        $script:DhcpGroupKeys.AddOrUpdate($Group, $kept)
+    }
+    , $kept.Keys
+}
+
 function Get-DhcpScopeRead($Scope) {
     # A scope's read as it was kept: under the server the rail names, else under its failover partner, which gave the rows
     # before the other partner's list came in and changed the server the scope is listed from. $null when it wasn't read.
@@ -816,15 +830,17 @@ function Get-DhcpRefreshPlan {
     param([object[]]$Servers = @(), [string[]]$Added = @(), [object[]]$Groups = @())
     $keys = @{}
     foreach ($group in $Groups) {
+        $own = Get-DhcpGroupKey $group
+        $at = 0
         foreach ($scope in $group.Scopes) {
-            $key = Get-DhcpScopeKey $scope
+            $key = $own[$at++]
             $keys["$($scope.Server)|$($scope.ScopeId)".ToLowerInvariant()] = $key
             if ($scope.PSObject.Properties['Partner'] -and $scope.Partner) { $keys["$($scope.Partner)|$($scope.ScopeId)".ToLowerInvariant()] = $key }
         }
     }
     $plan = @{}
     foreach ($server in Get-DhcpAddedServer $Servers $Added) {
-        foreach ($id in @(Get-DhcpCachedScopeId $server.Name)) {
+        foreach ($id in @(Get-DhcpCachedScopeId $server.Name -Unsorted)) {
             $own = "$($server.Name)|$id".ToLowerInvariant()
             $plan[$(if ($keys.ContainsKey($own)) { $keys[$own] } else { $own })] = $true
         }
@@ -930,8 +946,10 @@ function Get-DhcpRailView {
         $all = -not $text -or (Test-DhcpFoundServer $group.Servers $text)
         $found = $all
         $closed = Test-DhcpFolded $group.Servers $Folded
+        $keys = Get-DhcpGroupKey $group
+        $at = 0
         $scopes = @(foreach ($scope in $group.Scopes) {
-                    $key = Get-DhcpScopeKey $scope
+                    $key = $keys[$at++]
                     $match = $all -or $(if ($whole) { $Holding -contains $key } else { Test-DhcpFoundScope $scope $text })
                     if ($match) { $found = $true }
                     [pscustomobject]@{
@@ -1524,8 +1542,10 @@ function Get-DhcpScopeIndex {
     if ($index -and [object]::ReferenceEquals($index.Groups, $page.Groups) -and [object]::ReferenceEquals($index.Added, $page.Added)) { return $index }
     $scopes = [ordered]@{}
     foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) {
+        $keys = Get-DhcpGroupKey $group
+        $at = 0
         foreach ($scope in $group.Scopes) {
-            $key = Get-DhcpScopeKey $scope
+            $key = $keys[$at++]
             # The first of two with one key.
             if (-not $scopes.Contains($key)) { $scopes[$key] = $scope }
         }
@@ -2229,7 +2249,7 @@ function Get-DhcpTimingServer {
     # (« en mémoire »). Scopes: one. Leases and Reservations: the rows of its read ($Read). Failed: it couldn't be read.
     param([object[]]$Groups = @(), [string[]]$Added = @(), $Read, [string]$Selected = '', [hashtable]$Arrived = @{})
     foreach ($group in Get-DhcpAddedGroup $Groups $Added) {
-        if (-not @($group.Scopes | Where-Object { (Get-DhcpScopeKey $_) -eq $Selected }).Count) { continue }
+        if ((Get-DhcpGroupKey $group) -notcontains $Selected) { continue }
         $reads = @("scope|$Selected") + @($group.Servers | ForEach-Object { "server|$("$_".ToLowerInvariant())" })
         $times = @(foreach ($key in $reads) { if ($Arrived.ContainsKey($key)) { [long]$Arrived[$key] } })
         [pscustomobject]@{

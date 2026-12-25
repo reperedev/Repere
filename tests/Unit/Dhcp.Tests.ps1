@@ -825,7 +825,9 @@ Describe 'The cache' {
         Get-DhcpScopeCache 'dhcp-02.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
         (Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.4.0').Problem | Should -BeExactly 'accès refusé (Utilisateurs DHCP)'
         @(Get-DhcpCachedScopeId 'dhcp-01.demo.local') | Should -Be '10.0.1.0', '10.0.4.0'
+        @(Get-DhcpCachedScopeId 'dhcp-01.demo.local' -Unsorted | Sort-Object) | Should -Be '10.0.1.0', '10.0.4.0'
         @(Get-DhcpCachedScopeId 'dhcp-02.demo.local').Count | Should -Be 0
+        @(Get-DhcpCachedScopeId 'dhcp-02.demo.local' -Unsorted).Count | Should -Be 0
     }
 
     It 'Keeps the list of servers as it was read, for whichever page asks first; a server''s refresh leaves it, Actualiser clears it' {
