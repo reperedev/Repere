@@ -1,33 +1,25 @@
-﻿# Supprimer de l'AD, for users: from the Utilisateurs page (its right-click menu, its bar's button, Suppr) and from a
-# user's Propriétés. The technician decides: Repère deletes the accounts selected, after a confirmation that says, for
-# each, what the delete takes with it or leaves behind, and whether the forest can give it back (Read-UserRemoval, on
-# the DC each account is deleted on). It refuses, whatever the selection, only the accounts that are nobody's to
-# offboard (Get-UserRemovalRefusal); everything else is a warning, never a refusal. Each account is read again on that
-# DC, its record saved before anything is deleted, then deleted, the objects it holds first when AD refuses it for
-# them, then looked for (Remove-UserFromAD).
-# Dot-sourced by the main script after UserDetails.ps1. Control names double as UI Automation ids.
+﻿# Supprimer de l'AD, for users. The technician decides: Repère deletes the accounts selected, after a confirmation that
+# says, for each, what the delete takes with it or leaves behind, and whether the forest can give it back. It refuses
+# only the accounts that are nobody's to offboard (Get-UserRemovalRefusal); everything else is a warning. Each account
+# is read again on the DC it's deleted on, its record saved before anything is deleted, then deleted, then looked for.
 
 # How AD refuses to delete an account that holds objects (an ActiveSync partnership, a printer): the DC's
-# ERROR_DS_CHILDREN_EXIST, or the module's ERROR_DS_CANT_ON_NON_LEAF for the same LDAP result; its text in Windows'
-# language (Test-GroupRefusal).
+# ERROR_DS_CHILDREN_EXIST, or the module's ERROR_DS_CANT_ON_NON_LEAF for the same LDAP result.
 $script:UserNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213, 8332 }
 
-# Where the record of each account deleted is saved, before it is (Save-UserRemovalRecord): next to the settings.
 $script:UserRemovalFolder = Get-SettingPath 'Suppressions'
 
 function Get-ADEntryValue($Entry, [string]$Name) {
-    # An attribute of what Get-ADUser returned, $null when the account doesn't have it: -Properties * leaves out what's
-    # not set, and the fake AD's accounts have only what it gives them.
+    # $null when the account doesn't have it: -Properties * leaves out what's not set.
     $property = $Entry.PSObject.Properties[$Name]
     if ($property) { $property.Value }
 }
 
 function Get-UserRemovalRefusal($User, [string]$Domain) {
-    # Why Repère won't delete this account, or $null: the account running it (Test-SelfAccount, in $Domain, its DN's),
-    # a built-in one (a RID under 1000, which the domain itself refuses to delete, [MS-SAMR] SamrDeleteUser; and a
-    # read-only DC's krbtgt_<number>, whose RID isn't), a trust between domains (userAccountControl 0x800), and one
-    # protected from accidental deletion, whose protection Repère never removes. Nothing else: an enabled or privileged
-    # account is the technician's call, said in the confirmation.
+    # The account running Repère, a built-in one (a RID under 1000, which the domain itself refuses to delete, [MS-SAMR]
+    # SamrDeleteUser; and a read-only DC's krbtgt_<number>, whose RID isn't), a trust between domains
+    # (userAccountControl 0x800), and one protected from accidental deletion, whose protection Repère never removes.
+    # $null for any other: an enabled or privileged account is the technician's call.
     $login = [string](Get-ADEntryValue $User 'SamAccountName')
     $sid = [string](Get-ADEntryValue $User 'SID')
     $rid = if ($sid -match '-(\d+)$') { [int64]$Matches[1] }
@@ -40,7 +32,7 @@ function Get-UserRemovalRefusal($User, [string]$Domain) {
 }
 
 function Get-UserRemovalPrivilege($Tokens) {
-    # The protected groups (AdminSDHolder's) among the SIDs of tokenGroups, nested ones included, by their names.
+    # Among the SIDs of tokenGroups, nested ones included, by their names.
     foreach ($sid in @($Tokens)) {
         $text = [string]$sid
         $rid = if ($text -match '^S-1-5-32-(\d+)$' -or $text -match '^S-1-5-21-.+-(\d+)$') { [int]$Matches[1] }
@@ -63,11 +55,10 @@ function Get-UserRemovalPrivilege($Tokens) {
 }
 
 function Get-UserRemovalChangeTime($MetaData) {
-    # When userAccountControl (Enabled) last changed, from msDS-ReplAttributeMetaData: XML whose values a DC ends with a
-    # NUL character. $null when it doesn't say.
+    # From msDS-ReplAttributeMetaData: XML whose values a DC ends with a NUL character. $null when it doesn't say.
     foreach ($entry in @($MetaData)) {
         $text = ([string]$entry).Replace([string][char]0, '')
-        # (Its tags matched without their opening <, which the language tests would read as a window's XAML.)
+        # Its tags matched without their opening <, which the language tests would read as a window's XAML.
         if ($text -notmatch 'pszAttributeName>userAccountControl</') { continue }
         if ($text -match 'ftimeLastOriginatingChange>([^<]+)</') {
             $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
@@ -77,28 +68,25 @@ function Get-UserRemovalChangeTime($MetaData) {
 }
 
 function Get-UserRemovalDNName([string]$DistinguishedName) {
-    # A DN's name: its first RDN's value, its escaped characters as they are (CN=Durand\, Marc,… -> Durand, Marc).
+    # CN=Durand\, Marc,… -> Durand, Marc.
     $first = @($DistinguishedName -split '(?<!\\),')[0]
     $first.Substring($first.IndexOf('=') + 1) -replace '\\([,+"\\<>;=#])', '$1'
 }
 
 function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
-    # What the confirmation says of an account: who it is, where, whether it's still enabled and its last sign-in,
-    # whether it's privileged, its mailbox, its sync to Entra ID, the reports who lose their manager, the objects it
-    # holds, its groups, and what stays behind (home folder, profile). $Tokens: its tokenGroups, $null when they couldn't
-    # be read. Flags: what the counts above several accounts count (Get-UserRemovalSummary).
+    # What the confirmation says of an account. $Tokens: its tokenGroups, $null when they couldn't be read. Flags: what
+    # the counts above several accounts count (Get-UserRemovalSummary).
     $dn = [string](Get-ADEntryValue $User 'DistinguishedName')
     $name = [string](Get-ADEntryValue $User 'DisplayName')
     if (-not $name) { $name = [string](Get-ADEntryValue $User 'Name') }
     $enabled = [bool](Get-ADEntryValue $User 'Enabled')
     $expires = Get-ADEntryValue $User 'AccountExpirationDate'
     $privileged = @(if ($null -ne $Tokens) { Get-UserRemovalPrivilege $Tokens })
-    # adminCount = 1: in a protected group, or once in one (AD doesn't clear it). Only tokenGroups tell which: unread,
-    # it's said as it is, never as the past.
+    # adminCount = 1: in a protected group, or once in one (AD doesn't clear it). Only tokenGroups tell which.
     $adminCount = [int](Get-ADEntryValue $User 'adminCount') -eq 1
     $wasPrivileged = $null -ne $Tokens -and $adminCount -and -not $privileged.Count
-    # A mailbox in Exchange (user, linked, shared, room, equipment: 1, 2, 4, 16, 32), or in Exchange Online (the remote
-    # mailboxes, 2^31 and above); a mail user or contact has none.
+    # A mailbox in Exchange (user, linked, shared, room, equipment: 1, 2, 4, 16, 32), or in Exchange Online (2^31 and
+    # above); a mail user or contact has none.
     $type = [int64](Get-ADEntryValue $User 'msExchRecipientTypeDetails')
     $mailbox = if ($type -band 0x37) { 'Exchange' } elseif ($type -ge 2147483648) { 'Online' }
     $synced = [bool](Get-ADEntryValue $User 'mS-DS-ConsistencyGuid')
@@ -121,8 +109,7 @@ function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
 }
 
 function Format-UserRemovalFact($Fact) {
-    # An account's lines in the confirmation's details: ⚠ what to weigh, · the rest. Dates as the Propriétés' (the
-    # expiration by its last day, the one before AccountExpirationDate).
+    # ⚠ what to weigh, · the rest. The expiration by its last day, the one before AccountExpirationDate.
     $date = { param($value) Format-TextDate ([datetime]$value) -Day }
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add(('{0} ({1}) · {2} · {3}' -f $Fact.Name, $Fact.Login, $Fact.Domain, $Fact.Place))
@@ -161,7 +148,7 @@ function Format-UserRemovalFact($Fact) {
 }
 
 function Get-UserRemovalSummary($Facts) {
-    # Above a confirmation of several accounts: how many of them have each warning, or $null when none has any.
+    # $null when none has any.
     $words = [ordered]@{
         Enabled    = (Tr '1 encore actif'), (Tr '{0} encore actifs')
         Privileged = (Tr '1 privilégié'), (Tr '{0} privilégiés')
@@ -177,10 +164,9 @@ function Get-UserRemovalSummary($Facts) {
 }
 
 function Get-UserRecovery([string]$Server) {
-    # Whether the forest $Server is in gets its deleted accounts back whole: its Recycle Bin, on when EnabledScopes holds
-    # the forest's CN=Partitions (a DC's NTDS Settings alone is not the forest's switch; neither can be undone once
-    # set), and for how long, msDS-deletedObjectLifetime, else tombstoneLifetime, else 60 days ([MS-ADTS] 3.1.1.1.5.1).
-    # Problem: why it couldn't be read; the confirmation then promises nothing.
+    # The Recycle Bin is on when EnabledScopes holds the forest's CN=Partitions: a DC's NTDS Settings alone is not the
+    # forest's switch. For how long: msDS-deletedObjectLifetime, else tombstoneLifetime, else 60 days ([MS-ADTS]
+    # 3.1.1.1.5.1). Problem: why it couldn't be read; the confirmation then promises nothing.
     try {
         $forest = [string](Get-ADRootDSE -Server $Server -ErrorAction Stop).configurationNamingContext
         $feature = Get-ADOptionalFeature -Identity 'Recycle Bin Feature' -Server $Server -ErrorAction Stop
@@ -198,8 +184,7 @@ function Get-UserRecovery([string]$Server) {
 }
 
 function Get-UserRecoveryText($Recoveries) {
-    # What the confirmation says of getting the accounts back: a sentence per forest, its domains first when the
-    # accounts are in several forests that differ.
+    # A sentence per forest, its domains first when the accounts are in several forests.
     $all = @($Recoveries)
     $lines = foreach ($recovery in $all) {
         $text = if ($recovery['Problem']) { (Tr "Repère n'a pas pu lire si la corbeille AD est activée ({0}) : comptez qu'un compte supprimé revient sans ses groupes.") -f $recovery.Problem }
@@ -211,10 +196,9 @@ function Get-UserRecoveryText($Recoveries) {
 }
 
 function Read-UserRemoval($Users) {
-    # On a search runspace, before the confirmation: each account (ConvertTo-WriteUser's copies) read whole on the DC
-    # it would be deleted on (Invoke-UserChange's), its tokenGroups and the objects it holds, and each forest's
-    # Recycle Bin, once. Users: by their place in the selection, Skip (« login (why) ») for those Repère won't delete or
-    # couldn't read, Fact for the others. Recoveries: Get-UserRecovery's, with the domains of each forest.
+    # On a search runspace, on the DC each account would be deleted on. Users: by their place in the selection, Skip («
+    # login (why) ») for those Repère won't delete or couldn't read, Fact for the others. Recoveries:
+    # Get-UserRecovery's, with the domains of each forest.
     $forests = [ordered]@{}
     $domainForest = @{}
     $answers = for ($i = 0; $i -lt @($Users).Count; $i++) {
@@ -245,9 +229,8 @@ function Read-UserRemoval($Users) {
 }
 
 function Save-UserRemovalRecord($User, [string]$Server, [string]$Folder) {
-    # The account as it is just before its delete, in a JSON file of its own in $Folder: what recreating it, or putting
-    # back what a restore without the Recycle Bin loses, needs (its SID, groups, manager, folders), who deleted it,
-    # when, and on which DC. Nothing secret. Its path.
+    # What recreating the account, or putting back what a restore without the Recycle Bin loses, needs, and who deleted
+    # it, when, and on which DC. Nothing secret. Returns its path.
     $value = { param($name) Get-ADEntryValue $User $name }
     $date = { param($name) $when = & $value $name; if ($when) { ([datetime]$when).ToString('o') } }
     $record = [ordered]@{
@@ -264,7 +247,7 @@ function Save-UserRemovalRecord($User, [string]$Server, [string]$Folder) {
     }
     $null = New-Item -ItemType Directory -Path $Folder -Force -ErrorAction Stop
     $login = [string]$record.SamAccountName -replace '[\\/:*?"<>|]', '_'
-    # The date by which Remove-OldUserRemovalRecord finds it: the Gregorian calendar's, whatever Windows' region.
+    # The Gregorian calendar's date, whatever Windows' region: Remove-OldUserRemovalRecord goes by it.
     $when = (Get-Date).ToString('yyyy-MM-dd_HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
     $base = '{0}_{1}_{2}' -f $when, $login, (Get-DomainOfDN $record.DistinguishedName)
     $path = Join-Path $Folder "$base.json"
@@ -274,10 +257,9 @@ function Save-UserRemovalRecord($User, [string]$Server, [string]$Folder) {
 }
 
 function Remove-OldUserRemovalRecord([string]$Folder) {
-    # The records over a year old, removed from $Folder: they hold personal data, which isn't kept for good, and a year
-    # is longer than AD usually keeps a deleted account (180 days). By the date in the name (Save-UserRemovalRecord),
-    # which a copy or a synced profile doesn't change. A file named otherwise stays; one that can't be removed waits for
-    # the next time, and is no error: the accounts are deleted already.
+    # They hold personal data, which isn't kept for good, and a year is longer than AD usually keeps a deleted account
+    # (180 days). By the date in the name, which a copy or a synced profile doesn't change. A file that can't be removed
+    # waits for the next time, and is no error: the accounts are deleted already.
     $limit = (Get-Date).AddYears(-1).ToString('yyyy-MM-dd_HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
     foreach ($file in @(Get-ChildItem -LiteralPath $Folder -Filter '*.json' -File -ErrorAction Ignore)) {
         if ($file.Name -match '^(20\d\d-\d\d-\d\d_\d{6})_.+\.json$' -and [string]::CompareOrdinal($Matches[1], $limit) -lt 0) {
@@ -287,17 +269,15 @@ function Remove-OldUserRemovalRecord([string]$Folder) {
 }
 
 function Test-UserNotFound($Exception) {
-    # Whether AD said it has no such object (the module's ADIdentityNotFoundException, or its text in English).
+    # The module's exception, or its text in English.
     $Exception.GetType().Name -eq 'ADIdentityNotFoundException' -or "$($Exception.Message)" -match '^Cannot find an object with identity'
 }
 
 function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]$Folder) {
-    # On a search runspace: the account read again on $Server and refused again there for what Read-UserRemoval would
-    # have skipped, whatever its row said; its record saved (Save-UserRemovalRecord), or nothing is deleted; then
-    # deleted. When AD refuses it for the objects it holds, those are removed, each with what it holds, then the
-    # account. Then looked for on $Server by its objectGUID. Without $Self (not passed to this runspace), it can't say
-    # which account is its own: refused, rather than deleted. Children: how many objects it held. Record: the record's
-    # path. Unconfirmed: why $Server couldn't say it's gone (no answer, or it still finds it), when it couldn't.
+    # On a search runspace. The account is refused again for what Read-UserRemoval would have skipped, whatever its row
+    # said; without its record saved, nothing is deleted. When AD refuses it for the objects it holds, those are removed
+    # first. Without $Self, it can't say which account is its own: refused. Children: how many objects it held.
+    # Unconfirmed: why $Server couldn't say it's gone.
     if (-not $script:Self) { throw (Tr 'impossible de savoir quel compte ouvre Repère, non supprimé') }
     $user = Get-ADUser -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop
     $why = Get-UserRemovalRefusal $user (Get-DomainOfDN $DistinguishedName)
@@ -313,7 +293,7 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
             foreach ($child in $held) {
                 try { Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Recursive -Confirm:$false -ErrorAction Stop }
                 catch {
-                    # The objects removed before it stay removed: said, or the report would read as if nothing changed.
+                    # Said, or the report would read as if nothing changed.
                     $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé (1 objet enfant déjà supprimé) : {1}" }
                             elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé ({2} objets enfants déjà supprimés) : {1}" }
                             else { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé : {1}" }
@@ -326,14 +306,14 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
         }
     }
     catch {
-        # Not deleted: no record of a delete that wasn't made.
+        # No record of a delete that wasn't made.
         Remove-Item -LiteralPath $record -ErrorAction Ignore
         throw
     }
     $unconfirmed = $null
     try {
-        # Still found after a delete that returned without error: unconfirmed, not failed. When $Server is only the
-        # domain's name (Get-UserServer's fallback), the lookup can reach a DC the delete hasn't replicated to yet.
+        # Unconfirmed, not failed: when $Server is only the domain's name (Get-UserServer's fallback), the lookup can
+        # reach a DC the delete hasn't replicated to yet.
         if (Get-ADObject -Server $Server -Identity ([string](Get-ADEntryValue $user 'ObjectGUID')) -ErrorAction Stop) {
             $unconfirmed = (Tr 'supprimé, mais {0} ne le confirme pas : {1}') -f $Server, (Tr 'toujours trouvé')
         }
@@ -345,9 +325,8 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
 }
 
 function Invoke-UserRemoval($Rows, [string]$Folder) {
-    # On a search runspace (Start-ADWrite): each account deleted on the DC its Propriétés read from (Invoke-UserChange),
-    # one that fails not stopping the others. Each one's outcome as it goes (Add-WriteProgress, by index): Problem
-    # ($null when deleted), Children, Record, Unconfirmed. Then the old records go (Remove-OldUserRemovalRecord).
+    # On a search runspace, one that fails not stopping the others. Each one's outcome as it goes, Problem being $null
+    # when deleted.
     $Rows = @($Rows)
     for ($i = 0; $i -lt $Rows.Count; $i++) {
         $row = $Rows[$i]
@@ -363,16 +342,14 @@ function Invoke-UserRemoval($Rows, [string]$Folder) {
 }
 
 function Get-UserRemovalReadFunction {
-    # What Read-UserRemoval needs on its runspace besides Invoke-UserChange's (Get-ADWriteFunction).
+    # Besides Invoke-UserChange's (Get-ADWriteFunction).
     'Read-UserRemoval', 'Get-UserRemovalRefusal', 'Get-UserRemovalPrivilege', 'Get-UserRemovalChangeTime', 'Get-UserRemovalDNName', 'Get-UserRemovalFact',
     'Get-UserRecovery', 'Get-ADEntryValue', 'Test-SelfAccount', 'Get-DomainOfDN'
 }
 
 function Start-UserRemoval($Rows, [System.Windows.Window]$Owner, $Detail) {
-    # Supprimer de l'AD…: the read before the confirmation in the background (Read-UserRemoval), the window usable
-    # meanwhile, then Show-UserRemovalConfirmation. One at a time for the same accounts: another Supprimer of them
-    # while it reads is ignored (Start-WindowRead). An account already being deleted is left out. $Owner, $Detail: the
-    # Propriétés it was asked from, if any, whose pointer says it reads.
+    # The read before the confirmation, in the background. An account already being deleted is left out. $Detail: the
+    # Propriétés it was asked from.
     $Rows = @($Rows | Where-Object { $_ -and -not (Test-ADWriteBusy (Get-UserWriteKey 'Remove' $_)) })
     if (-not $Rows.Count) { return }
     Start-WindowRead -Kind 'UserRemoval' -Target (Get-WindowReadTarget $Rows) -Owner $Owner -Command 'Read-UserRemoval' -Arguments @(, @(ConvertTo-WriteUser $Rows)) `
@@ -384,14 +361,13 @@ function Start-UserRemoval($Rows, [System.Windows.Window]$Owner, $Detail) {
 }
 
 function Get-UserRemovalOwner($Detail, [System.Windows.Window]$Owner) {
-    # The window what it says opens over: the Propriétés it was asked from while open, else the main one ($null).
+    # The Propriétés it was asked from while open, else the main window ($null).
     if ($Detail) { Get-DetailOwner $Detail } else { $Owner }
 }
 
 function Get-UserRemovalSkipText([string[]]$Skipped) {
-    # Those left out (« login (why) »), for a dialog, which grows with its text: Shown, for its sentence, the first 15
-    # and how many others, as Format-ComputerList, so a long list can't push its buttons off the screen; Details, all of
-    # them a line each, when some aren't shown. 16 are all shown: never « et 1 autres ».
+    # The first 15 and how many others, so a long list can't push the dialog's buttons off the screen; Details, all of
+    # them when some aren't shown. 16 are all shown: never « et 1 autres ».
     $Skipped = @($Skipped)
     if ($Skipped.Count -le 16) { return @{ Shown = $Skipped -join ', '; Details = $null } }
     $shown = (@($Skipped | Select-Object -First 15) -join ', ') + ' ' + ((Tr 'et {0} autres') -f ($Skipped.Count - 15))
@@ -399,11 +375,8 @@ function Get-UserRemovalSkipText([string[]]$Skipped) {
 }
 
 function Show-UserRemovalConfirmation($Context, $Read, [string]$Problem) {
-    # The confirmation, where the technician decides: each account named, whether the forest gets it back, the counts of
-    # what to weigh, where its record goes, those left out and why; and in its details, each account's facts, those
-    # with something to weigh first, then all those left out when the message names only some (Get-UserRemovalSkipText).
-    # Annuler is the default; above $TypeToConfirmAbove accounts, their number is typed. When every account is left out,
-    # it says so, the full list in its details when long, and nothing else happens.
+    # In its details, the accounts with something to weigh first. Annuler is the default; above $TypeToConfirmAbove
+    # accounts, their number is typed.
     $title = Tr "Supprimer de l'AD"
     $owner = Get-UserRemovalOwner $Context.Detail $Context.Owner
     if ($Problem -or -not $Read) {
@@ -449,8 +422,6 @@ function Show-UserRemovalConfirmation($Context, $Read, [string]$Problem) {
 }
 
 function Start-UserRemovalWrite($Rows, $Detail, [System.Windows.Window]$Owner) {
-    # The confirmed delete, in the background (Invoke-UserRemoval, Start-ADWrite): the window usable meanwhile, the bar
-    # at its bottom saying it's under way. Then Complete-UserRemoval.
     $Rows = @($Rows | Where-Object { -not (Test-ADWriteBusy (Get-UserWriteKey 'Remove' $_)) })
     if (-not $Rows.Count) { return }
     $title = Tr "Supprimer de l'AD"
@@ -469,9 +440,8 @@ function Start-UserRemovalWrite($Rows, $Detail, [System.Windows.Window]$Owner) {
 }
 
 function Complete-UserRemoval($Write, $Outcome) {
-    # Start-UserRemovalWrite's delete: the rows of the accounts gone leave the page and their Propriétés close; a line
-    # each in the report: deleted (with the objects it held), not deleted and why, or perhaps (the DC didn't answer in
-    # time, or couldn't say it's gone: its row stays).
+    # The rows of the accounts gone leave the page and their Propriétés close. One the DC couldn't say is gone keeps its
+    # row.
     $removed = [System.Collections.Generic.List[object]]::new()
     $report = for ($i = 0; $i -lt $Write.Rows.Count; $i++) {
         $row = $Write.Rows[$i]
@@ -494,8 +464,8 @@ function Complete-UserRemoval($Write, $Outcome) {
 }
 
 function Remove-UserPageRow($Rows) {
-    # The rows of accounts deleted leave the page, found by DN and domain (a search since may have replaced the row
-    # deleted from), and a search under way won't bring them back (Complete-PageSearch leaves out its Removed).
+    # Found by DN and domain: a search since may have replaced the row deleted from. A search under way won't bring them
+    # back (Complete-PageSearch leaves out its Removed).
     $page = $script:UserPage
     if (-not @($Rows).Count) { return }
     $search = $page['Search']
@@ -512,13 +482,11 @@ function Remove-UserPageRow($Rows) {
 }
 
 function Invoke-UserRemove {
-    # Supprimer de l'AD… from the page: the users selected, held first (piped as it comes, the list would go through as
-    # one object).
+    # The selection held first: piped as it comes, the list would go through as one object.
     $selected = Get-PageSelection $script:UserPage
     if (@($selected).Count) { Start-UserRemoval $selected }
 }
 
 function Invoke-UserDetailRemove($State) {
-    # Supprimer de l'AD… from a user's Propriétés: its account, the confirmation and the report over this window.
     Start-UserRemoval @($State.Row) $State.Window $State
 }

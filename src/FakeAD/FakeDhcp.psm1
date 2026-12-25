@@ -1,9 +1,6 @@
-﻿# Fake DhcpServer module, for what reads the DHCP servers with the fake AD (Dhcp.ps1). Loaded in place of the real one, in the
-# runspaces of Get-DhcpReadPool: the cmdlets Repère calls have the real ones' names and parameters, and return objects with
-# their property names and types (IPAddress, ScopeId, SubnetMask, StartRange and EndRange are System.Net.IPAddress,
-# LeaseDuration a TimeSpan, LeaseExpiryTime a DateTime or $null, ClientId a text such as 00-15-5d-0a-12-01, AddressState a
-# text), so Dhcp.ps1 is the same with either. Everything is computed when asked, so the module keeps nothing between calls:
-# each runspace that imports it answers the same. All of it is invented, but consistent with the fake AD (FakeAD.psm1):
+﻿# Fake DhcpServer module, for Dhcp.ps1 with the fake AD, in the runspaces of Get-DhcpReadPool. The cmdlets Repère calls
+# have the real ones' names and parameters, and return their property names and types. Everything is computed when
+# asked, so each runspace that imports it answers the same. All of it is invented, but consistent with the fake AD:
 # demo.local's computers have the addresses the fake DNS gives them, 10.0.1.x, and nord.demo.local's 10.0.2.x.
 # - dhcp-01.demo.local and dhcp-02.demo.local, in failover for all their scopes (LoadBalance), which both answer with:
 #   Postes 10.0.1.0/24 (the computers of demo.local, with the names DHCP knows them by: ORD-04's without its domain, ORD-08's
@@ -16,39 +13,12 @@
 #   Nord – Postes 10.0.2.0/24, the computers of nord.demo.local (ORD-01 of the same name as demo.local's), and Nord –
 #   Wi-Fi, an inactive scope (its statistics all 0, as the server gives them);
 # - dhcp-03.demo.local, authorized in AD but refusing this account: every call to it is access denied.
-# The statistics are the real ones' properties (Get-FakeStatistic: AddressesInUse, AddressesFree, ReservedAddress,
-# PendingOffers, PercentageInUse), worked out as the server does from the leases and reservations: AddressesInUse counts
-# every reservation (in use or not) and every Active, Declined and Expired lease, AddressesFree is the range less the
-# exclusions and what's in use, PercentageInUse InUse / (InUse + Free), ReservedAddress the reservations,
-# PendingOffers the offered ones. Addresses and scope ids are System.Net.IPAddress, as the module gives them natively.
-# The errors are written as the real cmdlets write them, with an error id « DHCP 20016,Get-DhcpServerv4Lease » or « WIN32
-# 1722,Get-DhcpServerv4Scope » (the code the server or Windows gave) and a CimException with that code in its error data
-# (error_Code): nothing found for a lease by address is DHCP 20016 (category InvalidType), a scope that isn't there DHCP 20005,
-# a server that doesn't answer (RPC: not WinRM, which the cmdlets never use) WIN32 1722, an account refused WIN32 5
-# (PermissionDenied), a DHCP Server service that's stopped WIN32 1753. Repère knows them by those (Get-ErrorKind,
-# Get-DhcpErrorCode), not by their text, which is in Windows' language.
-#
-# For the tests:
-# - $env:REPERE_FAKEAD_DHCP_DENIED: servers separated by commas (a name, its first label or its address); the account is
-#   refused there. dhcp-03 when not set; none for no server.
-# - $env:REPERE_FAKEAD_DHCP_UNREACHABLE: servers separated by commas; they don't answer (RPC: WIN32 1722).
-# - $env:REPERE_FAKEAD_DHCP_STOPPED: servers separated by commas; their DHCP Server service is stopped (WIN32 1753).
-# - $env:REPERE_FAKEAD_DHCP_NOMODULE: when set, there is no DhcpServer module: every cmdlet is not found, and so are they
-#   in the runspaces that don't import this module (Get-DhcpReadPool leaves it out), as on a computer without RSAT.
-# - $env:REPERE_FAKEAD_DHCP_DELAY: seconds (a decimal number does); each call takes that long.
-# - $env:REPERE_FAKEAD_DHCP_LOG: a file that gets each call, as « Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local
-#   -AllLeases -ScopeId 10.0.4.0 », one line each.
-# - $env:REPERE_FAKEAD_DHCP_LEASES: a number of leases, up to 65,534; dhcp-nord then also has Grand site 172.21.0.0/16 with
-#   that many, to see how Repère copes with a large site without a server (DC01's test scope had 65,000). Their names,
-#   POSTE-00001 and on, aren't in the fake AD; one in 33 is expired, one in 9 has no name.
-# - $env:REPERE_FAKEAD_DHCP_NOFQDN: when set, AD's list also has entries that aren't DNS names, as netsh dhcp add server and
-#   Add-DhcpServerInDC take them (tried on a Windows Server 2022): 10.0.0.40 (an address as its name), dhcpold (a single
-#   label, stored in lower case, with two addresses: two entries) and 10.0.0.21, dhcp-01's address. Repère never asks them;
-#   no cmdlet here knows them. A number above 1 (40) adds that many more, 10.0.200.1 on, for a long list.
-# - $env:REPERE_FAKEAD_DHCP_FAILOVER: the state the pair's failover relationship is given in (PartnerDown,
-#   CommunicationInterrupted…), instead of Normal.
+# The statistics are worked out as the server does (Get-FakeStatistic). The errors are written as the real cmdlets write
+# them, with an error id (« DHCP 20016,Get-DhcpServerv4Lease ») and a CimException with the code in its error data:
+# Repère knows them by those (Get-ErrorKind, Get-DhcpErrorCode), not by their text, which is in Windows' language. A
+# lease not found is DHCP 20016, a scope not found DHCP 20005, a server that doesn't answer WIN32 1722 (RPC, never
+# WinRM), an account refused WIN32 5, a DHCP Server service that's stopped WIN32 1753.
 
-# The servers authorized in AD (Get-DhcpServerInDC), and which scopes each has.
 $script:Servers = @(
     [pscustomobject]@{ Name = 'dhcp-01.demo.local'; Address = '10.0.0.21' }
     [pscustomobject]@{ Name = 'dhcp-02.demo.local'; Address = '10.0.0.22' }
@@ -66,14 +36,13 @@ $script:Scopes = @(
 )
 
 function Get-FakeLargeCount {
-    # The leases REPERE_FAKEAD_DHCP_LEASES asks for in Grand site: 0 when it isn't set or isn't a number, at most the range.
+    # 0 when REPERE_FAKEAD_DHCP_LEASES isn't set or isn't a number, at most the range.
     $count = 0
     if (-not [int]::TryParse("$env:REPERE_FAKEAD_DHCP_LEASES", [ref]$count)) { return 0 }
     [Math]::Max(0, [Math]::Min(65534, $count))
 }
 
 function Get-FakeScopeList {
-    # The scopes, with Grand site when REPERE_FAKEAD_DHCP_LEASES asks for it: read at each call, as the other settings.
     $script:Scopes
     $count = Get-FakeLargeCount
     if ($count) {
@@ -82,8 +51,7 @@ function Get-FakeScopeList {
 }
 
 function Get-FakeLargeLeaseList([string]$ScopeId, [int]$Count) {
-    # Grand site's leases, built in one loop: a function call per lease would take seconds more for 65,000. The address
-    # is the lease's position from 172.21.0.1; one in 33 is expired, one in 9 has no name.
+    # Built in one loop: a function call per lease would take seconds more for 65,000.
     $now = [datetime]::Now
     $scope = [System.Net.IPAddress]::Parse($ScopeId)
     for ($i = 1; $i -le $Count; $i++) {
@@ -98,9 +66,8 @@ function Get-FakeLargeLeaseList([string]$ScopeId, [int]$Count) {
 }
 
 function New-FakeCimError([string]$Message, [int64]$Code, [string]$Prefix = 'WIN32') {
-    # A CimException as the DhcpServer cmdlets give one: its message, and its code in its error data, as error_Code (a number
-    # as it is, 5 or 20016) and MessageId (« WIN32 5 », « DHCP 20016 »: the DHCP server's own codes are « DHCP », Windows' «
-    # WIN32 »).
+    # As the DhcpServer cmdlets give one: its code in its error data, as error_Code and MessageId (« WIN32 5 », « DHCP
+    # 20016 »: the DHCP server's own codes are « DHCP »).
     $data = CimCmdlets\New-CimInstance -ClassName MSFT_WmiError -Namespace root/cimv2 -ClientOnly -Property @{
         error_Code = [uint32]$Code; Message = $Message; MessageID = "$Prefix $Code"; CIMStatusCode = [uint32]1
     }
@@ -108,16 +75,15 @@ function New-FakeCimError([string]$Message, [int64]$Code, [string]$Prefix = 'WIN
 }
 
 function Write-FakeError {
-    # An error as the real cmdlets write it (WriteError, so that the caller's -ErrorAction decides: Stop makes it
-    # terminating): an ErrorRecord of a CimException with the id « DHCP 20016,Get-DhcpServerv4Lease » (PowerShell adds the
-    # command's name to the id it's given) in the category the real one has.
+    # WriteError, so that the caller's -ErrorAction decides: Stop makes it terminating. PowerShell adds the command's
+    # name to the id.
     param($Cmdlet, [string]$Prefix, [int]$Code, [string]$Message, [System.Management.Automation.ErrorCategory]$Category, $Target)
     $Cmdlet.WriteError([System.Management.Automation.ErrorRecord]::new((New-FakeCimError $Message $Code $Prefix), "$Prefix $Code", $Category, $Target))
 }
 
 function Write-FakeDhcpLog([string]$Text) {
-    # One line in $env:REPERE_FAKEAD_DHCP_LOG. The reads of several servers run on runspaces of their own, each with this
-    # module: a mutex of the system's, by name, lets one write at a time.
+    # The reads of several servers run on runspaces of their own, each with this module: a mutex of the system's, by
+    # name, lets one write at a time.
     if (-not $env:REPERE_FAKEAD_DHCP_LOG) { return }
     $mutex = [System.Threading.Mutex]::new($false, 'Local\RepereFakeDhcpLog')
     try {
@@ -128,7 +94,7 @@ function Write-FakeDhcpLog([string]$Text) {
 }
 
 function Format-FakeCall([string]$Command, [hashtable]$Bound) {
-    # A call as the log says it: the command, -ComputerName, then the other parameters in name order, the common ones (-ErrorAction...) left out.
+    # The other parameters in name order, the common ones left out.
     $keys = @($Bound.Keys | Where-Object { $_ -ne 'ComputerName' -and $_ -notin [System.Management.Automation.PSCmdlet]::CommonParameters } | Sort-Object)
     if ($Bound.ContainsKey('ComputerName')) { $keys = @('ComputerName') + $keys }
     $parts = foreach ($key in $keys) { if ($Bound[$key] -is [switch]) { "-$key" } else { "-$key $(@($Bound[$key]) -join ',')" } }
@@ -136,13 +102,12 @@ function Format-FakeCall([string]$Command, [hashtable]$Bound) {
 }
 
 function Find-FakeServer([string]$ComputerName) {
-    # The server a name stands for: its DNS name, its first label or its address. $null for any other.
+    # By its DNS name, its first label or its address.
     $given = $ComputerName.Trim().TrimEnd('.').ToLowerInvariant()
     $script:Servers | Where-Object { $_.Name -eq $given -or ($_.Name -split '\.')[0] -eq $given -or $_.Address -eq $given } | Select-Object -First 1
 }
 
 function Test-FakeListed($Server, [string]$List) {
-    # Whether a server is one of those a hook lists, separated by commas.
     foreach ($each in "$List" -split '[,;\s]+' | Where-Object { $_ }) {
         $listed = Find-FakeServer $each
         if ($listed -and $listed.Name -eq $Server.Name) { return $true }
@@ -151,11 +116,8 @@ function Test-FakeListed($Server, [string]$List) {
 }
 
 function Enter-FakeCall {
-    # What every call goes through: without the module, nothing; then the log, the time it takes, whether the server answers
-    # (RPC: a name nobody knows, or one that's down, is WIN32 1722), whether its DHCP Server service runs (WIN32 1753) and
-    # whether it lets this account in (WIN32 5). Returns the server called (none for Get-DhcpServerInDC, which asks AD), or
-    # $false once the error is written: the caller returns (with -ErrorAction Continue the cmdlet goes on, as the real one
-    # doesn't).
+    # Returns the server called (none for Get-DhcpServerInDC, which asks AD), or $false once the error is written: the
+    # caller returns.
     param([string]$Command, [hashtable]$Bound, $Cmdlet = $null)
     if ($env:REPERE_FAKEAD_DHCP_NOMODULE) {
         throw [System.Management.Automation.CommandNotFoundException]::new("The term '$Command' is not recognized as a name of a cmdlet, function, script file, or executable program. Check the spelling of the name, or if a path was included, verify that the path is correct and try again.")
@@ -183,12 +145,10 @@ function Enter-FakeCall {
 }
 
 function Get-FakeMac([int]$Number, [string]$Prefix = '00-15-5d-0a-12') {
-    # A client ID: the prefix and the number as a last byte.
     '{0}-{1:x2}' -f $Prefix, $Number
 }
 
 function Add-FakeAddress([string]$Address, [int]$Offset) {
-    # An IPv4 address, $Offset further.
     $bytes = [System.Net.IPAddress]::Parse($Address).GetAddressBytes()
     [array]::Reverse($bytes)
     $next = [BitConverter]::GetBytes([uint32]([BitConverter]::ToUInt32($bytes, 0) + $Offset))
@@ -197,7 +157,6 @@ function Add-FakeAddress([string]$Address, [int]$Offset) {
 }
 
 function Test-FakeInScope($Scope, [System.Net.IPAddress]$Address) {
-    # Whether an address is in a scope's subnet.
     $net = [System.Net.IPAddress]::Parse($Scope.Id).GetAddressBytes()
     $mask = [System.Net.IPAddress]::Parse($Scope.Mask).GetAddressBytes()
     $bytes = $Address.GetAddressBytes()
@@ -206,13 +165,12 @@ function Test-FakeInScope($Scope, [System.Net.IPAddress]$Address) {
 }
 
 function Get-FakeAddressCount($Scope) {
-    # How many addresses a scope's range has, or an exclusion's (each with its Start and End).
     $bytes = { param($Address) $b = [System.Net.IPAddress]::Parse($Address).GetAddressBytes(); [array]::Reverse($b); [BitConverter]::ToUInt32($b, 0) }
     [int]((& $bytes $Scope.End) - (& $bytes $Scope.Start) + 1)
 }
 
 function New-FakeLease([string]$ScopeId, [string]$Address, [string]$Mac, [string]$HostName, [string]$State, $Expires) {
-    # A lease as Get-DhcpServerv4Lease gives it. A host name left out is $null, as the module gives it.
+    # A host name left out is $null, as the module gives it.
     [pscustomobject]@{
         IPAddress = [System.Net.IPAddress]::Parse($Address); ScopeId = [System.Net.IPAddress]::Parse($ScopeId); ClientId = $Mac
         HostName = $(if ($HostName) { $HostName } else { $null }); AddressState = $State; LeaseExpiryTime = $Expires
@@ -221,7 +179,6 @@ function New-FakeLease([string]$ScopeId, [string]$Address, [string]$Mac, [string
 }
 
 function New-FakeReservation([string]$ScopeId, [string]$Address, [string]$Mac, [string]$Name, [string]$Description = '') {
-    # A reservation as Get-DhcpServerv4Reservation gives it.
     [pscustomobject]@{
         IPAddress = [System.Net.IPAddress]::Parse($Address); ScopeId = [System.Net.IPAddress]::Parse($ScopeId); ClientId = $Mac
         Name = $Name; Description = $Description; Type = 'Dhcp'
@@ -229,7 +186,7 @@ function New-FakeReservation([string]$ScopeId, [string]$Address, [string]$Mac, [
 }
 
 function Get-FakeReservationList([string]$ScopeId) {
-    # A scope's reservations. The printers' (Imprimantes) are all unused but the last: it has no lease.
+    # The printers' are all in use but the last, which has no lease.
     switch ($ScopeId) {
         '10.0.1.0' { New-FakeReservation $ScopeId '10.0.1.18' (Get-FakeMac 8) 'ord-08.demo.local' 'Laboratoire' }
         '10.0.8.0' {
@@ -306,14 +263,11 @@ function Get-FakeLeaseList([string]$ScopeId) {
 }
 
 function Get-FakeStatistic($Scope) {
-    # What Get-DhcpServerv4ScopeStatistics says of a scope, computed from its leases and reservations as the server does (read on
-    # a Windows Server 2022): AddressesInUse counts every reservation (in use or not: the lease list has an entry for each,
-    # ActiveReservation or InactiveReservation, counted once as the reservation) and every Active, Declined and Expired
-    # lease; AddressesFree is the range less the exclusions and what's in use; PercentageInUse is InUse / (InUse + Free); an
-    # inactive scope has nothing in any of them. The properties are the CIM object's own, not the aliases (InUse, Free…) the
-    # module's types file adds.
-    # Grand site's are worked out from its count (every lease Active or Expired, none offered), not by building 65,000
-    # leases at each server read.
+    # As the server works them out (read on a Windows Server 2022): AddressesInUse counts every reservation, in use or
+    # not, and every Active, Declined and Expired lease; AddressesFree is the range less the exclusions and what's in
+    # use; an inactive scope has nothing in any of them. The properties are the CIM object's own, not the aliases
+    # (InUse, Free…) the module's types file adds. Grand site's come from its count, without building 65,000 leases at
+    # each server read.
     $leases = if ($Scope['Large']) { @() } else { @(Get-FakeLeaseList $Scope.Id) }
     $reserved = @(Get-FakeReservationList $Scope.Id).Count
     $counted = if ($Scope['Large']) { [int]$Scope.Large } else { @($leases | Where-Object { $_.AddressState -in 'Active', 'Declined', 'Expired' }).Count }
@@ -330,8 +284,7 @@ function Get-FakeStatistic($Scope) {
 }
 
 function Get-FakeScopeOf($Server, [System.Net.IPAddress[]]$ScopeId, $Cmdlet = $null) {
-    # The scopes a server has: those asked for, or all of them. One it doesn't have is an error, DHCP 20005 (the specified
-    # scope does not exist), as the module's.
+    # One it doesn't have is an error, DHCP 20005, as the module's.
     $mine = @(Get-FakeScopeList | Where-Object { $_.Servers -contains $Server.Name })
     if (-not $ScopeId) { return $mine }
     foreach ($id in $ScopeId) {
@@ -342,7 +295,6 @@ function Get-FakeScopeOf($Server, [System.Net.IPAddress[]]$ScopeId, $Cmdlet = $n
 }
 
 function Get-DhcpServerInDC {
-    # The servers authorized in AD: DnsName and IPAddress.
     [CmdletBinding()]
     param()
     $null = Enter-FakeCall 'Get-DhcpServerInDC' @{}
@@ -414,9 +366,8 @@ function Get-DhcpServerv4Failover {
 }
 
 function Get-DhcpServerv4Lease {
-    # A scope's leases (-ScopeId; with -AllLeases the expired ones and the entries of unused reservations too), or the lease of
-    # an address (-IPAddress): an address with none (free, excluded, in an inactive scope or in no scope) is the error DHCP
-    # 20016, in the category InvalidType, as the real one gives it.
+    # An address without a lease (free, excluded, in an inactive scope or in no scope) is the error DHCP 20016, in the
+    # category InvalidType, as the real one gives it.
     [CmdletBinding(DefaultParameterSetName = 'ScopeId')]
     param(
         [string]$ComputerName,
@@ -447,7 +398,6 @@ function Get-DhcpServerv4Lease {
 }
 
 function Get-DhcpServerv4Reservation {
-    # A scope's reservations (-ScopeId), or an address's (-IPAddress).
     [CmdletBinding(DefaultParameterSetName = 'ScopeId')]
     param(
         [string]$ComputerName,

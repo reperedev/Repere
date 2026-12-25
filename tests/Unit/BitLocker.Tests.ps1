@@ -107,7 +107,6 @@ Describe 'Clés BitLocker: the newest key of each disk' {
             New-TestKey '2026-01-15T09:30:00-05:00' '6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61' $script:VolumeC
             New-TestKey '2024-03-02T11:05:00-05:00' 'A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54' $script:VolumeC
         )
-        # Sélectionner les anciennes ticks the keys that aren't Latest: only C:'s 2024 one.
         @($rows | Where-Object { -not $_.Latest } | ForEach-Object KeyId) | Should -Be @('A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54')
         @($rows | ForEach-Object { "$($_.DiskNumber)/$($_.DiskCount) $($_.Latest) $($_.KeyId.Split('-')[0])" }) | Should -Be @(
             '1/2 True 6F1C2E7A', '1/2 False A2E47C19', '2/2 True CCCCCCCC'

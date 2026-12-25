@@ -74,8 +74,8 @@ AfterAll {
 
 Describe 'Repère.cmd runs Windows''s own programs, not those of the current directory' {
     # cmd looks for a bare name (conhost.exe, powershell.exe, choice, winget) in the current directory before the PATH.
-    # Started from a console or a shortcut whose « Start in » is a folder someone else can write to, the program
-    # planted there runs with the technician's rights instead of Windows's.
+    # Started from a console or a shortcut whose « Start in » is a folder someone else can write to, a program planted
+    # there would run with the technician's rights.
     It '<Case>' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'))) -ForEach @(
         @{ Case = 'conhost.exe, with PowerShell 7.5 found (every launch)'; Planted = @('conhost.exe'); Arguments = '-Domains a.local'; NoPwsh = $false }
         @{ Case = 'powershell.exe, asking the language when PowerShell 7.5 is missing'; Planted = @('powershell.exe'); Arguments = ''; NoPwsh = $true }
@@ -97,10 +97,9 @@ Describe 'Repère.cmd runs Windows''s own programs, not those of the current dir
 }
 
 Describe 'Repère.cmd on a folder its user can''t write to' {
-    # The zip extracted with Explorer keeps the downloaded mark on every file. Extracted to a shared folder the
-    # technicians can only read (as it should be), Repère.cmd's Unblock-File can't remove it, pwsh -File refuses the
-    # unsigned, marked script (RemoteSigned, Windows's default), and the console is headless: nothing starts, nothing is
-    # said, exit code 0.
+    # The zip extracted with Explorer keeps the downloaded mark on every file. In a shared folder the technicians can
+    # only read (as it should be), Unblock-File can't remove it, and pwsh -File would refuse the marked script
+    # (RemoteSigned, Windows's default) with nothing said, as the console is headless.
     It 'Starts Repère, or says why it can''t' {
         $copy = New-LauncherCopy 'readonly'
         foreach ($file in Get-ChildItem -LiteralPath $copy.Release -Recurse -File) {
@@ -115,8 +114,8 @@ Describe 'Repère.cmd on a folder its user can''t write to' {
 }
 
 Describe 'Get-NewerRelease opens only Repère''s own release pages' {
-    # The link « Repère x.y.z est disponible : le télécharger » opens html_url, from GitHub's answer or version.json.
-    # Any page of github.com passes, another repository's releases (someone else's zip) among them.
+    # The link « Repère x.y.z est disponible : le télécharger » opens html_url, from GitHub's answer or version.json: it
+    # must not lead to another repository's releases (someone else's zip).
     It 'Says nothing for a release page of another repository' {
         $release = [pscustomobject]@{ tag_name = 'v9.0.0'; html_url = 'https://github.com/someone-else/Repere/releases/tag/v9.0.0' }
         Get-NewerRelease $release '0.15.1' | Should -BeNullOrEmpty

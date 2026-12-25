@@ -212,7 +212,6 @@ Describe 'The queue of reads: one at a time for a server, the servers side by si
         $started = @(Get-DhcpQueueStart $script:Queue @('b.demo.local'))
         @($started | ForEach-Object Target) | Should -Be 'b.demo.local'
         $script:Queue.Wanted.Contains('scope|a.demo.local|1') | Should -BeFalse -Because 'it can be asked again once the server is added'
-        # None added: nothing starts.
         $null = Add-DhcpQueueItem $script:Queue @{ Key = 'scope|c.demo.local|1'; Target = 'c.demo.local'; Why = 'Plan' }
         @(Get-DhcpQueueStart $script:Queue @()).Count | Should -Be 0
     }
@@ -612,7 +611,6 @@ Describe 'The rail is built once and updated in place' {
         $page.Query = 'zzz'
         Update-DhcpRail
         $block.Visibility | Should -Be 'Collapsed'
-        # The search ends, the other scope is chosen.
         $page.Query = ''
         $page.Selected = Get-DhcpScopeKey $b
         Update-DhcpRail
@@ -2017,7 +2015,6 @@ Describe 'The page built offscreen' {
         $page.Selected | Should -Be 'dhcp-a.demo.local|10.0.1.0'
         $page.AnswerScope | Should -BeExactly 'dhcp-a.demo.local|10.0.1.0'
         $script:Root.FindName('dhcp_filter').Text | Should -Be ''
-        # The same address again: a new search.
         Show-DhcpSearch '10.0.1.11' 'dhcp-b.demo.local'
         $page.Selected | Should -Be 'dhcp-b.demo.local|10.0.1.0'
         $page.AnswerScope | Should -BeExactly 'dhcp-b.demo.local|10.0.1.0'
@@ -2848,7 +2845,6 @@ Describe 'The page end to end, on the fake servers' {
         $pick = New-DhcpPick @(Get-DhcpPickGroup)
         @($pick.List.Items | ForEach-Object Name) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03', 'DHCP-NORD'
         @($pick.Picked | ForEach-Object Name) | Should -Be 'DHCP-01 ⇄ DHCP-02', 'DHCP-03'
-        # Nothing changed: nothing is saved nor read again.
         Mock Set-DhcpChoice {}
         Save-DhcpPick $pick
         Should -Invoke Set-DhcpChoice -Times 0 -Exactly
@@ -3011,7 +3007,6 @@ Describe 'The page end to end, on the fake servers' {
         $script:Notices[-1] | Should -Match '^Ouvrir l''ordinateur \| ✖ ORD-01 : .+'
         $script:Notices[-1] | Should -Not -Match 'aucun ordinateur' -Because 'AD didn''t say it has none'
         $script:Opened.Count | Should -Be 0
-        # And it can be asked again.
         Open-DhcpComputer
         Wait-DhcpPage
         $script:Opened.Count | Should -Be 1
@@ -3320,7 +3315,6 @@ Describe 'The page end to end, on the fake servers' {
         $pick = New-DhcpPick @(Get-DhcpPickGroup) $script:DhcpPage.NoFqdn
         $pick.Content.FindName('dhcp_servers_nofqdn').Visibility | Should -Be 'Visible'
         $pick.Content.FindName('dhcp_servers_nofqdn_note').Text | Should -BeExactly $note.Text
-        # And without any, neither note shows.
         (New-DhcpPick @(Get-DhcpPickGroup)).Content.FindName('dhcp_servers_nofqdn').Visibility | Should -Be 'Collapsed'
         $script:DhcpPage.NoFqdn = @()
         Update-DhcpView
@@ -3529,7 +3523,6 @@ Describe 'The page end to end, on the fake servers' {
     It 'Reads each server one at a time: never two reads of a server at once, a scope chosen and Actualiser included' {
         Enter-DhcpPage
         Wait-DhcpPage
-        # Several scopes read, which Actualiser reads again.
         $keys = 'dhcp-01.demo.local|10.0.4.0', 'dhcp-01.demo.local|10.0.8.0', 'dhcp-nord.nord.demo.local|10.0.2.0', 'dhcp-nord.nord.demo.local|10.0.22.0'
         foreach ($key in $keys) { Select-DhcpScope $key; Wait-DhcpPage }
         Invoke-DhcpRefresh
@@ -3676,7 +3669,6 @@ Describe 'The page end to end, on the fake servers' {
         $time.Text | Should -Be '· 17 lignes exportées' -Because 'the same rows are drawn again'
         Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
         Wait-DhcpPage
-        # The scope's time in its place (Show-DhcpTiming).
         $time.Text | Should -Match '^· en [\d\u202F\u00A0 ]+ ms$'
         $reservationsTime.Text | Should -Be ''
         $reservationsTime.ToolTip | Should -BeNullOrEmpty
@@ -4069,15 +4061,12 @@ Describe 'The page end to end, on the fake servers' {
 
         It 'Reads everything when no scope is shown' {
             Mock Invoke-DhcpRefresh {}
-            # Nothing read yet.
             Invoke-DhcpScopeRefresh
             Should -Invoke Invoke-DhcpRefresh -Times 1 -Exactly
-            # The message page.
             Set-DhcpServerListCache ([pscustomobject]@{ Servers = @(); Problem = 'accès refusé à l''AD'; ReadAt = [datetime]::Now })
             Enter-DhcpPage
             Invoke-DhcpScopeRefresh
             Should -Invoke Invoke-DhcpRefresh -Times 2 -Exactly
-            # Every server failed.
             Reset-DhcpPage
             $env:REPERE_FAKEAD_DHCP_UNREACHABLE = $script:AllServers -join ','
             Enter-DhcpPage
@@ -4467,7 +4456,6 @@ Describe 'The page end to end, on the fake servers' {
     Context 'The card of an address, and its row' {
         BeforeAll {
             function Get-TestCard {
-                # The card as it shows, or nothing.
                 if ($script:Root.FindName('dhcp_answer').Visibility -ne 'Visible') { return }
                 [pscustomobject]@{ Title = $script:Root.FindName('dhcp_answer_title').Text; Detail = $script:Root.FindName('dhcp_answer_detail').Text }
             }
@@ -7770,7 +7758,6 @@ Describe 'The server whose scopes are scrolled stays named at the top of the rai
         Update-TestLayout
         Get-TestTop (Get-TestHeader 1) | Should -Be 0
         Get-TestTop (Get-TestHeader 2) | Should -BeLessThan 100
-        # Unfolded there: its scopes come back under it.
         Switch-DhcpFold 'dhcp-02.demo.local'
         Update-TestLayout
         Get-TestTop (Get-TestHeader 1) | Should -Be 0

@@ -385,7 +385,6 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
         { Remove-UserFromAD 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } |
             Should -Throw "impossible de supprimer l'objet C qu'il contient, non supprimé (2 objets enfants déjà supprimés) : Access is denied"
         Should -Invoke Remove-ADObject -Times 3 -Exactly
-        # The account isn't deleted: no record of it.
         @(Get-ChildItem -LiteralPath $script:Folder -ErrorAction Ignore) | Should -BeNullOrEmpty
     }
 

@@ -48,7 +48,6 @@ BeforeAll {
     }
 
     function Get-LastRead {
-        # The read started last.
         $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
     }
 

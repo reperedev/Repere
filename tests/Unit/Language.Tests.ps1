@@ -27,43 +27,26 @@ BeforeAll {
         # yet. Through Tr otherwise.
         'Repere - Recherche PC AD par description.ps1|Repère'
         "Repere - Recherche PC AD par description.ps1|Repère n'a pas pu démarrer : {0}"
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
+        # French of AD's error messages (Errors.ps1), used only when Repère is in French: in English, the message stays
+        # as AD says it.
         'Errors.ps1|Accès refusé'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Droits insuffisants pour cette opération'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Le serveur ne répond pas : il n''existe pas, il est arrêté ou les services Web Active Directory n''y fonctionnent pas'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Aucun contrôleur de domaine avec les services Web Active Directory trouvé'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Le serveur ne répond pas'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Opération non effectuée : utilisateur non authentifié'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Mot de passe refusé par la stratégie du domaine (longueur, complexité ou historique)'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Objet « ${identity} » introuvable dans « ${base} »'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Objet introuvable dans l''annuaire : « ${object} »'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Nom d''objet mal formé'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Un objet de ce nom existe déjà à cet endroit'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Déjà membre du groupe'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Opération possible seulement sur un objet sans objets enfants'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Contrainte de l''annuaire non respectée'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Trop de résultats : limite de la requête dépassée'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Opération possible seulement sur un objet lu par son chemin (recherche de base)'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Délai d''attente dépassé'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         'Errors.ps1|Chemin réseau introuvable'
-        # French of an AD error message: used only when Repère is in French; in English the message stays as AD says it
         "Errors.ps1|Le nom du principal cible est incorrect : l'ordinateur joint n'est pas celui que ce nom désigne"
         # a recent search's name prefix and an ellipsis: no words, the same in English
         'ComputerPage.ps1|$($Entry.Prefix)…'

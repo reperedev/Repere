@@ -219,7 +219,6 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
             Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeTrue
         }
         finally {
-            # The older Repère, done too.
             Start-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM'
         }
         Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
@@ -470,7 +469,6 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
     }
 
     It 'Checks Caractéristiques again, rather than open its window, when WinRM begins being put back while it is checked' {
-        # Read with nothing under way: its window opens.
         $ready = [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM' }
         Start-SpecsCheck $script:Computer
         & $script:Started[0].OnDone @($ready) $null $script:Started[0].State

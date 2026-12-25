@@ -1,12 +1,8 @@
-﻿# Reads a computer's hardware, OS and network specs over CIM (WinRM when its port answers, else DCOM), with the current user's rights:
-# no agent is needed on the computer, but its administrators group must include the user. Dot-sourced by the
-# Caractéristiques window (SpecsWindow.ps1), in a background runspace. Can also run on its own:
-#
-#   pwsh -File .\PCSpecs.ps1 PC-12345 -AsText
-#
-# Each section is read on its own: one that fails (no battery, access denied on root\wmi) doesn't keep the others
-# from being returned. Its error goes in the result's Errors instead of being thrown. With the fake AD, its module
-# replaces the CIM and network commands used here, so the same code reads the fake computers.
+﻿# Reads a computer's hardware, OS and network specs over CIM (WinRM, else DCOM), with the current user's rights: no
+# agent is needed on the computer, but its administrators must include the user. Dot-sourced by the Caractéristiques
+# window (SpecsWindow.ps1), in a background runspace. Can also run on its own: pwsh -File .\PCSpecs.ps1 PC-12345
+# -AsText. Each section is read on its own: one that fails (no battery, access denied on root\wmi) goes in the result's
+# Errors and doesn't keep the others from being returned.
 
 [CmdletBinding()]
 param(
@@ -19,18 +15,16 @@ param(
     [switch]$AsText
 )
 
-# The text is in Repère's language: Tr (Language.ps1) is the main script's, or given to the reading's runspace
-# (SpecsWindow.ps1). Run on its own, it's Language.ps1's beside it, in the language chosen in Paramètres or else
-# Windows's, nothing being saved; copied without it, in French. Not a function statement: dot-sourced with the main
-# script, this file would define Tr a second time.
+# Run on its own, the text is in the language chosen in Paramètres, or Windows's; copied without Language.ps1, in
+# French. Not a function statement: dot-sourced with the main script, this file would define Tr a second time.
 if ($MyInvocation.InvocationName -ne '.' -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Language.ps1')) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Settings.ps1'))) {
     . (Join-Path $PSScriptRoot 'Settings.ps1')
     . (Join-Path $PSScriptRoot 'Language.ps1')
     Initialize-Language '' -ReadOnly
 }
 if (-not (Get-Command Tr -CommandType Function -ErrorAction Ignore)) { $null = New-Item -Path function:Tr -Value { param([string]$Text) $Text } }
-# Get-ErrorKind (Errors.ps1) tells what an error is by its codes. The main script has it; a reading's own runspace, or this
-# file run on its own, takes it from its folder. Without it, no error is known by its codes (Get-PCErrorKind).
+# A reading's own runspace, or this file run on its own, takes Get-ErrorKind from its folder. Without it, no error is
+# known by its codes.
 if (-not (Get-Command Get-ErrorKind -CommandType Function -ErrorAction Ignore) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Errors.ps1'))) {
     . (Join-Path $PSScriptRoot 'Errors.ps1')
 }
@@ -40,16 +34,14 @@ function Get-PCErrorKind($Failure) {
 }
 
 function Test-PCNameValid([string]$Name) {
-    # A host name or an IPv4 address: rejects anything that could be abused in a query.
+    # Rejects anything that could be abused in a query.
     if ([string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 253) { return $false }
     $Name -match '^(?!-)[A-Za-z0-9\-\.]+(?<!-)$'
 }
 
 function Get-PCSpecsLocalName {
-    # This computer's names (Names: NetBIOS and DNS host name) and its FQDN (Fqdn: the host name and the primary DNS
-    # suffix), as Windows keeps them, without a DNS query: cheap enough for each reading, and in its runspace too. Not
-    # $env:USERDNSDOMAIN: it's the user's domain, which in a forest isn't always the computer's. Never throws: without
-    # them, the NetBIOS name alone, and no FQDN, so no DNS name is taken for this computer.
+    # As Windows keeps them, without a DNS query. Not $env:USERDNSDOMAIN: it's the user's domain, which in a forest
+    # isn't always the computer's. Never throws: without an FQDN, no DNS name is taken for this computer.
     $hostName, $domainName = try {
         # Windows reads them only when asked, so the properties can fail as well as the call.
         $properties = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
@@ -63,9 +55,8 @@ function Get-PCSpecsLocalName {
 }
 
 function Test-PCSpecsLocal([string]$ComputerName) {
-    # Whether the computer to read is this one, read without the network: '', '.' or localhost, one of its names alone,
-    # or its FQDN, in any case and with or without a trailing dot. A DNS name is compared whole: PC-001.lyon.corp, read
-    # from PC-001.paris.corp, is another computer with the same first label.
+    # A DNS name is compared whole: PC-001.lyon.corp, read from PC-001.paris.corp, is another computer with the same
+    # first label.
     $name = $ComputerName.Trim().TrimEnd('.')
     if ($name -in '', 'localhost') { return $true }
     $local = Get-PCSpecsLocalName
@@ -90,7 +81,6 @@ function Get-CleanValue($Value) {
 }
 
 function Get-UniqueText($Values) {
-    # The values without the empty ones and the repeats (same text in any case, around spaces too), in their order.
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($value in @($Values)) {
         $text = "$value".Trim()
@@ -104,9 +94,8 @@ function Join-Unique($Values, [string]$Separator = ', ') {
     $unique -join $Separator
 }
 
-# JEDEC manufacturer codes (JEP106), as SMBIOS gives them for the memory modules whose maker is not spelled out: the
-# bank's number (its continuation count, with a parity bit) and the maker's id, in either order. A short list of the
-# makers met most; a code not in it is shown as it is.
+# JEDEC manufacturer codes (JEP106), as SMBIOS gives them when the maker isn't spelled out: the bank's number (its
+# continuation count, with a parity bit) and the maker's id, in either order.
 $script:MemoryMakers = @{
     '80CE' = 'Samsung';  'CE00' = 'Samsung'
     '802C' = 'Micron';   '2C00' = 'Micron'
@@ -119,8 +108,7 @@ $script:MemoryMakers = @{
 }
 
 function ConvertTo-PCMemoryMaker($Manufacturer) {
-    # A memory module's maker: its name for a JEDEC code of the list, the text as it is otherwise, and nothing when
-    # SMBIOS has no real value (empty, Unknown, Undefined, zeros, OEM placeholders).
+    # $null when SMBIOS has no real value.
     $text = "$Manufacturer".Trim([char]0, ' ', "`t")
     if ($text -match '^(|0+|Unknown|Undefined|N/?A|None|Not (Specified|Available)|Manufacturer\d*|Mfg\d*|To be filled by O\.E\.M\.|Default string)$') { return $null }
     $code = ($text -replace '^0x', '').ToUpperInvariant()
@@ -129,15 +117,14 @@ function ConvertTo-PCMemoryMaker($Manufacturer) {
 }
 
 function ConvertTo-PCMemoryPartNumber($PartNumber) {
-    # A memory module's part number, without the spaces SMBIOS pads it with, and nothing when it has no real value.
+    # $null when SMBIOS has no real value.
     $text = "$PartNumber".Trim([char]0, ' ', "`t")
     if ($text -match '^(|0+|Unknown|Undefined|N/?A|None|Not (Specified|Available)|Part ?Num(ber)?\d*|Array\d+_PartNumber|To be filled by O\.E\.M\.|Default string)$') { return $null }
     $text
 }
 
 function ConvertTo-PCMemory($Modules) {
-    # What the modules (Win32_PhysicalMemory) say of who made them: Maker and Part, each one value for all the modules
-    # (two of the same make say it once), or $null when none says (the window and the report leave the row out).
+    # Each one value for all the modules, or $null when none says.
     $read = { param($Module, [string]$Name) $property = $Module.PSObject.Properties[$Name]; if ($property) { $property.Value } }
     $makers = @(Get-UniqueText @($Modules | ForEach-Object { ConvertTo-PCMemoryMaker (& $read $_ 'Manufacturer') }))
     $parts = @(Get-UniqueText @($Modules | ForEach-Object { ConvertTo-PCMemoryPartNumber (& $read $_ 'PartNumber') }))
@@ -145,9 +132,7 @@ function ConvertTo-PCMemory($Modules) {
 }
 
 function Format-PCCpuName([string]$Name, [bool]$ClockShown = $true) {
-    # A processor's model as Windows spells it, without what the other rows say or what only adds noise: (R) and (TM),
-    # the word CPU, « 6-Core Processor » (Cœurs / threads says it), and « @ 2.60GHz » when Vitesse de base shows the
-    # speed (-ClockShown), extra spaces.
+    # Without what the other rows say: the core count, and « @ 2.60GHz » when Vitesse de base shows it (-ClockShown).
     $clean = $Name -replace '\((R|TM)\)', '' -replace '\bCPU\b', '' -replace '\s+(\d+|Dual|Quad)-Core\b', '' -replace '\s+Processor\b', ''
     if ($ClockShown) { $clean = $clean -replace '\s*@\s*\d+([.,]\d+)?\s*[GM]Hz\s*$', '' }
     $clean = ($clean -replace '\s+', ' ').Trim()
@@ -155,8 +140,7 @@ function Format-PCCpuName([string]$Name, [bool]$ClockShown = $true) {
 }
 
 function Get-PCCpuVendor($Manufacturer, [string]$Model) {
-    # A processor's maker, for a row of its own: Intel for GenuineIntel, AMD for AuthenticAMD, else as Windows says it.
-    # Nothing when the model already names it (« Intel Core i7-1365U »), or when Windows says none.
+    # $null when the model already names it, or when Windows says none.
     $text = "$Manufacturer".Trim()
     if ($text -match '^(|0+|Unknown|Undefined|N/?A|None|To be filled by O\.E\.M\.)$') { return $null }
     $maker = if ($text -match '^GenuineIntel$') { 'Intel' } elseif ($text -match '^AuthenticAMD$|^Advanced Micro Devices') { 'AMD' } else { $text }
@@ -165,7 +149,7 @@ function Get-PCCpuVendor($Manufacturer, [string]$Model) {
 }
 
 function Test-PCSpecsPort([string]$Target, [int]$Port, [int]$TimeoutMilliseconds = 2000) {
-    # Whether the computer accepts a connection on the port within the time. The fake AD answers for its computers.
+    # The fake AD answers for its computers.
     if (Get-Command Test-ComputerPort -ErrorAction Ignore) { return [bool](Test-ComputerPort $Target $Port $TimeoutMilliseconds) }
     $client = [System.Net.Sockets.TcpClient]::new()
     try { $client.ConnectAsync($Target, $Port).Wait($TimeoutMilliseconds) }
@@ -174,10 +158,9 @@ function Test-PCSpecsPort([string]$Target, [int]$Port, [int]$TimeoutMilliseconds
 }
 
 function Test-PCConnectionLost($Failure, [string]$Protocol, [string]$Target, [int]$ElapsedMilliseconds, [int]$TimeoutSeconds) {
-    # Whether a section's failure shows the computer has stopped answering, so that the sections still to read would each
-    # wait out their time limit for nothing. By the error's codes first (RPC unavailable, WinRM can't connect: the
-    # computer is gone); a section that waited its whole time limit and failed is checked by asking the port the
-    # connection uses, which a computer that went off no longer answers. Never for this computer, nor for a refusal.
+    # Whether the computer has stopped answering, so that the sections still to read don't each wait out their time
+    # limit. By the error's codes first; a section that waited its whole time limit is checked by asking the
+    # connection's port.
     if ($Protocol -notin 'WinRM', 'DCOM') { return $false }
     $kinds = @(Get-PCErrorKind $Failure)
     if ($kinds -contains 'AccessDenied') { return $false }
@@ -187,11 +170,9 @@ function Test-PCConnectionLost($Failure, [string]$Protocol, [string]$Target, [in
 }
 
 function New-PCSpecsCimSession([string]$Target, [int]$Timeout, [string]$Protocol) {
-    # The session (Session) and how it connects (Protocol): WinRM when its port answers, otherwise DCOM at once. A
-    # firewall that drops WinRM's port would make WinRM wait for its time limit before DCOM was tried. $Protocol: what
-    # Caractéristiques' check found ($specsCheckScript, ComputerActions.ps1), or Lire par DCOM. DCOM: WinRM isn't
-    # tried, its port not even asked (it refused, or its port is closed). WinRM: its port isn't asked again, and DCOM
-    # still follows a failure.
+    # WinRM when its port answers, otherwise DCOM at once: a firewall that drops WinRM's port would make WinRM wait for
+    # its time limit first. $Protocol, what the check found: DCOM, WinRM isn't tried; WinRM, its port isn't asked again,
+    # and DCOM still follows a failure.
     $common = @{ ComputerName = $Target; OperationTimeoutSec = $Timeout; ErrorAction = 'Stop' }
     $dcom = { New-CimSession @common -SessionOption (New-CimSessionOption -Protocol Dcom) }
     if ($Protocol -eq 'DCOM') {
@@ -210,18 +191,15 @@ function New-PCSpecsCimSession([string]$Target, [int]$Timeout, [string]$Protocol
     }
     try { @{ Session = & $dcom; Protocol = 'DCOM' } }
     catch {
-        # The WinRM error is usually the more meaningful one. Both errors kept with the message, for their codes
-        # (Get-ErrorKind, Errors.ps1).
+        # The WinRM error is usually the more meaningful one. Both errors are kept, for their codes.
         $failure = [System.Exception]::new(((Tr 'WinRM : {0} | DCOM : {1}') -f $wsmanError, $_.Exception.Message.Trim()), $_.Exception)
         $failure.Data['Repere.Causes'] = @($wsmanCause, $_)
         throw $failure
     }
 }
 
-# The programs' entries in the registry's Uninstall keys, read on the computer itself, in one call (Invoke-Command,
-# over WinRM), or here for this computer: the computer's (64-bit and 32-bit) and those of the users whose session is
-# open. Each a Scope (Computer or User) and the values the list reads, as text ($null when not set). Windows
-# PowerShell 5.1 runs it too.
+# The programs' Uninstall entries, read on the computer in one call (Invoke-Command) or here for this one: the
+# computer's and those of the users whose session is open. Windows PowerShell 5.1 runs it too.
 $script:UninstallEntryReader = {
     $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
     $roots = @(
@@ -251,11 +229,8 @@ $script:UninstallEntryReader = {
 }
 
 function ConvertFrom-PCInstallDate($Value) {
-    # An Uninstall entry's InstallDate as a [datetime], or $null when it isn't surely one: rather nothing than a wrong
-    # date. Windows writes yyyyMMdd (20240815), as text or as a number; some installers write yyyy-MM-dd, or the date in
-    # their own locale's form (15/08/2024, 8/15/2024), read only when the day and the month can't be swapped (one of
-    # them over 12, or both the same). A date that doesn't exist (20241399), or before 1980 (0, 19700101: a default
-    # value), is none.
+    # $null when it isn't surely a date. Windows writes yyyyMMdd; some installers write yyyy-MM-dd or their locale's
+    # form, read only when the day and the month can't be swapped. Before 1980 (0, 19700101) it's a default value.
     $text = "$Value".Trim()
     $invariant = [System.Globalization.CultureInfo]::InvariantCulture
     $date = [datetime]::MinValue
@@ -283,10 +258,9 @@ function ConvertFrom-PCInstallDate($Value) {
 }
 
 function ConvertTo-PCSoftware($Entries) {
-    # Logiciels, from the Uninstall entries (Get-PCSpec): without system components, updates of other programs and
-    # entries without a name, as Windows lists them; a program in both the 64-bit and 32-bit keys, or installed for two
-    # users, once. InstallDate is yyyy-MM-dd, for sorting and the JSON export, or empty; InstallDateText is how Repère
-    # shows dates (Format-TextDate), in the grid and what's copied from it.
+    # Without system components, updates of other programs and entries without a name, as Windows lists them; a program
+    # in both the 64-bit and 32-bit keys, or installed for two users, once. InstallDate is for sorting and the JSON
+    # export, InstallDateText for showing.
     $invariant = [System.Globalization.CultureInfo]::InvariantCulture
     $programs = foreach ($entry in @($Entries)) {
         if (-not $entry.DisplayName -or $null -ne $entry.ParentKeyName -or $entry.SystemComponent -eq '1') { continue }
@@ -309,10 +283,9 @@ function ConvertTo-PCSoftware($Entries) {
 }
 
 function ConvertTo-PCBatteryHealth($Full, $Static, $Portable) {
-    # Santé (Text) and its % (Percent, $null when unknown), from root\wmi's BatteryFullChargedCapacity and
-    # BatteryStaticData, matched by InstanceName and added up when there are two batteries. Many firmwares answer « Not
-    # supported » to BatteryStaticData, or a DesignedCapacity of 0: the original capacity from SMBIOS
-    # (Win32_PortableBattery) instead. Without it, the full charge alone; so too for a % no battery has (units mixed up).
+    # Matched by InstanceName and added up when there are two batteries. Many firmwares answer « Not supported » to
+    # BatteryStaticData, or a DesignedCapacity of 0: then SMBIOS's original capacity (Win32_PortableBattery). Without
+    # it, or for a % no battery has (units mixed up), the full charge alone.
     $charged = @($Full | Where-Object { $_ -and $_.FullChargedCapacity -gt 0 })
     if (-not $charged.Count) { return [pscustomobject]@{ Text = Tr 'N/D'; Percent = $null } }
     $designs = @{}
@@ -334,22 +307,17 @@ function ConvertTo-PCBatteryHealth($Full, $Static, $Portable) {
 }
 
 function Test-PCVirtualAdapter([string]$Name, [string]$Description, [bool]$Flag) {
-    # Whether a network adapter is a virtual one (Hyper-V's vEthernet, a VPN or a virtual switch, WSL, a host-only
-    # VirtualBox or VMware network, a loopback) rather than the one the computer is on the network by. By what the
-    # reading already has: the name and description, and the flag Windows sets (MSFT_NetAdapter.Virtual), which a
-    # virtual machine's own network card (Hyper-V Network Adapter, VMXNET, VirtIO) also has: that one is its real one.
+    # The Virtual flag alone isn't enough: a virtual machine's own network card (Hyper-V Network Adapter, VMXNET,
+    # VirtIO) has it too, and that one is its real one.
     $text = "$Name $Description"
     if ($text -match 'vEthernet|Hyper-V Virtual Ethernet|Virtual(Box)? Host-Only|VMware Virtual Ethernet|VMnet\d|WSL|TAP-Windows|Wintun|WireGuard|OpenVPN|NordLynx|AnyConnect|GlobalProtect|PANGP|Fortinet|Juniper|Pulse Secure|Check Point|SonicWALL|Loopback|Npcap|Docker|Teredo|ISATAP|6to4|Wi-Fi Direct|Personal Area Network|\bVPN\b|Virtual Switch') { return $true }
     $Flag -and $text -notmatch 'Hyper-V Network Adapter|VMXNET|VirtIO|Xen|QEMU|Parallels|VirtualBox (PCI|Network|Adapter)'
 }
 
 function Split-PCNetworkAdapter($Configs, [scriptblock]$IsVirtual, [scriptblock]$HasGateway, [scriptblock]$Order) {
-    # Réseau's adapters, live or from SCCM: Main, whose address, MAC and DNS the section gives; Listed, those under
-    # Adresse IP, Main first; Virtual, those under Cartes virtuelles. Main is the one with a default gateway (on a Hyper-V
-    # or cluster host, the vEthernet: a physical card without one is a storage or iSCSI network), a physical one before a
-    # virtual one (a Wi-Fi before a VPN, both with one), then the first by $Order (the metric). It's never apart, even
-    # virtual: the computer's address stays on top. The virtual ones are apart when there's a physical one: a computer
-    # with only virtual ones, a virtual machine, has them all above.
+    # Main is the adapter with a default gateway (on a Hyper-V host, the vEthernet: a physical card without one is a
+    # storage or iSCSI network), a physical one before a virtual one, then the first by $Order. It's never apart, even
+    # virtual. The virtual ones are apart only when there's a physical one.
     $ranked = @($Configs | Sort-Object @{ Expression = { -not (& $HasGateway $_) } }, @{ Expression = { [bool](& $IsVirtual $_) } }, @{ Expression = { & $Order $_ } })
     $main = $ranked | Select-Object -First 1
     $virtual = @($ranked | Where-Object { & $IsVirtual $_ })
@@ -358,8 +326,7 @@ function Split-PCNetworkAdapter($Configs, [scriptblock]$IsVirtual, [scriptblock]
 }
 
 function Format-PCBuildText($text, $Build) {
-    # « 10.0.26200 »: the version already ends with the build, which is said once. A version without it (10.0, or
-    # one in parentheses) gets it after.
+    # The version usually ends with the build, which is then said once.
     $text = "$text".Trim()
     if (-not $text) { return "build $Build" }
     if ($text -match "(^|[.\s(])$([regex]::Escape("$Build"))\)?$") { return $text }
@@ -367,12 +334,9 @@ function Format-PCBuildText($text, $Build) {
 }
 
 function Test-PCMobileChassis($ChassisTypes, $PCSystemType) {
-    # Whether the computer is a laptop ($true), a desktop or a server ($false), or $null when Windows doesn't say. First
-    # its enclosure's chassis types (SMBIOS, Win32_SystemEnclosure), which its maker sets: 8 Portable, 9 Laptop,
-    # 10 Notebook, 11 Hand Held, 14 Sub Notebook, 30 Tablet, 31 Convertible and 32 Detachable are mobile; the desktop,
-    # tower, all-in-one, mini PC and rack types aren't. When they say neither (1 Other and 2 Unknown, as virtual machines
-    # and many custom-built computers say), Windows' power profile (Win32_ComputerSystem.PCSystemType, from ACPI):
-    # 2 Mobile and 8 Slate are mobile, 1 Desktop, 3 Workstation and the servers' and appliances' aren't, 0 says nothing.
+    # $null when Windows doesn't say. First the chassis types (SMBIOS): 8 Portable, 9 Laptop, 10 Notebook, 11 Hand Held,
+    # 14 Sub Notebook, 30 Tablet, 31 Convertible, 32 Detachable. When they say neither (1 Other and 2 Unknown, as
+    # virtual machines and many custom-built computers say), the power profile (ACPI): 2 Mobile, 8 Slate.
     $types = @($ChassisTypes | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
     if (@($types | Where-Object { $_ -in 8, 9, 10, 11, 14, 30, 31, 32 }).Count) { return $true }
     if (@($types | Where-Object { $_ -in 3, 4, 5, 6, 7, 13, 15, 16, 17, 23, 24, 34, 35, 36 }).Count) { return $false }
@@ -383,26 +347,12 @@ function Test-PCMobileChassis($ChassisTypes, $PCSystemType) {
 }
 
 function ConvertTo-PCDock($Devices, [scriptblock]$ReadDriver) {
-    # Station d'accueil, from the PnP devices on USB (Win32_PnPEntity): whether a dock is connected (Connected, Status),
-    # its model, firmware and driver, and the devices that show it (Devices). ReadDriver: given the device that names the
-    # dock, its driver's Version and Provider (Get-PCSpec asks the device itself); it may fail, which leaves N/D.
-    #
-    # What claims a dock, and what doesn't. Windows has no class that says « a dock is connected », so this is read from
-    # the devices a dock brings, and a dock is claimed on strong evidence only:
-    # - Only devices present now. Win32_PnPEntity also lists those seen before (Present false, or error 45, « not
-    #   connected »): a laptop docked yesterday still has its dock's.
-    # - Only devices on USB (DeviceID USB\…, USB4 too), where USB-C and Thunderbolt docks show theirs. The ACPI
-    #   « Docking station » device some laptops' firmware declares says nothing reliable about a dock being there, so it
-    #   is never taken for one.
-    # - Strong: a device whose name has the word dock or docking, as docks name their audio, network or hub
-    #   (« ThinkPad USB-C Dock Gen2 USB Audio », « HP USB-C Dock G5 »); or a USB id only docks use: Dell's 413C:B06E and
-    #   413C:B06F, the hubs of its WD19 family's docks (as fwupd lists them), which Windows names as a generic hub.
-    # - Hints, never a dock: devices docks often have, but other things too. A USB network adapter (a dongle's too) and a
-    #   DisplayLink device (a USB display adapter's too). Without strong evidence, they're listed as hints, so an
-    #   unknown dock still shows what's detectable, and the status says no dock is recognized rather than none.
-    # Model: the names that say dock, without their part's suffix (USB Audio, Ethernet, Hub…), else the maker of the
-    # known id. Windows doesn't expose a dock's firmware version (its maker's tool reads it): the USB revision (bcdDevice)
-    # of the device that names it is shown, as that; and the driver Windows loaded for it, the maker's or Windows' own.
+    # Windows has no class that says « a dock is connected », so one is claimed on strong evidence only: a device on
+    # USB, present now (Win32_PnPEntity also lists those seen before), with dock or docking in its name, or a USB id
+    # only docks use (Dell's 413C:B06E and 413C:B06F, which Windows names as a generic hub; from fwupd's list). The ACPI
+    # « Docking station » device some laptops declare says nothing reliable. USB network adapters and DisplayLink
+    # devices are only hints, listed as such. Windows doesn't expose a dock's firmware version: its USB revision
+    # (bcdDevice) is shown, as that. $ReadDriver may fail, which leaves N/D.
     $value = { param($Object, [string]$Name) $property = $Object.PSObject.Properties[$Name]; if ($property) { $property.Value } }
     $knownIds = @{ '413C:B06E' = 'Dell'; '413C:B06F' = 'Dell' }
     $strong = [System.Collections.Generic.List[object]]::new()
@@ -420,8 +370,7 @@ function ConvertTo-PCDock($Devices, [scriptblock]$ReadDriver) {
     }
     $notAvailable = Tr 'N/D'
     $label = { param($Entry) if ($Entry.Id) { "$($Entry.Name) (USB $($Entry.Id))" } else { $Entry.Name } }
-    # The same device twice (a hub or an audio part has an entry per function or per port, with one name and one USB
-    # id) is listed once, in the hints and the dock's devices alike.
+    # A hub or an audio part has an entry per function or per port, with one name and one USB id: listed once.
     $seenHints = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $hints = @($hints | Where-Object { $seenHints.Add((& $label $_)) })
     if (-not $strong.Count) {
@@ -461,17 +410,15 @@ function ConvertTo-PCDock($Devices, [scriptblock]$ReadDriver) {
         Model     = $model
         Firmware  = if ($revision) { (Tr 'Non communiqué par Windows (révision USB {0})') -f $revision } else { Tr 'Non communiqué par Windows' }
         Driver    = $driver
-        # A device that is the model alone (a dock with one part named) gives its USB id only: its name is the Modèle row.
+        # A device that is the model alone gives its USB id only: its name is the Modèle row.
         Devices   = (Get-UniqueText @($strong | ForEach-Object { if ($_.Id -and $_.Name -eq $model) { "USB $($_.Id)" } else { & $label $_ } })) -join "`n"
     }
 }
 
 function Test-PCSpecSectionShown([string]$Key, $Data, $Mobile, [bool]$Read = $true) {
-    # Whether a section is shown, in the window and in the report (Copier, Exporter). All of them are, except Batterie
-    # and Station d'accueil: a laptop's ($Mobile, General's), or another computer's when it has one (a battery, a dock
-    # found), since a desktop's would only say it has none. Before they're read (-Read:$false), only a laptop's, so a
-    # desktop's never shows and goes. One that couldn't be read is shown, its — saying so, unless the computer is surely
-    # not a laptop.
+    # Batterie and Station d'accueil only for a laptop, or another computer that has one. Before they're read
+    # (-Read:$false), only for a laptop, so a desktop's never shows and goes. One that couldn't be read is shown, unless
+    # the computer is surely not a laptop.
     if ($Key -notin 'Battery', 'Dock') { return $true }
     if ($Mobile -eq $true) { return $true }
     if (-not $Read) { return $false }
@@ -480,14 +427,9 @@ function Test-PCSpecSectionShown([string]$Key, $Data, $Mobile, [bool]$Read = $tr
 }
 
 function Get-PCSpec {
-    # The specs of a computer: General, Network, Processor, Memory, Disk, Monitor, Battery, Dock and Software, in the
-    # order shown, each $null when it couldn't be read (its error is in Errors), plus Reachable, the Alerts and when they
-    # were read. How long each took
-    # (Timings, in ms, Connexion first), how it connected (Protocol: WinRM, DCOM or Local) and how the software was read
-    # (SoftwareVia: WinRM in one call, Registry value by value, or Local). SectionQueue: each section is added to it as
-    # soon as it's read (Name, Data, Error), so a window can show them one by one; « Connexion » first. Protocol: how to
-    # connect when Caractéristiques' check already knows (New-PCSpecsCimSession). ConnectionErrorKind: what the
-    # connection's failure was by its codes (Get-ErrorKind: AccessDenied…), whatever the language of its message.
+    # Each section is $null when it couldn't be read (its error is in Errors). SectionQueue: each is added to it as soon
+    # as it's read, so a window can show them one by one. Protocol: how to connect when the check already knows.
+    # ConnectionErrorKind: the connection's failure by its codes, whatever the language of its message.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SectionQueue', Justification = 'Read by the $report script block.')]
     [CmdletBinding()]
     param(
@@ -518,7 +460,7 @@ function Get-PCSpec {
         Protocol  = $null
         ConnectionErrorKind = @()
         SoftwareVia = $null
-        # Where it comes from: Live, the computer itself, or SCCM (ConvertFrom-SccmInventory).
+        # Live, the computer itself, or SCCM (ConvertFrom-SccmInventory).
         Source    = 'Live'
         ScanDate  = $null
     }
@@ -546,14 +488,11 @@ function Get-PCSpec {
                 $result.Protocol = $connection.Protocol
             }
             catch {
-                # A computer reached, but not the one the name stands for (Kerberos, WrongPrincipal): the DNS record is
-                # stale, so neither the firewall nor the rights are at fault. Otherwise ping says whether it's off: asked
-                # only now, as a computer that WinRM or DCOM reached needs no ping, and one whose ping is blocked would
-                # make every reading wait its 2 seconds.
+                # WrongPrincipal: another computer answered, so neither the firewall nor the rights are at fault. The
+                # ping is only sent now: a computer whose ping is blocked would make every reading wait its 2 seconds.
                 $hint = if ((Get-PCErrorKind $_) -contains 'WrongPrincipal') { Tr "un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée. " }
                         elseif (-not (Test-Connection -TargetName $ComputerName -Count 1 -TimeoutSeconds 2 -Quiet -ErrorAction SilentlyContinue)) { Tr "l'ordinateur semble hors ligne (pas de réponse au ping). " }
                         else { Tr "l'ordinateur répond au ping : vérifiez WinRM, le pare-feu et vos droits d'administrateur. " }
-                # The error kept inside, for its codes.
                 throw [System.Exception]::new("$hint$($_.Exception.Message)", $_.Exception)
             }
         }
@@ -563,7 +502,7 @@ function Get-PCSpec {
     }
     catch {
         $result.Errors.Connexion = (Tr 'Impossible de joindre {0} : {1}') -f $ComputerName, $_.Exception.Message.Trim()
-        # Its codes too: the message goes to the window as text, in Windows' language.
+        # The message goes to the window as text, in Windows' language.
         $result.ConnectionErrorKind = @(Get-PCErrorKind $_)
         $result.Timings.Connexion = $watch.ElapsedMilliseconds
         & $report 'Connexion' $null $result.Errors.Connexion
@@ -576,20 +515,17 @@ function Get-PCSpec {
         Get-CimInstance @parameters
     }
 
-    # The classes more than one section reads, read once a reading: Win32_ComputerSystem (Général and Réseau) and
-    # Win32_OperatingSystem (Général and Disques). The first instance, as each section takes it. One that failed isn't
-    # kept: the next section asks again, and says its own error.
+    # The classes more than one section reads. One that failed isn't kept: the next section asks again, and says its own
+    # error.
     $readOnce = @{}
     function Invoke-CimOnce([string]$ClassName) {
         if (-not $readOnce.ContainsKey($ClassName)) { $readOnce[$ClassName] = Invoke-Cim $ClassName | Select-Object -First 1 }
         $readOnce[$ClassName]
     }
 
-    # Set once a section shows the computer has stopped answering: the sections after it are then left unread.
     $link = @{ Lost = $false }
     function Invoke-Section([string]$Name, [scriptblock]$Script) {
-        # Reads one section; its error is kept without stopping the others, unless the connection is lost: the others
-        # would each wait out their time limit (and Software 2 minutes more) to say the same.
+        # A section's error doesn't stop the others, unless the connection is lost.
         if ($link.Lost) {
             $result.Errors[$Name] = Tr "la connexion à l'ordinateur a été perdue pendant la lecture."
             $result.Timings[$Name] = 0
@@ -644,7 +580,6 @@ function Get-PCSpec {
                 $bootText = (Tr '{0} (il y a {1})') -f (Format-TextDate $os.LastBootUpTime), $ago
             }
 
-            # Whether it's a laptop, for Batterie and Station d'accueil, which a desktop doesn't show. One small class.
             $enclosures = try { @(Invoke-Cim Win32_SystemEnclosure) } catch { @() }
             $mobile = Test-PCMobileChassis @($enclosures | ForEach-Object { $_.ChassisTypes }) $cs.PCSystemType
 
@@ -654,8 +589,7 @@ function Get-PCSpec {
                 $biosText = if ($bios.ReleaseDate) { '{0} ({1})' -f $biosVersion, (Format-TextDate $bios.ReleaseDate -Day) } else { $biosVersion }
             }
 
-            # A release this Repère doesn't know yet: said under its build rather than as an alert, as it may well be
-            # supported.
+            # A release this Repère doesn't know yet isn't an alert, as it may well be supported.
             $osName = $os.Caption -replace '^Microsoft\s+', ''
             $buildText = Format-PCBuildText $os.Version $os.BuildNumber
             $release = Get-WindowsRelease ([int]$os.BuildNumber) $osName
@@ -675,7 +609,6 @@ function Get-PCSpec {
                 BuildNumber  = $buildText
                 Manufacturer = Get-CleanValue $cs.Manufacturer
                 Model        = $model
-                # $true for a laptop or a tablet, $false for a desktop or a server, $null when Windows doesn't say.
                 Mobile       = $mobile
             }
         }
@@ -718,9 +651,6 @@ function Get-PCSpec {
                 if ($BitsPerSecond -ge 1e9) { '{0:0.#} Gbit/s' -f ($BitsPerSecond / 1e9) } else { '{0:N0} Mbit/s' -f ($BitsPerSecond / 1e6) }
             }
 
-            # The main adapter (Split-PCNetworkAdapter): the one with a default gateway (on a Hyper-V host, the vEthernet
-            # rather than a storage card without one), a physical one before a virtual one (a Wi-Fi before a VPN), then
-            # the lowest metric.
             $isVirtual = {
                 param($config)
                 $a = $adapters[[int]$config.InterfaceIndex]
@@ -730,8 +660,6 @@ function Get-PCSpec {
             $primary = $split.Main
             $primaryAdapter = if ($primary) { $adapters[[int]$primary.InterfaceIndex] } else { $null }
 
-            # The other adapters' addresses say which adapter they belong to. The virtual ones are apart, never the main
-            # one: its address stays on top.
             $line = {
                 param($config)
                 $ips = @($config.IPAddress | Where-Object { $_ -match $ipv4 })
@@ -752,7 +680,6 @@ function Get-PCSpec {
             $fqdn = if ($cs.PartOfDomain -and $cs.DNSHostName) { "$($cs.DNSHostName).$($cs.Domain)" } else { $cs.DNSHostName }
             [pscustomobject]@{
                 IPAddress = if ($ipLines) { @($ipLines) -join "`n" } else { Tr 'N/D' }
-                # Hyper-V, VPN, WSL… adapters' addresses, shown apart and muted; empty when there are none.
                 VirtualIPAddress = if ($virtualLines) { @($virtualLines) -join "`n" } else { '' }
                 Adapter   = $adapterText
                 LinkType  = $link
@@ -771,8 +698,7 @@ function Get-PCSpec {
             $threads = ($cpus | Measure-Object NumberOfLogicalProcessors -Sum).Sum
             $architecture = switch ($first.Architecture) { 0 { 'x86' } 5 { 'ARM' } 9 { 'x64' } 12 { 'ARM64' } default { (Tr 'Inconnue ({0})') -f $first.Architecture } }
             $l3 = ($cpus | Measure-Object L3CacheSize -Sum).Sum
-            # Only what the other rows don't say: the sockets when there are several, the current speed when it isn't
-            # the base speed. Otherwise the row is left out, as the maker's when the model names it.
+            # Only what the other rows don't say.
             $extra = @()
             if ($cpus.Count -gt 1) { $extra += ((Tr 'Sockets : {0}') -f $cpus.Count) }
             if ($first.CurrentClockSpeed -and $first.CurrentClockSpeed -ne $first.MaxClockSpeed) { $extra += ((Tr 'Actuelle : {0:N2} GHz') -f ($first.CurrentClockSpeed / 1000)) }
@@ -814,7 +740,6 @@ function Get-PCSpec {
             $storage = 'root\Microsoft\Windows\Storage'
             $systemDrive = (Invoke-CimOnce Win32_OperatingSystem).SystemDrive
 
-            # Fixed volumes (C:, D:…) and how full they are.
             $volumes = @(Invoke-Cim Win32_LogicalDisk -Filter 'DriveType = 3' | Sort-Object DeviceID | ForEach-Object {
                 $size = [double]$_.Size
                 $free = [double]$_.FreeSpace
@@ -830,7 +755,6 @@ function Get-PCSpec {
                 }
             })
 
-            # Physical disks, and which volume is on which disk.
             $mediaTypes = @{ 3 = 'HDD'; 4 = 'SSD'; 5 = 'SCM' }
             $busTypes = @{ 3 = 'ATA'; 7 = 'USB'; 8 = 'RAID'; 10 = 'SAS'; 11 = 'SATA'; 17 = 'NVMe'; 16 = 'Storage Spaces' }
             $drives = @()
@@ -868,7 +792,6 @@ function Get-PCSpec {
                 } -PassThru
             } | Sort-Object @{ Expression = { -not $_.IsSystem } }, @{ Expression = { [int]$_.Number } })
 
-            # Volumes that couldn't be placed on a disk are still shown.
             $orphans = @($volumes | Where-Object { -not $diskOfVolume.ContainsKey($_.Drive) })
             if ($orphans.Count) {
                 $drives += [pscustomobject]@{
@@ -896,12 +819,11 @@ function Get-PCSpec {
         }
 
         Invoke-Section Monitor {
-            # The monitors connected now (a laptop's own screen too), as their EDID tells Windows (root\wmi): the
-            # manufacturer's code, the model, the serial number, the size in cm (shown as a diagonal in inches), and the
-            # preferred mode, which is the screen's native resolution. A monitor no longer connected isn't Active.
+            # As their EDID tells Windows. The preferred mode is the screen's native resolution. A monitor no longer
+            # connected isn't Active.
             $wmi = 'root\wmi'
             $ids = @(Invoke-Cim WmiMonitorID -Namespace $wmi | Where-Object { $_.Active -ne $false })
-            # The details, by monitor: one class that can't be read only leaves its values N/D.
+            # One class that can't be read only leaves its values N/D.
             $byInstance = {
                 param([string]$Class)
                 $table = @{}
@@ -913,7 +835,7 @@ function Get-PCSpec {
             $links = & $byInstance WmiMonitorConnectionParams
             # EDID text: UTF-16 codes, padded with zeros.
             $decode = { param($Codes) (-join @($Codes | Where-Object { $_ } | ForEach-Object { [char][int]$_ })).Trim() }
-            # The PNP codes of the usual makers; another shows as it is.
+            # PNP codes; one that isn't here shows as it is.
             $makers = @{
                 ACI = 'Asus'; ACR = 'Acer'; AOC = 'AOC'; APP = 'Apple'; AUO = 'AU Optronics'; AUS = 'Asus'; BNQ = 'BenQ'; BOE = 'BOE'
                 CMN = 'Innolux'; CMO = 'Chi Mei'; DEL = 'Dell'; ENC = 'Eizo'; FUS = 'Fujitsu'; GBT = 'Gigabyte'; GSM = 'LG'; HKC = 'HKC'
@@ -925,14 +847,12 @@ function Get-PCSpec {
                 $instance = "$($id.InstanceName)"
                 $code = & $decode $id.ManufacturerName
                 $maker = if ($makers.ContainsKey($code)) { $makers[$code] } elseif ($code) { $code } else { Tr 'N/D' }
-                # VideoOutputTechnology: how it's connected. 6, 11 and 13 (and the internal flag, 0x80000000) are a
-                # laptop's own screen.
+                # 6, 11 and 13 (and the internal flag, 0x80000000) are a laptop's own screen.
                 $technology = if ($links.ContainsKey($instance)) { [int64]$links[$instance].VideoOutputTechnology } else { -1 }
                 $internal = $technology -in 6, 11, 13, 2147483648
                 $connection = if ($internal) { Tr 'Intégré' }
                               else { switch ($technology) { 0 { 'VGA' } 4 { 'DVI' } 5 { 'HDMI' } 10 { 'DisplayPort' } 12 { 'UDI' } 15 { 'Miracast' } 16 { Tr 'Indirect (USB)' } default { '' } } }
-                # Its name as the monitor gives it, else its product code (a laptop's own screen often has no name),
-                # after its maker unless the name starts with it.
+                # A laptop's own screen often has no name: its product code.
                 $friendly = & $decode $id.UserFriendlyName
                 $model = if ($friendly) { $friendly } else { & $decode $id.ProductCodeID }
                 $name = if ($maker -eq (Tr 'N/D') -or $model -like "$maker*") { $model } else { "$maker $model".Trim() }
@@ -961,7 +881,6 @@ function Get-PCSpec {
                     Internal     = $internal
                 }
             })
-            # The laptop's own screen first, then as Windows numbers them.
             $monitors = @($monitors | Sort-Object @{ Expression = { -not $_.Internal } }, Instance)
             $details = foreach ($monitor in $monitors) {
                 if ($monitor.Connection) { "$($monitor.Name) — $($monitor.Connection)" } else { $monitor.Name }
@@ -1006,10 +925,8 @@ function Get-PCSpec {
         }
 
         Invoke-Section Dock {
-            # The devices Windows sees on USB (where USB-C and Thunderbolt docks show theirs too), in one query that
-            # leaves out the hundreds of others; ConvertTo-PCDock tells a dock from them. The driver of the device that
-            # names the dock is asked for alone, through the device itself: the class of signed drivers would be listed
-            # whole, which takes seconds.
+            # The driver is asked of the device itself: the class of signed drivers would be listed whole, which takes
+            # seconds.
             $devices = @(Invoke-Cim Win32_PnPEntity -Filter "DeviceID LIKE 'USB%'")
             ConvertTo-PCDock $devices {
                 param($Device)
@@ -1022,11 +939,8 @@ function Get-PCSpec {
         }
 
         Invoke-Section Software {
-            # The programs « Applications installées » lists: the Uninstall keys of the computer (64-bit and 32-bit) and
-            # of the users whose session is open ($UninstallEntryReader, ConvertTo-PCSoftware). Read on the computer in
-            # one call when WinRM answers (or here for this computer). Otherwise, or when that call fails (PowerShell's
-            # remoting refused), through StdRegProv, which works over DCOM too, one call per key and value: a few
-            # hundred calls, so seconds rather than a fraction of one.
+            # In one call when WinRM answers, or here for this computer. Otherwise, or when PowerShell's remoting is
+            # refused, through StdRegProv, which works over DCOM too: a few hundred calls, so seconds.
             $entries = $null
             if ($result.Protocol -eq 'Local') {
                 $entries = @(& $script:UninstallEntryReader)
@@ -1048,7 +962,7 @@ function Get-PCSpec {
                 $registry = {
                     param([string]$Method, [hashtable]$Arguments)
                     $answer = Invoke-CimMethod -CimSession $session -Namespace 'root\cimv2' -ClassName StdRegProv -MethodName $Method -Arguments $Arguments -OperationTimeoutSec $TimeoutSeconds -ErrorAction Stop
-                    # 2: the key or value doesn't exist (no 32-bit programs, say), which isn't an error.
+                    # 2: the key or value doesn't exist, which isn't an error.
                     if ($answer.ReturnValue -notin 0, 2) { throw (Tr 'registre illisible ({0}, code {1}).') -f $Method, $answer.ReturnValue }
                     $answer
                 }
@@ -1063,14 +977,13 @@ function Get-PCSpec {
                     foreach ($key in @((& $registry EnumKey @{ hDefKey = $root.Hive; sSubKeyName = $root.Path }).sNames)) {
                         if (-not $key) { continue }
                         $path = "$($root.Path)\$key"
-                        # One call lists a key's values, then only those it has are read, and none of a key the list
-                        # leaves out anyway.
+                        # One call lists a key's values, then only those it has are read.
                         $values = & $registry EnumValues @{ hDefKey = $root.Hive; sSubKeyName = $path }
                         $types = @{}
                         if ($values.sNames) { for ($i = 0; $i -lt $values.sNames.Count; $i++) { $types[$values.sNames[$i]] = $values.Types[$i] } }
                         if (-not $types.ContainsKey('DisplayName') -or $types.ContainsKey('ParentKeyName')) { continue }
-                        # Each value read by the method of its type, as text: some installers write SystemComponent as
-                        # text, or a date as a number, and reading it as another type fails (type mismatch, 2147749893).
+                        # Each value by the method of its type: some installers write SystemComponent as text, or a date
+                        # as a number, and reading it as another type fails (type mismatch, 2147749893).
                         $read = {
                             param([string]$Name)
                             $method, $property = switch ($types[$Name]) {
@@ -1102,14 +1015,12 @@ function Get-PCSpec {
 }
 
 function Get-SccmSpecRow($Inventory, [string]$Name) {
-    # The rows of one of Get-SccmInventory's sections, none when it wasn't read.
     $section = if ($Inventory) { $Inventory[$Name] }
     if ($section -and $section.Read) { @($section.Rows | Where-Object { $_ }) } else { @() }
 }
 
 function Get-SccmSpecFailure($Inventory, [string[]]$Name) {
-    # Why one of these sections couldn't be read, the first one's; nothing when they all were. Never '' for one that
-    # wasn't: its callers take an empty reason for a section read.
+    # The first one's. Never '' for one that wasn't read: the callers take an empty reason for a section read.
     foreach ($key in $Name) {
         $section = if ($Inventory) { $Inventory[$key] }
         if (-not $section) { return Tr "SCCM n'a pas été lu" }
@@ -1118,29 +1029,22 @@ function Get-SccmSpecFailure($Inventory, [string[]]$Name) {
 }
 
 function Get-SccmSectionReason($Section) {
-    # Why a section that failed did: its Reason, which an error without a message leaves empty.
     $reason = [string]$Section.Reason
     if ($reason) { $reason } else { Tr "SCCM n'a pas dit pourquoi" }
 }
 
 function Get-SccmSpecText($Value) {
-    # A value SCCM gives as a list or as a text with commas (an adapter's addresses), as its items.
+    # A list, or a text with commas.
     foreach ($item in @($Value)) { foreach ($part in ("$item" -split ',')) { if ($part.Trim()) { $part.Trim() } } }
 }
 
 function ConvertFrom-SccmInventory($Read, [string]$Query) {
-    # Caractéristiques from SCCM's inventory ($Read: Get-SccmSpec', Sccm.ps1) in Get-PCSpec's shape, so the window,
-    # Copier and Exporter show it as a live reading: Source SCCM, ScanDate (its last hardware inventory, $null when SCCM
-    # doesn't say), ScanFailure (why that date couldn't be read, '' when it was: it's no section's, so not in Errors,
-    # which counts sections), Candidates (the records SCCM has that may be this computer), Latest (whether the one read
-    # is the latest of them, Get-SccmSpec's: the latest may have no inventory), LatestSkipped (what the newer ones were:
-    # Empty or Unread, '' when it is or Get-SccmSpec didn't say), HasRows (whether it has rows: it may have only
-    # sections that failed; $true when Get-SccmSpec didn't say), Doubtful
-    # (the record read may not be this computer's: Select-SccmDevice's Ambiguous, even alone) and Missing, the
-    # sections its inventory doesn't have: Écrans, Batterie and Station d'accueil, which it doesn't collect by default,
-    # and one whose classes are all empty. A class that couldn't be read is its section's error. As of the scan: no
-    # « not restarted » alert, which would be wrong by its age, and the others say the inventory's date. Strict, as
-    # Get-PCSpec: what SCCM doesn't give as expected fails its section (below), not later in the window.
+    # SCCM's inventory ($Read: Get-SccmSpec's) in Get-PCSpec's shape. ScanFailure: why the scan's date couldn't be read.
+    # Candidates: how many records may be this computer. Latest, LatestSkipped (Empty or Unread) and HasRows: whether
+    # the record read is the latest, what the newer ones were, and whether it has any row. Doubtful: the record may not
+    # be this computer's. Missing: the sections the inventory doesn't have. No « not restarted » alert, which the
+    # inventory's age would make wrong. Strict, as Get-PCSpec: what SCCM doesn't give as expected fails its section, not
+    # the window later.
     Set-StrictMode -Version Latest
     $inventory = $Read.Inventory
     $na = Tr 'N/D'
@@ -1157,13 +1061,11 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
     if ($scan -and $scan.LastHardwareScan -is [datetime]) { $result.ScanDate = $scan.LastHardwareScan }
     $scanRead = if ($inventory) { $inventory['Scan'] }
     if ($scanRead -and -not $scanRead.Read) { $result.ScanFailure = Get-SccmSectionReason $scanRead }
-    # A section from its classes: its error when one couldn't be read, Missing when they're all empty, else its data.
     $section = {
         param([string]$Key, [string[]]$Classes, [scriptblock]$Make)
         $failure = Get-SccmSpecFailure $inventory $Classes
         if ($failure) { $result.Errors[$Key] = $failure; return }
         if (-not @($Classes | Where-Object { @(Get-SccmSpecRow $inventory $_).Count }).Count) { $result.Missing.Add($Key); return }
-        # What SCCM gives that Repère doesn't read as it expects is that section's error, not the reading's.
         try { $result[$Key] = & $Make }
         catch { $result.Errors[$Key] = $_.Exception.Message.Trim() }
     }
@@ -1207,8 +1109,7 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $enabled = { param($row) "$($row.IPEnabled)" -in '1', 'True' }
         $addresses = { param($row) @(Get-SccmSpecText $row.IPAddress | Where-Object { $_ -match $ipv4 -and $_ -notlike '169.254.*' }) }
         $configs = @(Get-SccmSpecRow $inventory 'Network' | Where-Object { (& $enabled $_) -and @(& $addresses $_).Count })
-        # The main adapter (Split-PCNetworkAdapter): the one with a default gateway, a physical one (the description is
-        # all the inventory says) before a virtual one, then the first.
+        # The description is all the inventory says of an adapter.
         $isVirtual = { param($row) Test-PCVirtualAdapter '' "$($row.Description)" $false }
         $split = Split-PCNetworkAdapter $configs $isVirtual { param($row) [bool]@(Get-SccmSpecText $row.DefaultIPGateway).Count } { param($row) [int]"$($row.Index)" }
         $primary = $split.Main
@@ -1241,9 +1142,7 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         $value = { param($Row, [string]$Name) if ($Row) { $property = $Row.PSObject.Properties[$Name]; if ($property) { "$($property.Value)" } } }
         $code = & $value $first 'Architecture'
         $architecture = if (-not $code) { $na } else { switch ($code) { '0' { 'x86' } '5' { 'ARM' } '9' { 'x64' } '12' { 'ARM64' } default { (Tr 'Inconnue ({0})') -f $code } } }
-        # A site's PROCESSOR class may not have Architecture (Read-SccmRow then gives $null), only AddressWidth: the
-        # computer's SystemType (« ARM64-based PC », « x64-based PC ») tells ARM apart, and without it only the width
-        # is known. A code Repère doesn't know is said as a live reading says it: the width wouldn't say what it is.
+        # A site's PROCESSOR class may only have AddressWidth: SystemType (« ARM64-based PC ») then tells ARM apart.
         $width = & $value $first 'AddressWidth'
         if (-not $code -and $width -in '32', '64') {
             $type = & $value $system 'SystemType'
@@ -1263,7 +1162,7 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
         }
     }
 
-    # The modules (PHYSICAL_MEMORY) only when the site collects them: their absence is no error.
+    # The modules only when the site collects them: their absence is no error.
     & $section 'Memory' @('Memory') {
         $total = (& $first 'Memory').TotalPhysicalMemory
         # SCCM gives the total in KB, each module's capacity in MB.
@@ -1338,13 +1237,11 @@ function ConvertFrom-SccmInventory($Read, [string]$Query) {
 }
 
 function Get-SccmRecordNote($Specs) {
-    # What the window and the report say of the record read, when it may not be this computer's: several records (the
-    # latest, the latest with an inventory, an older one when a newer couldn't be read, or one read only in part after
-    # newer ones without), or one Repère isn't sure of. Nothing otherwise.
+    # What to say when the record read may not be this computer's.
     $more = { param($name) if ($Specs.PSObject.Properties[$name]) { $Specs.$name } }
     if ($Specs.Candidates -gt 1) {
         if ((& $more 'Latest') -eq $false) {
-            # Without rows, it's the first one that failed, after newer ones read and empty.
+            # The first record that failed, after newer ones read and empty.
             if ((& $more 'HasRows') -eq $false) { return (Tr '{0} fiches SCCM à ce nom ; les plus récentes sont vides, et celle-ci n''a été lue qu''en partie.') -f $Specs.Candidates }
             # A newer one not read in full isn't known empty: it may well be the one with the inventory.
             if ((& $more 'LatestSkipped') -eq 'Unread') { return (Tr '{0} fiches SCCM à ce nom ; celle-ci est plus ancienne, car une plus récente n''a pas pu être lue.') -f $Specs.Candidates }
@@ -1356,9 +1253,8 @@ function Get-SccmRecordNote($Specs) {
 }
 
 function Get-SccmScanAge($ScanDate, [int]$Days, [datetime]$Now = (Get-Date)) {
-    # How old an inventory is, as Caractéristiques says it: Level info, warn once two inventories are missed (2 × $Days,
-    # how often the site inventories computers), crit after four or when SCCM doesn't say when; and Text, « il y a 6
-    # jours ».
+    # warn once two inventories are missed ($Days: how often the site inventories computers), crit after four or without
+    # a date.
     if ($Days -lt 1) { $Days = 7 }
     if ($ScanDate -isnot [datetime]) { return @{ Level = 'crit'; Days = $null; Text = '' } }
     $age = [int][math]::Floor(($Now - $ScanDate).TotalDays)
@@ -1369,15 +1265,14 @@ function Get-SccmScanAge($ScanDate, [int]$Days, [datetime]$Now = (Get-Date)) {
 }
 
 function Get-PCSpecSource($Specs) {
-    # Where a reading comes from (Live or SCCM), Live for one made before Repère said: an export read back, a test's.
+    # Live for one made before Repère said it (an export read back).
     $source = if ($Specs -is [System.Collections.IDictionary]) { $Specs['Source'] } elseif ($Specs) { $property = $Specs.PSObject.Properties['Source']; if ($property) { $property.Value } }
     if ($source) { [string]$source } else { 'Live' }
 }
 
-# Each Windows build's release and end of servicing (Home and Pro, then Enterprise and Education), from
-# learn.microsoft.com/windows/release-health: to update when new versions ship (tools\New-RepereRelease.ps1 warns when
-# the newest's end of support for Pro is less than a year away, a sign that a newer release is missing). Used by the
-# alerts and by the results' Système column. Esu: its support goes on for the computers enrolled in Extended Security
+# Each Windows build's end of servicing (Home and Pro, then Enterprise and Education), from
+# learn.microsoft.com/windows/release-health: to update when new versions ship. tools\New-RepereRelease.ps1 warns when
+# the newest's end for Pro is less than a year away, a sign that a newer release is missing. Esu: Extended Security
 # Updates, which Repère can't see.
 $script:WindowsReleases = @{
     19044 = @{ Name = 'Windows 10 21H2'; Pro = [datetime]'2023-06-13'; Ent = [datetime]'2024-06-11' }
@@ -1392,11 +1287,9 @@ $script:WindowsReleases = @{
 }
 
 function Get-WindowsRelease([int]$Build, [string]$OSName) {
-    # A client Windows build's release name (Windows 11 24H2), end of support for its edition (End) and a Note for its
-    # alert and the Système column's tooltip, or $null for LTSC and servers (whose support follows other rules) and for
-    # a build between the table's that it doesn't know. Older Windows 10 builds have all reached their end. A build newer
-    # than the table's newest (a release that shipped after this Repère, or an Insider build) is named by its build,
-    # with no End: it isn't said out of support, only that Repère doesn't know when it will be.
+    # $null for LTSC and servers, whose support follows other rules, and for a build between the table's that it doesn't
+    # know. Older Windows 10 builds have all reached their end. A build newer than the table's is named by its build,
+    # with no End: it isn't said out of support.
     if ($OSName -match 'LTSC|LTSB|Server' -or $Build -le 0) { return $null }
     $release = $script:WindowsReleases[$Build]
     if ($release) {
@@ -1412,11 +1305,9 @@ function Get-WindowsRelease([int]$Build, [string]$OSName) {
 }
 
 function Get-PCSpecAlert($Specs) {
-    # What deserves attention: each a Section, a Field (a section's property, or Volume:C: for a volume), a Level
-    # (warn or crit) and a Message.
+    # Field: a section's property, or Volume:C: for a volume. Level: warn or crit.
 
-    # Thresholds: % used per volume, days since the last restart, % of the battery's original capacity, and how many
-    # days before Windows' end of support to warn.
+    # % used per volume, days since the last restart, % of the battery's original capacity.
     $limits = @{ DiskWarn = 80; DiskCrit = 90; UptimeWarn = 14; UptimeCrit = 30; BatteryWarn = 70; BatteryCrit = 50; EndOfSupportWarnDays = 90 }
     $new = { param($Section, $Field, $Level, $Message) [pscustomobject]@{ Section = $Section; Field = $Field; Level = $Level; Message = $Message } }
 
@@ -1428,7 +1319,6 @@ function Get-PCSpecAlert($Specs) {
             elseif ($general.UptimeDays -ge $limits.UptimeWarn) { & $new General LastBoot warn ((Tr 'Pas redémarré depuis {0} jours.') -f $days) }
         }
         $release = Get-WindowsRelease $general.Build $general.OSName
-        # A release Repère doesn't know has no End: no alert, Get-PCSpec says so under its build.
         if ($release -and $release.End) {
             $label = $release.Name
             $end = $release.End
@@ -1456,8 +1346,7 @@ function Get-PCSpecAlert($Specs) {
     }
 }
 
-# The sections, in the order shown, with their fields: each a property and its label, in this run's language (the
-# keys are the ids, the same in every language).
+# In the order shown.
 $script:SpecsSections = [ordered]@{
     General   = @{ Title = Tr 'Général';    Fields = [ordered]@{ ComputerName = Tr "Nom d'ordinateur"; LoggedOnUser = Tr 'Utilisateur connecté'; LastBoot = Tr 'Dernier démarrage'; Manufacturer = Tr 'Fabricant'; Model = Tr 'Modèle'; SerialNumber = Tr 'Numéro de série'; OSName = Tr "Système d'exploitation"; BuildNumber = Tr 'Numéro de build'; OSType = Tr "Type d'OS"; Bios = 'BIOS (version / date)'; SKU = Tr 'SKU système' } }
     Network   = @{ Title = Tr 'Réseau';     Fields = [ordered]@{ IPAddress = Tr 'Adresse IP'; VirtualIPAddress = Tr 'Cartes virtuelles'; DNS = Tr 'Serveurs DNS'; LinkType = Tr 'Type de lien'; Adapter = Tr 'Carte réseau'; MAC = Tr 'Adresse MAC'; FQDN = 'FQDN'; Domain = Tr 'Domaine' } }
@@ -1470,8 +1359,7 @@ $script:SpecsSections = [ordered]@{
     Software  = @{ Title = Tr 'Logiciels';  Fields = [ordered]@{ Count = Tr 'Logiciels installés'; List = Tr 'Liste' } }
 }
 
-# The fields shown only when they have a value, in the window and in the report: what a computer doesn't always say
-# (the processor's maker when its model names it, the memory's maker and part number when SMBIOS has none).
+# Shown only when they have a value.
 $script:SpecsOptionalFields = @{
     Network   = 'VirtualIPAddress'
     Processor = 'Vendor', 'Extra'
@@ -1479,20 +1367,16 @@ $script:SpecsOptionalFields = @{
 }
 
 function Get-PCSpecLabel([string]$Section, [string]$Field, [bool]$Sccm) {
-    # A field's label: SpecsSections', except the user an SCCM inventory names, who was signed in when it was made.
+    # The user an SCCM inventory names was signed in when it was made.
     if ($Sccm -and $Section -eq 'General' -and $Field -eq 'LoggedOnUser') { return Tr 'Dernier utilisateur' }
     $script:SpecsSections[$Section].Fields[$Field]
 }
 
 function Format-PCSpecReport($Specs, [string]$Section) {
-    # The specs as text, to copy or export, with the sections the window shows, in its order (Test-PCSpecSectionShown).
-    # -Section: only that section (General, Network…).
     $text = [System.Text.StringBuilder]::new()
     $name = if ($Specs.General -and $Specs.General.ComputerName) { $Specs.General.ComputerName } else { $Specs.Query }
     $sccm = (Get-PCSpecSource $Specs) -eq 'SCCM'
     if ($sccm) {
-        # From SCCM: its inventory's date first (or why there's none), then when Repère read it, whether the record may
-        # be another computer's, and what that inventory doesn't have.
         $read = Format-TextDate $Specs.Timestamp
         if ($Specs.ScanDate) { $null = $text.AppendLine(((Tr 'Caractéristiques de {0} — inventaire SCCM du {1}, lu le {2}') -f $name, (Format-TextDate $Specs.ScanDate -Day), $read)) }
         else {
@@ -1507,8 +1391,8 @@ function Format-PCSpecReport($Specs, [string]$Section) {
     }
     else { $null = $text.AppendLine(((Tr 'Caractéristiques de {0} — {1}') -f $name, (Format-TextDate $Specs.Timestamp))) }
     $keys = if ($Section) { @($Section) } else { @($script:SpecsSections.Keys) }
-    # « Label : value », with no padding to line the values up: pasted where the font is proportional (Teams, Outlook,
-    # a ticket), padded columns no longer line up (#315). A value on several lines starts under its label, indented.
+    # No padding to line the values up: pasted where the font is proportional (Teams, Outlook, a ticket), padded columns
+    # no longer line up (#315).
     $mobile = if ($Specs.General) { $Specs.General.Mobile }
     foreach ($key in $keys) {
         $data = $Specs.$key
@@ -1532,7 +1416,6 @@ function Format-PCSpecReport($Specs, [string]$Section) {
     }
     if (-not $Section -and $Specs.Errors.Count) {
         $null = $text.AppendLine().AppendLine((Tr '[Erreurs]'))
-        # Each under its section's key (General…), or Connexion, which is also a key.
         foreach ($entry in $Specs.Errors.GetEnumerator()) {
             $null = $text.AppendLine('  ' + ((Tr '{0} : {1}') -f $(if ($entry.Key -eq 'Connexion') { Tr 'Connexion' } else { $entry.Key }), $entry.Value))
         }
@@ -1540,7 +1423,6 @@ function Format-PCSpecReport($Specs, [string]$Section) {
     $text.ToString()
 }
 
-# Run on its own (not dot-sourced): reads the computer given.
 if ($MyInvocation.InvocationName -ne '.') {
     $specs = Get-PCSpec -ComputerName $ComputerName -TimeoutSeconds $TimeoutSeconds
     if ($AsText) { Format-PCSpecReport $specs } else { $specs }

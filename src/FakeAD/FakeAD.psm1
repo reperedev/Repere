@@ -1,9 +1,6 @@
-﻿# Fake AD used when this computer isn't joined to a domain (or with -FakeAD), so Repère can be
-# tried out and tested without a real Active Directory. Provides the AD cmdlets Repère uses. Changes
-# (descriptions, deletions) only last until the app closes.
-#
-# Repère searches in background runspaces, each importing this module: the computers are kept once per process
-# (New-FakeADStore), so every runspace sees the same AD and the changes made from the window.
+﻿# Fake AD, for trying and testing Repère without a domain (a computer that isn't joined to one, or -FakeAD). The objects
+# are kept once per process (New-FakeADStore), so every background runspace sees the same AD and the changes made from
+# the window, which last until the app closes.
 #
 # For the UI tests:
 # - $env:REPERE_FAKEAD_LOG: a file path; each call is appended to it as a JSON line (Command and its parameters).
@@ -13,7 +10,6 @@
 #   Several, separated by semicolons.
 # - $env:REPERE_FAKEAD_SLOW: domain=milliseconds pairs separated by semicolons, e.g. nord.demo.local=3000; every call
 #   to that domain takes that long, like a slow DC.
-#
 # - $env:REPERE_FAKEAD_SPECS_DELAY: milliseconds; each CIM query of the Caractéristiques window takes that long, like
 #   a computer slow to answer.
 # - $env:REPERE_FAKEAD_QUSER_HANG: a computer's DNS name; quser on it doesn't answer for 2 minutes.
@@ -49,8 +45,7 @@ class ADServerDownException : System.Exception {
 }
 
 function New-FakeCimError([string]$Message, [int64]$Code) {
-    # A CimException as CIM gives one: its message, and its code (an HRESULT) in its error data, as error_Code and
-    # MessageId.
+    # As CIM gives one: its code (an HRESULT) in its error data, as error_Code and MessageId.
     $data = CimCmdlets\New-CimInstance -ClassName MSFT_WmiError -Namespace root/cimv2 -ClientOnly -Property @{
         error_Code = [uint32]$Code; Message = $Message; MessageID = 'HRESULT 0x{0:x8}' -f $Code; CIMStatusCode = [uint32]1
     }
@@ -58,7 +53,7 @@ function New-FakeCimError([string]$Message, [int64]$Code) {
 }
 
 function New-FakeRemotingError([string]$Message, [int]$Code) {
-    # PowerShell's remoting error, with WinRM's code (5: access denied).
+    # With WinRM's code (5: access denied).
     $failure = [System.Management.Automation.Remoting.PSRemotingTransportException]::new($Message)
     $failure.ErrorCode = $Code
     $failure
@@ -73,9 +68,8 @@ $script:Domains = [ordered]@{
     'nord.demo.local' = 'DC=nord,DC=demo,DC=local'
 }
 $script:DefaultDomain = 'demo.local'
-# Each domain's SID: its objects' SIDs start with it (Get-ADDomain's DomainSID).
 $script:DomainSids = @{ 'demo.local' = 'S-1-5-21-1111-2222-3333'; 'nord.demo.local' = 'S-1-5-21-4444-5555-6666' }
-# The forest's configuration partition, where its Recycle Bin and its objects' lifetimes are kept.
+# Where the forest's Recycle Bin and its objects' lifetimes are kept.
 $script:ConfigurationDN = 'CN=Configuration,DC=demo,DC=local'
 
 # What each Get-AD… cmdlet returns of an object without -Properties: its default property set, as the module's
@@ -104,7 +98,7 @@ $script:FakeADAliases = @{
 }
 
 function New-FakeADGuid([string]$Seed) {
-    # An objectGUID that's the same at each start, from what names the object.
+    # The same at each start.
     [guid]::new([System.Security.Cryptography.MD5]::HashData([System.Text.Encoding]::UTF8.GetBytes($Seed)))
 }
 
@@ -143,8 +137,7 @@ $script:OnlineHosts = @{
 }
 
 function New-FakeADStore {
-    # The computers and the objects they hold, in a synchronized hashtable. LogLock: one log line at a time.
-    # Last logons are relative to today so the data never looks frozen in time. $null = never logged on.
+    # LogLock: one log line at a time. Last logons are relative to today, so the data never looks frozen in time.
     $today = (Get-Date).Date
     $computers = @(
         [pscustomobject]@{ Name = 'ORD-01'; Description = "Bureau d'accueil";          Enabled = $true;  LastLogonDate = $today.AddDays(-1) + [timespan]'08:15';   DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
@@ -166,7 +159,6 @@ function New-FakeADStore {
         [pscustomobject]@{ Name = 'NRD-02'; Description = 'Portable Julie Bertrand';   Enabled = $false; LastLogonDate = $null;                                    DistinguishedName = 'CN=NRD-02,OU=Postes,DC=nord,DC=demo,DC=local' }
     )
 
-    # Extra computers for large results: some without a description, disabled, never logged on, or in an Communs OU.
     $extraCount = 0
     if ([int]::TryParse("$env:REPERE_FAKEAD_EXTRA_COMPUTERS", [ref]$extraCount) -and $extraCount -gt 0) {
         $places = 'Accueil', 'Bureau', 'Salle de réunion', 'Laboratoire', 'Poste vendeur', 'Kiosque'
@@ -232,12 +224,9 @@ function New-FakeADStore {
         }
     }
 
-    # DNS names (<name>.<domain>), as AD returns them by default, and the address the fake DNS gives each: 10.0.1.x in
-    # demo.local, 10.0.2.x in nord. ORD-03 never logged on, so it has neither: the remote actions then use its name,
-    # which the DNS doesn't know. The extra computers (PC-001…) are in 10.1.x.x, each its own: they don't take the
-    # sample computers' addresses, which the IP search's checks look for.
-    # Each computer's identity too, as Get-ADComputer returns it by default: its class, objectGUID and SID (its domain's,
-    # RIDs from 2001), and no UPN, as a computer has none unless someone sets one.
+    # The address the fake DNS gives each: 10.0.1.x in demo.local, 10.0.2.x in nord. ORD-03 never logged on, so it has
+    # neither a DNS name nor an address. The extra computers are in 10.1.x.x: they don't take the sample computers'
+    # addresses, which the IP search's checks look for. No UPN, as a computer has none unless someone sets one.
     $number = 0
     $extra = 0
     foreach ($computer in $computers) {
@@ -254,9 +243,8 @@ function New-FakeADStore {
         $computer | Add-Member IPAddress $(if ($hasDns) { $address })
     }
 
-    # The Windows version AD keeps for each computer (operatingSystem, operatingSystemVersion), for the Système column:
-    # current and old Windows 11, Windows 10 past its end of support, an unknown build and a server. Computers that never
-    # logged on have none. ORD-01 and ORD-04 match their Caractéristiques.
+    # For the Système column: current and old Windows 11, Windows 10 past its end of support, an unknown build and a
+    # server. Computers that never logged on have none. ORD-01 and ORD-04 match their Caractéristiques.
     $systems = @{
         'ORD-01' = 'Windows 11 Professionnel', '10.0 (26200)'; 'ORD-02' = 'Windows 11 Professionnel', '10.0 (26100)'
         'ORD-04' = 'Windows 10 Professionnel', '10.0 (19045)'; 'ORD-05' = 'Windows 10 Entreprise', '10.0 (19045)'
@@ -284,9 +272,8 @@ function New-FakeADStore {
         $computer | Add-Member lastLogonTimestamp $(if ($computer.LastLogonDate) { [int64]$computer.LastLogonDate.ToFileTimeUtc() })
         $computer | Add-Member whenCreated $(if ($computer.Name -eq 'ORD-03') { $today.AddDays(-5) } else { $today.AddYears(-2) })
     }
-    # What a computer's Propriétés shows besides: when its account's password was last set (a computer on the domain
-    # changes it every 30 days, so one off for long has an old one: 12 days before its last logon, or when it joined),
-    # when it last changed, who manages ORD-01, and where ORD-01 and ORD-02 are (location).
+    # A computer on the domain changes its password every 30 days, so one off for long has an old one: 12 days before
+    # its last logon, or when it joined.
     foreach ($computer in $computers) {
         $computer | Add-Member Location $(switch ($computer.DistinguishedName) { 'CN=ORD-01,OU=Postes,DC=demo,DC=local' { 'Bâtiment A, accueil' } 'CN=ORD-02,OU=Postes,DC=demo,DC=local' { 'Bâtiment A, bureau 204' } })
         $computer | Add-Member PasswordLastSet $(if ($computer.LastLogonDate) { $computer.LastLogonDate.Date.AddDays(-12) + [timespan]'07:45' } else { $computer.whenCreated })
@@ -516,9 +503,8 @@ function New-FakeADStore {
             isCriticalSystemObject = $_.Rid -lt 1000; adminCount = $_.AdminCount
         }
     }
-    # The computers' scheduled tasks (by computer and name), where WinRM runs (ord-01 has it, ord-04 doesn't until
-    # PowerShell à distance turns it on), and the firewall rules PowerShell à distance added (by computer, their names).
-    # The users deleted (Deleted: as CN=Deleted Objects has them), and whether the forest's Recycle Bin is on.
+    # WinRM: the computers where it runs. WinRMRules: the firewall rules PowerShell à distance added, by computer.
+    # Deleted: what CN=Deleted Objects has.
     [hashtable]::Synchronized(@{ Computers = $computers; ChildObjects = $childObjects; Groups = @($groups); Users = @($users); LogLock = [object]::new()
                                  Tasks = [hashtable]::Synchronized(@{}); WinRM = [hashtable]::Synchronized(@{ 'ord-01.demo.local' = $true }); WinRMRules = [hashtable]::Synchronized(@{})
                                  Deleted = @(); RecycleBin = $env:REPERE_FAKEAD_RECYCLE_BIN -ne 'off' })
@@ -538,11 +524,9 @@ finally {
 }
 
 function ConvertFrom-FakeADFilter {
-    # Parses the filters Repère builds, like a real AD would: clauses  Attribute -like|-eq '...'  (Enabled -eq 'True'
-    # or 'False' too),  Attribute -lt|-le|-gt|-ge <number>  (lastLogonTimestamp) and  whenCreated -lt $Variable  (a
-    # date, read from $SessionState, the caller's, as AD reads a variable where it's called), combined with -and, -or,
-    # -not and parentheses, with '' for a quote inside a value. Returns a tree that Test-FakeADFilter evaluates; anything
-    # else fails like a real AD parse error. * alone matches every object ($null).
+    # Only what Repère builds: anything else fails like a real AD parse error. A variable (whenCreated -lt $Variable) is
+    # read from $SessionState, the caller's, as AD reads it where it's called. Returns a tree that Test-FakeADFilter
+    # evaluates, $null for *.
     param([string]$Filter, [System.Management.Automation.SessionState]$SessionState)
 
     if ($Filter.Trim() -eq '*') { return $null }
@@ -627,7 +611,7 @@ function Test-FakeADLike {
 }
 
 function Test-FakeADFilter($Tree, $Object) {
-    # Whether an object matches a parsed filter. Like AD, a clause on an attribute that isn't set is false.
+    # Like AD, a clause on an attribute that isn't set is false.
     switch ($Tree.Kind) {
         'and' { return (Test-FakeADFilter $Tree.Left $Object) -and (Test-FakeADFilter $Tree.Right $Object) }
         'or' { return (Test-FakeADFilter $Tree.Left $Object) -or (Test-FakeADFilter $Tree.Right $Object) }
@@ -635,7 +619,6 @@ function Test-FakeADFilter($Tree, $Object) {
     }
     $value = $Object.($Tree.Attribute)
     if ($Tree.Operator -notin '-like', '-eq' -and $null -ne $value) {
-        # A number (lastLogonTimestamp), or a date (whenCreated).
         $value = if ($Tree.Value -is [datetime]) { [datetime]$value } else { [int64]$value }
     }
     switch ($Tree.Operator) {
@@ -649,7 +632,7 @@ function Test-FakeADFilter($Tree, $Object) {
 }
 
 function Select-FakeADObject {
-    # The objects that match a filter. $SessionState: the caller's, for the variables a filter names.
+    # $SessionState: the caller's, for the variables a filter names.
     param([object[]]$InputObject, [string]$Filter, [System.Management.Automation.SessionState]$SessionState)
 
     $tree = ConvertFrom-FakeADFilter $Filter $SessionState
@@ -677,8 +660,7 @@ function Write-FakeADLog([hashtable]$Entry) {
 }
 
 function Resolve-FakeADDomain([string]$Server) {
-    # The domain a command goes to: -Server (a domain, or one of its DCs: dc1.demo.local, its PDC, dc2 or dc3), or the
-    # user's domain. Returns its DN.
+    # -Server: a domain, or one of its DCs (dc1, its PDC, dc2 or dc3). Returns the domain's DN.
     if (-not $Server) { $Server = $script:DefaultDomain }
     $Server = $Server -replace ':3268$', ''
     # A DC's name (dc1.demo.local, the PDC) takes that DC down alone: its domain itself, and its other DCs, still answer.
@@ -696,8 +678,7 @@ function Resolve-FakeADDomain([string]$Server) {
 }
 
 function Test-FakeADInDomain([string]$DistinguishedName, [string]$DomainDN) {
-    # Whether an object belongs to this domain: demo.local's DN ends nord's DNs too, so the domain is the
-    # longest DN that ends the object's DN.
+    # demo.local's DN ends nord's DNs too, so the domain is the longest DN that ends the object's.
     $owner = $script:Domains.Values |
         Where-Object { $DistinguishedName.EndsWith(",$_", [System.StringComparison]::OrdinalIgnoreCase) } |
         Sort-Object Length -Descending |
@@ -706,17 +687,15 @@ function Test-FakeADInDomain([string]$DistinguishedName, [string]$DomainDN) {
 }
 
 function Find-FakeADComputer([string]$Identity, [string]$DomainDN) {
-    # Repère passes the DN as -Identity. A computer of another domain isn't found, as in the real AD.
+    # A computer of another domain isn't found, as in the real AD.
     $computer = $script:Store.Computers | Where-Object { $_.DistinguishedName -eq $Identity -and (Test-FakeADInDomain $_.DistinguishedName $DomainDN) }
     if (-not $computer) { throw "Cannot find an object with identity: '$Identity' under: '$DomainDN'." }
     $computer
 }
 
 function Add-FakeADMembership($Copy, [string]$DomainDN, [int]$PrimaryRid) {
-    # What Groupes… reads, added to a copy of a computer, user or group: its direct groups (MemberOf: those of the domain
-    # asked, as a DC that isn't a global catalog knows them), its primary group (a computer's own RID, 513 for users),
-    # and the SIDs of every security group it belongs to, nested ones included (tokenGroups: global and universal groups
-    # of any domain, domain local ones of its own).
+    # MemberOf: the direct groups of the domain asked, as a DC that isn't a global catalog knows them. tokenGroups:
+    # every security group it belongs to, nested ones included, but the domain local ones of other domains.
     $direct = @($script:Store.Groups | Where-Object { $_.Members -contains $Copy.DistinguishedName -and (Test-FakeADInDomain $_.DistinguishedName $DomainDN) })
     $primary = $script:Store.Groups | Where-Object { $_.SID -like "*-$PrimaryRid" -and (Test-FakeADInDomain $_.DistinguishedName $DomainDN) }
     $counts = { param($group) $group.GroupCategory -eq 'Security' -and ($group.GroupScope -ne 'DomainLocal' -or (Test-FakeADInDomain $group.DistinguishedName $DomainDN)) }
@@ -735,16 +714,14 @@ function Add-FakeADMembership($Copy, [string]$DomainDN, [int]$PrimaryRid) {
 }
 
 function Test-FakeADAsked([string[]]$Properties, [string[]]$Names) {
-    # Whether -Properties asks for one of these: by name, or with *. What's costly to work out (a search's memberships)
-    # is only for those that ask.
+    # By name, or with *. What's costly to work out (a search's memberships) is only for those that ask.
     [bool]@($Properties | Where-Object { $_ -eq '*' -or $Names -contains $_ }).Count
 }
 
 function Select-FakeADProperty {
-    # An object as a Get-AD… cmdlet returns it, at the end, from a copy with everything the fake knows of it: the cmdlet's
-    # default properties ($DefaultProperties[$Kind]), $null for one it hasn't, then those -Properties names, each under
-    # the name asked when the fake keeps it under another ($FakeADAliases), $null for one it hasn't. * adds every
-    # property it has but the constructed ones, which come only by name. Never the fake's own ($FakeOnlyProperties).
+    # As a Get-AD… cmdlet returns it: its default properties ($DefaultProperties[$Kind]), then those asked for, each
+    # under the name asked ($FakeADAliases), $null for one the object hasn't. * adds every property but the constructed
+    # ones, which come only by name. Never the fake's own ($FakeOnlyProperties).
     param(
         [Parameter(ValueFromPipeline)]$InputObject,
         [Parameter(Mandatory, Position = 0)][string]$Kind,
@@ -789,8 +766,7 @@ function Select-FakeADProperty {
 }
 
 function Assert-FakeADBaseSearch([string[]]$Properties) {
-    # tokenGroups asked for in a search (a filter) rather than of one object by its DN: AD computes it only for one
-    # object, and refuses the search, as it did on a real domain.
+    # AD computes tokenGroups for one object only, and refuses a search that asks for it.
     if ($Properties -contains 'tokenGroups') { throw 'The requested search operation is only supported for base searches' }
 }
 
@@ -850,7 +826,7 @@ function Remove-FakeADUser([string]$Identity, [string]$DomainDN, [switch]$Recurs
     $copy | Add-Member isDeleted $true -Force
     $copy | Add-Member lastKnownParent $parent -Force
     if (-not $script:Store.RecycleBin) { $copy | Add-Member isRecycled $true -Force }
-    # What a restore puts back (Restore-ADObject), kept out of sight: the user, its groups and its reports.
+    # What Restore-ADObject puts back.
     $copy | Add-Member FakeSaved @{ User = $user; Groups = @($groups | ForEach-Object DistinguishedName); Reports = @($reports | ForEach-Object DistinguishedName) } -Force
     foreach ($group in $groups) { $group.Members = @($group.Members | Where-Object { $_ -ne $dn }) }
     foreach ($report in $reports) { $report.Manager = $null }
@@ -861,17 +837,13 @@ function Remove-FakeADUser([string]$Identity, [string]$DomainDN, [switch]$Recurs
 }
 
 function Find-FakeADDeleted([string]$Identity, [string]$DomainDN) {
-    # A deleted object, by its objectGUID or its DN in CN=Deleted Objects (-IncludeDeletedObjects).
+    # By its objectGUID or its DN in CN=Deleted Objects.
     $script:Store.Deleted | Where-Object { ("$($_.ObjectGUID)" -eq $Identity -or $_.DistinguishedName -eq $Identity) -and (Test-FakeADInDomain $_.DistinguishedName $DomainDN) }
 }
 
 function Test-FakeLdapUser($User, [string]$Filter) {
-    # The LDAP filters the Utilisateurs page builds: (&(objectCategory=person)(objectClass=user)…) with (anr=…),
-    # (lockoutTime>=1), (userAccountControl:1.2.840.113556.1.4.803:=2) for disabled accounts, (description=*…*), and
-    # (distinguishedName=…) for one user opened from a group's members, and an OR of logins, UPNs, emails and names
-    # (Liste d'identifiants), and (!(memberOf=<group DN>)) for the accounts not in a group (Ajouter des membres…).
-    # anr matches the start of the first name, last name, display name or login, or of « first last »: not the email,
-    # which a real DC's default ANR attributes leave out (mail and userPrincipalName are searched for themselves).
+    # The filters the Utilisateurs page builds, and nothing else. anr matches the start of the first name, last name,
+    # display name or login, or of « first last »: not the email, which a real DC's default ANR attributes leave out.
     # An OR inside the AND: whether one of its clauses matches, then taken out of it; a NOT: whether it doesn't.
     foreach ($inner in [regex]::Matches($Filter, '\(\|(?:\([^()]+\))+\)')) {
         if (-not @([regex]::Matches($inner.Value, '\([^()|]+\)') | Where-Object { Test-FakeLdapUser $User $_.Value }).Count) { return $false }
@@ -918,14 +890,12 @@ function Find-FakeADUser([string]$Identity, [string]$DomainDN) {
 }
 
 function Add-FakeADUserComputed($Copy, [string[]]$Properties) {
-    # What AD computes or links for a user, added to its copy: userAccountControl (from Enabled and whether the
-    # password expires), directReports (the users whose manager it is, a back link: with -Properties * or by name),
-    # msDS-ReplAttributeMetaData when asked for (constructed: only by name), with when userAccountControl last changed,
-    # and msDS-ResultantPSO when asked for (constructed too): the fine-grained password policy that applies to it, if any
-    # ($FakeResultantPso). A real DC sends each metadata value as XML ending with a NUL character, which readers strip.
+    # What AD computes or links: directReports is a back link; msDS-ReplAttributeMetaData and msDS-ResultantPSO are
+    # constructed, so they come only by name. A real DC sends each metadata value as XML ending with a NUL character,
+    # which readers strip.
     $uac = 0x200 -bor $(if (-not $Copy.Enabled) { 0x2 } else { 0 }) -bor $(if ($Copy.PasswordNeverExpires) { 0x10000 } else { 0 })
     $Copy | Add-Member userAccountControl $uac -Force
-    # Its primary group: Utilisateurs du domaine (513) for every user here, as -Properties * shows it on a real DC.
+    # Utilisateurs du domaine (513) for every user here.
     if (-not $Copy.PSObject.Properties['PrimaryGroupID']) { $Copy | Add-Member PrimaryGroupID 513 }
     if ($Properties -contains '*' -or $Properties -contains 'directReports') {
         $dn = $Copy.DistinguishedName
@@ -943,7 +913,6 @@ function Add-FakeADUserComputed($Copy, [string[]]$Properties) {
 }
 
 function Get-ADUser {
-    # A search with -LDAPFilter, or one user by its DN (-Identity).
     [CmdletBinding(DefaultParameterSetName = 'Filter')]
     param(
         [Parameter(Mandatory, ParameterSetName = 'Filter')]
@@ -952,7 +921,7 @@ function Get-ADUser {
         [Parameter(Mandatory, ParameterSetName = 'Identity')]
         [string]$Identity,
 
-        # A search's results at most, as AD stops sending them (logged, for the tests that check a search is bounded).
+        # Logged, for the tests that check a search is bounded.
         [Parameter(ParameterSetName = 'Filter')]
         [int]$ResultSetSize = [int]::MaxValue,
 
@@ -963,8 +932,6 @@ function Get-ADUser {
     Write-FakeADLog @{ Command = 'Get-ADUser'; LDAPFilter = $LDAPFilter; Identity = $Identity; Server = $Server
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }) }
     $domainDN = Resolve-FakeADDomain $Server
-    # Its default properties and those asked for (Select-FakeADProperty): tokenGroups and the other constructed ones only
-    # by name, as the real cmdlet's.
     if ($Identity) {
         $user = Find-FakeADUser $Identity $domainDN
         if ($Properties -contains 'tokenGroups' -and $user.DenyTokenGroups) { throw [ADException]::new('Insufficient access rights to perform the operation', 8344) }
@@ -1027,11 +994,9 @@ $script:FakeUserAttributes = @{
 }
 
 function Set-ADUser {
-    # « Must change the password at next logon » (pwdLastSet to 0, which AD shows as an expiry of 0), refused as AD does
-    # for a password that never expires; and the attributes of $FakeUserAttributes, -Replace'd or -Clear'ed. Like AD's
-    # one LDAP modify, written whole or not at all: refused for a user the current one can't change (DenyWrite), an
-    # attribute it has no right on (the user's DenyAttributes), a value longer than AD takes, or a manager that isn't a
-    # user.
+    # Like AD's one LDAP modify, written whole or not at all. Refused: a user the current one can't change (DenyWrite),
+    # an attribute it has no right on (DenyAttributes), a value longer than AD takes, a manager that isn't a user, and
+    # ChangePasswordAtLogon for a password that never expires.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -1086,7 +1051,6 @@ function Get-ADForest {
 }
 
 function Get-ADDomain {
-    # Only what Repère reads: the domain's DN, its default computers container, its PDC and its SID.
     [CmdletBinding()]
     param(
         [string]$Server
@@ -1100,8 +1064,6 @@ function Get-ADDomain {
 }
 
 function Get-ADComputer {
-    # A search with -Filter, one with -LDAPFilter (the computers a selection names by DN, or Ajouter des membres…'s,
-    # by the start of their name and not in the group: Test-FakeLdapMember), or one computer by its DN (-Identity).
     [CmdletBinding(DefaultParameterSetName = 'Filter')]
     param(
         [Parameter(Mandatory, ParameterSetName = 'Filter')]
@@ -1113,16 +1075,14 @@ function Get-ADComputer {
         [Parameter(Mandatory, ParameterSetName = 'Identity')]
         [string]$Identity,
 
-        # Searches this OU and everything under it instead of the whole domain.
         [Parameter(ParameterSetName = 'Filter')]
         [string]$SearchBase,
 
-        # A search's results at most (logged, for the tests that check a search is bounded).
+        # Logged, for the tests that check a search is bounded.
         [Parameter(ParameterSetName = 'Filter')]
         [Parameter(ParameterSetName = 'LDAPFilter')]
         [int]$ResultSetSize = [int]::MaxValue,
 
-        # Its default properties and these (Select-FakeADProperty).
         [string[]]$Properties,
 
         [string]$Server
@@ -1132,13 +1092,10 @@ function Get-ADComputer {
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }) }
     $domainDN = Resolve-FakeADDomain $Server
     if ($Identity) {
-        # A copy, with what Groupes… reads: its direct groups (MemberOf), its primary group, and the SIDs of every
-        # security group it belongs to, nested ones included (tokenGroups, by name only).
         $computer = Find-FakeADComputer $Identity $domainDN
         return Add-FakeADMembership ($computer | Select-Object *) $domainDN $computer.PrimaryGroupID | Select-FakeADProperty Computer $Properties
     }
     Assert-FakeADBaseSearch $Properties
-    # A search's: its memberships only for -Properties MemberOf, PrimaryGroup or *.
     $membership = Test-FakeADAsked $Properties 'MemberOf', 'PrimaryGroup'
     $copy = { process { if ($membership) { Add-FakeADMembership ($_ | Select-Object *) $domainDN $_.PrimaryGroupID } else { $_ } } }
     if ($LDAPFilter) {
@@ -1163,7 +1120,6 @@ function Get-ADOrganizationalUnit {
         [Parameter(Mandatory)]
         [string]$Filter,
 
-        # Its default properties and these (Select-FakeADProperty).
         [string[]]$Properties,
 
         [string]$Server
@@ -1176,15 +1132,10 @@ function Get-ADOrganizationalUnit {
 }
 
 function Test-FakeLdapMember($Object, [string]$Filter, [string]$DomainDN, [switch]$GlobalCatalog) {
-    # The LDAP filters of a group's Propriétés: (memberOf=<group DN>) for its members, (primaryGroupID=<RID>) for the
-    # accounts whose primary group it is (513 for users, a computer's own: 515 for most), (primaryGroupID=*) for those
-    # that have one, (objectClass=user) (users and computers) for Sans membres, and (anr=…), the start of a name or login.
-    # A member searched by the start of its name: (name=jul*), and the same for sAMAccountName, displayName, givenName and
-    # sn, in an OR. An OR of (distinguishedName=…): the objects a selection names (Retirer d'un groupe…).
-    # memberOf is known where the group's member list is: a DC of its domain, or the global catalog for a universal one.
-    # A filter that starts with (| matches when any of its clauses does: (|(primaryGroupID=516)(primaryGroupID=521)), a
-    # domain's controllers. Otherwise all of them must, a (!(…)) must not match (Sans membres: the accounts whose
-    # primary group isn't a usual one), and a (|(…)(…)) must, by any of its clauses (a member's name searched).
+    # The LDAP filters of a group's Propriétés and of the selection's groups, and nothing else. memberOf is known where
+    # the group's member list is: a DC of its domain, or the global catalog for a universal one. A filter that starts
+    # with (| matches when any of its clauses does; otherwise all of them must, a (!(…)) inside must not, and a
+    # (|(…)(…)) inside must.
     $any = $Filter.StartsWith('(|')
     if (-not $any) {
         foreach ($inner in [regex]::Matches($Filter, '\(!(\([^()]+\))\)')) {
@@ -1232,10 +1183,7 @@ function Test-FakeLdapMember($Object, [string]$Filter, [string]$DomainDN, [switc
 }
 
 function Get-ADObject {
-    # Only what Repère asks for: one object by -Identity, the objects directly under a computer, the BitLocker recovery
-    # information an ID finds, or the users, computers and groups an -LDAPFilter finds (a group's members), -ResultSetSize
-    # at most: in the domain asked, or in the whole
-    # forest from the global catalog (-Server <dc>:3268, -SearchBase ''). -Properties: as the real cmdlet's.
+    # Only what Repère asks for. -Server <dc>:3268 with -SearchBase '': the whole forest, from the global catalog.
     [CmdletBinding()]
     param(
         [string]$Identity,
@@ -1245,7 +1193,6 @@ function Get-ADObject {
         [string]$SearchScope,
         [string[]]$Properties,
         [int]$ResultSetSize = [int]::MaxValue,
-        # Deleted objects too (CN=Deleted Objects), as the Show Deleted control makes AD return them.
         [switch]$IncludeDeletedObjects,
         [string]$Server
     )
@@ -1253,9 +1200,6 @@ function Get-ADObject {
     Write-FakeADLog @{ Command = 'Get-ADObject'; Identity = $Identity; Filter = $Filter; LDAPFilter = $LDAPFilter; SearchBase = $SearchBase; SearchScope = $SearchScope
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }); IncludeDeletedObjects = [bool]$IncludeDeletedObjects; Server = $Server }
     $domainDN = Resolve-FakeADDomain $Server
-    # Every object found is returned with the cmdlet's default properties and those asked for (Select-FakeADProperty).
-    # A user, computer or group, from a copy with what -Properties may ask of it besides what the fake keeps: a user's
-    # primaryGroupID (always 513 here), and its direct groups (MemberOf, as the domain asked knows them) when asked for.
     $memberOf = Test-FakeADAsked $Properties 'MemberOf'
     $complete = {
         process {
@@ -1282,14 +1226,13 @@ function Get-ADObject {
     $globalCatalog = $Server -match ':3268$'
     if (-not $Identity) { Assert-FakeADBaseSearch $Properties }
     if ($LDAPFilter -match '^\(&\(objectClass=msFVE-RecoveryInformation\)\(name=\*\{([0-9A-F-]+)\*\)\)$') {
-        # ID de clé BitLocker: the recovery information of the domain asked whose name holds {<the ID's start>.
+        # ID de clé BitLocker: the name holds {<the ID's start>.
         $id = $Matches[1]
         return $script:Store.ChildObjects | Where-Object {
             $_.ObjectClass -eq 'msFVE-RecoveryInformation' -and $_.Name -like "*{$id*" -and (Test-FakeADInDomain $_.DistinguishedName $domainDN)
         } | Select-Object -First $ResultSetSize | Select-FakeADProperty Object $Properties
     }
     if ($LDAPFilter) {
-        # The users, computers and groups, as Test-FakeLdapMember reads them (a user's primary group is 513 there too).
         $objects = @($script:Store.Users) + @($script:Store.Computers) + @($script:Store.Groups)
         return $objects | Where-Object { ($globalCatalog -or (Test-FakeADInDomain $_.DistinguishedName $domainDN)) -and (Test-FakeLdapMember $_ $LDAPFilter $domainDN -GlobalCatalog:$globalCatalog) } |
             Select-Object -First $ResultSetSize | & $complete | Select-FakeADProperty Object $Properties
@@ -1308,7 +1251,6 @@ function Get-ADObject {
 }
 
 function Get-ADRootDSE {
-    # The naming contexts a DC serves: one forest, so one configuration partition.
     [CmdletBinding()]
     param([string]$Server)
 
@@ -1379,8 +1321,7 @@ function Restore-ADObject {
 }
 
 function New-ADUser {
-    # A disabled account with only a name and a login, where -Path says: what tests\Test-RepereAD.ps1 makes for its
-    # deletion's round trip. Shaped as the other users, its values empty.
+    # For the deletion's round trip in tests\Test-RepereAD.ps1: a disabled account with only a name and a login.
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)]
@@ -1410,12 +1351,10 @@ function New-ADUser {
     $user.ProtectedFromAccidentalDeletion = $false; $user.DenyWrite = $false; $user.DenyAttributes = @(); $user.DenyTokenGroups = $false
     $user.badPwdCount = 0; $user.whenCreated = Get-Date; $user.whenChanged = Get-Date; $user.UacChanged = Get-Date
     $script:Store.Users = @($script:Store.Users) + $user
-    # -PassThru: the account with Get-ADUser's default properties, as the real cmdlet returns it.
     if ($PassThru) { $user | Select-FakeADProperty User }
 }
 
 function Set-ADComputer {
-    # The description, and what a computer's Propriétés changes: its physical location and who manages it (a DN).
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -1439,7 +1378,7 @@ function Set-ADComputer {
 }
 
 function Set-ADObject {
-    # A computer's protection from accidental deletion (its Propriétés › Objet).
+    # Only a computer's protection from accidental deletion.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -1471,7 +1410,6 @@ function Enable-ADAccount {
 }
 
 function Find-FakeADAccount([string]$Identity, [string]$DomainDN) {
-    # A computer or a user, by its DN: what Enable-ADAccount and Disable-ADAccount take.
     $user = $script:Store.Users | Where-Object { $_.DistinguishedName -eq $Identity }
     if ($user) { Find-FakeADUser $Identity $DomainDN } else { Find-FakeADComputer $Identity $DomainDN }
 }
@@ -1516,7 +1454,6 @@ function Remove-ADObject {
     Write-FakeADLog @{ Command = 'Remove-ADObject'; Identity = $Identity; Recursive = [bool]$Recursive; Server = $Server }
     $domainDN = Resolve-FakeADDomain $Server
     if (-not $PSCmdlet.ShouldProcess($Identity)) { return }
-    # An object held by a computer (BitLocker recovery information), or a computer.
     $child = $script:Store.ChildObjects | Where-Object { $_.DistinguishedName -eq $Identity -and (Test-FakeADInDomain $_.DistinguishedName $domainDN) }
     if ($child) {
         if ($child.DenyDelete) { throw [System.UnauthorizedAccessException]::new('Access is denied') }
@@ -1534,9 +1471,8 @@ function Remove-ADObject {
 }
 
 function Get-LapsADPassword {
-    # Windows LAPS's own cmdlet: the password in msLAPS-Password, or in msLAPS-EncryptedPassword decrypted when the
-    # user is allowed to (Password and Account are then empty, DecryptionStatus Unauthorized). Nothing for a computer
-    # without a Windows LAPS password.
+    # msLAPS-EncryptedPassword is decrypted only when the user is allowed to: otherwise Password and Account are empty,
+    # and DecryptionStatus is Unauthorized. Nothing for a computer without a Windows LAPS password.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Fake passwords, returned as SecureString like the real cmdlet.')]
     [CmdletBinding()]
     param(
@@ -1579,7 +1515,7 @@ function Get-LapsADPassword {
 }
 
 function Move-ADObject {
-    # Moves a computer (and the objects it holds) to an OU or the default computers container of its domain.
+    # To an OU or its domain's default computers container, with the objects it holds.
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)]
@@ -1605,20 +1541,17 @@ function Move-ADObject {
 }
 
 function Test-FakeOffline([string]$HostName) {
-    # Whether a computer is off for now (REPERE_FAKEAD_OFFLINE).
     $file = $env:REPERE_FAKEAD_OFFLINE
     if (-not $file -or -not (Test-Path -LiteralPath $file)) { return $false }
     @(Get-Content -LiteralPath $file | ForEach-Object { $_.Trim() }) -contains $HostName
 }
 
 function Test-FakeCimDenied([string]$HostName) {
-    # Whether CIM refuses this account on a computer (REPERE_FAKEAD_CIM_DENIED).
     $HostName -and @("$env:REPERE_FAKEAD_CIM_DENIED" -split ';' | ForEach-Object { $_.Trim() }) -contains $HostName
 }
 
 function Test-Connection {
-    # Replaces the real one for the fake computers, which don't exist on the network. Only what Repère uses:
-    # one ping or one TCP port, with -Quiet. Not logged: the online check calls it from parallel runspaces.
+    # Only what Repère uses: one ping or one TCP port. Not logged: the online check calls it from parallel runspaces.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [CmdletBinding()]
     param(
@@ -1635,8 +1568,7 @@ function Test-Connection {
 }
 
 function Test-ComputerPort {
-    # The ports Vérifier en ligne tries together on the fake computers: the first one open, or $null. Only ord-04 has
-    # one (3389). For PowerShell à distance: WinRM (5985) on the computers where it runs (ord-01, and ord-04 once
+    # The first of the ports that's open, or $null. WinRM (5985) on the computers where it runs (ord-01, and ord-04 once
     # Repère turns it on), DCOM (135) on those that answer CIM (ord-01 and ord-04).
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TimeoutMilliseconds', Justification = 'Same parameters as the real one.')]
     param([string]$HostName, [int[]]$Ports, [int]$TimeoutMilliseconds)
@@ -1651,10 +1583,8 @@ function Test-ComputerPort {
 }
 
 function Resolve-DnsName {
-    # The fake DNS: a computer's DNS name gives its address (ord-01 has an IPv6 one too), and with -Type PTR an address
-    # gives the name back, except ord-04's (no PTR record: the IP search then looks up each computer's name). Like the
-    # real one, a name or address it doesn't know is an error. Only what Repère uses: -Name and -Type (-DnsOnly and
-    # -QuickTimeout change nothing here: there's no other way it would find a name).
+    # Only what Repère uses. With -Type PTR, ord-04's address has no record: the IP search then looks up each computer's
+    # name. ord-01 has an IPv6 address too.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'QuickTimeout', Justification = 'Same parameters as the real cmdlet.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DnsOnly', Justification = 'Same parameters as the real cmdlet.')]
     [CmdletBinding()]
@@ -1712,7 +1642,7 @@ function quser {
 }
 
 function ConvertTo-FakeEdidText([string]$Text, [int]$Length = 16) {
-    # A text as WmiMonitorID gives it: its UTF-16 codes, padded with zeros.
+    # As WmiMonitorID gives it: its UTF-16 codes, padded with zeros.
     $codes = [System.Collections.Generic.List[uint16]]::new()
     foreach ($char in $Text.ToCharArray()) { $codes.Add([uint16]$char) }
     while ($codes.Count -lt $Length) { $codes.Add(0) }
@@ -1720,8 +1650,7 @@ function ConvertTo-FakeEdidText([string]$Text, [int]$Length = 16) {
 }
 
 function New-FakeMonitor([string]$Instance, [string]$Maker, [string]$Name, [string]$Code, [string]$Serial, [int]$Width, [int]$Height, [int]$Pixels, [int]$Lines, [int64]$Output, [bool]$Active = $true) {
-    # A monitor's four root\wmi classes, by class name: its EDID, its size in cm, its modes (the preferred one second)
-    # and how it's connected (VideoOutputTechnology).
+    # By class name. Its modes: the preferred one second.
     @{
         WmiMonitorID                         = [pscustomobject]@{
             InstanceName = $Instance; Active = $Active; ManufacturerName = ConvertTo-FakeEdidText $Maker; UserFriendlyName = ConvertTo-FakeEdidText $Name 13
@@ -1740,9 +1669,8 @@ function New-FakeMonitor([string]$Instance, [string]$Maker, [string]$Name, [stri
 }
 
 function New-FakePnPDevice([string]$Name, [string]$DeviceId, [string]$Class, [string]$Revision, [bool]$Present = $true, [string]$DriverVersion = '10.0.26100.1', [string]$DriverProvider = 'Microsoft') {
-    # A device as Win32_PnPEntity gives it: its hardware ids are its DeviceID's first part, with its revision and
-    # without. One no longer connected isn't Present, with error 45. Its driver is what the fake GetDeviceProperties
-    # answers.
+    # Its hardware ids are its DeviceID's first part, with its revision and without. One no longer connected isn't
+    # Present, with error 45.
     $hardware = $DeviceId.Split('\')[0..1] -join '\'
     [pscustomobject]@{
         Name = $Name; DeviceID = $DeviceId; PNPClass = $Class; Present = $Present; ConfigManagerErrorCode = [uint32]$(if ($Present) { 0 } else { 45 })
@@ -1751,7 +1679,6 @@ function New-FakePnPDevice([string]$Name, [string]$DeviceId, [string]$Class, [st
 }
 
 function Join-FakeMonitor($Monitors) {
-    # The monitors' classes, each with every monitor's instance.
     $classes = @{}
     foreach ($class in 'WmiMonitorID', 'WmiMonitorBasicDisplayParams', 'WmiMonitorListedSupportedSourceModes', 'WmiMonitorConnectionParams') {
         $classes[$class] = @($Monitors | ForEach-Object { $_[$class] })
@@ -1915,8 +1842,7 @@ function New-CimSessionOption {
 }
 
 function New-CimSession {
-    # A fake session to a fake computer that answers, which the fake Get-CimInstance reads. The others fail like a
-    # computer that's off or blocks WinRM (and DCOM).
+    # A computer without data fails like one that's off or blocks WinRM (and DCOM).
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Same parameters as the real cmdlet.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OperationTimeoutSec', Justification = 'Same parameters as the real cmdlet.')]
@@ -1937,8 +1863,7 @@ function New-CimSession {
 }
 
 function Test-WSMan {
-    # Whether WinRM answers, for PowerShell à distance once Repère turns it on: on the fake computers where it runs
-    # (ord-01, and ord-04 once turned on). Anything else: the real cmdlet.
+    # Anything but a fake computer: the real cmdlet.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [CmdletBinding()]
     param(
@@ -1952,10 +1877,9 @@ function Test-WSMan {
 }
 
 function Invoke-Command {
-    # Caractéristiques' Logiciels read in one call over WinRM: a fake computer's Uninstall entries, as PCSpecs.ps1's
-    # $UninstallEntryReader returns them, from its fake registry, on the computers where WinRM runs. The others fail like
-    # WinRM, and so do they all with $env:REPERE_FAKEAD_NO_REMOTING (WinRM up, PowerShell's remoting refused). Anything
-    # else: the real cmdlet.
+    # Logiciels read in one call over WinRM: a fake computer's Uninstall entries, as PCSpecs.ps1's $UninstallEntryReader
+    # returns them. $env:REPERE_FAKEAD_NO_REMOTING: WinRM up, PowerShell's remoting refused. Anything else: the real
+    # cmdlet.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [CmdletBinding()]
     param(
@@ -1992,9 +1916,8 @@ function Remove-CimSession {
 }
 
 function Get-CimInstance {
-    # Reads a fake computer's classes through a fake session. Filter: one  Property = value  or  Property LIKE 'text%'
-    # clause. Property is accepted, and every property given all the same. A class given as text fails with that text
-    # (access denied, not supported). Without a fake session, the real cmdlet.
+    # Filter: one Property = value or Property LIKE 'text%' clause. -Property is accepted, and every property given all
+    # the same. A class given as text fails with that text. Without a fake session, the real cmdlet.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [CmdletBinding()]
     param(
@@ -2031,9 +1954,8 @@ function Get-CimInstance {
 }
 
 function Invoke-CimMethod {
-    # GetOwner, on a fake process: its owner as Domain and User. StdRegProv's EnumKey, EnumValues, GetStringValue and
-    # GetDWORDValue, on a fake computer's registry through a fake session: ReturnValue 2 when the key or the value
-    # doesn't exist, as the real one answers.
+    # GetOwner, on a fake process; StdRegProv's methods, on a fake computer's registry: ReturnValue 2 when the key or
+    # the value doesn't exist, as the real one answers.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Namespace', Justification = 'Same parameters as the real cmdlet.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OperationTimeoutSec', Justification = 'Same parameters as the real cmdlet.')]
@@ -2085,8 +2007,6 @@ function Invoke-CimMethod {
             default { throw "Method not supported: $MethodName" }
         }
     }
-    # GetDeviceProperties, on a fake PnP device (New-FakePnPDevice): its driver's version and provider, as
-    # Win32_PnPDeviceProperty instances.
     if ($MethodName -eq 'GetDeviceProperties' -and $InputObject.PSObject.Properties['DriverVersion']) {
         $known = @{ DEVPKEY_Device_DriverVersion = $InputObject.DriverVersion; DEVPKEY_Device_DriverProvider = $InputObject.DriverProvider }
         return [pscustomobject]@{ deviceProperties = @(foreach ($key in $Arguments.devicePropertyKeys) { [pscustomobject]@{ KeyName = $key; Data = $known[$key] } }) }
@@ -2160,7 +2080,6 @@ function Register-ScheduledTask {
 }
 
 function Get-ScheduledTask {
-    # A name with * gives every task it matches, as the real one does.
     [CmdletBinding()]
     param($CimSession, [string]$TaskName, [string]$TaskPath = '\')
     if ($TaskName.Contains('*')) {
@@ -2242,11 +2161,7 @@ function Remove-CimInstance {
 }
 
 function Test-FakeLdapGroup($Group, [string]$Filter) {
-    # The LDAP filters the Groupes page and Ajouter des membres… build: (&(objectCategory=group)…) with (name=*…*),
-    # (description=*…*), (anr=…) (the start of the name), (!(member=*)) for the groups that list no member, and
-    # (member=<DN>) for the groups that list an object, groupType's scope bits, and an OR of (distinguishedName=…) or
-    # (objectSid=…) for several groups at once, and of (name=…) and (sAMAccountName=…) (Liste de noms). Ajouter à un groupe's search in other domains: an OR of scope bits and
-    # (!(isCriticalSystemObject=TRUE)) inside its AND.
+    # The LDAP filters the Groupes page, Ajouter des membres… and Ajouter à un groupe… build, and nothing else.
     # An OR of clauses (several groups at once): whether one of them matches.
     if ($Filter.StartsWith('(|')) {
         foreach ($clause in [regex]::Matches($Filter, '\(([^()&|!]+)\)')) { if (Test-FakeLdapGroup $Group "($($clause.Groups[1].Value))") { return $true } }
@@ -2277,7 +2192,6 @@ function Test-FakeLdapGroup($Group, [string]$Filter) {
             '^description=' { Test-FakeADLike $Group.Description $raw }
             '^anr=' { [bool]@($Group.Name, $Group.SamAccountName | Where-Object { $_ -and $_.StartsWith($value, [System.StringComparison]::OrdinalIgnoreCase) }).Count }
             '^member=' { $Group.Members -contains $value }
-            # The groups in a group (Ajouter des membres… leaves its members out: (!(memberOf=<DN>))).
             '^memberOf=' { [bool]@($script:Store.Groups | Where-Object { $_.DistinguishedName -eq $value -and $_.Members -contains $Group.DistinguishedName }).Count }
             # groupType's bits: 4 domain local, 8 universal (tests\Test-RepereAD.ps1 picks one of each).
             '^groupType:1\.2\.840\.113556\.1\.4\.803:=4$' { $Group.GroupScope -eq 'DomainLocal' }
@@ -2293,8 +2207,7 @@ function Test-FakeLdapGroup($Group, [string]$Filter) {
 }
 
 function Get-ADDomainController {
-    # Only -Discover: -Service GlobalCatalog, the forest's global catalog, dc1 of its root domain; -DomainName, the
-    # first of that domain's DCs that answers, dc1, dc2 or dc3 ($env:REPERE_FAKEAD_UNREACHABLE).
+    # Only -Discover: the forest's global catalog (dc1 of its root domain), or the first DC of -DomainName that answers.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Discover', Justification = 'Same parameters as the real cmdlet.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Writable', Justification = 'Same parameters as the real cmdlet.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ForceDiscover', Justification = 'Same parameters as the real cmdlet.')]
@@ -2321,8 +2234,7 @@ function Get-ADDomainController {
 }
 
 function Get-ADGroup {
-    # One group of the domain, by its DN or its SID (with MemberOf, and tokenGroups when asked for), or the groups a
-    # -Filter (by name) or an -LDAPFilter finds. A group of another domain isn't found there, as in the real AD.
+    # A group of another domain isn't found there, as in the real AD.
     [CmdletBinding(DefaultParameterSetName = 'Identity')]
     param(
         [Parameter(Mandatory, ParameterSetName = 'Identity')]
@@ -2341,12 +2253,9 @@ function Get-ADGroup {
     Write-FakeADLog @{ Command = 'Get-ADGroup'; Identity = $Identity; Filter = $Filter; LDAPFilter = $LDAPFilter; Properties = $Properties -join ','; Server = $Server
                        ResultSetSize = $(if ($PSBoundParameters.ContainsKey('ResultSetSize')) { $ResultSetSize }) }
     $domainDN = Resolve-FakeADDomain $Server
-    # Each group from a copy with its member list as AD has it (member), then its default properties and those asked for
-    # (Select-FakeADProperty): member, Description and the others only when asked for, tokenGroups only by name.
     $copy = { process { $_ | Select-Object *, @{ Name = 'member'; Expression = { @($_.Members) } } } }
     $inDomain = @($script:Store.Groups | Where-Object { Test-FakeADInDomain $_.DistinguishedName $domainDN })
     if ($Filter -or $LDAPFilter) { Assert-FakeADBaseSearch $Properties }
-    # A search's: its own groups (MemberOf) only for -Properties MemberOf or *.
     $membership = { process { if (Test-FakeADAsked $Properties 'MemberOf') { Add-FakeADMembership $_ $domainDN 0 } else { $_ } } }
     if ($Filter) { return Select-FakeADObject $inDomain $Filter | Select-Object -First $ResultSetSize | & $copy | & $membership | Select-FakeADProperty Group $Properties }
     if ($LDAPFilter) { return $inDomain | Where-Object { Test-FakeLdapGroup $_ $LDAPFilter } | Select-Object -First $ResultSetSize | & $copy | & $membership | Select-FakeADProperty Group $Properties }
@@ -2354,15 +2263,14 @@ function Get-ADGroup {
 }
 
 function Get-FakeADMemberDN($Member, [string]$DomainDN) {
-    # A member as Add-ADGroupMember and Remove-ADGroupMember take it: an object read with Get-AD… (its DN), or a DN,
-    # which the group's DC finds in its own domain only, as the real one does.
+    # An object read with Get-AD…, or a DN, which the group's DC finds in its own domain only, as the real one does.
     if ($Member -isnot [string]) { return [string]$Member.DistinguishedName }
     if (-not (Test-FakeADInDomain $Member $DomainDN)) { throw "Cannot find an object with identity: '$Member' under: '$DomainDN'." }
     $Member
 }
 
 function Add-ADGroupMember {
-    # Members: DNs of the group's domain, or objects (an account of another domain, which a global group refuses).
+    # An account of another domain comes as an object; a global group refuses it.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -2404,7 +2312,6 @@ function Remove-ADGroupMember {
 }
 
 function Get-ADDefaultDomainPasswordPolicy {
-    # The fake domains' lockout policy: 5 bad passwords within 30 minutes lock the account for 30 minutes.
     [CmdletBinding()]
     param([string]$Server)
 
@@ -2424,7 +2331,6 @@ $script:FakePsos = @{
 $script:FakeResultantPso = @{ htremblay = 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local' }
 
 function Get-ADFineGrainedPasswordPolicy {
-    # A fine-grained password policy by its DN ($FakePsos), in the domain -Server names.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

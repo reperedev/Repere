@@ -423,7 +423,6 @@ Describe 'The rows' {
         (ConvertTo-DhcpLeaseRow (New-TestLease -HostName "pc$([char]0x202E)10-dro") 's').Name | Should -BeExactly "PC$($mark)10-DRO"
         $reservation = [pscustomobject]@{ IPAddress = [System.Net.IPAddress]::Parse('10.0.8.11'); ScopeId = [System.Net.IPAddress]::Parse('10.0.8.0'); ClientId = '00-17-c8-3a-5e-0b'; Name = "IMP$([char]0x0A)ACCUEIL"; Description = ''; Type = 'Dhcp' }
         (ConvertTo-DhcpReservationRow $reservation 's').Name | Should -BeExactly "IMP$($mark)ACCUEIL"
-        # A name as names are: as it is.
         ConvertTo-DhcpShownName 'Poste-Réception_2.demo.local' | Should -BeExactly 'Poste-Réception_2.demo.local'
         ConvertTo-DhcpShownName '' | Should -BeExactly ''
     }
@@ -1204,12 +1203,10 @@ Describe 'Why a server can''t be read' {
         Get-DhcpModuleProblem $start.AddSeconds(1) | Should -BeExactly $text
         Get-DhcpModuleProblem $start.AddSeconds(59) | Should -BeExactly $text
         $script:Scans | Should -Be 1 -Because 'the answer is kept for a minute'
-        # RSAT installed meanwhile: seen at the next look.
         $script:Installed = $true
         Get-DhcpModuleProblem $start.AddSeconds(59) | Should -BeExactly $text
         Get-DhcpModuleProblem $start.AddSeconds(60) | Should -BeExactly ''
         $script:Scans | Should -Be 2
-        # Found: kept, never looked for again.
         $script:Installed = $false
         Get-DhcpModuleProblem $start.AddHours(5) | Should -BeExactly ''
         $script:Scans | Should -Be 2
@@ -1542,7 +1539,6 @@ Describe 'The fake DhcpServer module' {
         Get-ErrorKind (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-02.demo.local -ErrorAction Stop }) | Should -Contain 'RpcUnavailable'
         Get-ErrorKind (Get-Failure { Get-DhcpServerv4Scope -ComputerName dhcp-nord.nord.demo.local -ErrorAction Stop }) | Should -Contain 'RpcUnavailable'
         @(Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local).Count | Should -Be 4
-        # AD still lists them.
         @(Get-DhcpServerInDC).Count | Should -Be 4
     }
 
@@ -2185,7 +2181,6 @@ Describe 'Which servers are read: the choice kept in parametres.json' {
         "$($saved.Language) $($saved.SccmSite)" | Should -BeExactly 'en DEM'
         @($saved.MoveRoots) | Should -Be 'OU=Postes,DC=demo,DC=local'
         @($saved.DhcpAdded) | Should -Be 'dhcp-03.demo.local'
-        # And what the others save leaves the choice.
         Save-JsonSetting $script:SettingsPath ([ordered]@{ Language = 'fr' }) -Merge
         @(Get-DhcpServerChoice) | Should -Be 'dhcp-03.demo.local'
     }

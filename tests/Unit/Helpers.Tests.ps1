@@ -476,7 +476,6 @@ Describe 'A box of secrets to copy (Register-SecretCopy: the keys a deletion tak
         }
         Should -Invoke Show-CopyFeedback -Times 1 -Exactly -ParameterFilter { $Button -eq $script:button -and -not $Copied }
         $script:wpfCopies.Count | Should -Be 0
-        # Nothing to clear a minute later: nothing was copied.
         $script:SecretClipboard.Text | Should -BeNullOrEmpty
     }
 
@@ -522,7 +521,6 @@ Describe 'A copied secret cleared from the clipboard (Clear-SecretClipboard), ev
         Should -Invoke Remove-ClipboardSecret -Times 2 -Exactly -ParameterFilter { $Text -ceq 'Tulipe-Orage-Banquise-42' }
         $script:SecretClipboard.Text | Should -BeNullOrEmpty
         $script:SecretClipboard.Timer.IsEnabled | Should -BeFalse
-        # The next copy waits its minute again.
         $script:SecretClipboard.Timer.Interval | Should -Be ([timespan]::FromMinutes(1))
     }
 
