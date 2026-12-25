@@ -151,16 +151,16 @@ function Get-SpecsWindowXaml {
         </DockPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
           <Button x:Name="spec_cancel" Margin="0,0,8,0" Visibility="Collapsed" Content="Annuler" ToolTip="Arrêter la lecture (Échap)"/>
-          <Button x:Name="spec_refresh" ToolTip="Lire de nouveau (F5)">
+          <Button x:Name="spec_refresh" AutomationProperties.Name="Actualiser" ToolTip="Lire de nouveau (F5)">
             <StackPanel Orientation="Horizontal">{{icon:refresh}}<TextBlock Text="Actualiser" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="spec_copy" Margin="8,0,0,0" ToolTip="Copier le rapport (Ctrl+C)">
+          <Button x:Name="spec_copy" AutomationProperties.Name="Copier" Margin="8,0,0,0" ToolTip="Copier le rapport (Ctrl+C)">
             <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="spec_export" Margin="8,0,0,0" ToolTip="Enregistrer en JSON et en texte dans Documents\PCSpecs">
+          <Button x:Name="spec_export" AutomationProperties.Name="Exporter" Margin="8,0,0,0" ToolTip="Enregistrer en JSON et en texte dans Documents\PCSpecs">
             <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="spec_open_folder" Style="{StaticResource Btn.Ghost}" Margin="8,0,0,0" Visibility="Collapsed" ToolTip="Afficher le dernier export dans l'Explorateur">
+          <Button x:Name="spec_open_folder" AutomationProperties.Name="Ouvrir le dossier" Style="{StaticResource Btn.Ghost}" Margin="8,0,0,0" Visibility="Collapsed" ToolTip="Afficher le dernier export dans l'Explorateur">
             <StackPanel Orientation="Horizontal">{{icon:folder}}<TextBlock Text="Ouvrir le dossier" Margin="8,0,0,0"/></StackPanel>
           </Button>
         </StackPanel>

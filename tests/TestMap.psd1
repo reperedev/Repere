@@ -49,11 +49,11 @@
         'src/DhcpMap.ps1'                                  = @{ Unit = 'DhcpMap', 'DhcpReadOnly', 'DhcpPage'; UI = 'DhcpPage' }
 
         # Utilisateurs and Groupes.
-        'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'ConfirmMany', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
+        'src/UserPage.ps1'                                 = @{ Unit = 'ScreenReader', 'UserPage', 'UserPassword', 'ConfirmMany', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
         'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'ComputerDetail' }
         'src/UserRemoval.ps1'                              = @{ Unit = 'UserRemoval', 'Timeouts', 'ADFidelity'; UI = 'UserRemoval', 'UserPage', 'UserDetail' }
         'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare', 'SecurityRendering'; UI = 'UserPage' }
-        'src/GroupPage.ps1'                                = @{ Unit = 'Groups'; UI = 'GroupPage' }
+        'src/GroupPage.ps1'                                = @{ Unit = 'ScreenReader', 'Groups'; UI = 'GroupPage' }
         'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'ConfirmMany', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
 
         # What the pages share (the DHCP tab uses its columns, filters, export and copies).

@@ -33,13 +33,13 @@ $script:UserDetailXaml = @'
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,0,0,0">
           <TextBlock x:Name="user_detail_reading" Text="Lecture…" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"/>
-          <Button x:Name="user_detail_computers" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Les ordinateurs dont la description contient son nom">
+          <Button x:Name="user_detail_computers" AutomationProperties.Name="Ordinateurs" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Les ordinateurs dont la description contient son nom">
             <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ordinateurs" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="user_detail_refresh" ToolTip="Lire de nouveau (F5)">
+          <Button x:Name="user_detail_refresh" AutomationProperties.Name="Actualiser" ToolTip="Lire de nouveau (F5)">
             <StackPanel Orientation="Horizontal">{{icon:refresh}}<TextBlock Text="Actualiser" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="user_detail_copy" Margin="8,0,0,0" ToolTip="Tout, en texte">
+          <Button x:Name="user_detail_copy" AutomationProperties.Name="Copier" Margin="8,0,0,0" ToolTip="Tout, en texte">
             <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
           </Button>
         </StackPanel>
@@ -280,25 +280,25 @@ function Get-UserDetailXaml($Detail) {
     $parts.Add($script:DetailPanelXaml)
     $locked = [bool]$Detail.User.LockedOut
     $toggle = if ($Detail.User.Enabled) {
-        '<Button x:Name="user_detail_toggle" ToolTip="Désactiver le compte"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
+        '<Button x:Name="user_detail_toggle" AutomationProperties.Name="Désactiver…" ToolTip="Désactiver le compte"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
     }
-    else { '<Button x:Name="user_detail_toggle" ToolTip="Activer le compte"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
+    else { '<Button x:Name="user_detail_toggle" AutomationProperties.Name="Activer" ToolTip="Activer le compte"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
     foreach ($title in $sections.Keys) {
         $action = switch ($title) {
             'Compte' {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">$toggle" +
-                '<Button x:Name="user_detail_expiry_edit" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button>' +
-                '<Button x:Name="user_detail_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l''AD…">{{icon:trash:14}}</Button></StackPanel>'
+                '<Button x:Name="user_detail_expiry_edit" AutomationProperties.Name="Modifier l''expiration…" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button>' +
+                '<Button x:Name="user_detail_remove" AutomationProperties.Name="Supprimer de l''AD…" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l''AD…">{{icon:trash:14}}</Button></StackPanel>'
             }
-            'Mot de passe' { '<Button x:Name="user_detail_reset" Grid.Column="2" ToolTip="Un mot de passe généré, celui par défaut ou un autre"><StackPanel Orientation="Horizontal">{{icon:password:14}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel></Button>' }
+            'Mot de passe' { '<Button x:Name="user_detail_reset" AutomationProperties.Name="Nouveau mot de passe…" Grid.Column="2" ToolTip="Un mot de passe généré, celui par défaut ou un autre"><StackPanel Orientation="Horizontal">{{icon:password:14}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel></Button>' }
             # Déverrouiller is the one accent button, while there's something to unlock.
-            'Verrouillage' { "<Button x:Name=`"user_detail_unlock`" Grid.Column=`"2`" IsEnabled=`"$locked`"$(if ($locked) { ' Style="{StaticResource Btn.Primary}"' })><StackPanel Orientation=`"Horizontal`">{{icon:unlock:14}}<TextBlock Text=`"Déverrouiller`" Margin=`"8,0,0,0`"/></StackPanel></Button>" }
+            'Verrouillage' { "<Button x:Name=`"user_detail_unlock`" AutomationProperties.Name=`"Déverrouiller`" Grid.Column=`"2`" IsEnabled=`"$locked`"$(if ($locked) { ' Style="{StaticResource Btn.Primary}"' })><StackPanel Orientation=`"Horizontal`">{{icon:unlock:14}}<TextBlock Text=`"Déverrouiller`" Margin=`"8,0,0,0`"/></StackPanel></Button>" }
             { $script:UserEditFields.Contains($_) } {
                 $key = $script:DetailSectionKeys[$title]
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">" +
-                "<Button x:Name=`"user_edit_$key`" ToolTip=`"Modifier ces valeurs dans l'AD`"><StackPanel Orientation=`"Horizontal`">{{icon:pencil:14}}<TextBlock Text=`"Modifier…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
+                "<Button x:Name=`"user_edit_$key`" AutomationProperties.Name=`"Modifier…`" ToolTip=`"Modifier ces valeurs dans l'AD`"><StackPanel Orientation=`"Horizontal`">{{icon:pencil:14}}<TextBlock Text=`"Modifier…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
                 "<Button x:Name=`"user_cancel_$key`" Visibility=`"Collapsed`" Content=`"Annuler`" ToolTip=`"Annuler les modifications (Échap)`"/>" +
-                "<Button x:Name=`"user_save_$key`" Visibility=`"Collapsed`" Margin=`"8,0,0,0`" Style=`"{StaticResource Btn.Primary}`" ToolTip=`"Enregistrer dans l'AD (Entrée)`">" +
+                "<Button x:Name=`"user_save_$key`" AutomationProperties.Name=`"Enregistrer`" Visibility=`"Collapsed`" Margin=`"8,0,0,0`" Style=`"{StaticResource Btn.Primary}`" ToolTip=`"Enregistrer dans l'AD (Entrée)`">" +
                 "<StackPanel Orientation=`"Horizontal`">{{icon:check:14}}<TextBlock Text=`"Enregistrer`" Margin=`"8,0,0,0`"/></StackPanel></Button></StackPanel>"
             }
         }
@@ -471,13 +471,13 @@ function Get-UserGroupXaml($Detail) {
     $rows = Get-DetailListXaml @($items) 'user_group' (Tr 'À retirer') -FilterTip (Tr 'Filtrer les groupes') -NoMatch (Tr 'Aucun groupe.')
     $action = @'
 <StackPanel Grid.Column="2" Orientation="Horizontal">
-  <Button x:Name="user_group_remove" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
+  <Button x:Name="user_group_remove" AutomationProperties.Name="{Binding Text, ElementName=user_group_remove_label}" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
     <StackPanel Orientation="Horizontal">{{icon:trash:14}}<TextBlock x:Name="user_group_remove_label" Text="Retirer…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="user_group_compare" Margin="8,0,0,0" ToolTip="Ses groupes et ceux d'un autre utilisateur, côte à côte">
+  <Button x:Name="user_group_compare" AutomationProperties.Name="Comparer avec…" Margin="8,0,0,0" ToolTip="Ses groupes et ceux d'un autre utilisateur, côte à côte">
     <StackPanel Orientation="Horizontal">{{icon:columns:14}}<TextBlock Text="Comparer avec…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="user_group_add" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
+  <Button x:Name="user_group_add" AutomationProperties.Name="Ajouter à un groupe…" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
 </StackPanel>
 '@
     Get-DetailCardXaml 'Groupes' $rows $action -Count $Detail.Groups.Count `

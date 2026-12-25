@@ -2168,7 +2168,7 @@ function Get-AppearanceXaml {
       <TextBlock Style="{StaticResource Txt.Label}" Text="Fond" Margin="0,14,0,6"/>
       $(Get-PickXaml @(@('editor_tint_neutre', (Tr 'Neutre'), (Tr 'Gris neutres')), @('editor_tint_teinte', (Tr 'Teinté'), (Tr "Gris teintés de la couleur d'accent")), @('editor_tint_intense', (Tr 'Intense'), (Tr 'Fonds nettement colorés'))))
       <!-- Folded when the editor opens, so that it stays short for an accent alone. -->
-      <Button x:Name="editor_colors_toggle" Style="{StaticResource Btn.Ghost}" HorizontalAlignment="Left" Padding="8,3" MinHeight="0" Margin="-8,12,0,0">
+      <Button x:Name="editor_colors_toggle" AutomationProperties.Name="{Binding Text, ElementName=editor_colors_toggle_text}" Style="{StaticResource Btn.Ghost}" HorizontalAlignment="Left" Padding="8,3" MinHeight="0" Margin="-8,12,0,0">
         <StackPanel Orientation="Horizontal">{{icon:palette:14}}<TextBlock x:Name="editor_colors_toggle_text" Text="Personnaliser les couleurs" Margin="6,0,0,0"/></StackPanel>
       </Button>
       <StackPanel x:Name="editor_colors" Visibility="Collapsed">

@@ -225,7 +225,7 @@ $script:GroupsDialogXaml = @'
       </Border>
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-      <Button x:Name="groups_copy" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
+      <Button x:Name="groups_copy" AutomationProperties.Name="Copier" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Fermer"/>

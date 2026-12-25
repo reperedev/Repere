@@ -326,29 +326,29 @@ $script:UserPageXaml = @'
   <Grid DockPanel.Dock="Top" Margin="{DynamicResource R.ActionRowMargin}">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal">
-      <Button x:Name="user_details" Style="{StaticResource Btn.Primary}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Tout le compte, ses groupes et son expiration (double-clic)">
+      <Button x:Name="user_details" AutomationProperties.Name="Propriétés…" Style="{StaticResource Btn.Primary}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Tout le compte, ses groupes et son expiration (double-clic)">
         <StackPanel Orientation="Horizontal">{{icon:user}}<TextBlock Text="Propriétés…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_unlock" IsEnabled="False" ToolTip="Déverrouiller les comptes sélectionnés qui sont verrouillés">
+      <Button x:Name="user_unlock" AutomationProperties.Name="Déverrouiller" IsEnabled="False" ToolTip="Déverrouiller les comptes sélectionnés qui sont verrouillés">
         <StackPanel Orientation="Horizontal">{{icon:unlock}}<TextBlock Text="Déverrouiller" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_reset" Margin="8,0,0,0" IsEnabled="False" ToolTip="Un mot de passe généré, celui par défaut ou un autre (un utilisateur à la fois)">
+      <Button x:Name="user_reset" AutomationProperties.Name="Nouveau mot de passe…" Margin="8,0,0,0" IsEnabled="False" ToolTip="Un mot de passe généré, celui par défaut ou un autre (un utilisateur à la fois)">
         <StackPanel Orientation="Horizontal">{{icon:password}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_toggle" Margin="8,0,0,0" IsEnabled="False" ToolTip="Désactiver les comptes sélectionnés, ou les activer s'ils sont tous désactivés">
+      <Button x:Name="user_toggle" AutomationProperties.Name="{Binding Text, ElementName=user_toggle_text}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Désactiver les comptes sélectionnés, ou les activer s'ils sont tous désactivés">
         <StackPanel Orientation="Horizontal">
           <Grid x:Name="user_toggle_disable_icon">{{icon:ban}}</Grid>
           <Grid x:Name="user_toggle_enable_icon" Visibility="Collapsed">{{icon:checkcircle}}</Grid>
           <TextBlock x:Name="user_toggle_text" Text="Désactiver…" Margin="8,0,0,0"/>
         </StackPanel>
       </Button>
-      <Button x:Name="user_compare" Margin="8,0,0,0" IsEnabled="False" ToolTip="Les groupes de deux utilisateurs sélectionnés, côte à côte">
+      <Button x:Name="user_compare" AutomationProperties.Name="Comparer les groupes…" Margin="8,0,0,0" IsEnabled="False" ToolTip="Les groupes de deux utilisateurs sélectionnés, côte à côte">
         <StackPanel Orientation="Horizontal">{{icon:columns}}<TextBlock Text="Comparer les groupes…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_groups_add" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Ajouter à un groupe… (les utilisateurs sélectionnés)">{{icon:userplus}}</Button>
-      <Button x:Name="user_groups_remove" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Retirer d'un groupe… (les utilisateurs sélectionnés)">{{icon:userminus}}</Button>
-      <Button x:Name="user_copy" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'identifiant (Ctrl+C)">{{icon:copy}}</Button>
-      <Button x:Name="user_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Supprimer de l'AD… (Suppr)">{{icon:trash}}</Button>
+      <Button x:Name="user_groups_add" AutomationProperties.Name="Ajouter à un groupe…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Ajouter à un groupe… (les utilisateurs sélectionnés)">{{icon:userplus}}</Button>
+      <Button x:Name="user_groups_remove" AutomationProperties.Name="Retirer d'un groupe…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Retirer d'un groupe… (les utilisateurs sélectionnés)">{{icon:userminus}}</Button>
+      <Button x:Name="user_copy" AutomationProperties.Name="Copier l'identifiant" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'identifiant (Ctrl+C)">{{icon:copy}}</Button>
+      <Button x:Name="user_remove" AutomationProperties.Name="Supprimer de l'AD…" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Supprimer de l'AD… (Suppr)">{{icon:trash}}</Button>
     </StackPanel>
     <TextBlock x:Name="user_selection" Grid.Column="2" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Text="Aucune sélection"/>
   </Grid>
@@ -373,7 +373,7 @@ $script:UserPageXaml = @'
         </Button>
       </Grid>
     </Border>
-    <Button x:Name="user_search" Grid.Column="5" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
+    <Button x:Name="user_search" AutomationProperties.Name="Rechercher" Grid.Column="5" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
       <StackPanel Orientation="Horizontal">{{icon:search}}<TextBlock Text="Rechercher" Margin="8,0,0,0"/></StackPanel>
     </Button>
     <Button x:Name="user_cancel" Grid.Column="6" Height="{DynamicResource R.BarHeight}" Margin="8,0,0,0" Visibility="Collapsed" Content="Annuler" ToolTip="Arrêter la recherche (Échap)"/>
@@ -393,13 +393,13 @@ $script:UserPageXaml = @'
       <TextBlock x:Name="user_scope" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
     </StackPanel>
     <StackPanel Grid.Column="2" Orientation="Horizontal">
-      <Button x:Name="user_export" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les utilisateurs affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
+      <Button x:Name="user_export" AutomationProperties.Name="Exporter" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les utilisateurs affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
         <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_columns" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
+      <Button x:Name="user_columns" AutomationProperties.Name="Colonnes" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
         <StackPanel Orientation="Horizontal">{{icon:columns}}<TextBlock Text="Colonnes" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <ToggleButton x:Name="user_column_filters" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
+      <ToggleButton x:Name="user_column_filters" AutomationProperties.Name="{Binding Text, ElementName=user_column_filters_text}" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
         <StackPanel Orientation="Horizontal">{{icon:filter}}<TextBlock x:Name="user_column_filters_text" Text="Filtres" Margin="8,0,0,0"/></StackPanel>
       </ToggleButton>
       <Border Style="{StaticResource Field}" Width="260" Height="{DynamicResource R.ControlHeight}">
@@ -444,11 +444,16 @@ $script:UserPageXaml = @'
                 CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column"
                 GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource R.Border}" Background="Transparent" RowBackground="Transparent"
                 Foreground="{DynamicResource R.Text}" BorderThickness="0" RowHeight="{DynamicResource R.RowHeight}" Margin="1"
-                RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
+                CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
+        <!-- What a screen reader says of a row: its name, not every property of its object. -->
+        <DataGrid.RowStyle>
+          <Style TargetType="DataGridRow" BasedOn="{StaticResource Grid.Row}"><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/></Style>
+        </DataGrid.RowStyle>
         <DataGrid.Columns>
           <!-- The last trigger wins: disabled and locked is red. -->
           <!-- The minimums (about 1040 in all) fit the narrowest window, Domaine shown. -->
           <DataGridTemplateColumn Header="État" SortMemberPath="State" Width="105" MinWidth="90">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding State}"/></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <Border HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0" CornerRadius="9" Padding="8,1" BorderThickness="1">
@@ -484,6 +489,7 @@ $script:UserPageXaml = @'
           <DataGridTextColumn Header="Service" Binding="{Binding Department}" SortMemberPath="Department" Width="*" MinWidth="85" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="Description" Binding="{Binding Description}" SortMemberPath="Description" Width="1.5*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTemplateColumn Header="Dernière connexion" SortMemberPath="LastLogon" Width="160" MinWidth="160">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding LastLogonAgo}"/></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding LastLogonAgo}" ToolTip="{Binding LastLogonTip}">
@@ -497,6 +503,7 @@ $script:UserPageXaml = @'
             </DataGridTemplateColumn.CellTemplate>
           </DataGridTemplateColumn>
           <DataGridTemplateColumn Header="Mot de passe" SortMemberPath="PasswordSort" Width="165" MinWidth="165">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding Password}"/></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding Password}" ToolTip="{Binding PasswordTip}">
@@ -514,6 +521,7 @@ $script:UserPageXaml = @'
           </DataGridTemplateColumn>
           <DataGridTextColumn Header="Domaine" Binding="{Binding Domain}" SortMemberPath="Domain" Width="125" MinWidth="125" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTemplateColumn Header="Emplacement" SortMemberPath="OUPath" Width="*" MinWidth="105">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding OUPath}"/><Style.Triggers><DataTrigger Binding="{Binding OUPath}" Value=""><Setter Property="AutomationProperties.Name" Value="—"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding OUPath}" ToolTip="{Binding DistinguishedName}" Style="{StaticResource Grid.Text}"/>
@@ -1088,7 +1096,7 @@ function Show-NewPassword {
   </Border>
   <Button x:Name="user_new_password_show" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
   <Button x:Name="user_new_password_hide" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
-  <Button x:Name="user_new_password_copy" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Copier le mot de passe">
+  <Button x:Name="user_new_password_copy" AutomationProperties.Name="Copier" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Copier le mot de passe">
     <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
   </Button>
 </Grid>

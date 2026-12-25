@@ -367,7 +367,7 @@ $script:NextNameXaml = @'
 
       <WrapPanel x:Name="next_domains" Margin="0,12,0,0"/>
       <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-        <Button x:Name="next_domains_button" Margin="0,0,14,0" Visibility="Collapsed" ToolTip="Les domaines où chercher">
+        <Button x:Name="next_domains_button" AutomationProperties.Name="{Binding Text, ElementName=next_domains_text}" Margin="0,0,14,0" Visibility="Collapsed" ToolTip="Les domaines où chercher">
           <StackPanel Orientation="Horizontal">
             <TextBlock x:Name="next_domains_text" VerticalAlignment="Center"/>
             <Border Margin="8,0,0,0" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource R.Muted}">{{icon:chevron:12}}</Border>

@@ -146,8 +146,8 @@ Describe 'Get-ComputerDetailSection and its chips' {
             $xaml | Should -Match "x:Name=`"$name`""
         }
         # Mot de passe LAPS… while it has one; Clés BitLocker… waits for a key.
-        $xaml | Should -Match 'x:Name="computer_detail_laps_open" IsEnabled="True"'
-        $xaml | Should -Match 'x:Name="computer_detail_bitlocker_open" Margin="8,0,0,0" IsEnabled="False"'
+        $xaml | Should -Match 'x:Name="computer_detail_laps_open"[^>]* IsEnabled="True"'
+        $xaml | Should -Match 'x:Name="computer_detail_bitlocker_open"[^>]* IsEnabled="False"'
         # Each name once: XAML refuses a name twice, and the window would show no card (a button named as a value).
         $twice = @([regex]::Matches($xaml, 'x:Name="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name)
         $twice | Should -BeNullOrEmpty

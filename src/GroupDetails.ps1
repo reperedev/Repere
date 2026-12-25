@@ -218,10 +218,10 @@ function Get-GroupMemberXaml($Detail) {
     $footer = if ([string]$Detail.Group.GroupCategory -eq 'Security') { Tr 'Prend effet à la prochaine ouverture de session (au redémarrage pour un ordinateur).' }
     $action = @'
 <StackPanel Grid.Column="2" Orientation="Horizontal">
-  <Button x:Name="group_member_remove" IsEnabled="False" ToolTip="Retirer les membres directs cochés">
+  <Button x:Name="group_member_remove" AutomationProperties.Name="{Binding Text, ElementName=group_member_remove_label}" IsEnabled="False" ToolTip="Retirer les membres directs cochés">
     <StackPanel Orientation="Horizontal">{{icon:trash:14}}<TextBlock x:Name="group_member_remove_label" Text="Retirer…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="group_member_add" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des membres…" Margin="8,0,0,0"/></StackPanel></Button>
+  <Button x:Name="group_member_add" AutomationProperties.Name="Ajouter des membres…" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des membres…" Margin="8,0,0,0"/></StackPanel></Button>
 </StackPanel>
 '@
     Get-DetailCardXaml 'Membres' $body $action -Footer $footer

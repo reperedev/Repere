@@ -113,7 +113,7 @@ $script:RestartDialogXaml = @'
     <CheckBox x:Name="restart_save" Margin="0,14,0,0" Content="Enregistrer comme valeurs par défaut"/>
 
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-      <Button x:Name="restart_ok" Style="{StaticResource Btn.Danger}" MinWidth="110">
+      <Button x:Name="restart_ok" AutomationProperties.Name="Redémarrer" Style="{StaticResource Btn.Danger}" MinWidth="110">
         <StackPanel Orientation="Horizontal">{{icon:power}}<TextBlock Text="Redémarrer" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="restart_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Annuler"/>

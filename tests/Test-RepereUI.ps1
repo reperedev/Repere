@@ -712,14 +712,16 @@ function Get-ResultName {
 
 function Get-ResultItemName {
     # The names of the grid's rows from its items (its ItemContainerPattern), drawn or not: what its view holds, the rows
-    # the filters keep, as the page's count counts them. Each item's name is its row as text: « @{ComputerName=ORD-06; … ».
+    # the filters keep, as the page's count counts them. An item's name is the computer's when its row is
+    # drawn, else its row as text: « @{ComputerName=ORD-06; … ».
     $grid = Find-Control 'data_grid'
     $items = $null
     if (-not $grid -or -not $grid.TryGetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern, [ref]$items)) { return @() }
     $names = [System.Collections.Generic.List[string]]::new()
     $item = $items.FindItemByProperty($null, $null, $null)
     for ($i = 0; $item -and $i -lt 500; $i++) {
-        if ($item.Current.Name -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) }
+        $said = $item.Current.Name
+        if ($said -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) } elseif ($said -and $said -notmatch '[{=]') { $names.Add($said) }
         $item = $items.FindItemByProperty($item, $null, $null)
     }
     @($names | Sort-Object)

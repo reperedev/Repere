@@ -119,13 +119,13 @@ $script:GroupPageXaml = @'
   <Grid DockPanel.Dock="Top" Margin="{DynamicResource R.ActionRowMargin}">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal">
-      <Button x:Name="group_details" Style="{StaticResource Btn.Primary}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Le groupe, ses membres et les groupes dont il est membre (double-clic)">
+      <Button x:Name="group_details" AutomationProperties.Name="Propriétés…" Style="{StaticResource Btn.Primary}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Le groupe, ses membres et les groupes dont il est membre (double-clic)">
         <StackPanel Orientation="Horizontal">{{icon:users}}<TextBlock Text="Propriétés…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="group_add_members" Margin="0,0,8,0" IsEnabled="False" ToolTip="Ajouter des membres… (un groupe à la fois)" ToolTipService.ShowOnDisabled="True">
+      <Button x:Name="group_add_members" AutomationProperties.Name="Ajouter des membres…" Margin="0,0,8,0" IsEnabled="False" ToolTip="Ajouter des membres… (un groupe à la fois)" ToolTipService.ShowOnDisabled="True">
         <StackPanel Orientation="Horizontal">{{icon:userplus}}<TextBlock Text="Ajouter des membres…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="group_copy" Style="{StaticResource Btn.Icon}" IsEnabled="False" ToolTip="Copier le nom (Ctrl+C)">{{icon:copy}}</Button>
+      <Button x:Name="group_copy" AutomationProperties.Name="Copier le nom" Style="{StaticResource Btn.Icon}" IsEnabled="False" ToolTip="Copier le nom (Ctrl+C)">{{icon:copy}}</Button>
     </StackPanel>
     <TextBlock x:Name="group_selection" Grid.Column="2" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Text="Aucune sélection"/>
   </Grid>
@@ -150,7 +150,7 @@ $script:GroupPageXaml = @'
         </Button>
       </Grid>
     </Border>
-    <Button x:Name="group_search" Grid.Column="5" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
+    <Button x:Name="group_search" AutomationProperties.Name="Rechercher" Grid.Column="5" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
       <StackPanel Orientation="Horizontal">{{icon:search}}<TextBlock Text="Rechercher" Margin="8,0,0,0"/></StackPanel>
     </Button>
     <Button x:Name="group_cancel" Grid.Column="6" Height="{DynamicResource R.BarHeight}" Margin="8,0,0,0" Visibility="Collapsed" Content="Annuler" ToolTip="Arrêter la recherche (Échap)"/>
@@ -170,13 +170,13 @@ $script:GroupPageXaml = @'
       <TextBlock x:Name="group_scope" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
     </StackPanel>
     <StackPanel Grid.Column="2" Orientation="Horizontal">
-      <Button x:Name="group_export" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
+      <Button x:Name="group_export" AutomationProperties.Name="Exporter" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
         <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="group_columns" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
+      <Button x:Name="group_columns" AutomationProperties.Name="Colonnes" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
         <StackPanel Orientation="Horizontal">{{icon:columns}}<TextBlock Text="Colonnes" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <ToggleButton x:Name="group_column_filters" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
+      <ToggleButton x:Name="group_column_filters" AutomationProperties.Name="{Binding Text, ElementName=group_column_filters_text}" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
         <StackPanel Orientation="Horizontal">{{icon:filter}}<TextBlock x:Name="group_column_filters_text" Text="Filtres" Margin="8,0,0,0"/></StackPanel>
       </ToggleButton>
       <Border Style="{StaticResource Field}" Width="260" Height="{DynamicResource R.ControlHeight}">
@@ -221,7 +221,11 @@ $script:GroupPageXaml = @'
                 CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column"
                 GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource R.Border}" Background="Transparent" RowBackground="Transparent"
                 Foreground="{DynamicResource R.Text}" BorderThickness="0" RowHeight="{DynamicResource R.RowHeight}" Margin="1"
-                RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
+                CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
+        <!-- What a screen reader says of a row: its name, not every property of its object. -->
+        <DataGrid.RowStyle>
+          <Style TargetType="DataGridRow" BasedOn="{StaticResource Grid.Row}"><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/></Style>
+        </DataGrid.RowStyle>
         <DataGrid.Columns>
           <DataGridTextColumn Header="Nom" Binding="{Binding Name}" SortMemberPath="Name" Width="1.5*" MinWidth="140" ElementStyle="{StaticResource Grid.Text.Strong}"/>
           <DataGridTextColumn Header="Nom pré-Windows 2000" Binding="{Binding SamAccountName}" SortMemberPath="SamAccountName" Width="*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"/>
@@ -232,6 +236,7 @@ $script:GroupPageXaml = @'
           <DataGridTextColumn Header="Géré par" Binding="{Binding ManagedBy}" SortMemberPath="ManagedBy" Width="*" MinWidth="110" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="Domaine" Binding="{Binding Domain}" SortMemberPath="Domain" Width="125" MinWidth="125" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTemplateColumn Header="Emplacement" SortMemberPath="OUPath" Width="*" MinWidth="105">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding OUPath}"/><Style.Triggers><DataTrigger Binding="{Binding OUPath}" Value=""><Setter Property="AutomationProperties.Name" Value="—"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding OUPath}" ToolTip="{Binding DistinguishedName}" Style="{StaticResource Grid.Text}"/>
