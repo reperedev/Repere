@@ -347,7 +347,8 @@ function Complete-ComputerDetailChange($State, [string[]]$Lines, [string]$Title,
         $State.Key = $key
         $script:DetailWindows[$key] = $State.Window
     }
-    if (@($Lines | Where-Object { "$_".StartsWith('✖') }).Count) { Show-ActionReport $Lines $Title -Owner $State.Window -Outcome $Outcome }
+    # ⚠: perhaps done, its DC didn't answer in time.
+    if (@($Lines | Where-Object { $_ -match '^[✖⚠]' }).Count) { Show-ActionReport $Lines $Title -Owner $State.Window -Outcome $Outcome }
     elseif ($Outcome) { $State.NoticeAfterRead = "$($Outcome[0])." }
     Update-ComputerDetail $State
 }

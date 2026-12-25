@@ -245,6 +245,34 @@ Describe 'Caractéristiques… from Propriétés: the page''s check, for the win
     }
 }
 
+Describe 'Complete-ComputerDetailChange: what a change made from Propriétés says' {
+    BeforeEach {
+        function Show-ActionReport { }
+        $script:Reported = $null
+        Mock Show-ActionReport { $script:Reported = $args[0] }
+        Mock Update-ComputerDetail { }
+        $dn = 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+        $row = [pscustomobject]@{ Name = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = $dn; Computer = [pscustomobject]@{ DistinguishedName = $dn } }
+        $script:State = @{ Row = $row; Window = $null; Key = Get-DetailWindowKey 'computer_detail' $row; NoticeAfterRead = $null }
+    }
+
+    It 'shows the report, not « Désactivé. », for: <Line>' -ForEach @(
+        @{ Line = '⚠ ORD-01 : pas de réponse' }
+        @{ Line = '✖ ORD-01 : refusé' }
+    ) {
+        Complete-ComputerDetailChange $script:State @($Line) 'Désactiver' @('Désactivé', 'Désactivés')
+        $script:Reported | Should -Be @($Line)
+        $script:State.NoticeAfterRead | Should -BeNullOrEmpty
+        Should -Invoke Update-ComputerDetail -Times 1 -Exactly
+    }
+
+    It 'says « Désactivé. » when it went well' {
+        Complete-ComputerDetailChange $script:State @('✔ ORD-01') 'Désactiver' @('Désactivé', 'Désactivés')
+        $script:Reported | Should -BeNullOrEmpty
+        $script:State.NoticeAfterRead | Should -BeExactly 'Désactivé.'
+    }
+}
+
 Describe 'Sync-ComputerDetailRow' {
     It 'brings the row the window acts on up to what was read' {
         $detail = Read-TestComputer 'ORD-02'
