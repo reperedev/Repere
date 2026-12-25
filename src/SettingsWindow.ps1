@@ -39,7 +39,7 @@ function Read-ReleaseCheck([string]$Path, [datetime]$Now) {
 
 function Save-ReleaseCheck([string]$Path, $Release, [datetime]$Now) {
     # $Now in UTC.
-    Save-JsonSetting $Path ([ordered]@{ CheckedTicks = $Now.Ticks; tag_name = [string]$Release.tag_name; html_url = [string]$Release.html_url })
+    Save-JsonSetting $Path ([ordered]@{ CheckedTicks = $Now.Ticks; tag_name = [string]$Release.tag_name; html_url = [string]$Release.html_url }) -Quiet
 }
 
 function Update-ReleaseNotice($Release = $script:NewerRelease) {
@@ -510,7 +510,7 @@ function Connect-SccmSetting($Root) {
         $parts = $script:Settings.Root
         $status = $parts.FindName('settings_sccm_test_status')
         # What's tested is what's saved, so the answer is about the site Prochain nom… will ask.
-        if ((Save-SccmChoice) -eq 'Problem') { $status.Text = ''; return }
+        if ((Save-SccmChoice) -in 'Problem', 'Failed') { $status.Text = ''; return }
         $site, $server = (Get-SccmSettingField)
         if (-not $site -and -not $server) { $status.Text = Tr 'Entrez un site et son serveur pour les tester.'; return }
         $status.Text = Tr 'Test en cours…'
@@ -586,8 +586,8 @@ function Show-SccmStatus([string]$Text, [string]$Brush = 'R.Muted') {
 }
 
 function Save-SccmChoice {
-    # 'Saved', 'Same', or 'Problem' when they can't be: each box's problem under it. Both empty is no site, said here.
-    # No days typed: SccmInventoryDays, shown.
+    # 'Saved', 'Same', 'Failed' when the file couldn't be written, or 'Problem' when they can't be: each box's problem
+    # under it. Both empty is no site, said here. No days typed: SccmInventoryDays, shown.
     $site, $server = (Get-SccmSettingField)
     $site = $site.ToUpperInvariant()
     $daysBox = $script:Settings.Root.FindName('settings_sccm_days')
@@ -606,7 +606,10 @@ function Save-SccmChoice {
     $days = if ($daysText) { [int]$daysText } else { $script:SccmInventoryDays }
     if ($daysBox.Text -ne "$days") { $daysBox.Text = "$days" }
     if ($site -ceq $savedSite -and $server -eq $savedServer -and $days -eq $savedDays) { return 'Same' }
-    Save-JsonSetting $script:SettingsPath ([ordered]@{ SccmSite = $site; SccmServer = $server; SccmInventoryDays = $days }) -Merge
+    if (-not (Save-JsonSetting $script:SettingsPath ([ordered]@{ SccmSite = $site; SccmServer = $server; SccmInventoryDays = $days }) -Merge -PassThru)) {
+        Show-SccmStatus (Tr 'Pas enregistré.') 'R.DangerText'
+        return 'Failed'
+    }
     # Saved goes without saying, as in the rest of Paramètres; only a site taken away is said.
     if ($site -or -not $savedSite) { Show-SccmStatus '' }
     else { Show-SccmStatus (Tr 'SCCM désactivé : « Prochain nom… » ne vérifie que l''AD et « Caractéristiques » ne lit plus d''inventaire par SCCM.') 'R.WarnText' }
@@ -615,7 +618,7 @@ function Save-SccmChoice {
 
 function Save-PendingSetting {
     # As the section or Paramètres is left. Gives the section ('sccm' or 'restart') that holds what can't be saved, the
-    # one shown first; nothing when all of it is saved.
+    # one shown first; nothing when all of it is saved, or its file couldn't be written (nothing to correct here).
     $problems = @(
         if ((Save-SccmChoice) -eq 'Problem') { 'sccm' }
         if ((Save-RestartChoice) -eq 'Problem') { 'restart' }
@@ -713,7 +716,8 @@ function Reset-RestartSetting {
 }
 
 function Save-RestartChoice {
-    # 'Saved', 'Same', or 'Problem' when they can't be (already shown by Update-RestartSetting).
+    # 'Saved', 'Same', 'Failed' when the file couldn't be written, or 'Problem' when they can't be (already shown by
+    # Update-RestartSetting).
     $state = $script:Settings.Restart
     $c = $state.Controls
     if ($state.Filling -or $null -eq $c.restart_unit.SelectedItem) { return 'Same' }
@@ -721,7 +725,11 @@ function Save-RestartChoice {
     if ($choice.Error) { return 'Problem' }
     $saved = Read-RestartSetting
     if ($choice.Amount -eq $saved.Amount -and $choice.Unit -eq $saved.Unit -and $choice.Message -ceq $saved.Message) { return 'Same' }
-    Save-RestartSetting $choice.Amount $choice.Unit $choice.Message
+    if (-not (Save-RestartSetting $choice.Amount $choice.Unit $choice.Message -PassThru)) {
+        $c.restart_status.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.DangerText')
+        $c.restart_status.Text = Tr 'Pas enregistré.'
+        return 'Failed'
+    }
     $c.restart_status.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.Muted')
     $c.restart_status.Text = [string]::Format((Get-TextCulture), (Tr 'Enregistré ({0:HH:mm:ss}).'), (Get-Date))
     'Saved'

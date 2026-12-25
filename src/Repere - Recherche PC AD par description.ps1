@@ -267,7 +267,7 @@ function Read-SavedDomainList([string]$Source) {
 
 function Save-DomainList([string]$Source, [string[]]$Domains) {
     if ((@(Read-SavedDomainList $Source) -join ',') -ceq (@($Domains) -join ',')) { return }
-    Save-JsonSetting (Get-SettingPath 'domaines.json') ([ordered]@{ Source = $Source; Domains = @($Domains) })
+    Save-JsonSetting (Get-SettingPath 'domaines.json') ([ordered]@{ Source = $Source; Domains = @($Domains) }) -Quiet
 }
 
 function Get-DefaultDomain([string[]]$Domains) {
