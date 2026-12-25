@@ -118,6 +118,7 @@ $script:DhcpReservationPage = @{
 #   RailFocus              what had the keys in the rail when Tout actualiser emptied it (Get-DhcpRailFocus's), until it's back in it
 #                          (Restore-DhcpRailFocus).
 #   RailPinned             the header of the server whose scopes are scrolled, held at the top of the rail (Update-DhcpRailPin).
+#   RailHeld               the rail's edge is dragged, and its blocks out of sight keep their width (Set-DhcpRailHeld).
 #   SearchTimer, FilterTimer         the pause before a search starts; the one before a long list is filtered.
 #   ViewAt, ViewTimer      when the page was last drawn whole (a Stopwatch timestamp), and the one-shot timer that draws it for the
 #                          scopes Tout actualiser read meanwhile (Update-DhcpViewSoon).
@@ -150,7 +151,7 @@ $script:DhcpPage = @{
     Groups = @(); Merged = @{}; ScopeIndex = $null; Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
     Answer = ''; AnswerScope = ''; AnswerSince = [datetime]::MinValue; Find = $null; SelectAddress = ''; SelectTried = @(); AnswerKept = $null; AnswerSaid = ''
     Queue = $null; Epoch = 0; Plan = @{}; Refreshing = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false; RowScope = @{}
-    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailDrawn = $null; RailSpare = $null; ScopeWords = $null; ScopeTemplate = $null
+    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailHeld = $false; RailDrawn = $null; RailSpare = $null; ScopeWords = $null; ScopeTemplate = $null
     SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; ScopeTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
     SplitterFocus = $null
     Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapKeys = $false; MapScope = ''; MapAnswered = $false
@@ -1923,6 +1924,7 @@ function Update-DhcpRail {
     }
     # Put back once the rail is drawn whole.
     $page.RailDrawn = $null
+    Set-DhcpRailHeld $false
     # Every block anew, or another look: those from before Tout actualiser aren't used.
     if ($page.RailSpare -and (-not $page.RailKey -or -not (Test-DhcpRailLook $page.RailSpare.Look))) { $page.RailSpare = $null }
     $page.ScopeWords = Get-DhcpScopeWord
@@ -3227,6 +3229,25 @@ function Get-DhcpRailLimit([double]$Width) {
     [Math]::Clamp($Width - $script:DhcpRailSize.Gap - $script:DhcpRailSize.Right, $script:DhcpRailSize.Least, $script:DhcpRailSize.Most)
 }
 
+function Set-DhcpRailHeld([bool]$Held) {
+    # While the rail's edge is dragged, the servers' blocks out of sight keep the width they had: with a thousand scopes, each
+    # move of the mouse would lay every button out again. They follow it again (-Held $false) once it's let go, and as soon as
+    # the rail is drawn again or scrolled, which may bring them in sight.
+    $page = $script:DhcpPage
+    if (-not $Held -and -not $page.RailHeld) { return }
+    $page.RailHeld = $Held
+    $scroll = $page.Root.FindName('dhcp_rail_scroll')
+    # A screen more on each side: a server's name that takes a second line moves the scopes under it.
+    $above = $scroll.VerticalOffset - $scroll.ViewportHeight
+    $below = $scroll.VerticalOffset + 2 * $scroll.ViewportHeight
+    foreach ($block in $page.Root.FindName('dhcp_rail').Children) {
+        $block.ClearValue([System.Windows.FrameworkElement]::WidthProperty)
+        if (-not $Held -or $block.Visibility -ne 'Visible') { continue }
+        $top = [System.Windows.Media.VisualTreeHelper]::GetOffset($block).Y
+        if ($top + $block.ActualHeight -lt $above -or $top -gt $below) { $block.Width = $block.ActualWidth }
+    }
+}
+
 function Initialize-DhcpRailSize($Root) {
     # The rail as wide as it was left, and its edge: dragged, moved with ← and → (GridSplitter's own), or double-clicked for
     # the default width.
@@ -3248,7 +3269,10 @@ function Initialize-DhcpRailSize($Root) {
     })
     # A drag takes the keys: they go back to the box or the row that had them.
     $splitter.Add_PreviewMouseLeftButtonDown({ $script:DhcpPage.SplitterFocus = [System.Windows.Input.Keyboard]::FocusedElement })
+    # Completed even when the drag is cancelled (Échap, or the mouse taken by something else).
+    $splitter.Add_DragStarted({ Set-DhcpRailHeld $true })
     $splitter.Add_DragCompleted({
+        Set-DhcpRailHeld $false
         $focus = $script:DhcpPage.SplitterFocus
         $script:DhcpPage.SplitterFocus = $null
         if ($focus) { $null = $focus.Focus() }
@@ -3378,7 +3402,10 @@ function Initialize-DhcpPage($HostControl) {
     Initialize-DhcpRailSize $root
     Set-DhcpSpokenName $root
     Register-DhcpNoFqdnMore $root.FindName('dhcp_nofqdn')
-    $root.FindName('dhcp_rail_scroll').Add_ScrollChanged({ Update-DhcpRailPin })
+    $root.FindName('dhcp_rail_scroll').Add_ScrollChanged({
+        if ($args[1].VerticalChange) { Set-DhcpRailHeld $false }
+        Update-DhcpRailPin
+    })
     $root.FindName('dhcp_rail').Add_RequestBringIntoView({ param($panel, $e) Show-DhcpRailScope $panel $e })
     $root.FindName('dhcp_rail').AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ Invoke-DhcpRailClick $args[1] })
     $root.FindName('dhcp_rail').Add_PreviewKeyDown({ param($panel, $e) Invoke-DhcpRailKey $panel $e })

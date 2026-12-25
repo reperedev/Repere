@@ -6907,6 +6907,76 @@ Describe 'The width of the rail' {
         Should -Invoke Save-Appearance -Times 2 -Exactly
     }
 
+    Context 'Its edge dragged, with more scopes than it shows' {
+        BeforeAll {
+            $script:Rail = $script:Root.FindName('dhcp_rail')
+            $script:Scroll = $script:Root.FindName('dhcp_rail_scroll')
+            function Send-TestDrag($e) { $script:Root.FindName('dhcp_splitter').RaiseEvent($e); $script:Root.UpdateLayout() }
+            function Start-TestDrag { Send-TestDrag ([System.Windows.Controls.Primitives.DragStartedEventArgs]::new(0, 0)) }
+            function Move-TestDrag([double]$By) { Send-TestDrag ([System.Windows.Controls.Primitives.DragDeltaEventArgs]::new($By, 0)) }
+            function Stop-TestDrag([bool]$Canceled) { Send-TestDrag ([System.Windows.Controls.Primitives.DragCompletedEventArgs]::new(0, 0, $Canceled)) }
+            function Get-TestBlockWidth { @($script:Rail.Children | ForEach-Object { [Math]::Round($_.ActualWidth, 1) }) }
+            function Get-TestHeld { @($script:Rail.Children | Where-Object { -not [double]::IsNaN($_.Width) }).Count }
+        }
+        BeforeEach {
+            Reset-DhcpPage
+            Set-TestSite @(foreach ($n in 1..5) {
+                    New-TestGroup @("dhcp-0$n.demo.local") @(foreach ($i in 1..15) { New-TestScopeRow "dhcp-0$n.demo.local" "10.$n.$i.0" "Étendue $n-$i" })
+                })
+            $script:Scroll.ScrollToVerticalOffset(0)
+            Update-DhcpRail
+            $script:Root.UpdateLayout()
+            $script:Wide = @(Get-TestBlockWidth)[0]
+        }
+        AfterEach {
+            Stop-TestDrag $false
+            $script:Scroll.ScrollToVerticalOffset(0)
+            Reset-DhcpPage
+            Update-DhcpRail
+        }
+
+        It 'Moves what is in sight with it, and the rest once it''s let go or the drag is cancelled: <Canceled>' -ForEach @{ Canceled = $false }, @{ Canceled = $true } {
+            Start-TestDrag
+            Move-TestDrag 50
+            $script:RailColumn.ActualWidth | Should -Be 350
+            $during = @(Get-TestBlockWidth)
+            $during[0] | Should -Be ($script:Wide + 50)
+            $during[-1] | Should -Be $script:Wide -Because 'it is far below'
+            Stop-TestDrag $Canceled
+            Get-TestHeld | Should -Be 0
+            @(Get-TestBlockWidth | Select-Object -Unique) | Should -Be ($script:Wide + $script:RailColumn.ActualWidth - 300)
+        }
+
+        It 'Lets them all follow as soon as <What> during the drag' -ForEach @(
+            @{ What = 'a server''s answer adds a block'; Change = { $page.Groups = @($page.Groups) + (New-TestGroup @('dhcp-06.demo.local') @((New-TestScopeRow 'dhcp-06.demo.local' '10.6.1.0' 'Étendue 6-1'))); $page.Added = @($page.Added) + 'dhcp-06.demo.local'; Update-DhcpRail } }
+            @{ What = 'a search shows the last ones'; Change = { $page.Query = 'dhcp-05'; Update-DhcpRail } }
+            @{ What = 'the rail is scrolled'; Change = { $script:Scroll.ScrollToEnd() } }
+        ) {
+            $page = $script:DhcpPage
+            Start-TestDrag
+            Get-TestHeld | Should -BeGreaterThan 0
+            Move-TestDrag 50
+            . $Change
+            $script:Root.UpdateLayout()
+            Get-TestHeld | Should -Be 0
+            Move-TestDrag 60
+            @($script:Rail.Children | Where-Object Visibility -EQ 'Visible' | ForEach-Object { [Math]::Round($_.ActualWidth, 1) } | Select-Object -Unique).Count | Should -Be 1
+            Stop-TestDrag $false
+            @($script:Rail.Children | Where-Object Visibility -EQ 'Visible' | ForEach-Object { [Math]::Round($_.ActualWidth, 1) } | Select-Object -Unique) | Should -Be ($script:Wide + $script:RailColumn.ActualWidth - 300)
+        }
+
+        It 'Tout actualiser during the drag gives back blocks that follow it' {
+            Mock Start-DhcpLoad { $script:DhcpPage.ListReading = $true; Update-DhcpRail }
+            Start-TestDrag
+            $held = $script:Rail.Children[4]
+            [double]::IsNaN($held.Width) | Should -BeFalse
+            Invoke-DhcpRefresh
+            $script:Rail.Children.Count | Should -Be 0
+            $script:DhcpPage.RailSpare.Blocks.Count | Should -Be 5
+            [double]::IsNaN($held.Width) | Should -BeTrue
+        }
+    }
+
     It 'Goes back to 300 with a double-click on its edge' {
         Move-TestSplitter 80
         $click = [System.Windows.Input.MouseButtonEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0, 'Left')
