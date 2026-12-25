@@ -1418,10 +1418,9 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
     }
     $page.ReadVersion++
     if ($Item.Kind -eq 'Server') {
-        # The groups are made from the servers' reads (Merge-DhcpServerScope), and its scopes may be ones to read.
-        Update-DhcpGroup
-        Update-DhcpWork
-        Update-DhcpView
+        # Servers that answered together change the rail once. Meanwhile, this one's next read starts.
+        if (Add-BackgroundTurnEnd 'DhcpServer' ${function:Update-DhcpAnswered}) { Invoke-DhcpQueue }
+        else { Update-DhcpAnswered }
         return
     }
     if ($Item.Kind -eq 'Exclusion') {
@@ -1472,6 +1471,14 @@ function Complete-DhcpRead($Item, $Result, $Problem, [bool]$TimedOut) {
     Update-DhcpViewSoon $Item
 }
 
+function Update-DhcpAnswered {
+    # What a server's answer, or that of several, changes: the groups are made from the servers' reads
+    # (Merge-DhcpServerScope), and their scopes may be ones to read.
+    Update-DhcpGroup
+    Update-DhcpWork
+    Update-DhcpView
+}
+
 # ---- What's shown. ----
 
 function Update-DhcpGroup {
@@ -1486,9 +1493,13 @@ function Update-DhcpGroup {
     $added = @(Resolve-DhcpAdded $page.Servers $page.Saved)
     # A server not added is never read, so Merge-DhcpServerScope makes no group for it: it gets one of its own, for Ajouter
     # des serveurs… (a pair of failover that isn't known to be one is two entries until one of them is read).
-    $known = @($groups | ForEach-Object { $_.Servers } | ForEach-Object { "$_".ToLowerInvariant() })
+    # Sets, not Test-DhcpAdded for each server: it goes over every name added (Get-DhcpAddedServer).
+    $known = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($group in $groups) { foreach ($name in $group.Servers) { $null = $known.Add("$name") } }
+    $asked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $added) { $null = $asked.Add("$name".Trim().TrimEnd('.')) }
     $extra = foreach ($server in $page.Servers) {
-        if ("$($server.Name)".ToLowerInvariant() -in $known -or (Test-DhcpAdded $server.Name $added) -or (Get-DhcpServerCache $server.Name)) { continue }
+        if ($known.Contains("$($server.Name)") -or $asked.Contains("$($server.Name)".Trim().TrimEnd('.')) -or (Get-DhcpServerCache $server.Name)) { continue }
         [pscustomobject]@{
             Id = $server.Name; Servers = @($server.Name); Label = Get-DhcpDistinctName $server.Name $script:DhcpPage.Servers
             Sub = $(if ($server.Name.Contains('.')) { ($server.Name -split '\.', 2)[1] } else { '' }); Problem = ''; Failed = @(); Scopes = @()

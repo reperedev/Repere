@@ -44,6 +44,11 @@ function Get-ReadTimeout([int]$Count = 1) {
 # call stuck on a DC may only return on its own, so it isn't waited for.
 $script:BackgroundStopping = [System.Collections.Generic.List[object]]::new()
 
+# What's to do once the reads a tick collects are handled, by name (Add-BackgroundTurnEnd), and how many calls of
+# Complete-BackgroundRead are under way: one inside another when an OnDone opened a window that waits.
+$script:BackgroundTurnEnd = [ordered]@{}
+$script:BackgroundTurns = 0
+
 function Get-ReadTimeoutProblem([int]$Seconds) {
     # What a read's OnDone is told when its DC didn't answer in time.
     (Tr 'pas de réponse du contrôleur de domaine après {0} secondes') -f $Seconds
@@ -162,10 +167,38 @@ function Set-ReadStopped($Read) {
     if ($Read.Context -is [hashtable]) { $Read.Context['ReadStopped'] = $true }
 }
 
+function Add-BackgroundTurnEnd([string]$Name, [scriptblock]$Do) {
+    # For an OnDone whose work is worth doing once for all the reads that ended together: & $Do is run when the tick has
+    # handled them, once however many asked for it under that $Name, and whatever becomes of the others (stopped, failed, an
+    # OnDone that throws or shows nothing). Returns $false, and keeps nothing, when no tick is under way: the caller then
+    # does it itself. Kept until it's run: the timer goes on ticking for it (Complete-BackgroundRead).
+    if (-not $script:BackgroundTurns) { return $false }
+    $script:BackgroundTurnEnd[$Name] = $Do
+    $script:BackgroundReadTimer.Start()
+    $true
+}
+
 function Complete-BackgroundRead {
     # What the timer does at each tick. $Most: how many milliseconds the reads that ended may take in one go (0: all of them
     # are handled); the rest wait for the next tick, the window answering in between.
     param([int]$Most = 0)
+    $script:BackgroundTurns++
+    try { Complete-BackgroundTurn $Most }
+    finally { $script:BackgroundTurns-- }
+    # What the reads handled left to do together. One tick inside another does it too: the window that waits may stay open.
+    foreach ($name in @($script:BackgroundTurnEnd.Keys)) {
+        $do = $script:BackgroundTurnEnd[$name]
+        if (-not $do) { continue }
+        $script:BackgroundTurnEnd.Remove($name)
+        try { & $do }
+        catch { Show-BackgroundError $_ }
+    }
+    # Going on while a read stopped hasn't ended, so it's disposed of.
+    if (-not $script:BackgroundReadList.Count -and -not $script:BackgroundStopping.Count -and -not $script:BackgroundTurnEnd.Count) { $script:BackgroundReadTimer.Stop() }
+}
+
+function Complete-BackgroundTurn([int]$Most) {
+    # Complete-BackgroundRead's reads: those past their limit, those stopped, those to start, then those that ended.
     # The reads that ran out of time: stopped without waiting for them, and their OnDone told why at once. An OnDone
     # that fails is said (Show-BackgroundError), and the others still run.
     foreach ($read in @($script:BackgroundReadList | Where-Object { Test-ReadTimedOut $_ })) {
@@ -229,8 +262,6 @@ function Complete-BackgroundRead {
             catch { Show-BackgroundError $_ }
         }
     }
-    # Going on while a read stopped hasn't ended, so it's disposed of.
-    if (-not $script:BackgroundReadList.Count -and -not $script:BackgroundStopping.Count) { $script:BackgroundReadTimer.Stop() }
 }
 
 function Stop-BackgroundRead($Context) {

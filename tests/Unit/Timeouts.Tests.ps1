@@ -228,6 +228,54 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
             $script:Turns.Count | Should -Be 9
         }
 
+        It 'Does once, after them, what several ask to be done together, even when one of them fails' {
+            $again = { $script:Turns.Add('together'); if ($script:TurnFails) { throw 'raté' } }
+            $script:TurnTogether = $again
+            $script:TurnFails = $false
+            Add-BackgroundTurnEnd 'test' $again | Should -BeFalse -Because 'no tick is under way: the caller does it'
+            $ask = { param($context) $script:Turns.Add($context.Name); $script:TurnKept = Add-BackgroundTurnEnd 'test' $script:TurnTogether; if ($context['Fails']) { throw 'raté' } }
+            foreach ($one in @{ Name = 'A' }, @{ Name = 'B' }, @{ Name = 'C'; Fails = $true }) { Start-BackgroundRead -Command 'Get-QuickRead' -Context $one -OnDone $ask }
+            Start-TestRead 'D'
+            Wait-Ended
+            $script:Shown.Clear()
+            Complete-BackgroundRead
+            @($script:Turns) | Should -Be 'A', 'B', 'C', 'D', 'together'
+            $script:TurnKept | Should -BeTrue
+            $script:Shown.Count | Should -Be 1 -Because 'C''s failure is said'
+            Complete-BackgroundRead
+            $script:Turns.Count | Should -Be 5 -Because 'it''s done once'
+            # What fails is said, and what the next tick asks for is still done.
+            foreach ($fails in $true, $false) {
+                $script:TurnFails = $fails
+                Start-BackgroundRead -Command 'Get-QuickRead' -Context @{ Name = 'E' } -OnDone $ask
+                Wait-Ended
+                { Complete-BackgroundRead } | Should -Not -Throw
+            }
+            @($script:Turns | Select-Object -Last 4) | Should -Be 'E', 'together', 'E', 'together'
+            $script:Shown.Count | Should -Be 2
+            $script:BackgroundReadTimer.IsEnabled | Should -BeFalse
+        }
+
+        It 'Does it while a window another of them opened stays open' {
+            # ShowDialog's loop, as a dispatcher frame.
+            $script:TurnFrame = [System.Windows.Threading.DispatcherFrame]::new()
+            $script:TurnSeen = $null
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { $null = Add-BackgroundTurnEnd 'test' { $script:Turns.Add('together'); $script:TurnFrame.Continue = $false } }
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone {
+                $limit = [System.Windows.Threading.DispatcherTimer]@{ Interval = [timespan]::FromSeconds(5) }
+                $limit.Add_Tick({ $script:TurnFrame.Continue = $false })
+                $limit.Start()
+                [System.Windows.Threading.Dispatcher]::PushFrame($script:TurnFrame)
+                $limit.Stop()
+                $script:TurnSeen = $script:Turns.Count
+            }
+            Wait-Ended
+            Complete-BackgroundRead
+            $script:TurnSeen | Should -Be 1 -Because 'it didn''t wait for the window to close'
+            $script:Turns.Count | Should -Be 1
+            $script:BackgroundTurns | Should -Be 0
+        }
+
         It 'Lets the window answer between two of the timer''s ticks' {
             $script:TurnFrame = [System.Windows.Threading.DispatcherFrame]::new()
             # Something asked of the window while A is handled is answered before B is.
