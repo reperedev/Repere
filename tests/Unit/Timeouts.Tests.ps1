@@ -761,6 +761,126 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
     }
 }
 
+Describe 'Whether a group is privileged, read in the background before the confirmation' {
+    BeforeAll {
+        Start-TestPool
+        # What the confirmation is asked to show, and what's written once it's confirmed.
+        function Show-Dialog {
+            param([string]$Title, [string]$Heading, [string[]]$Names, [string]$Icon, [string]$Tone, $Owner, [string]$Message, [string]$OkText,
+                  [switch]$CancelIsDefault, [hashtable]$State, [scriptblock]$OnOk)
+            $script:Asked.Add(@{ Heading = $Heading; Message = $Message; Owner = $Owner })
+        }
+        function Start-GroupMemberWrite([bool]$Add, $Row, $Members, $Window, $Context, $OnDone) { $script:Written.Add("$($Row.Name): $($Members.Name -join ',')") }
+        function Test-OwnAccount { $script:Own }
+
+        function Start-TestAdd([string]$GroupDN, $Owner) {
+            # What OK does in Ajouter des membres, with one account ticked.
+            $dialog = @{ Row = [pscustomobject]@{ Name = 'Le groupe'; Domain = 'demo.local'; DistinguishedName = $GroupDN }; Owner = $Owner; Context = $null; OnDone = {}
+                         Members = @([pscustomobject]@{ Name = 'Marc Durand'; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local' }) }
+            $dialog.Content = [pscustomobject]@{ Items = $dialog.Members }
+            $dialog.Content | Add-Member -MemberType ScriptMethod -Name FindName -Value { [pscustomobject]@{ SelectedItems = $this.Items } }
+            & $script:PickerOk $dialog
+        }
+        # The -OnOk of Show-GroupMemberPicker, without its window.
+        $picker = (Get-RepereScriptAst (Join-Path $script:RepereSource 'GroupDetails.ps1')).Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Show-GroupMemberPicker' }, $true)
+        $show = $picker.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Show-Dialog' }, $true)
+        $script:PickerOk = $show.CommandElements[-1].ScriptBlock.GetScriptBlock()
+        $script:Admins = 'CN=Admins du domaine,CN=Users,DC=demo,DC=local'
+        $script:Sales = 'CN=GG-Ventes,OU=Groupes,DC=demo,DC=local'
+    }
+
+    AfterAll {
+        Clear-Stopped
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    BeforeEach {
+        $script:Asked = [System.Collections.Generic.List[object]]::new()
+        $script:Written = [System.Collections.Generic.List[string]]::new()
+        $script:Own = $true
+    }
+
+    AfterEach {
+        $env:REPERE_FAKEAD_SLOW = $null
+        $env:REPERE_FAKEAD_UNREACHABLE = $null
+        $script:ReadTimeout = 30
+        Clear-Stopped
+    }
+
+    It 'Ajouter des membres leaves the window free, reads once for a double click, then asks for a privileged group and not for another' {
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=1500'
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Start-TestAdd $script:Admins
+        Start-TestAdd $script:Admins
+        $watch.ElapsedMilliseconds | Should -BeLessThan 1400
+        $script:BackgroundReadList.Count | Should -Be 1
+        Wait-Read
+        $script:Asked | Should -HaveCount 1
+        $script:Asked[0].Message | Should -BeLike "Le groupe est un groupe privilégié de l'AD*"
+        $script:Written | Should -BeNullOrEmpty
+
+        $env:REPERE_FAKEAD_SLOW = $null
+        Start-TestAdd $script:Sales
+        Wait-Read
+        $script:Asked | Should -HaveCount 1
+        $script:Written | Should -Be @('Le groupe: Marc Durand')
+    }
+
+    It "Ajouter des membres still asks when the group can't be read, or not in time" {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        Start-TestAdd $script:Sales
+        Wait-Read
+        $script:Asked[0].Message | Should -BeLike "Repère n'a pas pu vérifier si Le groupe est un groupe privilégié de l'AD (*"
+
+        $env:REPERE_FAKEAD_UNREACHABLE = $null
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=20000'
+        $script:ReadTimeout = 1
+        Start-TestAdd $script:Sales
+        Wait-ReadStarted
+        Wait-ReadTimedOut (Get-LastRead)
+        Complete-BackgroundRead
+        $script:Asked[1].Message | Should -BeLike '*(pas de réponse du contrôleur de domaine après 1 secondes).'
+        $script:Written | Should -BeNullOrEmpty
+    }
+
+    It 'Ajouter des membres asks over the main window when the one it was opened from has closed meanwhile' {
+        $owner = [pscustomobject]@{ Cursor = $null; IsVisible = $true }
+        Start-TestAdd $script:Admins $owner
+        $owner.IsVisible = $false
+        Wait-Read
+        $script:Asked | Should -HaveCount 1
+        $script:Asked[0].Owner | Should -BeNullOrEmpty
+    }
+
+    It 'Retirer du groupe… reads only for the own account, says what could not be checked, and nothing once Propriétés has closed' {
+        $group = [pscustomobject]@{ Name = 'Admins du domaine'; DistinguishedName = $script:Admins }
+        $state = @{ Row = [pscustomobject]@{ Name = 'Marc'; Login = 'mdurand'; Domain = 'demo.local'; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local' }
+                    Window = [pscustomobject]@{ Cursor = $null }; Picks = @([pscustomobject]@{ IsChecked = $true; Tag = $group }) }
+        Remove-UserGroup $state
+        $script:Asked | Should -BeNullOrEmpty
+        Wait-Read
+        $script:Asked[0].Message | Should -BeLike '*Groupe privilégié : Admins du domaine.*'
+
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        Remove-UserGroup $state
+        Wait-Read
+        $script:Asked[1].Heading | Should -BeExactly 'Retirer Marc de Admins du domaine ?'
+        $script:Asked[1].Message | Should -BeLike "*Vous retirez votre propre compte (mdurand).*Repère n'a pas pu vérifier si c'est un groupe privilégié : Admins du domaine."
+
+        Remove-UserGroup $state
+        $state.Closed = $true
+        Wait-Read
+        $script:Asked | Should -HaveCount 2
+
+        $script:Own = $false
+        $state.Closed = $false
+        Remove-UserGroup $state
+        $script:BackgroundReadList.Count | Should -Be 0
+        $script:Asked[2].Message | Should -Not -BeLike '*propre compte*'
+    }
+}
+
 Describe "What a change learnt of the DCs, kept for the window's (Merge-DomainCache)" {
     BeforeEach { $script:DomainCache.Clear() }
     AfterEach { $script:DomainCache.Clear() }

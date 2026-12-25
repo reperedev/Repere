@@ -463,15 +463,22 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
         param($dialog)
         $dialog.Members = @($dialog.Content.FindName('member_results').SelectedItems)
         if (-not $dialog.Members.Count) { return }
-        # For its adminCount and SID, which a row doesn't carry. One that can't be read is added to as any other: AD
-        # says what it refuses.
-        $group = try { Get-ADGroup -Server $dialog.Row.Domain -Identity $dialog.Row.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
-        $target = [pscustomobject]@{ Name = $dialog.Row.Name; Privileged = [bool]($group -and (Test-PrivilegedGroup $group)) }
-        $who = if ($dialog.Members.Count -eq 1) { [string]$dialog.Members[0].Name } else { (Tr '{0} comptes') -f $dialog.Members.Count }
-        Confirm-PrivilegedGroup @($target) $who $dialog.Owner $dialog {
-            param($dialog)
-            Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
-        }
+        # For its adminCount and SID, which a row doesn't carry.
+        $dn = [string]$dialog.Row.DistinguishedName
+        Start-PrivilegedGroupRead @($dn) "$dn;$(Get-WindowReadTarget $dialog.Members)" $dialog.Owner $dialog { param($dialog, $read) Confirm-GroupMemberAdd $dialog $read }
+    }
+}
+
+function Confirm-GroupMemberAdd($Dialog, $Read) {
+    # $Read: Get-PrivilegedGroupName's.
+    # Closed meanwhile (a Propriétés): over the main window.
+    if ($Dialog.Owner -and -not $Dialog.Owner.IsVisible) { $Dialog.Owner = $null }
+    $unread = if (@($Read.Unread).Count) { [string]$Read.Problem }
+    $target = [pscustomobject]@{ Name = $Dialog.Row.Name; Privileged = [bool](@($Read.Names).Count -or $unread); Unread = $unread }
+    $who = if ($Dialog.Members.Count -eq 1) { [string]$Dialog.Members[0].Name } else { (Tr '{0} comptes') -f $Dialog.Members.Count }
+    Confirm-PrivilegedGroup @($target) $who $Dialog.Owner $Dialog {
+        param($dialog)
+        Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
     }
 }
 

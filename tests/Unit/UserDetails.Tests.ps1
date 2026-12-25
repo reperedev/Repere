@@ -518,6 +518,14 @@ Describe 'Ajouter à un groupe: a second, red confirmation for a privileged grou
         $script:Added | Should -BeNullOrEmpty
     }
 
+    It 'Asks too when Repère couldn''t tell whether the group is privileged, saying why' {
+        $unread = [pscustomobject]@{ Name = 'GG-VPN'; Privileged = $true; Unread = 'pas de réponse' }
+        Confirm-PrivilegedGroup @($unread) 'Julie Bertrand' $null @{ Groups = @($unread) } $script:OnOk
+        $script:Shown[0].Message | Should -BeExactly "Repère n'a pas pu vérifier si GG-VPN est un groupe privilégié de l'AD (pas de réponse)."
+        $script:Shown[0].CancelIsDefault | Should -BeTrue
+        $script:Added | Should -BeNullOrEmpty
+    }
+
     It 'Adds every group ticked once confirmed, and names several privileged ones as chips' {
         $script:Answer = $true
         $other = [pscustomobject]@{ Name = 'GG-Projet-2019'; Privileged = $true }
@@ -1002,8 +1010,12 @@ Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, R
     }
 
     It 'Names the privileged groups among DNs, by adminCount, RID or name' {
-        $names = Get-PrivilegedGroupName @('CN=Admins du domaine,CN=Users,DC=demo,DC=local', 'CN=GG-Ventes,OU=Groupes,DC=demo,DC=local', 'CN=GG-Projet-2019,OU=Groupes,DC=demo,DC=local')
-        $names | Should -Be @('Admins du domaine', 'GG-Projet-2019')
+        $gone = 'CN=GG-Partie,OU=Groupes,DC=demo,DC=local'
+        $read = Get-PrivilegedGroupName @('CN=Admins du domaine,CN=Users,DC=demo,DC=local', 'CN=GG-Ventes,OU=Groupes,DC=demo,DC=local', $gone, 'CN=GG-Projet-2019,OU=Groupes,DC=demo,DC=local')
+        $read.Names | Should -Be @('Admins du domaine', 'GG-Projet-2019')
+        $read.Unread | Should -Be @($gone)
+        $read.Problem | Should -BeLike 'Cannot find an object*'
+        (Get-GroupRemovalNote 'jebertrand' @() @('GG-Partie')) -split "`n" | Select-Object -Last 1 | Should -BeExactly "Repère n'a pas pu vérifier si c'est un groupe privilégié : GG-Partie."
     }
 }
 

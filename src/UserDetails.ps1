@@ -1479,15 +1479,18 @@ function Complete-UserGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
 
 function Confirm-PrivilegedGroup($Groups, [string]$Who, $Owner, [hashtable]$State, [scriptblock]$OnOk) {
     # When the groups ticked include a privileged one, & $OnOk only after a second confirmation, Annuler the default:
-    # one tick there can give $Who rights over the whole domain, and Enter, pressed out of habit, mustn't.
+    # one tick there can give $Who rights over the whole domain, and Enter, pressed out of habit, mustn't. Unread, on a
+    # group alone: why Repère couldn't tell whether it's privileged; asked too, saying so.
     $privileged = @($Groups | Where-Object Privileged)
     if (-not $privileged.Count) { & $OnOk $State; return }
     $names = @($privileged | ForEach-Object { [string]$_.Name })
     # The plain groups ticked with them are added too, Annuler adds none: said, since only the privileged are named.
     $plain = @($Groups | Where-Object { -not $_.Privileged } | ForEach-Object { [string]$_.Name })
     $heading, $message = if ($names.Count -eq 1) {
+        $unread = $privileged[0].PSObject.Properties['Unread']
         ((Tr 'Ajouter {0} à {1} ?') -f $Who, $names[0]),
-        ((Tr "{0} est un groupe privilégié de l'AD : ses membres peuvent avoir des droits sur tout le domaine.") -f $names[0])
+        $(if ($unread -and $unread.Value) { (Tr "Repère n'a pas pu vérifier si {0} est un groupe privilégié de l'AD ({1}).") -f $names[0], $unread.Value }
+          else { (Tr "{0} est un groupe privilégié de l'AD : ses membres peuvent avoir des droits sur tout le domaine.") -f $names[0] })
     }
     else {
         ((Tr 'Ajouter {0} à {1} groupes privilégiés ?') -f $Who, $names.Count),
@@ -1596,26 +1599,49 @@ function Test-OwnAccount($Account) {
     Test-SelfAccount (& $value 'Login') (& $value 'Domain')
 }
 
-function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged) {
+function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged, [string[]]$Unread) {
     # Only for the technician's own account ($OwnLogin): they may no longer have the rights to put it back. $null when
-    # there's nothing to say.
+    # there's nothing to say. $Unread: the groups that couldn't be checked.
     $Privileged = @($Privileged | Where-Object { $_ })
+    $Unread = @($Unread | Where-Object { $_ })
     $lines = @(
         if ($OwnLogin) {
             (Tr 'Vous retirez votre propre compte ({0}).') -f $OwnLogin
             if ($Privileged.Count -eq 1) { (Tr 'Groupe privilégié : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f $Privileged[0] }
             elseif ($Privileged.Count) { (Tr 'Groupes privilégiés : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f ($Privileged -join ', ') }
+            if ($Unread.Count) { (Tr "Repère n'a pas pu vérifier si c'est un groupe privilégié : {0}.") -f ($Unread -join ', ') }
         }
     )
     if ($lines.Count) { $lines -join "`n" }
 }
 
 function Get-PrivilegedGroupName([string[]]$GroupDNs) {
-    # A group that can't be read is left out.
-    @(foreach ($dn in @($GroupDNs)) {
-        $group = try { Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop } catch { $null }
-        if ($group -and (Test-PrivilegedGroup $group)) { [string]$group.Name }
+    # On a search runspace. Names: the privileged ones; Unread: the DNs of those that couldn't be read; Problem: why.
+    $unread = [System.Collections.Generic.List[string]]::new()
+    $problem = $null
+    $names = @(foreach ($dn in @($GroupDNs)) {
+        try {
+            $group = Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop
+            if (Test-PrivilegedGroup $group) { [string]$group.Name }
+        }
+        catch {
+            $unread.Add($dn)
+            $problem = $_.Exception.Message
+        }
     })
+    @{ Names = $names; Unread = @($unread); Problem = $problem }
+}
+
+function Start-PrivilegedGroupRead([string[]]$GroupDNs, [string]$Target, $Owner, [hashtable]$Context, [scriptblock]$OnDone) {
+    # Then & $OnDone $Context $read, as Get-PrivilegedGroupName returns it: with every group in Unread when the read
+    # failed or ran out of time. $Target: what's asked, the same one being ignored meanwhile.
+    Start-WindowRead -Kind 'PrivilegedGroup' -Target $Target -Owner $Owner -Command 'Get-PrivilegedGroupName' -Arguments @(, $GroupDNs) `
+        -Functions 'Get-DomainOfDN', 'Test-PrivilegedGroup', 'Test-AdminGroupSid', 'Get-AdminGroupName' -Timeout (Get-ReadTimeout $GroupDNs.Count) `
+        -Context @{ GroupDNs = $GroupDNs; Context = $Context; OnDone = $OnDone } -OnDone {
+        param($wrap, $read, $problem)
+        if ($problem -or -not $read) { $read = @{ Names = @(); Unread = $wrap.GroupDNs; Problem = $(if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }) } }
+        & $wrap.OnDone $wrap.Context $read
+    }
 }
 
 function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
@@ -1791,20 +1817,29 @@ function Remove-UserGroup($State) {
     $row = $State.Row
     $groups = @($State.Picks | Where-Object IsChecked | ForEach-Object Tag)
     if (-not $groups.Count) { return }
-    $names = @($groups | ForEach-Object Name)
-    $heading, $message = if ($groups.Count -eq 1) {
+    if (-not (Test-OwnAccount $row)) { Show-UserGroupRemoval $State $groups $null; return }
+    # Only one's own account: the confirmation says what can't be undone.
+    $dns = @($groups | ForEach-Object { [string]$_.DistinguishedName })
+    Start-PrivilegedGroupRead $dns "$($row.DistinguishedName);$(Get-WindowReadTarget $groups)" $State.Window @{ Detail = $State; Groups = $groups } {
+        param($context, $read)
+        if ($context.Detail['Closed']) { return }
+        Show-UserGroupRemoval $context.Detail $context.Groups (Get-GroupRemovalNote $context.Detail.Row.Login $read.Names @($read.Unread | ForEach-Object { Get-DnName $_ }))
+    }
+}
+
+function Show-UserGroupRemoval($State, $Groups, [string]$Note) {
+    $row = $State.Row
+    $names = @($Groups | ForEach-Object Name)
+    $heading, $message = if ($Groups.Count -eq 1) {
         ((Tr 'Retirer {0} de {1} ?') -f $row.Name, $names[0]), (Tr 'Il perd les accès donnés par ce groupe à sa prochaine ouverture de session.')
     }
     else {
-        ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
+        ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $Groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
     }
-    if (Test-OwnAccount $row) {
-        $own = Get-GroupRemovalNote $row.Login (Get-PrivilegedGroupName @($groups | ForEach-Object { $_.DistinguishedName }))
-        $message += "`n`n" + $own
-    }
-    Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
+    if ($Note) { $message += "`n`n" + $Note }
+    Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($Groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
         -Message $message -OkText (Tr 'Retirer') -CancelIsDefault `
-        -State @{ Detail = $State; Groups = $groups } -OnOk {
+        -State @{ Detail = $State; Groups = $Groups } -OnOk {
         param($dialog)
         Start-UserGroupWrite $dialog.Detail $dialog.Groups $false
     }
