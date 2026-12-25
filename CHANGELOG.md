@@ -23,7 +23,12 @@
   - Une étendue plus grande qu'un /22 montre d'abord une tuile par /24.
 - **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. **Voir dans DHCP** cherche cette adresse sur la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
 - **Repère ne fait que lire, et seulement quand vous le demandez** : rien en arrière-plan ni à intervalles réguliers, et ce qui est lu est gardé jusqu'à ce que vous le relisiez, avec **Actualiser** (F5) pour l'étendue affichée ou **Tout actualiser** (Ctrl+F5) pour tous les serveurs ajoutés. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire.
+  - Jusqu'à huit serveurs sont lus en même temps, une lecture à la fois pour chacun : un serveur qui ne répond pas ne bloque pas les autres.
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
+
+### Ordinateurs, Utilisateurs et Groupes
+- **Une nouvelle recherche garde le tri choisi dans Utilisateurs et Groupes** : le clic sur un en-tête de colonne était oublié dès que la liste changeait.
+- **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection.
 
 ### Ordinateurs
 - **Prendre la main… dit l'état d'une session dans la langue de Repère** : « Active » ou « Déconnectée », au lieu de l'abréviation de Windows (« Déco », « Disc »).

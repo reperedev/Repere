@@ -198,6 +198,29 @@ Describe 'When a lease ends' {
         $wrong.Count | Should -Be 0
     }
 
+    It 'Update-DhcpExpiry says what Format-DhcpExpiry says at each limit, read at <Now>' -ForEach @(
+        # Noon, midnight and the minute before; the clocks set forward and back (Canada and Europe); a leap day.
+        '2026-12-10 12:00', '2026-12-10 00:00', '2026-12-10 23:59:59.999', '2026-03-08 01:59:30', '2026-03-08 03:00', '2026-11-01 01:30', '2026-03-29 02:30', '2026-10-25 02:59:59', '2028-02-29 08:00' |
+            ForEach-Object { @{ Now = [datetime]$_ } }
+    ) {
+        # Around each limit of the texts: the tick before, the limit and the tick after, to come and past; then every quarter
+        # of an hour for 5 days, every 7 hours for 3 years.
+        $second = [timespan]::FromSeconds(1).Ticks
+        $apart = [System.Collections.Generic.List[long]]::new()
+        foreach ($limit in 0, 1, 59, 60, 61, 119, 120, 3599, 3600, 7199, 7200, 86399, 86400, 86401, 90000, 172799, 172800, 172801) { foreach ($tick in -1, 0, 1) { $apart.Add($limit * $second + $tick) } }
+        foreach ($day in 1, 2, 3, 29, 30, 31, 59, 60, 61, 364, 365, 366, 729, 730, 731, 5000) { foreach ($hour in 0, 1, 11, 12, 13, 23) { $apart.Add((($day * 24 + $hour) * 3600) * $second) } }
+        foreach ($quarter in 1..480) { $apart.Add($quarter * 900 * $second + 7) }
+        foreach ($step in 1..3800) { $apart.Add($step * 25200 * $second) }
+        $rows = @(foreach ($each in $apart) { foreach ($sign in 1, -1) { [pscustomobject]@{ Expires = $Now.AddTicks($sign * $each); ExpiresText = ''; Late = $null } } })
+        $never = [pscustomobject]@{ Expires = $null; ExpiresText = 'jamais'; Late = $false }
+        $changed = @(Update-DhcpExpiry ($rows + $never) $Now)
+        $changed.Count | Should -Be $rows.Count -Because 'none had its text yet, and one without an end keeps its own'
+        $wrong = @($rows | Where-Object { $_.ExpiresText -cne (Format-DhcpExpiry $_.Expires $Now) -or $_.Late -ne ($_.Expires -lt $Now) })
+        @($wrong | Select-Object -First 3 | ForEach-Object { "$($_.Expires) : $($_.ExpiresText)" }) | Should -BeNullOrEmpty
+        $never.ExpiresText | Should -BeExactly 'jamais'
+        @(Update-DhcpExpiry $rows $Now).Count | Should -Be 0 -Because 'nothing changed since'
+    }
+
     It 'Format-DhcpDuration: the largest unit that holds it whole' -ForEach @(
         @{ Duration = [timespan]::FromDays(8); Expected = '8 jours' }
         @{ Duration = [timespan]::FromDays(1); Expected = '1 jour' }
@@ -451,6 +474,19 @@ Describe 'Which scope an address is in' {
         Test-DhcpInScope $scope 'fd00:10::11' | Should -BeFalse
         Test-DhcpInScope $scope 'pas une adresse' | Should -BeFalse
     }
+
+    It 'Among many scopes, those that hold an address come in their order, the same as asked one by one' {
+        $scopes = @(foreach ($each in @('10.0.4.0', '255.255.252.0'), @('10.0.7.0', '255.255.255.0'), @('10.0.0.0', '255.0.0.0'), @('10.0.7.128', '255.255.255.128'), @('10.0.8.0', '255.255.255.0'),
+                    @('0.0.0.0', '0.0.0.0'), @('pas une adresse', '255.255.255.0'), @('10.0.7.0', 'x'), @('10.0.7.0', 'x'), @('', ''), @('::1', 'ffff::'), @('10.0.7.0', '')) { [pscustomobject]@{ ScopeId = $each[0]; Mask = $each[1] } })
+        @(Get-DhcpHoldingScope $scopes '10.0.7.200' | ForEach-Object ScopeId) | Should -Be '10.0.4.0', '10.0.7.0', '10.0.0.0', '10.0.7.128', '0.0.0.0'
+        foreach ($address in '10.0.7.200', '10.0.7.5', '10.0.8.1', '192.168.1.1', '255.255.255.255', '0.0.0.0', 'fd00:10::11', 'pas une adresse', '') {
+            $one = @($scopes | Where-Object { Test-DhcpInScope $_ $address })
+            $all = @(Get-DhcpHoldingScope $scopes $address)
+            $all.Count | Should -Be $one.Count -Because "'$address'"
+            for ($i = 0; $i -lt $one.Count; $i++) { [object]::ReferenceEquals($all[$i], $one[$i]) | Should -BeTrue -Because "'$address'" }
+        }
+        @(Get-DhcpHoldingScope @() '10.0.7.200').Count | Should -Be 0
+    }
 }
 
 Describe 'An address as a number' {
@@ -695,6 +731,42 @@ Describe 'A failover pair is one group' {
         @($group[0].Scopes.ScopeId) | Should -Be '10.0.1.0', '10.0.4.0', '10.0.9.0', '10.0.12.0'
         @($group[0].Scopes | Where-Object ScopeId -EQ '10.0.12.0').Server | Should -BeExactly 'dhcp-02.demo.local'
         @($group[0].Scopes | Where-Object ScopeId -EQ '10.0.9.0').Partner | Should -BeExactly ''
+    }
+
+    It 'A failover set up between the two reads: the scope comes once, from the partner that knows of it, whichever was read first' {
+        # The one read before (its row has no partner) sorts first, then last.
+        foreach ($case in @('dhcp-01.demo.local', 'dhcp-02.demo.local'), @('dhcp-02.demo.local', 'dhcp-01.demo.local')) {
+            $before = New-TestServerRead $case[0] '10.0.1.0', '10.0.4.0'
+            $after = New-TestServerRead $case[1] '10.0.1.0', '10.0.9.0' $case[0] -FailoverScope '10.0.1.0'
+            $group = @(Merge-DhcpServerScope @($before, $after))
+            $group.Count | Should -Be 1
+            @($group[0].Scopes.ScopeId) | Should -Be '10.0.1.0', '10.0.4.0', '10.0.9.0' -Because "$($case[0]) was read first"
+            $group[0].Scopes[0].Server | Should -BeExactly $case[1]
+            $group[0].Scopes[0].Partner | Should -BeExactly $case[0] -Because 'its leases are asked of the other when one fails'
+            $group[0].Scopes[1].Server | Should -BeExactly $case[0] -Because 'a scope out of the failover stays its own server''s'
+        }
+        # The partner given by its address, as a failover may.
+        $servers = @([pscustomobject]@{ Name = 'dhcp-01.demo.local'; Address = '10.0.0.21' }, [pscustomobject]@{ Name = 'dhcp-02.demo.local'; Address = '10.0.0.22' })
+        $group = @(Merge-DhcpServerScope @((New-TestServerRead 'dhcp-01.demo.local' '10.0.1.0'), (New-TestServerRead 'dhcp-02.demo.local' '10.0.1.0' '10.0.0.21')) $servers)
+        @($group[0].Scopes).Count | Should -Be 1
+        $group[0].Scopes[0].Partner | Should -BeExactly 'dhcp-01.demo.local'
+    }
+
+    It 'A chain of failovers (A-B, B-C, C-D): the scope of A-B and the one of C-D with the same address are both listed' {
+        $reads = @(
+            New-TestServerRead 'a.demo.local' '10.0.1.0' 'b.demo.local'
+            New-TestServerRead 'b.demo.local' '10.0.1.0', '10.0.2.0' 'a.demo.local' -FailoverScope '10.0.1.0'
+            New-TestServerRead 'c.demo.local' '10.0.1.0', '10.0.2.0' 'd.demo.local' -FailoverScope '10.0.1.0'
+            New-TestServerRead 'd.demo.local' '10.0.1.0' 'c.demo.local')
+        # B-C, for 10.0.2.0.
+        $reads[1].Scopes[1].Partner = 'c.demo.local'
+        $reads[1].Failover += [pscustomobject]@{ Name = 'b-c'; Partner = 'c.demo.local'; ScopeIds = @('10.0.2.0'); Mode = 'LoadBalance'; State = 'Normal' }
+        $reads[2].Scopes[1].Partner = 'b.demo.local'
+        $reads[2].Failover += [pscustomobject]@{ Name = 'b-c'; Partner = 'b.demo.local'; ScopeIds = @('10.0.2.0'); Mode = 'LoadBalance'; State = 'Normal' }
+        $group = @(Merge-DhcpServerScope $reads)
+        $group.Count | Should -Be 1
+        @($group[0].Scopes | ForEach-Object { "$($_.ScopeId) $($_.Server) $($_.Partner)" } | Sort-Object) | Should -Be @(
+            '10.0.1.0 a.demo.local b.demo.local', '10.0.1.0 c.demo.local d.demo.local', '10.0.2.0 b.demo.local c.demo.local')
     }
 
     It 'Nothing read is no group' {
@@ -982,6 +1054,7 @@ Describe 'Why a server can''t be read' {
 
     It 'The module the page checks before it reads: with the fake AD, the fake module, unless it''s said to be missing' {
         # Without the fake AD, whether the module is installed: asked of a scan that says it is not.
+        Mock Test-DhcpModuleFile { $false }
         Mock Get-Module { } -ParameterFilter { $ListAvailable -and $SkipEditionCheck } -Verifiable
         Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
         $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
@@ -995,6 +1068,7 @@ Describe 'Why a server can''t be read' {
 
     It 'A module not found is looked for again after a minute, not at each call; one found is kept for good' {
         # Without the fake AD, the real scan of the module folders: counted, and answered as asked.
+        Mock Test-DhcpModuleFile { $false }
         $script:Scans = 0
         $script:Installed = $false
         Mock Get-Module { $script:Scans++; if ($script:Installed) { [pscustomobject]@{ Name = 'DhcpServer' } } } -ParameterFilter { $ListAvailable }
@@ -1016,7 +1090,62 @@ Describe 'Why a server can''t be read' {
         $script:Scans | Should -Be 2
     }
 
+    It 'The module''s file is looked for first: PowerShell''s own search is made only when it isn''t in the module folders' {
+        $script:Scans = 0
+        Mock Get-Module { $script:Scans++ } -ParameterFilter { $ListAvailable }
+        $folder = Join-Path $TestDrive 'modules-first'
+        $null = New-Item (Join-Path $folder 'DhcpServer\DhcpServer.psd1') -ItemType File -Force
+        $saved = $env:PSModulePath
+        try {
+            $env:PSModulePath = "$(Join-Path $TestDrive 'none');$folder"
+            Get-DhcpModuleProblem | Should -BeExactly ''
+            $script:Scans | Should -Be 0
+            $script:DhcpModuleFound | Should -BeTrue -Because 'the answer is kept, as one the search gave'
+            $script:DhcpModuleFound = $false
+            $script:DhcpModuleCheckedAt = [datetime]::MinValue
+            $env:PSModulePath = Join-Path $TestDrive 'none'
+            Get-DhcpModuleProblem | Should -Not -BeNullOrEmpty
+            $script:Scans | Should -Be 1
+        }
+        finally { $env:PSModulePath = $saved }
+    }
+
+    It 'Test-DhcpModuleFile: <Case>' -ForEach @(
+        @{ Case = 'in a folder of its name'; Files = 'a\DhcpServer\DhcpServer.psd1'; Path = '{0}\none;{0}\a'; Found = $true }
+        @{ Case = 'in one of its versions, beside other folders'; Files = 'b\DhcpServer\en-US\x.txt', 'b\DhcpServer\2.0.0.0\DhcpServer.psd1'; Path = '{0}\b'; Found = $true }
+        @{ Case = 'not one in a folder that is no version, which PowerShell doesn''t look in'; Files = 'c\DhcpServer\old\DhcpServer.psd1'; Path = '{0}\c'; Found = $false }
+        @{ Case = 'not a folder of that name without it, nor another module'; Files = 'd\DhcpServer\1.0.0\readme.txt', 'd\DhcpClient\DhcpClient.psd1'; Path = '{0}\d'; Found = $false }
+        @{ Case = 'past what is no folder: empty, relative, on no drive, impossible, a file'; Files = 'e\DhcpServer\DhcpServer.psd1', 'file'; Path = ';;  ;modules;Q:\none;{0}\|<>?*;{0}\file;{0}\e'; Found = $true }
+        @{ Case = 'no path at all'; Files = @(); Path = ''; Found = $false }
+    ) {
+        $root = Join-Path $TestDrive 'module-file'
+        foreach ($file in $Files) { $null = New-Item (Join-Path $root $file) -ItemType File -Force }
+        Test-DhcpModuleFile ($Path -f $root) | Should -Be $Found
+    }
+
+    It 'Test-DhcpModuleFile: a folder that can''t be read doesn''t hold it, and the next ones are still looked in' {
+        $root = Join-Path $TestDrive 'module-denied'
+        $denied = Join-Path $root 'denied\DhcpServer'
+        $null = New-Item (Join-Path $denied '1.0.0.0\DhcpServer.psd1') -ItemType File -Force
+        $null = New-Item (Join-Path $root 'next\DhcpServer\DhcpServer.psd1') -ItemType File -Force
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($me, 'ListDirectory', 'Deny')
+        $acl = Get-Acl -LiteralPath $denied
+        $acl.AddAccessRule($rule)
+        Set-Acl -LiteralPath $denied -AclObject $acl
+        try {
+            { [System.IO.Directory]::GetDirectories($denied) } | Should -Throw -Because 'the folder is one that can''t be read'
+            Test-DhcpModuleFile (Join-Path $root 'denied') | Should -BeFalse
+            Test-DhcpModuleFile "$(Join-Path $root 'denied');$(Join-Path $root 'next')" | Should -BeTrue
+        }
+        finally {
+            $null = $acl.RemoveAccessRule($rule)
+            Set-Acl -LiteralPath $denied -AclObject $acl
+        }
+    }
+
     It 'Reset-DhcpModuleCheck makes the next call look again at once, within the minute' {
+        Mock Test-DhcpModuleFile { $false }
         $script:Scans = 0
         $script:Installed = $false
         Mock Get-Module { $script:Scans++; if ($script:Installed) { [pscustomobject]@{ Name = 'DhcpServer' } } } -ParameterFilter { $ListAvailable }
@@ -1588,9 +1717,10 @@ Describe 'The reads on their own runspaces' {
         finally { $shell.Dispose() }
     }
 
-    It 'A read loads the fake module as the real one would, in up to four runspaces made once' {
+    It 'A read loads the fake module as the real one would, in up to eight runspaces made once' {
         $pool = Get-DhcpReadPool
-        $pool.GetMaxRunspaces() | Should -Be 4
+        $pool.GetMaxRunspaces() | Should -Be 8
+        $pool.GetMinRunspaces() | Should -Be 1 -Because 'the others are opened as reads need them'
         Get-DhcpReadPool | Should -Be $pool
         $pool.RunspacePoolStateInfo.State | Should -BeIn 'Opened', 'Opening', 'BeforeOpen'
         $done = Start-TestRead 'Get-DhcpServerList' @() $pool
@@ -1713,6 +1843,48 @@ Describe 'The reads on their own runspaces' {
             $change.Result | Should -BeExactly 'done' -Because 'a job on another pool isn''t DHCP''s to stop'
         }
         finally { $other.Dispose() }
+    }
+
+    It 'Four servers that are down leave the others their turn: a fifth answers meanwhile' {
+        $pool = Get-DhcpReadPool
+        $env:REPERE_FAKEAD_DHCP_DELAY = '20'
+        $down = 1..4 | ForEach-Object { Start-TestRead 'Find-DhcpLease' @('dhcp-03.demo.local', '10.0.1.11') $pool }
+        try {
+            # Each on its runspace, held by the fake's delay.
+            for ($i = 0; $i -lt 200 -and @($script:BackgroundReadList | Where-Object { -not $_.Clock.Started }).Count; $i++) { Complete-BackgroundRead; Start-Sleep -Milliseconds 50 }
+            Start-Sleep -Milliseconds 1500
+            Remove-Item Env:\REPERE_FAKEAD_DHCP_DELAY
+            $up = Start-TestRead 'Read-DhcpServer' @('dhcp-01.demo.local') $pool
+            Wait-Read $up
+            $up.Problem | Should -BeNullOrEmpty
+            @($up.Result.Scopes).Count | Should -Be 4
+            @($script:BackgroundReadList | Where-Object { -not $_.Handle.IsCompleted }).Count | Should -Be 4 -Because 'the four still wait for their server'
+        }
+        finally {
+            Stop-DhcpBackgroundRead
+            Wait-Read $down
+        }
+    }
+
+    It 'Stop-DhcpBackgroundRead -Tab stops the tab''s reads, not a Réseau card''s, and asked twice does no more' {
+        $pool = Get-DhcpReadPool
+        $saved = Get-Variable -Name ComputerDhcpReadPool -Scope Script -ValueOnly -ErrorAction Ignore
+        $script:ComputerDhcpReadPool = [runspacefactory]::CreateRunspacePool(1, 1)
+        $script:ComputerDhcpReadPool.Open()
+        try {
+            function Get-TestSlowCard { Start-Sleep -Seconds 2; 'done' }
+            function Wait-TestLong { Start-Sleep -Seconds 30 }
+            $slow = Start-TestRead 'Wait-TestLong' @() $pool
+            $card = Start-TestRead 'Get-TestSlowCard' @() $script:ComputerDhcpReadPool
+            for ($i = 0; $i -lt 200 -and @($script:BackgroundReadList | Where-Object { -not $_.Clock.Started }).Count; $i++) { Complete-BackgroundRead; Start-Sleep -Milliseconds 50 }
+            Stop-DhcpBackgroundRead -Tab
+            { Stop-DhcpBackgroundRead -Tab } | Should -Not -Throw
+            Wait-Read @($slow, $card)
+            $slow.Result | Should -BeNullOrEmpty
+            $slow.Problem | Should -Not -BeNullOrEmpty
+            $card.Result | Should -BeExactly 'done'
+        }
+        finally { $script:ComputerDhcpReadPool.Dispose(); $script:ComputerDhcpReadPool = $saved }
     }
 
     It 'Without -Pool, a read goes where it always did: to the search runspaces' {

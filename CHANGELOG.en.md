@@ -25,7 +25,12 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - A scope larger than a /22 first shows a tile per /24.
 - **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. **Show in DHCP** searches for that address on the page; if the lease is under another name, the card says so: the DNS record is probably old.
 - **Repère only reads, and only when you ask**: nothing in the background or at regular intervals, and what was read is kept until you read it again, with **Refresh** (F5) for the scope shown or **Refresh all** (Ctrl+F5) for every server added. **Expires** and "read 5 min ago" move with the time without reading anything.
+  - Up to eight servers are read at the same time, one reading at a time for each: a server that doesn't answer doesn't block the others.
 - **You need the RSAT DHCP Server tools on the computer Repère runs on, and to be a member of the DHCP Users group on each server to read.** Without the tools, the page says so and the card doesn't show. `tools\Test-DhcpRead.ps1` checks the read on site without printing anything about the servers, and the guide, the administration page and the troubleshooting page say the rest.
+
+### Computers, Users and Groups
+- **A new search keeps the sort you chose in Users and Groups**: the click on a column header was forgotten as soon as the list changed.
+- **Copy rows is about five times faster** on a large selection.
 
 ### Computers
 - **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").

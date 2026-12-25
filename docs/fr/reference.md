@@ -125,7 +125,7 @@ Un serveur replié est lu quand même : pour qu'il ne le soit plus, retirez-le.
 
 ### Charge et délais
 
-- Une seule lecture à la fois par serveur, et quatre serveurs au plus en même temps. La carte **Réseau (DHCP)** lit à part.
+- Une seule lecture à la fois par serveur, et huit serveurs au plus en même temps. La carte **Réseau (DHCP)** lit à part.
 - Chaque serveur d'une paire en basculement donne ses étendues, en trois petits appels chacun. Les baux ne sont demandés qu'à l'un des deux : le premier par son nom, l'autre seulement s'il échoue.
 - Les noms des baux sont cherchés dans l'AD, 50 par requête et par domaine.
 - Une liste de serveurs illisible est relue après 5 minutes. Un serveur qui a échoué pour la carte n'est pas redemandé avant 5 minutes, sauf par F5 ou **Tout actualiser**.

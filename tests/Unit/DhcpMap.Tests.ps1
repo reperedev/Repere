@@ -292,6 +292,76 @@ Describe 'What the map draws' {
     }
 }
 
+Describe 'The squares of the map' {
+    BeforeAll {
+        function New-TestRow([string]$Address, [string]$Name, [string]$State, [string]$StateText) {
+            # As the map draws a lease, or, without a State, a reservation.
+            $row = [ordered]@{ IPAddress = $Address; Name = $Name; StateText = $StateText }
+            if ($State) { $row.State = $State }
+            [pscustomobject]$row
+        }
+        function Get-TestSquareList([string]$Name = 'ORD-04') {
+            $leases = (New-TestRow '10.0.1.14' $Name 'Active' 'Actif'), (New-TestRow '10.0.1.15' '' 'Active' 'Actif'), (New-TestRow '10.0.1.5' 'ORD-05' 'Expired' 'Expiré')
+            $map = Get-TestMap -Leases $leases -Reservations (New-TestRow '10.0.1.102' 'IMP-01' '' 'Libre') -Exclusions (New-TestExclusion '10.0.1.100' '10.0.1.109')
+            $squares = Get-DhcpMapSquare $map $map.Network $map.Last
+            @{ Map = $map; Squares = $squares; Leases = $leases }
+        }
+    }
+
+    It 'Has a square for each address, in order, with its state, its row and what is said of it' {
+        $given = Get-TestSquareList
+        $squares = $given.Squares
+        $squares.Count | Should -Be 256
+        for ($i = 0; $i -lt 256; $i++) {
+            if ($squares[$i].Number -ne $given.Map.Network + $i -or $squares[$i].Address -cne "10.0.1.$i" -or $squares[$i].State -cne (Get-DhcpAddressState $given.Map $squares[$i].Number)) { throw "Square $i" }
+        }
+        @(foreach ($i in 14, 15, 5, 102, 100, 20, 210) { $squares[$i].Spoken }) | Should -Be @('10.0.1.14, ORD-04, Actif', '10.0.1.15, Actif', '10.0.1.5, ORD-05, Expiré',
+            '10.0.1.102, IMP-01, Réservation libre', '10.0.1.100, Exclue', '10.0.1.20, Libre', '10.0.1.210, Hors de la plage')
+        [object]::ReferenceEquals($squares[14].Row, $given.Leases[0]) | Should -BeTrue
+        $squares[20].Row | Should -BeNullOrEmpty
+    }
+
+    It 'Gives each address the state and the text of its number, in a view of <Case>' -ForEach @(
+        @{ Case = 'a /22, its exclusions one over the other and past the range'; Id = '10.0.4.0'; Bits = 22; From = '10.0.4.10'; To = '10.0.7.200'; First = '10.0.4.0'; Last = '10.0.7.255' }
+        @{ Case = 'a /26 that doesn''t start at 0'; Id = '10.0.4.64'; Bits = 26; From = '10.0.4.70'; To = '10.0.4.120'; First = '10.0.4.64'; Last = '10.0.4.127' }
+        @{ Case = 'a /24 of a /16, outside the range'; Id = '10.0.0.0'; Bits = 16; From = '10.0.4.10'; To = '10.0.7.200'; First = '10.0.9.0'; Last = '10.0.9.255' }
+        @{ Case = 'a /24 of a /16, where the range ends'; Id = '10.0.0.0'; Bits = 16; From = '10.0.4.10'; To = '10.0.7.200'; First = '10.0.7.0'; Last = '10.0.7.255' }
+        @{ Case = 'a /24 of a /16, before the range'; Id = '10.0.0.0'; Bits = 16; From = '10.0.4.10'; To = '10.0.7.200'; First = '10.0.3.0'; Last = '10.0.3.255' }
+    ) {
+        $leases = foreach ($address in '10.0.4.72', '10.0.5.0', '10.0.6.255', '10.0.7.250', '10.0.9.3') { New-TestRow $address 'X' 'Active' 'Actif' }
+        $exclusions = (New-TestExclusion '10.0.4.1' '10.0.4.75'), (New-TestExclusion '10.0.4.74' '10.0.4.80'), (New-TestExclusion '10.0.5.250' '10.0.6.5'), (New-TestExclusion '10.0.7.190' '10.0.7.210')
+        $map = Get-DhcpAddressMap (New-TestScope $Id $Bits $From $To) (New-TestRead $leases (New-TestRow '10.0.4.76' 'R' '' 'Libre')) $exclusions
+        $firstNumber = Get-TestNumber $First
+        $squares = Get-DhcpMapSquare $map $firstNumber (Get-TestNumber $Last)
+        $squares.Count | Should -Be ((Get-TestNumber $Last) - $firstNumber + 1)
+        $wrong = for ($i = 0; $i -lt $squares.Count; $i++) {
+            $square = $squares[$i]
+            if ($square.Number -ne $firstNumber + $i -or $square.Address -cne (Get-TestAddress $square.Number) -or $square.State -cne (Get-DhcpAddressState $map $square.Number)) { $square.Address }
+        }
+        $wrong | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps the squares drawn when new ones say the same, with the new rows' {
+        $old, $new = (Get-TestSquareList), (Get-TestSquareList)
+        Sync-DhcpMapSquare $old.Squares $new.Squares | Should -BeTrue
+        [object]::ReferenceEquals($old.Squares[14].Row, $new.Leases[0]) | Should -BeTrue
+        $old.Squares[20].Row | Should -BeNullOrEmpty
+    }
+
+    It 'Draws new ones for <Case>, and leaves the old rows alone' -ForEach @(
+        @{ Case = 'a name that changed'; Change = { $new.Squares = (Get-TestSquareList 'ORD-40').Squares } }
+        @{ Case = 'a state that changed'; Change = { $new.Squares[14].State = 'Expired' } }
+        @{ Case = 'another number of squares'; Change = { $new.Squares = $new.Squares[0..127] } }
+    ) {
+        $old, $new = (Get-TestSquareList), (Get-TestSquareList)
+        . $Change
+        Sync-DhcpMapSquare $old.Squares $new.Squares | Should -BeFalse
+        [object]::ReferenceEquals($old.Squares[15].Row, $old.Leases[1]) | Should -BeTrue
+    }
+
+    It 'Has nothing to keep the first time' { Sync-DhcpMapSquare $null (Get-TestSquareList).Squares | Should -BeFalse }
+}
+
 Describe 'The size of the squares' {
     It 'Gives <Cell> px to each of the 32 in a row of <Width> px' -ForEach @(
         @{ Width = 1453; Cell = 32 }

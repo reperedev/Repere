@@ -272,6 +272,48 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         $state.Read | Should -BeExactly 'lu'
     }
 
+    It 'Tells the OnDone of a read asked to stop that can''t be, at its limit, once' {
+        # As a cmdlet that calls a server and only looks up when it answers.
+        function Wait-DeafRead { [System.Threading.Thread]::Sleep(4000) }
+        $done = @{ Count = 0 }
+        $context = @{ Id = 'deaf' }
+        Start-BackgroundRead -Command 'Wait-DeafRead' -Timeout 1 -Context $context -OnDone { param($context, $read, $problem, $timedOut) $done.Count++; $done.TimedOut = $timedOut }.GetNewClosure()
+        $read = Get-LastRead
+        Wait-ReadStarted
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Stop-BackgroundRead $context
+        $watch.ElapsedMilliseconds | Should -BeLessThan 500 -Because 'nothing waits for it'
+        Complete-BackgroundRead
+        $done.Count | Should -Be 0 -Because 'it goes on until its limit'
+        Wait-ReadTimedOut $read
+        Complete-BackgroundRead
+        $done.Count | Should -Be 1
+        $done.TimedOut | Should -BeTrue
+        Clear-Stopped
+        $done.Count | Should -Be 1
+        $script:BackgroundStopping.Count | Should -Be 0
+    }
+
+    It 'Sends a function as it is now: its text is kept while it''s the same one, and made again once it''s another' {
+        function Get-QuickRead { 'lu' }
+        $text = Get-BackgroundText 'Get-QuickRead'
+        $text | Should -BeExactly "function Get-QuickRead {$([Environment]::NewLine)$((Get-Item function:Get-QuickRead).Definition)$([Environment]::NewLine)}"
+        [object]::ReferenceEquals((Get-BackgroundText 'Get-QuickRead'), $text) | Should -BeTrue -Because 'the same function isn''t gone over again'
+        $done = [System.Collections.Generic.List[string]]::new()
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { param($context, $read) $done.Add($read) }.GetNewClosure()
+        Wait-Read
+        function Get-QuickRead { 'relu' }
+        Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { param($context, $read) $done.Add($read) }.GetNewClosure()
+        Wait-Read
+        @($done) | Should -Be 'lu', 'relu'
+    }
+
+    It 'Doesn''t start a read of a function that doesn''t exist' {
+        $reads = $script:BackgroundReadList.Count
+        { Start-BackgroundRead -Command 'Get-NoSuchRead' -OnDone {} } | Should -Throw
+        $script:BackgroundReadList.Count | Should -Be $reads
+    }
+
     It 'Counts from when the read starts on its runspace, and never with a limit of 0' {
         $handle = [pscustomobject]@{ IsCompleted = $false }
         $now = [datetime]::UtcNow

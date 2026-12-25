@@ -94,6 +94,62 @@ Describe 'The computers'' Exporter and Copier les lignes' {
     }
 }
 
+Describe 'Copier les lignes: the text copied, to the character' {
+    BeforeAll {
+        function Get-ReferenceText($Rows, [object[]]$Fields) {
+            # What's copied, said one value at a time from what Exporter writes.
+            @(foreach ($line in ConvertTo-ExportRow $Rows $Fields) {
+                    @(foreach ($property in $line.PSObject.Properties) {
+                            $text = "$($property.Value)"
+                            if ($text -match '^[=+\-@\t\r]') { $text = "'$text" }
+                            $text -replace '\s*[\r\n\t]+\s*', ' '
+                        }) -join "`t"
+                }) -join [Environment]::NewLine
+        }
+        $script:values = 'ORD-01', '', $null, '=1+1', '+33 1', '-x', '@SUM(A1)', "`t=1", "`r`n=2", "a`tb", "Salle 1 `r`n  étage 2`r`n", 'a "b" ; c', "l'accueil", ' x ', '$1 $0', 0, -5, 1.5, $true,
+                         ([datetime]'2026-12-04 17:45'), @('a', 'b'), @()
+        $script:fieldsOf = @{
+            Computers    = { Get-ComputerExportField (New-TestGrid $script:computerColumns).Columns }
+            Users        = { Get-ExportField (New-TestGrid 'State=État', 'Name=Nom', 'Mail=Courriel', 'PasswordSort=Mot de passe').Columns $script:UserPage.Export.Fields $script:UserPage.Export.Last }
+            Groups       = { Get-ExportField (New-TestGrid 'Name=Nom', 'ManagedBy=Géré par').Columns $script:GroupPage.Export.Fields $script:GroupPage.Export.Last }
+            Leases       = { Get-ExportField (New-TestGrid 'AddressKey=Adresse IP', 'Name=Nom', 'MacKey=MAC', 'StateText=État', 'Expires=Expire', 'Description=Description').Columns $script:DhcpLeasePage.Export.Fields $script:DhcpLeasePage.Export.Last }
+            Reservations = { Get-ExportField (New-TestGrid 'AddressKey=Adresse IP', 'Name=Nom', 'MacKey=MAC').Columns $script:DhcpReservationPage.Export.Fields $script:DhcpReservationPage.Export.Last }
+        }
+    }
+
+    It 'Is what Exporter writes, each value on its line and never a formula: <_>' -ForEach 'Computers', 'Users', 'Groups', 'Leases', 'Reservations' {
+        $fields = & $script:fieldsOf[$_]
+        $names = 'ComputerName', 'Name', 'Description', 'Disabled', 'LastLogon', 'OSShort', 'OSFull', 'Domain', 'OUPath', 'OnlineLabel', 'OnlineAddress', 'DistinguishedName',
+                 'State', 'Mail', 'Password', 'ManagedBy', 'IPAddress', 'MAC', 'StateText'
+        # Each value in every column, each time beside others.
+        $rows = @(for ($i = 0; $i -lt $script:values.Count; $i++) {
+                $row = [ordered]@{ PasswordSort = @(0, [int64]::MaxValue, 134094159000000000)[$i % 3]; Expires = @($null, [datetime]'2026-12-04 17:45')[$i % 2] }
+                for ($j = 0; $j -lt $names.Count; $j++) { $row[$names[$j]] = $script:values[($i + $j) % $script:values.Count] }
+                [pscustomobject]$row
+            })
+        $text = Get-RowClipboardText $rows $fields
+        $text | Should -BeExactly (Get-ReferenceText $rows $fields)
+        @($text -split [Environment]::NewLine).Count | Should -Be $rows.Count
+        foreach ($row in $rows) { Get-RowClipboardText @($row) $fields | Should -BeExactly (Get-ReferenceText @($row) $fields) }
+    }
+
+    It 'Copies one column, one row and one value; nothing for no row' {
+        $rows = [pscustomobject]@{ Name = '=a' }, [pscustomobject]@{ Name = $null }, [pscustomobject]@{ Name = 'c' }
+        $field = @{ Header = 'Nom'; Value = 'Name' }
+        Get-RowClipboardText $rows @($field) | Should -BeExactly ("'=a", '', 'c' -join [Environment]::NewLine)
+        Get-RowClipboardText @($rows[0]) @($field) | Should -BeExactly "'=a"
+        Get-RowClipboardText $rows[1] @($field) | Should -BeExactly ''
+        Get-RowClipboardText @() @($field) | Should -BeExactly ''
+    }
+
+    It 'Copies a header given twice once, as Exporter writes it' {
+        $row = [pscustomobject]@{ Name = 'ORD-01'; Mail = 'b'; OUPath = 'c' }
+        $fields = @{ Header = 'Nom'; Value = 'Name' }, @{ Header = 'Values'; Value = 'Mail' }, @{ Header = 'nom'; Value = 'OUPath' }
+        Get-RowClipboardText @($row) $fields | Should -BeExactly (Get-ReferenceText @($row) $fields)
+        Get-RowClipboardText @($row) $fields | Should -BeExactly "c`tb"
+    }
+}
+
 Describe 'Get-ComputerExportName: the file name Exporter proposes' {
     AfterEach { [System.AppDomain]::CurrentDomain.SetData('Repere.TextTable', $null) }
 

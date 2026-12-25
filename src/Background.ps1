@@ -70,6 +70,22 @@ function Get-SccmReadPool {
 }
 $script:SccmReadPool = $null
 
+# The functions' texts sent to the runspaces, by their names (Get-BackgroundText).
+$script:BackgroundTexts = @{}
+
+function Get-BackgroundText([string]$Name) {
+    # What defines a function on a runspace: its text, kept as long as the function is the same one, which its script block
+    # tells (the tests define some again). Looked up and made again for each read, the forty of a DHCP read took 5 ms of the
+    # window's thread.
+    $block = $ExecutionContext.InvokeCommand.GetCommand($Name, 'Function').ScriptBlock
+    $kept = $script:BackgroundTexts[$Name]
+    if (-not $kept -or -not [object]::ReferenceEquals($kept.Block, $block)) {
+        $kept = @{ Block = $block; Text = "function $Name {$([Environment]::NewLine)$block$([Environment]::NewLine)}" }
+        $script:BackgroundTexts[$Name] = $kept
+    }
+    $kept.Text
+}
+
 function Start-BackgroundRead {
     # Runs $Command with $Arguments on a search runspace (with -Sccm, one of SCCM's reads, Get-SccmReadPool's; with -Pool,
     # on that runspace pool, as the DHCP reads do with Get-DhcpReadPool's, which loads what they ask the servers with), with
@@ -95,8 +111,8 @@ function Start-BackgroundRead {
     # (its Defined, kept between reads: a script runs in the runspace's global scope). Parsed at every read, a DHCP read's
     # 56 KB of functions took 31 ms; the script itself is the same for every read, which PowerShell parses once.
     $definitions = [ordered]@{ ' row builder' = [string]$script:rowBuilderScript }
-    foreach ($name in @($Command) + $Functions | Select-Object -Unique) {
-        $definitions[$name] = "function $name {$([Environment]::NewLine)$((Get-Item "function:$name").Definition)$([Environment]::NewLine)}"
+    foreach ($name in @($Command) + $Functions) {
+        if (-not $definitions.Contains($name)) { $definitions[$name] = Get-BackgroundText $name }
     }
     # When it starts on its runspace, for its time limit (Test-ReadTimedOut).
     $clock = [hashtable]::Synchronized(@{ Started = $null })

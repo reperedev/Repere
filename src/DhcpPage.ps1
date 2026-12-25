@@ -75,6 +75,7 @@ $script:DhcpReservationPage = @{
 #   ChoiceRead             Saved was read from parametres.json (the first load): from then on the page's own is the choice,
 #                          even when saving it failed, and Tout actualiser doesn't read the file again.
 #   Groups, Selected       the rail's groups (Merge-DhcpServerScope's) and the scope chosen (Get-DhcpScopeKey).
+#   ScopeIndex             the scopes of the servers added, by key (Get-DhcpScopeIndex), for the Groups and Added it was made from.
 #   Query                  what the rail is searched for: the box's text (trimmed), after a pause in the typing.
 #   SearchFolded           the servers folded while this search is on (Get-DhcpFolded): a search opens them all.
 #   FoundFor, LeaseOf      the full address whose scope was shown (Set-DhcpAddressScope: once for a search, so that the scope
@@ -104,13 +105,18 @@ $script:DhcpReservationPage = @{
 #   RailBlocks, RailOrder  each group's block of the rail by its Id (Key: its structure, Block, Scopes: their keys), and the
 #                          groups' order: a group whose structure didn't change keeps its block (Update-DhcpRail).
 #   RailItems, RailState   the rail's scope buttons by key, and what each shows (a search, a change of the scope chosen or of
-#                          a percent updates the button in place); ScopeWords, the words they're read out with (Get-DhcpScopeWord).
+#                          a percent updates the button in place); ScopeWords, the words they're read out with (Get-DhcpScopeWord);
+#                          ScopeTemplate, what they're made from ($script:DhcpScopeItemXaml, parsed once).
+#   RailDrawn              what the rail was last drawn from: its View, and the Groups, Added, Query and Folded it was worked out
+#                          from. While they're the same, a click changes two buttons (Update-DhcpRail -Choice).
 #   RailFocus              what had the keys in the rail when Tout actualiser emptied it (Get-DhcpRailFocus's), until it's back in it
 #                          (Restore-DhcpRailFocus).
 #   RailPinned             the header of the server whose scopes are scrolled, held at the top of the rail (Update-DhcpRailPin).
 #   SearchTimer, FilterTimer         the pause before a search starts; the one before a long list is filtered.
 #   ViewAt, ViewTimer      when the page was last drawn whole (a Stopwatch timestamp), and the one-shot timer that draws it for the
 #                          scopes Tout actualiser read meanwhile (Update-DhcpViewSoon).
+#   ScopeTimer             the one-shot timer that ends the wait for a server that would come first in the rail, when no scope is
+#                          chosen and another server's could be (Update-DhcpGroup, Select-DhcpScopeLate).
 #   Timing                 how long the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
 #   ClockTimer, ClockTurn  the timer that says the times again each minute (Update-DhcpClock), and its calls since the grid
 #                          was given rows or the tab chosen: a long list's leases are worked out on one in five.
@@ -135,11 +141,11 @@ $script:DhcpReservationPage = @{
 $script:DhcpPage = @{
     Root = $null; Shown = $false; Started = $false; Mode = 'Leases'
     ModuleProblem = ''; ListProblem = ''; ListReading = $false; Servers = @(); NoFqdn = @(); Saved = @(); Added = @(); ChoiceRead = $false
-    Groups = @(); Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
+    Groups = @(); ScopeIndex = $null; Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
     Answer = ''; AnswerScope = ''; AnswerSince = [datetime]::MinValue; Find = $null; SelectAddress = ''; SelectTried = @(); AnswerKept = $null; AnswerSaid = ''
     Queue = $null; Epoch = 0; Plan = @{}; Refreshing = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false; RowScope = @{}
-    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; ScopeWords = $null
-    SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
+    ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailDrawn = $null; ScopeWords = $null; ScopeTemplate = $null
+    SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; ScopeTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
     SplitterFocus = $null
     Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapKeys = $false; MapScope = ''; MapAnswered = $false
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
@@ -641,9 +647,11 @@ $script:DhcpServerXaml = @'
 '@
 
 # One scope of the rail, made for each (New-DhcpScopeItem), on two lines: its name and how full it is (« inactive » when it's
-# off), then its prefix with the bar beside it (none when it's off).
+# off), then its prefix with the bar beside it (none when it's off). A template, parsed once: a thousand scopes parsed one by
+# one took a third of a second.
 $script:DhcpScopeItemXaml = @'
-<Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<Button>
   <StackPanel>
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -662,6 +670,7 @@ $script:DhcpScopeItemXaml = @'
     </Grid>
   </StackPanel>
 </Button>
+</DataTemplate>
 '@
 
 # ---- Pure functions: what the page decides, with no window (tests\Unit\DhcpPage.Tests.ps1 checks them). ----
@@ -698,12 +707,16 @@ function Add-DhcpQueueItem {
 }
 
 function Remove-DhcpQueueItem {
-    # Takes the reads of a kind ($Kind: Find, Exclusion) that still wait out of every line, but for the one of $Keep (its key,
-    # '' for none): what isn't wanted anymore isn't asked of a server. One under way goes on.
-    param($Queue, [string]$Kind, [string]$Keep = '')
+    # Takes the reads of a kind ($Kind: Find, Exclusion, Scope) that still wait out of every line, but for the one of $Keep
+    # (its key, '' for none): what isn't wanted anymore isn't asked of a server. One under way goes on. -Why: only those
+    # asked for that reason and nothing else since: not one F5 wants too (Figures), nor one handed to the failover partner
+    # (FirstServer), whose first server was already asked.
+    param($Queue, [string]$Kind, [string]$Keep = '', [string]$Why = '')
     foreach ($slot in @($Queue.Servers.Values)) {
+        if (-not $slot.Pending.Count) { continue }
         foreach ($item in @($slot.Pending)) {
             if ($item.Kind -ne $Kind -or $item.Key -eq $Keep) { continue }
+            if ($Why -and ($item.Why -ne $Why -or $item['Figures'] -or $item['FirstServer'])) { continue }
             $null = $slot.Pending.Remove($item)
             $null = $Queue.Wanted.Remove($item.Key)
         }
@@ -774,7 +787,12 @@ function Get-DhcpScopeExclusion($Scope) {
 function Get-DhcpAddedGroup {
     # The groups with a server added: those whose scopes are listed and read.
     param([object[]]$Groups = @(), [string[]]$Added = @())
-    @($Groups | Where-Object { $group = $_; @($group.Servers | Where-Object { Test-DhcpAdded $_ $Added }).Count })
+    # A set, not Test-DhcpAdded for each server: it goes over every name added.
+    $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $Added) { $null = $names.Add("$name".Trim().TrimEnd('.')) }
+    @(foreach ($group in $Groups) {
+            foreach ($server in $group.Servers) { if ($names.Contains("$server".Trim().TrimEnd('.'))) { $group; break } }
+        })
 }
 
 function Get-DhcpAddedAfter {
@@ -867,9 +885,10 @@ function Test-DhcpWholeAddress([string]$Query) {
 function Test-DhcpFoundScope($Scope, [string]$Text) {
     # Whether the rail's search finds a scope: a full IPv4 address, when its subnet holds it; any other text, in its name or
     # its prefix. The start of an address is also looked for as the subnet it begins: 10.0.21 is in the /23 called 10.0.20.0.
+    # Not one with a part that starts with a zero, as in Test-DhcpWholeAddress: 10.010 would be 10.8.
     if (Test-DhcpWholeAddress $Text) { return Test-DhcpInScope $Scope $Text }
     foreach ($value in $Scope.Name, $Scope.Prefix) { if ("$value".Contains($Text, [System.StringComparison]::OrdinalIgnoreCase)) { return $true } }
-    if ($Text -notmatch '^\d{1,3}(?:\.\d{1,3}){1,2}\.?$') { return $false }
+    if ($Text -notmatch '^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){1,2}\.?$') { return $false }
     $parts = @($Text.TrimEnd('.').Split('.'))
     Test-DhcpInScope $Scope ((@($parts) + @('0') * (4 - $parts.Count)) -join '.')
 }
@@ -900,17 +919,20 @@ function Get-DhcpRailView {
     # retirer des serveurs…). A group has its Id, Label, Sub (its problem when it has one: Warn), Failed, Folded and its
     # Scopes: Key, Name, Prefix, Percent, Active, Selected. Shown says what's in sight: the scopes a search finds
     # (Test-DhcpFoundScope) and their server, or a server it finds (Test-DhcpFoundServer) with all its scopes; not the scopes
-    # of a server folded.
-    param([object[]]$Groups = @(), [string[]]$Added = @(), [string]$Selected = '', [string]$Query = '', [string[]]$Folded = @())
+    # of a server folded. $Holding: the keys of the scopes that hold the text when it's a full address, when the caller has
+    # them (Get-DhcpHolding's).
+    param([object[]]$Groups = @(), [string[]]$Added = @(), [string]$Selected = '', [string]$Query = '', [string[]]$Folded = @(), $Holding)
     $text = "$Query".Trim()
-    foreach ($group in $Groups) {
-        if (-not @($group.Servers | Where-Object { Test-DhcpAdded $_ $Added }).Count) { continue }
+    $drawn = @(Get-DhcpAddedGroup $Groups $Added)
+    $whole = Test-DhcpWholeAddress $text
+    if ($whole -and $null -eq $Holding) { $Holding = @(Get-DhcpHoldingScope @($drawn | ForEach-Object { $_.Scopes }) $text | ForEach-Object { Get-DhcpScopeKey $_ }) }
+    foreach ($group in $drawn) {
         $all = -not $text -or (Test-DhcpFoundServer $group.Servers $text)
         $found = $all
         $closed = Test-DhcpFolded $group.Servers $Folded
         $scopes = @(foreach ($scope in $group.Scopes) {
                     $key = Get-DhcpScopeKey $scope
-                    $match = $all -or (Test-DhcpFoundScope $scope $text)
+                    $match = $all -or $(if ($whole) { $Holding -contains $key } else { Test-DhcpFoundScope $scope $text })
                     if ($match) { $found = $true }
                     [pscustomobject]@{
                         Key = $key; Name = $scope.Name; Prefix = $scope.Prefix; Percent = [int]$scope.Percent; Active = [bool]$scope.Active
@@ -1163,25 +1185,27 @@ function Update-DhcpWork {
         foreach ($server in Get-DhcpAddedServer $page.Servers $page.Added) {
             if (-not (Get-DhcpServerCache $server.Name)) { Request-DhcpServer $server.Name }
         }
-        $groups = @(Get-DhcpAddedGroup $page.Groups $page.Added)
-        $unreadAnswer = $null
-        $shown = $null
-        foreach ($group in $groups) {
-            foreach ($scope in $group.Scopes) {
-                $key = Get-DhcpScopeKey $scope
-                $cached = Get-DhcpScopeRead $scope
-                if ($page.Plan.ContainsKey($key)) {
-                    $page.Plan.Remove($key)
-                    if (-not $cached) { Request-DhcpScope $scope 'Plan' }
-                }
-                if ($key -eq $page.Selected) {
-                    if (-not $cached) { Request-DhcpScope $scope 'Select' -Front } else { $shown = $scope }
-                }
-                if ($key -eq $page.AnswerScope -and (-not $cached -or (Test-DhcpAnswerOld $cached))) { $unreadAnswer = $scope }
+        $scopes = (Get-DhcpScopeIndex).Scopes
+        # In the rail's order, which the index keeps and the plan doesn't.
+        if ($page.Plan.Count) {
+            foreach ($key in $scopes.Keys) {
+                if (-not $page.Plan.ContainsKey($key)) { continue }
+                $page.Plan.Remove($key)
+                if (-not (Get-DhcpScopeRead $scopes[$key])) { Request-DhcpScope $scopes[$key] 'Plan' }
             }
         }
+        $shown = Get-DhcpSelectedScope
+        # Scopes gone through while a server is busy: those left before their turn came aren't read for nothing. One chosen
+        # again is asked again.
+        Remove-DhcpQueueItem $page.Queue 'Scope' "scope|$($page.Selected)" -Why 'Select'
+        if ($shown -and -not (Get-DhcpScopeRead $shown)) { Request-DhcpScope $shown 'Select' -Front; $shown = $null }
+        $unreadAnswer = $scopes["$($page.AnswerScope)"]
+        if ($unreadAnswer) {
+            $cached = Get-DhcpScopeRead $unreadAnswer
+            if ($cached -and -not (Test-DhcpAnswerOld $cached)) { $unreadAnswer = $null }
+        }
         Request-DhcpExclusion $shown
-        # After the loop: at the front of its line, it goes before the scope's own read.
+        # Last: at the front of its line, it goes before the scope's own read.
         Request-DhcpFind $unreadAnswer
     }
     Invoke-DhcpQueue
@@ -1420,7 +1444,7 @@ function Update-DhcpGroup {
     # read once and removed is one entry of Ajouter ou retirer des serveurs…), the servers to read (Added: those added, or every one on
     # a small site, and the failover partner of a server added, as the pair is one entry), and the scope chosen: the one that
     # holds the address searched, when it comes in with a server just read, else the same if it's still there, else (once
-    # everything is read that could have it) the first scope of the first group added.
+    # everything is read that could have it, or a second after another could be shown) the first scope of the first group added.
     $page = $script:DhcpPage
     $reads = @(foreach ($server in $page.Servers) { $read = Get-DhcpServerCache $server.Name; if ($read) { $read } })
     $groups = @(Merge-DhcpServerScope $reads $page.Servers)
@@ -1446,26 +1470,41 @@ function Update-DhcpGroup {
     }
     $page.Added = $names.ToArray()
     $page.ReadVersion++
-    $scopes = @(foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) { foreach ($scope in $group.Scopes) { Get-DhcpScopeKey $scope } })
     # An address answered whose scope is gone once everything that could have it is read: its card closes.
-    if ($page.Answer -and $page.AnswerScope -notin $scopes -and -not (Test-DhcpReadPending)) { Clear-DhcpAnswer }
-    if ((Set-DhcpAddressScope) -or $page.Selected -in $scopes) { return }
+    if ($page.Answer -and -not (Get-DhcpScopeIndex).Scopes.Contains("$($page.AnswerScope)") -and -not (Test-DhcpReadPending)) { Clear-DhcpAnswer }
+    if ((Set-DhcpAddressScope) -or (Get-DhcpSelectedScope)) { return }
     # Tout actualiser reads the servers again: the scope that was chosen is kept while the server it's in hasn't answered. And with
     # an address searched, none is chosen, and read for nothing, while the one that holds it may still come.
     $unread = @(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
     if (($page.Selected -or (Test-DhcpWholeAddress $page.Query)) -and ($page.ListReading -or $unread)) { return }
     $page.Selected = Get-DhcpDefaultScope
+    # Another server's scope could be shown: the one waited for has a second more, not the 21 it takes when it's down.
+    if (-not $page.Selected -and $page.ScopeTimer -and -not $page.ScopeTimer.IsEnabled -and (Get-DhcpDefaultScope -NoWait)) { $page.ScopeTimer.Start() }
 }
 
-function Get-DhcpDefaultScope {
+function Select-DhcpScopeLate {
+    # The timer's tick: the scope chosen without the servers that haven't answered yet. Not when one was chosen meanwhile, nor
+    # while the scope of an address searched may still come; and once one is, a server that answers later never changes it
+    # (Update-DhcpGroup).
+    $page = $script:DhcpPage
+    $page.ScopeTimer.Stop()
+    if ($page.Selected -or (Test-DhcpWholeAddress $page.Query)) { return }
+    $page.Selected = Get-DhcpDefaultScope -NoWait
+    if (-not $page.Selected) { return }
+    $page.ReadVersion++
+    Update-DhcpWork
+    Update-DhcpView
+}
+
+function Get-DhcpDefaultScope([switch]$NoWait) {
     # The scope chosen when none is: the first of the first group added that has any and isn't folded, as the groups are in
     # order (by the name of their first server); of the first folded when they all are. A server not read yet that sorts
     # before that group's may make an earlier group, so nothing is chosen until it has answered (or failed): the one to
-    # come last doesn't hold back the others.
+    # come last doesn't hold back the others. -NoWait: nor does any, as if those not read had failed.
     $page = $script:DhcpPage
     $folded = @($script:Appearance.FoldedDhcpServers)
     $groups = @(Get-DhcpAddedGroup $page.Groups $page.Added | Where-Object { @($_.Scopes).Count })
-    $unread = @(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) -and -not (Test-DhcpFolded $_.Name $folded) })
+    $unread = @(if (-not $NoWait) { Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) -and -not (Test-DhcpFolded $_.Name $folded) } })
     $group = $groups | Where-Object { -not (Test-DhcpFolded $_.Servers $folded) } | Select-Object -First 1
     if (-not $group) {
         if ($unread.Count -or -not $groups.Count) { return $null }
@@ -1476,12 +1515,40 @@ function Get-DhcpDefaultScope {
     Get-DhcpScopeKey @($group.Scopes)[0]
 }
 
+function Get-DhcpScopeIndex {
+    # The scopes of the servers added by key (Scopes: an ordered dictionary, in the rail's order), so that one is found without
+    # going over a thousand. Kept while Groups and Added are the very lists it was made from: a read or a change of the servers
+    # makes new ones (Update-DhcpGroup). Holding: Get-DhcpHolding's, which goes with it.
+    $page = $script:DhcpPage
+    $index = $page.ScopeIndex
+    if ($index -and [object]::ReferenceEquals($index.Groups, $page.Groups) -and [object]::ReferenceEquals($index.Added, $page.Added)) { return $index }
+    $scopes = [ordered]@{}
+    foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) {
+        foreach ($scope in $group.Scopes) {
+            $key = Get-DhcpScopeKey $scope
+            # The first of two with one key.
+            if (-not $scopes.Contains($key)) { $scopes[$key] = $scope }
+        }
+    }
+    $page.ScopeIndex = @{ Groups = $page.Groups; Added = $page.Added; Scopes = $scopes; Holding = $null }
+    $page.ScopeIndex
+}
+
+function Get-DhcpHolding([string]$Address) {
+    # Which scopes of the servers added hold an address: Scopes, their rows in the rail's order, and Keys. Worked out once for
+    # an address, which a search asks for three times (the scope to show, the rail, the card), and again with new groups.
+    $index = Get-DhcpScopeIndex
+    if (-not $index.Holding -or $index.Holding.Address -cne $Address) {
+        $holding = @(Get-DhcpHoldingScope @($index.Scopes.Values) $Address)
+        $index.Holding = [pscustomobject]@{ Address = $Address; Scopes = $holding; Keys = @($holding | ForEach-Object { Get-DhcpScopeKey $_ }) }
+    }
+    $index.Holding
+}
+
 function Get-DhcpSelectedScope {
     # The scope row the rail has chosen, or nothing.
-    $page = $script:DhcpPage
-    foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) {
-        foreach ($scope in $group.Scopes) { if ((Get-DhcpScopeKey $scope) -eq $page.Selected) { return $scope } }
-    }
+    $scope = (Get-DhcpScopeIndex).Scopes["$($script:DhcpPage.Selected)"]
+    if ($scope) { $scope }
 }
 
 function Set-DhcpAddressScope {
@@ -1493,7 +1560,7 @@ function Set-DhcpAddressScope {
     # read is then worked out again (Update-DhcpWork), which asks for the address.
     $page = $script:DhcpPage
     if ($page.FoundFor -ceq $page.Query -or -not (Test-DhcpWholeAddress $page.Query)) { return $false }
-    $scopes = @(foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) { foreach ($scope in $group.Scopes) { if (Test-DhcpInScope $scope $page.Query) { $scope } } })
+    $scopes = @((Get-DhcpHolding $page.Query.Trim()).Scopes)
     $lease = $page.LeaseOf -ceq $page.Query
     if ($lease -and $page.LeaseAt) {
         $there = @($scopes | Where-Object { $_.Server -eq $page.LeaseAt -or $_.Partner -eq $page.LeaseAt })
@@ -1540,7 +1607,9 @@ function Get-DhcpGridRow($Grid, [string]$Address) {
 
 function Update-DhcpView {
     # Draws the page again from what's known: the message when DHCP can't be read at all, else the rail, the title and
-    # figures, the grid and the bar. Does nothing before the page is built, so what's read is kept for when it is.
+    # figures, the grid and the bar. Does nothing before the page is built, so what's read is kept for when it is. -Choice:
+    # only the scope chosen changed, for the rail (Update-DhcpRail).
+    param([switch]$Choice)
     $page = $script:DhcpPage
     $root = $page.Root
     if (-not $root) { return }
@@ -1557,7 +1626,7 @@ function Update-DhcpView {
     $root.FindName('dhcp_main').Visibility = ConvertTo-Visibility (-not $message)
     if ($message) { $root.FindName('dhcp_message_text').Text = $message; return }
     Start-DhcpTiming
-    Update-DhcpRail
+    Update-DhcpRail -Choice:$Choice
     Set-DhcpNoFqdnNote $root.FindName('dhcp_nofqdn') $page.NoFqdn
     Update-DhcpGrid
     Update-DhcpAnswer
@@ -1692,9 +1761,31 @@ function Update-DhcpRail {
     # others kept, and the buttons kept updated in place, hidden or shown again by a search. Each text searched and each
     # server's read would otherwise build the whole rail again (2.3 s at 1,000 scopes). Building a block anew destroys the
     # server or scope that has the keys: the one that took its place gets them (a server's read arriving, Tout actualiser). RailKey '' builds every block anew.
+    # -Choice: a scope was clicked. When nothing else changed since the rail was drawn, only the button that was chosen and the
+    # one that is now are updated, not worked out for every scope.
+    param([switch]$Choice)
     $page = $script:DhcpPage
+    $folded = @(Get-DhcpFolded)
+    $drawn = $page.RailDrawn
+    if ($Choice -and $page.RailKey -and $drawn -and [object]::ReferenceEquals($drawn.Groups, $page.Groups) -and [object]::ReferenceEquals($drawn.Added, $page.Added) -and
+        $drawn.Query -ceq $page.Query -and $drawn.Folded -ceq ($folded -join '|')) {
+        foreach ($group in $drawn.View) {
+            foreach ($scope in $group.Scopes) {
+                if ($scope.Selected -eq ($scope.Key -eq $page.Selected)) { continue }
+                $scope.Selected = -not $scope.Selected
+                Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope
+            }
+        }
+        Restore-DhcpRailFocus $page.Root.FindName('dhcp_rail')
+        Update-DhcpFindNote $drawn.View
+        return
+    }
+    # Put back once the rail is drawn whole.
+    $page.RailDrawn = $null
     $page.ScopeWords = Get-DhcpScopeWord
-    $view = @(Get-DhcpRailView $page.Groups $page.Added ([string]$page.Selected) ([string]$page.Query) @(Get-DhcpFolded))
+    $holding = $null
+    if (Test-DhcpWholeAddress $page.Query) { $holding = (Get-DhcpHolding $page.Query.Trim()).Keys }
+    $view = @(Get-DhcpRailView $page.Groups $page.Added ([string]$page.Selected) ([string]$page.Query) $folded $holding)
     # Not on a small site, where every server is read (nor before AD's list is in: there are none yet).
     $page.Root.FindName('dhcp_servers').Visibility = ConvertTo-Visibility (-not (Test-DhcpSmallSite $page.Servers))
     $keys = [string[]]@(Get-DhcpRailStructure $view)
@@ -1716,7 +1807,6 @@ function Update-DhcpRail {
         }
         $blocks = @{}
         $order = [string[]]@(foreach ($group in $view) { [string]$group.Id })
-        $built = [bool[]]::new($view.Count)
         for ($i = 0; $i -lt $view.Count; $i++) {
             $group = $view[$i]
             $kept = $old[$order[$i]]
@@ -1729,20 +1819,18 @@ function Update-DhcpRail {
             }
             $blocks[$order[$i]] = @{ Key = $keys[$i]; Block = (New-DhcpGroupBlock $group); Scopes = [string[]]@($group.Scopes | ForEach-Object { $_.Key }) }
             Update-DhcpGroupBlock $blocks[$order[$i]].Block $group
-            $built[$i] = $true
         }
-        # Same groups in the same order: the changed blocks are put in their place, the others aren't touched (their buttons
-        # keep the keys and the layout they had). Else the rail is laid out again with the blocks kept.
-        if ($page.RailKey -and [System.Linq.Enumerable]::SequenceEqual([string[]]$order, [string[]]@($page.RailOrder)) -and $panel.Children.Count -eq $order.Count) {
-            for ($i = 0; $i -lt $order.Count; $i++) {
-                if (-not $built[$i]) { continue }
-                $panel.Children.RemoveAt($i)
-                $panel.Children.Insert($i, $blocks[$order[$i]].Block)
-            }
-        }
-        else {
-            $panel.Children.Clear()
-            foreach ($id in $order) { $null = $panel.Children.Add($blocks[$id].Block) }
+        # The blocks that went or changed come out, and the new ones go in at their place. The others aren't touched: taken off
+        # and put back, their buttons would lose the keys and be laid out again, a thousand of them at each server that comes in.
+        $keep = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+        foreach ($id in $order) { $null = $keep.Add($blocks[$id].Block) }
+        for ($i = $panel.Children.Count - 1; $i -ge 0; $i--) { if (-not $keep.Contains($panel.Children[$i])) { $panel.Children.RemoveAt($i) } }
+        for ($i = 0; $i -lt $order.Count; $i++) {
+            $block = $blocks[$order[$i]].Block
+            if ($i -lt $panel.Children.Count -and [object]::ReferenceEquals($panel.Children[$i], $block)) { continue }
+            # One kept that isn't at its place: the order changed.
+            if ($block.Parent) { $panel.Children.Remove($block) }
+            $panel.Children.Insert($i, $block)
         }
         $page.RailKey = $structure
         $page.RailBlocks = $blocks
@@ -1760,6 +1848,7 @@ function Update-DhcpRail {
             foreach ($scope in $group.Scopes) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
         }
     }
+    $page.RailDrawn = @{ View = $view; Groups = $page.Groups; Added = $page.Added; Query = $page.Query; Folded = $folded -join '|' }
     Restore-DhcpRailFocus $page.Root.FindName('dhcp_rail')
     Update-DhcpFindNote $view
 }
@@ -1905,6 +1994,12 @@ function Invoke-DhcpRailKey($Panel, $e) {
     $e.Handled = $true
 }
 
+function Invoke-DhcpRailClick($e) {
+    # A click in the rail, by the mouse, the keys or a screen reader: the scope's, when it's one's button. One handler for
+    # them all, not one each. A server's header, which isn't a Button but a ToggleButton, has its own (New-DhcpGroupBlock).
+    if ($e.OriginalSource -is [System.Windows.Controls.Button]) { Select-DhcpScope ([string]$e.OriginalSource.CommandParameter) }
+}
+
 function Show-DhcpRailScope($Panel, $e) {
     # A scope asked into view (the arrows, the one chosen once a search ends): with its server's header above it, which would
     # otherwise cover it.
@@ -1924,8 +2019,9 @@ function Show-DhcpRailScope($Panel, $e) {
 function New-DhcpScopeItem($Scope, [string]$GroupLabel) {
     # A scope of the rail, a button: its name and « 84 % », then its prefix and a bar as full as it is (in red from 90 %);
     # muted, with « inactive » for the percent and no bar, when it's off; hidden when a search doesn't find it. What changes
-    # without the structure (Update-DhcpScopeItem) is set there; this gives the button what doesn't, and keeps it by key.
-    $item = [System.Windows.Markup.XamlReader]::Parse($script:DhcpScopeItemXaml)
+    # without the structure (Update-DhcpScopeItem) is set there; this gives the button what doesn't, and keeps it by key. Its
+    # click is the rail's (Invoke-DhcpRailClick).
+    $item = $script:DhcpPage.ScopeTemplate.LoadContent()
     $item.Style = $script:DhcpPage.Root.FindResource('Dhcp.Scope')
     $item.CommandParameter = $Scope.Key
     $id = ("$GroupLabel $($Scope.Key)" -replace '[^\p{L}\p{N}.]+', '_')
@@ -1934,7 +2030,6 @@ function New-DhcpScopeItem($Scope, [string]$GroupLabel) {
     [System.Windows.Automation.AutomationProperties]::SetHelpText($item, $GroupLabel)
     $item.FindName('scope_name').Text = $Scope.Name
     $item.FindName('scope_prefix').Text = $Scope.Prefix
-    $item.Add_Click({ param($control) Select-DhcpScope ([string]$control.CommandParameter) })
     $script:DhcpPage.RailItems[$Scope.Key] = $item
     Update-DhcpScopeItem $item $Scope
     $item
@@ -1960,12 +2055,14 @@ function Get-DhcpScopeSpeech($Scope, [hashtable]$Words) {
 function Update-DhcpScopeItem($Item, $Scope) {
     # What a scope's button shows that can change while its place in the rail doesn't: whether a search leaves it in sight,
     # chosen or not, the percent and its bar, « inactive », and what a screen reader says of it. Done only when it differs
-    # from what it showed.
+    # from what it showed. What hides it is apart: a search that hides a thousand scopes changes nothing else of them, and
+    # one hidden is kept up to date for when it shows again.
     $page = $script:DhcpPage
-    $state = "$($Scope.Selected)|$($Scope.Shown)|$($Scope.Percent)|$($Scope.Active)"
+    $visibility = if ($Scope.Shown) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    if ($Item.Visibility -ne $visibility) { $Item.Visibility = $visibility }
+    $state = "$($Scope.Selected)|$($Scope.Percent)|$($Scope.Active)"
     if ($page.RailState[$Scope.Key] -ceq $state) { return }
     $page.RailState[$Scope.Key] = $state
-    $Item.Visibility = ConvertTo-Visibility $Scope.Shown
     if ($Scope.Selected) { $Item.SetResourceReference([System.Windows.Controls.Control]::BackgroundProperty, 'R.Selection') }
     else { $Item.ClearValue([System.Windows.Controls.Control]::BackgroundProperty) }
     $words = $page.ScopeWords
@@ -2416,7 +2513,7 @@ function Update-DhcpAction {
     $root.FindName('dhcp_selection').Text = switch ($selected.Count) {
         0 { if ($page.Mode -eq 'Addresses') { '' } else { Tr 'Clic droit sur une ligne : toutes les actions' } }
         1 { (Tr '{0} sélectionné') -f $(if ($selected[0].Name) { $selected[0].Name } else { $selected[0].IPAddress }) }
-        default { (Tr '{0} lignes sélectionnées') -f $selected.Count }
+        default { (Tr '{0} lignes sélectionnées') -f $selected.Count.ToString('N0', (Get-TextCulture)) }
     }
 }
 
@@ -2443,7 +2540,7 @@ function Select-DhcpScope([string]$Key) {
     if ($filter.Text) { $filter.Clear() }
     $page.ReadVersion++
     Update-DhcpWork
-    Update-DhcpView
+    Update-DhcpView -Choice
 }
 
 function Set-DhcpChoice([string[]]$Saved) {
@@ -2498,10 +2595,12 @@ function Get-DhcpPickGroup {
             Sub = $(if ($server.Name.Contains('.')) { ($server.Name -split '\.', 2)[1] } else { '' })
         }
     }
-    $entries = foreach ($group in @($page.Groups) + @($unread | Where-Object { $_ })) {
+    $listed = @($page.Groups) + @($unread | Where-Object { $_ })
+    $inRail = [System.Collections.Generic.HashSet[object]]::new([object[]]@(Get-DhcpAddedGroup $listed $page.Added), [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    $entries = foreach ($group in $listed) {
         [pscustomobject]@{
             Label = $group.Label; Sub = $group.Sub; Servers = @($group.Servers)
-            Added = [bool]@($group.Servers | Where-Object { Test-DhcpAdded $_ $page.Added }).Count
+            Added = $inRail.Contains($group)
         }
     }
     @($entries | Sort-Object @{ Expression = 'Added'; Descending = $true }, @{ Expression = { $_.Servers[0] } })
@@ -2753,7 +2852,7 @@ function Open-DhcpFindFilter {
 function Invoke-DhcpRefresh {
     # Tout actualiser: everything is read again, in the order the page needs it: the list of servers, then the servers added,
     # then the scopes whose leases were read before (what was on show comes back, not every scope). What was kept is
-    # forgotten first (Dhcp.ps1's cache), and the reads already under way are dropped when they end.
+    # forgotten first (Dhcp.ps1's cache), and the reads already under way are stopped, and dropped when they end.
     $page = $script:DhcpPage
     $plan = Get-DhcpRefreshPlan $page.Servers $page.Added $page.Groups
     # A second Tout actualiser before the first one's reads are back finds nothing in the cache: the scopes the first one still
@@ -2769,7 +2868,11 @@ function Invoke-DhcpRefresh {
     }
     Clear-DhcpCache
     # A read still under way keeps its server busy in the new queue until it ends (Complete-DhcpRead lets it go): one read
-    # at a time for a server, Tout actualiser or not.
+    # at a time for a server, Tout actualiser or not. Its answer is dropped, so it's asked to stop: one that can't ends when
+    # it does, or at its time limit.
+    Stop-DhcpBackgroundRead -Tab
+    # A scope to choose is waited for anew.
+    if ($page.ScopeTimer) { $page.ScopeTimer.Stop() }
     $old = $page.Queue
     $page.Queue = New-DhcpQueue
     if ($old) {
@@ -2840,18 +2943,19 @@ function Copy-DhcpText([string]$Property) {
     # The selected rows' address, MAC or name, one per line (the rows without one are left out), with the toast the other
     # pages' copies give. A name is the one the device gave itself: one Excel would read as a formula (« =HYPERLINK(…) »)
     # is copied behind an apostrophe, as Exporter writes it (Protect-SpreadsheetText). Each value on one line first, as
-    # Format-RowLine does: a line break inside one would make its next line a cell of its own, unprotected.
+    # Format-RowLine does: a line break inside one would make its next line a cell of its own, unprotected. All of them at
+    # once: Ctrl+A in a big scope has 65,000.
     $rows = Get-DhcpPageSelection
-    $selected = @($rows | Where-Object { "$($_.$Property)" })
-    if (-not $selected.Count) { return }
-    $values = Protect-SpreadsheetText @($selected | ForEach-Object { "$($_.$Property)" -replace '\s*[\r\n\t]+\s*', ' ' })
+    $texts = @(foreach ($row in $rows) { $text = "$($row.$Property)"; if ($text) { $text } })
+    if (-not $texts.Count) { return }
+    $values = Protect-SpreadsheetText ($texts -replace '\s*[\r\n\t]+\s*', ' ')
     Set-Clipboard -Value ($values -join [Environment]::NewLine)
-    $notice = if ($selected.Count -eq 1) { "✔ $($selected[0].$Property)" }
+    $notice = if ($texts.Count -eq 1) { "✔ $($texts[0])" }
               else {
                   switch ($Property) {
-                      'IPAddress' { (Tr '✔ {0} adresses IP copiées') -f $selected.Count }
-                      'MAC' { (Tr '✔ {0} adresses MAC copiées') -f $selected.Count }
-                      default { (Tr '✔ {0} noms copiés') -f $selected.Count }
+                      'IPAddress' { (Tr '✔ {0} adresses IP copiées') -f $texts.Count }
+                      'MAC' { (Tr '✔ {0} adresses MAC copiées') -f $texts.Count }
+                      default { (Tr '✔ {0} noms copiés') -f $texts.Count }
                   }
               }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $notice
@@ -3008,11 +3112,16 @@ function Initialize-DhcpPage($HostControl) {
     $HostControl.Content = $root
     $page.Root = $root
     $page.Queue = New-DhcpQueue
+    $page.ScopeTemplate = [System.Windows.Markup.XamlReader]::Parse($script:DhcpScopeItemXaml)
     $page.SearchTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.SearchTimer.Interval = [timespan]::FromMilliseconds(300)
     $page.SearchTimer.Add_Tick({ Start-DhcpSearch })
     $page.ViewTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.ViewTimer.Add_Tick({ Update-DhcpViewLate })
+    $page.ScopeTimer = [System.Windows.Threading.DispatcherTimer]::new()
+    $page.ScopeTimer.Interval = [timespan]::FromSeconds(1)
+    $page.ScopeTimer.Add_Tick({ Select-DhcpScopeLate })
+    $script:win.Add_Closing({ $script:DhcpPage.ScopeTimer.Stop() })
     $page.FilterTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $page.FilterTimer.Interval = [timespan]::FromMilliseconds(200)
     $page.FilterTimer.Add_Tick({
@@ -3097,6 +3206,7 @@ function Initialize-DhcpPage($HostControl) {
     Register-DhcpNoFqdnMore $root.FindName('dhcp_nofqdn')
     $root.FindName('dhcp_rail_scroll').Add_ScrollChanged({ Update-DhcpRailPin })
     $root.FindName('dhcp_rail').Add_RequestBringIntoView({ param($panel, $e) Show-DhcpRailScope $panel $e })
+    $root.FindName('dhcp_rail').AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ Invoke-DhcpRailClick $args[1] })
     $root.FindName('dhcp_rail').Add_PreviewKeyDown({ param($panel, $e) Invoke-DhcpRailKey $panel $e })
     $root.FindName('dhcp_open').Add_Click({ Open-DhcpComputer })
     $root.FindName('dhcp_copy').Add_Click({ Copy-DhcpText 'IPAddress' })

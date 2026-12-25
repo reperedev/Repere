@@ -227,13 +227,10 @@ function Get-DhcpAnswer {
     $key = "$($page.Answer)|$($page.AnswerScope)|$($page.ReadVersion)"
     $kept = $page.AnswerKept
     if ($kept -and $kept.Key -ceq $key -and [object]::ReferenceEquals($kept.Find, $page.Find)) { return $kept }
-    $scope = $null
-    $others = @(foreach ($group in Get-DhcpAddedGroup $page.Groups $page.Added) {
-            foreach ($other in $group.Scopes) {
-                # A failover scope seen from its partner has the same key: it's this one, not another.
-                if ((Get-DhcpScopeKey $other) -eq $page.AnswerScope) { $scope = $other }
-                elseif (Test-DhcpInScope $other $page.Answer) { (Tr '{0}, sur {1}') -f $other.Name, (Get-DhcpDistinctName $other.Server $page.Servers) }
-            }
+    $scope = (Get-DhcpScopeIndex).Scopes["$($page.AnswerScope)"]
+    $others = @(foreach ($other in (Get-DhcpHolding $page.Answer).Scopes) {
+            # A failover scope seen from its partner has the same key: it's this one, not another.
+            if ((Get-DhcpScopeKey $other) -ne $page.AnswerScope) { (Tr '{0}, sur {1}') -f $other.Name, (Get-DhcpDistinctName $other.Server $page.Servers) }
         })
     $state = if ($scope) {
         $find = if ($page.Find -and $page.Find.Key -eq (Get-DhcpFindKey)) { $page.Find }

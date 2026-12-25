@@ -9,6 +9,16 @@
 # does it in one plain loop, with no function called for each.
 # Dot-sourced by the main script, after DhcpAnswer.ps1.
 
+# A square of the map (Get-DhcpMapSquare says what each property is). A class, not a [pscustomobject], whose properties WPF
+# reads through a slower way: a /22 has 1,024 squares, each with several bindings.
+class DhcpMapSquare {
+    [long]$Number
+    [string]$Address
+    [string]$State
+    [object]$Row
+    [string]$Spoken
+}
+
 function Get-DhcpAddressMap {
     # The map of a scope ($Scope, the rail's row) from its read ($Read: Leases and Reservations) and its exclusions (Start
     # and End, both numbers, as Read-DhcpExclusion gives them): Network and Last, the subnet's first and last addresses;
@@ -613,20 +623,49 @@ function Get-DhcpMapSquare($Map, [long]$First, [long]$Last) {
     # reservation, $null without one) and Spoken, what a screen reader and the tooltip say of it, « 10.0.1.14, ORD-04,
     # Actif ». The words of the states without a lease are looked up once, not for each square.
     $words = @{ Reserved = Tr 'Réservation libre'; Excluded = Tr 'Exclue'; Outside = Tr 'Hors de la plage'; Free = Tr 'Libre' }
-    $squares = [object[]]::new($Last - $First + 1)
-    for ($number = $First; $number -le $Last; $number++) {
-        $state = Get-DhcpAddressState $Map $number
+    $count = $Last - $First + 1
+    # The states as Get-DhcpAddressState gives them, laid by stretch rather than asked of it for each square.
+    $states = [string[]]::new($count)
+    [Array]::Fill($states, 'Outside')
+    $from = [Math]::Max($First, $Map.Start) - $First
+    $to = [Math]::Min($Last, $Map.End) - $First
+    if ($to -ge $from) { [Array]::Fill($states, 'Free', [int]$from, [int]($to - $from + 1)) }
+    foreach ($each in $Map.Exclusions) {
+        $low = [Math]::Max($from, $each.Start - $First)
+        $high = [Math]::Min($to, $each.End - $First)
+        if ($high -ge $low) { [Array]::Fill($states, 'Excluded', [int]$low, [int]($high - $low + 1)) }
+    }
+    $squares = [object[]]::new($count)
+    for ($i = 0; $i -lt $count; $i++) {
+        $number = $First + $i
+        # The first three parts of the address change with the /24 only.
+        if (-not $i -or -not ($number -band 255)) { $prefix = (ConvertFrom-DhcpAddressNumber $number) -replace '\d+$' }
+        $address = "$prefix$($number -band 255)"
+        $state = $states[$i]
         $row = $null
-        if ($Map.Rows.ContainsKey($number)) { $row = $Map.Rows[$number] }
-        $address = ConvertFrom-DhcpAddressNumber $number
+        if ($Map.Rows.ContainsKey($number)) {
+            $row = $Map.Rows[$number]
+            $state = if ($row.PSObject.Properties['State']) { $row.State } else { 'Reserved' }
+        }
         $spoken = $address
         if ($row -and $row.Name) { $spoken += ", $($row.Name)" }
         # A reservation's own « Libre » would say the address is: the word for its square says it's reserved.
         $word = if ($row -and $state -ne 'Reserved') { $row.StateText } else { $words[$state] }
         if ($word) { $spoken += ", $word" }
-        $squares[$number - $First] = [pscustomobject]@{ Number = $number; Address = $address; State = $state; Row = $row; Spoken = $spoken }
+        $squares[$i] = [DhcpMapSquare]@{ Number = $number; Address = $address; State = $state; Row = $row; Spoken = $spoken }
     }
     , $squares
+}
+
+function Sync-DhcpMapSquare([object[]]$Drawn, [object[]]$Squares) {
+    # Whether the squares drawn say what new ones ($Squares, of the same scope and view) do, each of them: they then take the
+    # new rows, and can stay.
+    if (-not $Drawn -or $Drawn.Count -ne $Squares.Count) { return $false }
+    for ($i = 0; $i -lt $Squares.Count; $i++) {
+        if ($Drawn[$i].State -cne $Squares[$i].State -or $Drawn[$i].Spoken -cne $Squares[$i].Spoken) { return $false }
+    }
+    for ($i = 0; $i -lt $Squares.Count; $i++) { $Drawn[$i].Row = $Squares[$i].Row }
+    $true
 }
 
 function Get-DhcpMapTile($Map) {
@@ -766,6 +805,8 @@ function Set-DhcpMapContent {
                 $map.First = $drawn.First
                 $map.Last = $drawn.Last
                 $map.Items = Get-DhcpMapSquare $map.Model $drawn.First $drawn.Last
+                # F5 that finds what was there: the same squares, which the list then doesn't draw again.
+                if ($old -and $old.ScopeKey -eq $map.ScopeKey -and $old.Block -eq $map.Block -and (Sync-DhcpMapSquare $old.Items $map.Items)) { $map.Items = $old.Items }
             }
             elseif ($drawn.Kind -eq 'Blocks') {
                 $map.Why = ''

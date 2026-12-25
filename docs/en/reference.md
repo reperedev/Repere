@@ -125,7 +125,7 @@ A folded server is still read: to stop that, remove it.
 
 ### Load and time limits
 
-- One reading at a time per server, and four servers at most at once. The **Network (DHCP)** card reads separately.
+- One reading at a time per server, and eight servers at most at once. The **Network (DHCP)** card reads separately.
 - Each server of a failover pair gives its scopes, in three small calls each. Only one of the two is asked for leases: the first by name, the other only if it fails.
 - The names on the leases are looked up in AD, 50 per query and per domain.
 - A list of servers that can't be read is read again after 5 minutes. A server that failed for the card isn't asked again for 5 minutes, except with F5 or **Refresh all**.

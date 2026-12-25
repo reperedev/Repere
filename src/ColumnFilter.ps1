@@ -238,7 +238,8 @@ function Get-ColumnFilterCutoff([int]$Number, [int]$Unit, [datetime]$Today) {
 
 function New-RowFilter($State) {
     # The predicate of a grid's view: a row the filter box finds (its text against the row's Text) and that every
-    # filtered column keeps. Run for each row: no function is called (Get-ColumnFilterChoice has the same loop).
+    # filtered column keeps. Run for each row: no function is called (Get-ColumnFilterChoice has the same loop,
+    # and Select-FilteredRow says the same of a whole list).
     $holder = $State.Holder
     $queryKey = $State.QueryKey
     [Predicate[object]]{
@@ -258,6 +259,49 @@ function New-RowFilter($State) {
         }
         $true
     }.GetNewClosure()
+}
+
+function Select-FilteredRow($Rows, [string]$Query, [object[]]$Filters) {
+    # Those of $Rows that the filter box's text ($Query) finds and that every filter ($Filters, New-ColumnFilterRule's)
+    # keeps, in their order: what New-RowFilter's predicate lets through, but in one loop a filter. A text contained is
+    # looked for in each row (names are all different); otherwise a value is judged once, however many rows have it.
+    if ($Query) { $Rows = @(foreach ($row in $Rows) { if ($row.Text.Contains($Query)) { $row } }) }
+    foreach ($filter in $Filters) {
+        $property = $filter.Property
+        $empty = $filter.Empty
+        if ($filter.Kind -eq 'Contains') {
+            $text = $filter.Text
+            $Rows = @(foreach ($row in $Rows) {
+                    $value = [string]$row.$property
+                    if (-not $value) { $value = $empty }
+                    if ($value.IndexOf($text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $row }
+                })
+            continue
+        }
+        $verdicts = [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $Rows = @(foreach ($row in $Rows) {
+                $value = [string]$row.$property
+                $keep = $verdicts[$value]
+                if ($null -eq $keep) {
+                    $keep = if ($filter.Kind -ne 'Age') { $filter.Allowed.Contains($(if ($value) { $value } else { $empty })) }
+                            elseif ($value) { ([string]::CompareOrdinal($value, $filter.Cutoff) -lt 0) -eq $filter.AtLeast }
+                            else { $filter.Never }
+                    $verdicts[$value] = $keep
+                }
+                if ($keep) { $row }
+            })
+    }
+    , $Rows
+}
+
+function New-RowSetFilter($State, $Rows) {
+    # A predicate for a view of $Rows as they are now: the set of those the filter box and the column filters let through,
+    # whose own Contains the view calls. No PowerShell runs for each row, which took most of a filter's time at 10,000. It
+    # doesn't follow a filter, a row or a value changed since: only for a page that makes another then ($FixedRowPages,
+    # SearchPage.ps1). By reference: the rows' own hash codes are all the same.
+    $through = Select-FilteredRow $Rows (Get-ColumnFilterQuery $State) $State.List
+    $set = [System.Collections.Generic.HashSet[object]]::new([object[]]$through, [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    [Predicate[object]]$set.Contains
 }
 
 function Get-ColumnFilterChoice($State, [string]$Key, [string]$Query) {
