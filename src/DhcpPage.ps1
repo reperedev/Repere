@@ -135,6 +135,7 @@ $script:DhcpReservationPage = @{
 #   MapTile                the first address, as a number, of the /24 whose tile is chosen ($null when none): kept and
 #                          cleared as MapAt is.
 #   MapKeys                the map had the keys when it went away, and is to have them back (Update-DhcpMap).
+#   MapFocused             the squares drawn have had the keys (Set-DhcpMapContent).
 #   MapTileClicked         a tile was opened by a click: the second click of a double-click lands on a square, which then
 #                          opens no computer.
 #   Leases, Reservations   the two grids' pages.
@@ -147,7 +148,7 @@ $script:DhcpPage = @{
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailDrawn = $null; ScopeWords = $null; ScopeTemplate = $null
     SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; ScopeTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
     SplitterFocus = $null
-    Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapKeys = $false; MapScope = ''; MapAnswered = $false
+    Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapKeys = $false; MapFocused = $false; MapScope = ''; MapAnswered = $false
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
 }
 

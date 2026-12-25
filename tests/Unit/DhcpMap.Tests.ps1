@@ -341,25 +341,47 @@ Describe 'The squares of the map' {
         $wrong | Should -BeNullOrEmpty
     }
 
-    It 'Keeps the squares drawn when new ones say the same, with the new rows' {
-        $old, $new = (Get-TestSquareList), (Get-TestSquareList)
-        Sync-DhcpMapSquare $old.Squares $new.Squares | Should -BeTrue
-        [object]::ReferenceEquals($old.Squares[14].Row, $new.Leases[0]) | Should -BeTrue
-        $old.Squares[20].Row | Should -BeNullOrEmpty
-    }
-
-    It 'Draws new ones for <Case>, and leaves the old rows alone' -ForEach @(
+    It 'Makes the squares drawn say what new ones do, <Case>' -ForEach @(
+        @{ Case = 'the same'; Change = {} }
         @{ Case = 'a name that changed'; Change = { $new.Squares = (Get-TestSquareList 'ORD-40').Squares } }
         @{ Case = 'a state that changed'; Change = { $new.Squares[14].State = 'Expired' } }
-        @{ Case = 'another number of squares'; Change = { $new.Squares = $new.Squares[0..127] } }
+        @{ Case = 'a lease that went away'; Change = { $new.Squares[14] = [DhcpMapSquare]@{ Number = $new.Squares[14].Number; Address = '10.0.1.14'; State = 'Free'; Spoken = '10.0.1.14, Libre' } } }
+        @{ Case = 'the addresses of another scope'; Change = { foreach ($square in $new.Squares) { $square.Number += 256; $square.Address = $square.Address.Replace('10.0.1.', '10.0.2.'); $square.Spoken = $square.Spoken.Replace('10.0.1.', '10.0.2.') } } }
     ) {
         $old, $new = (Get-TestSquareList), (Get-TestSquareList)
         . $Change
-        Sync-DhcpMapSquare $old.Squares $new.Squares | Should -BeFalse
+        $kept = @($old.Squares)
+        # Not laid out: there's no container to draw again.
+        $list = [System.Windows.Controls.ListBox]@{ ItemsSource = $old.Squares }
+        Sync-DhcpMapSquare $list $old.Squares $new.Squares | Should -BeTrue
+        $wrong = for ($i = 0; $i -lt 256; $i++) {
+            if (-not [object]::ReferenceEquals($list.Items[$i], $kept[$i])) { "$i isn't the one drawn" }
+            foreach ($name in 'Number', 'Address', 'State', 'Spoken') { if ($kept[$i].$name -cne $new.Squares[$i].$name) { "$i $name" } }
+            if (-not [object]::ReferenceEquals($kept[$i].Row, $new.Squares[$i].Row)) { "$i Row" }
+        }
+        $wrong | Should -BeNullOrEmpty
+    }
+
+    It 'Leaves the squares drawn as they are for <Case>' -ForEach @(
+        @{ Case = 'another number of them'; Change = { $new.Squares = $new.Squares[0..127] } }
+        @{ Case = 'another text of the one under the mouse, whose tooltip may be open'; Change = { $new.Squares = (Get-TestSquareList 'ORD-40').Squares; Mock Get-DhcpMapPointed { $old.Squares[14] } } }
+    ) {
+        $old, $new = (Get-TestSquareList), (Get-TestSquareList)
+        . $Change
+        $list = [System.Windows.Controls.ListBox]@{ ItemsSource = $old.Squares }
+        Sync-DhcpMapSquare $list $old.Squares $new.Squares | Should -BeFalse
+        $old.Squares[14].Spoken | Should -BeExactly '10.0.1.14, ORD-04, Actif'
         [object]::ReferenceEquals($old.Squares[15].Row, $old.Leases[1]) | Should -BeTrue
     }
 
-    It 'Has nothing to keep the first time' { Sync-DhcpMapSquare $null (Get-TestSquareList).Squares | Should -BeFalse }
+    It 'Changes the others while the one under the mouse says the same' {
+        $old, $new = (Get-TestSquareList), (Get-TestSquareList 'ORD-40')
+        Mock Get-DhcpMapPointed { $old.Squares[20] }
+        Sync-DhcpMapSquare ([System.Windows.Controls.ListBox]@{ ItemsSource = $old.Squares }) $old.Squares $new.Squares | Should -BeTrue
+        $old.Squares[14].Spoken | Should -BeExactly '10.0.1.14, ORD-40, Actif'
+    }
+
+    It 'Has nothing to keep the first time' { Sync-DhcpMapSquare ([System.Windows.Controls.ListBox]::new()) $null (Get-TestSquareList).Squares | Should -BeFalse }
 }
 
 Describe 'The size of the squares' {

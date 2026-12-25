@@ -82,7 +82,7 @@ BeforeAll {
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.ScopeIndex = $null; $page.RailDrawn = $null; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
         $page.ViewAt = [long]0; $page.Timing = $null
-        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false
+        $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false; $page.MapFocused = $false
         foreach ($timer in $page.ViewTimer, $page.ScopeTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
         $page.ClockTurn = 0
         if ($page.Root) {
@@ -4687,6 +4687,44 @@ Describe 'The page end to end, on the fake servers' {
             }
             function Get-TestBlockShown { if (Test-DhcpMapOpen) { (Get-TestSquares)[0].Address } else { 'tiles' } }
             function Get-TestContainer([int]$Index) { $script:Root.FindName('dhcp_map_blocks').ItemContainerGenerator.ContainerFromIndex($Index) }
+            function Get-TestSquareContainer([int]$Index) { $script:Root.FindName('dhcp_map_cells').ItemContainerGenerator.ContainerFromIndex($Index) }
+            function Get-TestDrawn {
+                # Each square as it's drawn: what it is, what its container says, and how it looks.
+                Set-TestLayout
+                $list = $script:Root.FindName('dhcp_map_cells')
+                for ($i = 0; $i -lt $list.Items.Count; $i++) {
+                    $item = $list.Items[$i]
+                    $container = Get-TestSquareContainer $i
+                    $square = Get-TestElement $container 'Square'
+                    $mark = Get-TestElement $container 'Mark'
+                    @($item.Number, $item.Address, $item.State, $item.Spoken, $(if ($item.Row) { $item.Row.Name }), $container.ToolTip, [System.Windows.Automation.AutomationProperties]::GetName($container), $container.IsSelected,
+                        $container.ActualWidth, $square.Background, $square.BorderBrush, $square.BorderThickness, $mark.Visibility, $mark.Data, $mark.Stroke, $mark.StrokeThickness) -join '|'
+                }
+            }
+            function Reset-TestMap {
+                # The map drawn anew, with new squares and the same one chosen.
+                $at = $script:DhcpPage.MapAt
+                $script:DhcpPage.Map = $null
+                $script:Root.FindName('dhcp_map_cells').ItemsSource = $null
+                $script:DhcpPage.MapAt = $at
+                Update-DhcpMap
+            }
+            function Set-TestLeases([scriptblock]$Change) {
+                # The scope shown read again, its leases copied and passed through $Change.
+                $before = Get-DhcpScopeRead (Get-DhcpSelectedScope)
+                $read = New-TestScopeRead $before.Server $before.ScopeId @($before.Leases | ForEach-Object { $_.PSObject.Copy() } | ForEach-Object $Change) $before.Reservations
+                Set-DhcpScopeCache $read
+                $script:DhcpPage.ReadVersion++
+                Update-DhcpView
+            }
+            function Set-TestBrush([string]$Shade) {
+                # The theme's colors a square is drawn with, each its own.
+                $i = 0
+                foreach ($name in 'Accent', 'SuccessText', 'WarnText', 'Surface', 'Control', 'ControlPressed', 'Faint', 'BorderStrong') {
+                    $i++
+                    $script:Root.Resources["R.$name"] = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString("#$Shade$($i)0"))
+                }
+            }
             function Get-TestElement($Element, [string]$Name) {
                 # An element of a template, by its name, in the tree of $Element.
                 if ($Element -is [System.Windows.FrameworkElement] -and $Element.Name -eq $Name) { return $Element }
@@ -4889,6 +4927,112 @@ Describe 'The page end to end, on the fake servers' {
             $script:DhcpPage.MapAt | Should -BeNullOrEmpty
             $script:Root.FindName('dhcp_map_cells').SelectedItem | Should -BeNullOrEmpty
             Get-TestAbove | Should -Match '^Plus longue plage libre : 10\.0\.8\.'
+        }
+
+        Context 'Squares changed in place' {
+            BeforeEach {
+                Set-TestBrush '1020'
+                Show-TestAddress
+                Set-TestLayout
+            }
+            AfterEach { foreach ($key in @($script:Root.Resources.Keys | Where-Object { $_ -like 'R.*' })) { $script:Root.Resources.Remove($key) } }
+
+            It 'After F5, in <Case>, the squares and the choice stay, and all of it is as if drawn anew' -ForEach @(
+                @{ Case = 'sight'; Before = {}; After = {} }
+                @{ Case = 'another theme since'; Before = {}; After = { Set-TestBrush 'A0B0' } }
+                @{ Case = 'a window made narrower since'; Before = {}; After = { Set-TestLayout 800; Set-TestLayout } }
+                @{ Case = 'a map hidden by Baux'; Before = { Set-DhcpMode 'Leases' }; After = { Set-DhcpMode 'Addresses' } }
+            ) {
+                $came = (Get-TestSquares)[17].Row
+                Set-TestLeases { if ($_.IPAddress -ne '10.0.1.17') { $_ } }
+                (Get-TestSquares)[17].State | Should -BeExactly 'Free'
+                Select-TestSquare '10.0.1.14'
+                $containers = @(foreach ($i in 0..255) { Get-TestSquareContainer $i })
+                . $Before
+                # A lease that ends, one renamed, one gone and one that wasn't there.
+                Set-TestLeases {
+                    if ($_.IPAddress -eq '10.0.1.14') { $_.State = 'Expired'; $_.StateText = 'Expiré'; $_; $came }
+                    elseif ($_.IPAddress -eq '10.0.1.15') { $_.Name = 'NEUF'; $_ }
+                    elseif ($_.IPAddress -ne '10.0.1.16') { $_ }
+                }
+                . $After
+                $drawn = Get-TestDrawn
+                $same = @(foreach ($i in 0..255) { if ([object]::ReferenceEquals((Get-TestSquareContainer $i), $containers[$i])) { $i } }).Count
+                $same | Should -Be 256
+                $script:Root.FindName('dhcp_map_cells').SelectedItem.Address | Should -BeExactly '10.0.1.14'
+                Get-TestAbove | Should -Match '^10\.0\.1\.14 : dernier bail, ORD-04 · Expiré '
+                @(foreach ($i in 14, 15, 16, 17) { (Get-TestSquareContainer $i).ToolTip }) | Should -Be @((Get-TestSquares)[14, 15, 16, 17].Spoken)
+                (Get-TestSquares)[15].Spoken | Should -BeLike '10.0.1.15, NEUF, *'
+                (Get-TestSquares)[16].Spoken | Should -BeExactly '10.0.1.16, Libre'
+                [object]::ReferenceEquals((Get-TestSquares)[17].Row, $came) | Should -BeTrue
+                Reset-TestMap
+                [object]::ReferenceEquals((Get-TestSquareContainer 14), $containers[14]) | Should -BeFalse -Because 'drawn anew, to compare'
+                Compare-Object $drawn (Get-TestDrawn) | Should -BeNullOrEmpty
+            }
+
+            It 'Changes squares that aren''t laid out yet' {
+                Reset-TestMap
+                $items = $script:DhcpPage.Map.Items
+                [System.Windows.Media.VisualTreeHelper]::GetChildrenCount((Get-TestSquareContainer 14)) | Should -Be 0 -Because 'its template isn''t there yet'
+                Set-TestLeases { if ($_.IPAddress -eq '10.0.1.14') { $_.Name = 'NEUF' }; $_ }
+                [object]::ReferenceEquals($script:DhcpPage.Map.Items, $items) | Should -BeTrue
+                $drawn = Get-TestDrawn
+                $drawn[14] | Should -BeLike '*|10.0.1.14, NEUF, Actif|NEUF|10.0.1.14, NEUF, Actif|10.0.1.14, NEUF, Actif|*'
+                Reset-TestMap
+                Compare-Object $drawn (Get-TestDrawn) | Should -BeNullOrEmpty
+            }
+
+            It 'Another scope as large takes them with nothing chosen, from the top, and no address of it is taken for a choice' {
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+                Wait-DhcpPage
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+                Wait-DhcpPage
+                Set-TestLayout 1090 300
+                Select-TestSquare '10.0.1.200'
+                $scroll = $script:Root.FindName('dhcp_map_scroll')
+                $scroll.ScrollToVerticalOffset(30)
+                $script:Root.UpdateLayout()
+                $scroll.VerticalOffset | Should -Be 30
+                $containers = @(foreach ($i in 0..255) { Get-TestSquareContainer $i })
+                $said = [System.Collections.Generic.List[string]]::new()
+                $note = { $said.Add("$($script:DhcpPage.MapAt)") }.GetNewClosure()
+                $list = $script:Root.FindName('dhcp_map_cells')
+                $script:DhcpPage.MapAnswered = $false
+                $list.Add_SelectionChanged($note)
+                try { Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0' }
+                finally { $list.Remove_SelectionChanged($note) }
+                $said | Should -Be @('') -Because 'the choice ends once, and none is made'
+                $script:DhcpPage.MapAnswered | Should -BeFalse
+                $script:DhcpPage.MapAt | Should -BeNullOrEmpty
+                $list.SelectedIndex | Should -Be -1
+                $script:Root.UpdateLayout()
+                $scroll.VerticalOffset | Should -Be 0
+                [object]::ReferenceEquals((Get-TestSquareContainer 200), $containers[200]) | Should -BeTrue
+                Get-TestAbove | Should -Match '^Plus longue plage libre : 10\.0\.8\.'
+                $drawn = Get-TestDrawn
+                $drawn[200] | Should -BeLike '*|10.0.8.200|*'
+                Reset-TestMap
+                Compare-Object $drawn (Get-TestDrawn) | Should -BeNullOrEmpty
+            }
+
+            It 'Another scope takes new squares once these have had the keys, which Tab would bring back to the last one' {
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.8.0'
+                Wait-DhcpPage
+                Set-TestLayout
+                $container = Get-TestSquareContainer 200
+                # As WPF says it, which the tests can't have it do.
+                $given = [System.Windows.Input.KeyboardFocusChangedEventArgs]::new([System.Windows.Input.Keyboard]::PrimaryDevice, 0, $null, $container)
+                $given.RoutedEvent = [System.Windows.Input.Keyboard]::GotKeyboardFocusEvent
+                $container.RaiseEvent($given)
+                $script:DhcpPage.MapFocused | Should -BeTrue
+                Set-TestLeases { if ($_.IPAddress -eq '10.0.8.20') { $_.Name = 'NEUF' }; $_ }
+                [object]::ReferenceEquals((Get-TestSquareContainer 200), $container) | Should -BeTrue -Because 'the same scope read again leaves the keys there'
+                Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+                Set-TestLayout
+                (Get-TestSquares).Count | Should -Be 256
+                [object]::ReferenceEquals((Get-TestSquareContainer 200), $container) | Should -BeFalse
+                $script:DhcpPage.MapFocused | Should -BeFalse
+            }
         }
 
         It 'Keeps a square chosen whose lease went away, and says what it is now' {

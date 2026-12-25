@@ -200,13 +200,15 @@ function Get-DhcpMapStep([long]$Number, [System.Windows.Input.Key]$Key, [long]$F
 $script:DhcpMapXaml = @'
 <DockPanel x:Name="dhcp_map" Margin="12,10,4,10" Visibility="Collapsed">
   <DockPanel.Resources>
+    <!-- What an address is, as a square. The state is bound once, as the Tag its triggers read: a binding for each of them
+         made 1,024 squares slower to draw, and to draw again (Sync-DhcpMapSquare). -->
     <DataTemplate x:Key="Dhcp.Square">
-      <Grid Margin="2">
+      <Grid x:Name="Root" Margin="2" Tag="{Binding State}">
         <Border x:Name="Square" CornerRadius="3" BorderThickness="1" Background="{DynamicResource R.Accent}" BorderBrush="{DynamicResource R.Accent}"/>
         <Path x:Name="Mark" Visibility="Collapsed" StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Grid>
       <DataTemplate.Triggers>
-        <DataTrigger Binding="{Binding State}" Value="Expired">
+        <Trigger SourceName="Root" Property="Tag" Value="Expired">
           <Setter TargetName="Square" Property="Background" Value="Transparent"/>
           <Setter TargetName="Mark" Property="Data" Value="M0,1 L1,0"/>
           <Setter TargetName="Mark" Property="Stretch" Value="Fill"/>
@@ -216,37 +218,37 @@ $script:DhcpMapXaml = @'
           <Setter TargetName="Mark" Property="Stroke" Value="{DynamicResource R.Accent}"/>
           <Setter TargetName="Mark" Property="StrokeThickness" Value="1.5"/>
           <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
-        </DataTrigger>
-        <DataTrigger Binding="{Binding State}" Value="ActiveReservation">
+        </Trigger>
+        <Trigger SourceName="Root" Property="Tag" Value="ActiveReservation">
           <Setter TargetName="Square" Property="Background" Value="{DynamicResource R.SuccessText}"/>
           <Setter TargetName="Square" Property="BorderBrush" Value="{DynamicResource R.SuccessText}"/>
           <Setter TargetName="Mark" Property="Data" Value="M3,3 h0.01"/>
           <Setter TargetName="Mark" Property="Stroke" Value="{DynamicResource R.Surface}"/>
           <Setter TargetName="Mark" Property="StrokeThickness" Value="6"/>
           <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
-        </DataTrigger>
-        <DataTrigger Binding="{Binding State}" Value="Reserved">
+        </Trigger>
+        <Trigger SourceName="Root" Property="Tag" Value="Reserved">
           <Setter TargetName="Square" Property="Background" Value="Transparent"/>
           <Setter TargetName="Square" Property="BorderBrush" Value="{DynamicResource R.SuccessText}"/>
           <Setter TargetName="Square" Property="BorderThickness" Value="2"/>
-        </DataTrigger>
-        <DataTrigger Binding="{Binding State}" Value="Declined">
+        </Trigger>
+        <Trigger SourceName="Root" Property="Tag" Value="Declined">
           <Setter TargetName="Square" Property="Background" Value="{DynamicResource R.WarnText}"/>
           <Setter TargetName="Square" Property="BorderBrush" Value="{DynamicResource R.WarnText}"/>
           <Setter TargetName="Mark" Property="Data" Value="M2,2 V7 M2,11 h0.01"/>
           <Setter TargetName="Mark" Property="Stroke" Value="{DynamicResource R.Surface}"/>
           <Setter TargetName="Mark" Property="StrokeThickness" Value="2.5"/>
           <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
-        </DataTrigger>
-        <DataTrigger Binding="{Binding State}" Value="Offered">
+        </Trigger>
+        <Trigger SourceName="Root" Property="Tag" Value="Offered">
           <Setter TargetName="Square" Property="Background" Value="{DynamicResource R.WarnText}"/>
           <Setter TargetName="Square" Property="BorderBrush" Value="{DynamicResource R.WarnText}"/>
           <Setter TargetName="Mark" Property="Data" Value="M2,2 V7 M2,11 h0.01"/>
           <Setter TargetName="Mark" Property="Stroke" Value="{DynamicResource R.Surface}"/>
           <Setter TargetName="Mark" Property="StrokeThickness" Value="2.5"/>
           <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
-        </DataTrigger>
-        <DataTrigger Binding="{Binding State}" Value="Excluded">
+        </Trigger>
+        <Trigger SourceName="Root" Property="Tag" Value="Excluded">
           <Setter TargetName="Square" Property="Background" Value="{DynamicResource R.Control}"/>
           <Setter TargetName="Square" Property="BorderThickness" Value="0"/>
           <Setter TargetName="Mark" Property="Data" Value="M0,0 L1,1 M0,1 L1,0"/>
@@ -257,12 +259,12 @@ $script:DhcpMapXaml = @'
           <Setter TargetName="Mark" Property="Stroke" Value="{DynamicResource R.Faint}"/>
           <Setter TargetName="Mark" Property="StrokeThickness" Value="1.5"/>
           <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
-        </DataTrigger>
-        <DataTrigger Binding="{Binding State}" Value="Free">
+        </Trigger>
+        <Trigger SourceName="Root" Property="Tag" Value="Free">
           <Setter TargetName="Square" Property="Background" Value="Transparent"/>
           <Setter TargetName="Square" Property="BorderBrush" Value="{DynamicResource R.BorderStrong}"/>
-        </DataTrigger>
-        <DataTrigger Binding="{Binding State}" Value="Outside">
+        </Trigger>
+        <Trigger SourceName="Root" Property="Tag" Value="Outside">
           <!-- R.Control is the card's own color in the light themes, where the square would not show. -->
           <Setter TargetName="Square" Property="Background" Value="{DynamicResource R.ControlPressed}"/>
           <Setter TargetName="Square" Property="BorderThickness" Value="0"/>
@@ -272,7 +274,7 @@ $script:DhcpMapXaml = @'
           <Setter TargetName="Mark" Property="Stroke" Value="{DynamicResource R.Faint}"/>
           <Setter TargetName="Mark" Property="StrokeThickness" Value="2.5"/>
           <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
-        </DataTrigger>
+        </Trigger>
       </DataTemplate.Triggers>
     </DataTemplate>
     <!-- A square of the map, as large as the window lets it be (Update-DhcpMapCell): an outline around the one chosen, which
@@ -439,6 +441,7 @@ function Initialize-DhcpMap($Root) {
         Update-DhcpMapText
         Update-DhcpAction
     })
+    $list.Add_GotKeyboardFocus({ $script:DhcpPage.MapFocused = $true })
     $list.Add_PreviewKeyDown({ Invoke-DhcpMapKey $args[1] })
     $list.Add_PreviewMouseLeftButtonDown({ if ($args[1].ClickCount -eq 1) { $script:DhcpPage.MapTileClicked = $false } })
     # A double-click on a square opens its computer (one between two squares has none behind it). Not the second click of
@@ -657,15 +660,58 @@ function Get-DhcpMapSquare($Map, [long]$First, [long]$Last) {
     , $squares
 }
 
-function Sync-DhcpMapSquare([object[]]$Drawn, [object[]]$Squares) {
-    # Whether the squares drawn say what new ones ($Squares, of the same scope and view) do, each of them: they then take the
-    # new rows, and can stay.
+function Get-DhcpMapPointed($List) {
+    # The square under the mouse, or nothing, which the tests can't give it.
+    $over = [System.Windows.Input.Mouse]::DirectlyOver
+    if ($List.IsMouseOver -and $over -is [System.Windows.FrameworkElement] -and $over.DataContext -is [DhcpMapSquare]) { $over.DataContext }
+}
+
+function Sync-DhcpMapSquare($List, [object[]]$Drawn, [object[]]$Squares) {
+    # The squares drawn ($Drawn, $List's) made to say what new ones ($Squares) do, each in its place: a container takes far
+    # longer to make than to change. A square is a plain object, which doesn't tell the list it changed: what's bound to it
+    # is read again, for those that say something else only.
+    # $false, with nothing changed, when new ones have to be drawn: there aren't as many, or the one under the mouse would
+    # change, whose tooltip may be open and only goes away with it.
     if (-not $Drawn -or $Drawn.Count -ne $Squares.Count) { return $false }
-    for ($i = 0; $i -lt $Squares.Count; $i++) {
-        if ($Drawn[$i].State -cne $Squares[$i].State -or $Drawn[$i].Spoken -cne $Squares[$i].Spoken) { return $false }
+    $pointed = Get-DhcpMapPointed $List
+    if ($pointed) {
+        $i = [Array]::IndexOf($Drawn, $pointed)
+        if ($i -ge 0 -and $pointed.Spoken -cne $Squares[$i].Spoken) { return $false }
     }
-    for ($i = 0; $i -lt $Squares.Count; $i++) { $Drawn[$i].Row = $Squares[$i].Row }
+    $words = [System.Windows.FrameworkElement]::ToolTipProperty, [System.Windows.Automation.AutomationProperties]::NameProperty
+    for ($i = 0; $i -lt $Squares.Count; $i++) {
+        $square = $Drawn[$i]
+        $new = $Squares[$i]
+        $square.Row = $new.Row
+        $other = $square.State -cne $new.State
+        # Spoken starts with the address: the same one is the same square.
+        if (-not $other -and $square.Spoken -ceq $new.Spoken) { continue }
+        $square.Number = $new.Number
+        $square.Address = $new.Address
+        $square.State = $new.State
+        $square.Spoken = $new.Spoken
+        # None until the list is laid out: it's then made from what the square says.
+        $container = $List.ItemContainerGenerator.ContainerFromIndex($i)
+        if (-not $container) { continue }
+        foreach ($property in $words) {
+            $binding = [System.Windows.Data.BindingOperations]::GetBindingExpression($container, $property)
+            if ($binding) { $binding.UpdateTarget() }
+        }
+        if ($other) { Update-DhcpMapState $container }
+    }
     $true
+}
+
+function Update-DhcpMapState($Container) {
+    # A square's state read again by its template (Dhcp.Square): the Tag of its Root, which is under the container's grid and
+    # ContentPresenter. Nothing before they're made.
+    $element = $Container
+    foreach ($level in 1..3) {
+        if (-not [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($element)) { return }
+        $element = [System.Windows.Media.VisualTreeHelper]::GetChild($element, 0)
+    }
+    $binding = [System.Windows.Data.BindingOperations]::GetBindingExpression($element, [System.Windows.FrameworkElement]::TagProperty)
+    if ($binding) { $binding.UpdateTarget() }
 }
 
 function Get-DhcpMapTile($Map) {
@@ -767,8 +813,8 @@ function Get-DhcpMapKey {
 function Set-DhcpMapContent {
     # The map of the scope shown worked out from what was read, and given to its controls. The model (Get-DhcpAddressMap's)
     # and the tiles of its /24s are worked out once for a scope and what was read of it: opening a /24, or going back to the
-    # tiles, only makes what's drawn. A read that changes nothing of the scope shown keeps the squares, with the keys on them.
-    # The square or the tile chosen stays so, whatever it says now.
+    # tiles, only makes what's drawn. The squares there are changed rather than made again (Sync-DhcpMapSquare), so a read of
+    # the scope shown leaves the keys on them. The square or the tile chosen stays so, whatever it says now.
     $page = $script:DhcpPage
     $root = $page.Root
     $view = Get-DhcpViewRow
@@ -805,8 +851,6 @@ function Set-DhcpMapContent {
                 $map.First = $drawn.First
                 $map.Last = $drawn.Last
                 $map.Items = Get-DhcpMapSquare $map.Model $drawn.First $drawn.Last
-                # F5 that finds what was there: the same squares, which the list then doesn't draw again.
-                if ($old -and $old.ScopeKey -eq $map.ScopeKey -and $old.Block -eq $map.Block -and (Sync-DhcpMapSquare $old.Items $map.Items)) { $map.Items = $old.Items }
             }
             elseif ($drawn.Kind -eq 'Blocks') {
                 $map.Why = ''
@@ -826,7 +870,18 @@ function Set-DhcpMapContent {
     # New squares and tiles lose the selection, which takes the choice with it: given back.
     $at = $page.MapAt
     $tile = $page.MapTile
-    $list.ItemsSource = $map.Items
+    # Another scope's squares, or another /24's, keep nothing of these. Where the list last had the keys, Tab would bring
+    # them back to: it then takes new squares, which forget it.
+    $moved = -not $old -or $old.ScopeKey -ne $map.ScopeKey -or $old.Block -ne $map.Block
+    if ($map.Items -and $old -and $old.Items -and -not ($moved -and $page.MapFocused)) {
+        # Before the squares are other addresses: the one chosen would be taken for a choice of the user's.
+        if ($null -ne $list.SelectedItem -and $list.SelectedItem.Number -ne $at) { $list.SelectedIndex = -1 }
+        if (Sync-DhcpMapSquare $list $old.Items $map.Items) { $map.Items = $old.Items }
+    }
+    if (-not [object]::ReferenceEquals($list.ItemsSource, $map.Items)) {
+        $list.ItemsSource = $map.Items
+        $page.MapFocused = $false
+    }
     # While a /24 is open the tiles stay as they were, hidden, for the way back.
     if ($map.Tiles) { if (-not [object]::ReferenceEquals($tiles.ItemsSource, $map.Tiles)) { $tiles.ItemsSource = $map.Tiles } }
     elseif (-not $same) { $tiles.ItemsSource = $null }
@@ -836,7 +891,7 @@ function Set-DhcpMapContent {
     $root.FindName('dhcp_map_legend').Visibility = ConvertTo-Visibility ([bool]$map.Items)
     $root.FindName('dhcp_map_blocks_scroll').Visibility = ConvertTo-Visibility (-not $map.Items -and [bool]$map.Tiles)
     $root.FindName('dhcp_map_back').Visibility = ConvertTo-Visibility (Test-DhcpMapOpen)
-    if (-not $old -or $old.Block -ne $map.Block) { $root.FindName('dhcp_map_scroll').ScrollToTop() }
+    if ($moved) { $root.FindName('dhcp_map_scroll').ScrollToTop() }
     $page.MapAt = $at
     $page.MapTile = $tile
     if ($map.Items) {
