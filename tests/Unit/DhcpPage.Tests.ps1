@@ -3418,14 +3418,14 @@ Describe 'The page end to end, on the fake servers' {
         Wait-DhcpPage
     }
 
-    It 'Filters a long list after a pause: 1,000 rows or more wait for the filter''s timer' {
-        $env:REPERE_FAKEAD_DHCP_LEASES = '1500'
+    It 'Filters a long list after a pause: 3,000 rows or more wait for the filter''s timer' {
+        $env:REPERE_FAKEAD_DHCP_LEASES = '3000'
         Enter-DhcpPage
         Wait-DhcpPage
         Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
         Wait-DhcpPage
         $all = @($script:DhcpPage.Leases.Rows).Count
-        $all | Should -Be 1500
+        $all | Should -Be 3000
         $script:Root.FindName('dhcp_filter').Text = 'poste-0001'
         $script:DhcpPage.FilterTimer.IsEnabled | Should -BeTrue -Because 'a long list is not filtered at each key'
         @($script:DhcpPage.Leases.View).Count | Should -Be $all -Because 'not yet'
@@ -3441,9 +3441,25 @@ Describe 'The page end to end, on the fake servers' {
         $kept | Should -Contain 'POSTE-00010'
         @($kept | Where-Object { $_ -notmatch 'poste-0001' }).Count | Should -Be 0
         $kept.Count | Should -BeLessThan 11
-        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux sur 1\D?500 · Grand site · lu '
+        $script:Root.FindName('dhcp_count').Text | Should -Match '^\d+ baux sur 3\D?000 · Grand site · lu '
         $script:Root.FindName('dhcp_filter').Text = ''
         $script:DhcpPage.FilterTimer.Stop()
+    }
+
+    It 'Filters fewer than 3,000 rows at each key' {
+        $env:REPERE_FAKEAD_DHCP_LEASES = '2999'
+        Enter-DhcpPage
+        Wait-DhcpPage
+        Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
+        Wait-DhcpPage
+        @($script:DhcpPage.Leases.Rows).Count | Should -Be 2999
+        $script:Root.FindName('dhcp_filter').Text = 'poste-0001'
+        $script:DhcpPage.FilterTimer.IsEnabled | Should -BeFalse
+        $kept = @($script:DhcpPage.Leases.View | ForEach-Object Name)
+        $kept | Should -Contain 'POSTE-00010'
+        $kept.Count | Should -BeLessThan 11
+        $script:Root.FindName('dhcp_filter').Text = ''
+        @($script:DhcpPage.Leases.View).Count | Should -Be 2999
     }
 
     It 'Exports the reservations: named after the scope, with their own columns' {
@@ -4565,7 +4581,7 @@ Describe 'The page end to end, on the fake servers' {
             @{ When = 'still to be applied'; Apply = $false }
             @{ When = 'applied'; Apply = $true }
         ) {
-            $env:REPERE_FAKEAD_DHCP_LEASES = '1500'
+            $env:REPERE_FAKEAD_DHCP_LEASES = '3000'
             Invoke-DhcpRefresh
             Wait-DhcpPage
             Select-DhcpScope 'dhcp-nord.nord.demo.local|172.21.0.0'
@@ -4582,7 +4598,7 @@ Describe 'The page end to end, on the fake servers' {
             Set-TestSearch $address
             $script:Root.FindName('dhcp_filter').Text | Should -BeExactly ''
             $page.FilterTimer.IsEnabled | Should -BeFalse -Because 'applied at once'
-            @($page.Leases.View).Count | Should -Be 1500
+            @($page.Leases.View).Count | Should -Be 3000
             Get-TestSelected | Should -Be $address
         }
 

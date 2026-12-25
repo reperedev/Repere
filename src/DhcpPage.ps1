@@ -3204,7 +3204,8 @@ function Initialize-DhcpPage($HostControl) {
     $root.FindName('dhcp_query_clear').Add_Click({ Clear-DhcpSearch })
     $root.FindName('dhcp_answer_close').Add_Click({ Close-DhcpAnswer })
     $root.FindName('dhcp_find_filter').Add_Click({ Open-DhcpFindFilter })
-    # The filter box narrows both grids' rows (each has the text as its Filter); a long list waits for a pause in the typing.
+    # The filter box narrows both grids' rows (each has the text as its Filter). A long list waits for a pause in the typing:
+    # from 3,000 rows on, sorted, they take more than about 60 ms to filter and to draw, which a key would wait for.
     $root.FindName('dhcp_filter').Add_TextChanged({
         param($box)
         $page = $script:DhcpPage
@@ -3212,7 +3213,7 @@ function Initialize-DhcpPage($HostControl) {
         $page.Leases.Filter = $text
         $page.Reservations.Filter = $text
         $page.FilterTimer.Stop()
-        if ((Get-DhcpPageActive).Rows.Count -ge 1000) { $page.FilterTimer.Start() } else { Update-PageFilter (Get-DhcpPageActive) }
+        if ((Get-DhcpPageActive).Rows.Count -ge 3000) { $page.FilterTimer.Start() } else { Update-PageFilter (Get-DhcpPageActive) }
     })
     # Checked, not Click: a screen reader or voice control chooses one without a click.
     $root.FindName('dhcp_mode_leases').Add_Checked({ Set-DhcpMode 'Leases' })
