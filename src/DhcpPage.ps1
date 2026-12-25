@@ -132,6 +132,7 @@ $script:DhcpReservationPage = @{
 #   Timing                 how long the scope shown took (New-DhcpTiming's): « en 1 234 ms » under the grid.
 #   ClockTimer, ClockTurn  the timer that says the times again each minute (Update-DhcpClock), and its calls since the grid
 #                          was given rows or the tab chosen: a long list's leases are worked out on one in five.
+#   ClockLeft              the leases whose Expire cell it left as it was, its text being selected (Update-DhcpExpiryCell).
 #   InQueue, QueueAgain, ViewAgain   Invoke-DhcpQueue is running (a start that fails is handled inside it, which asks for the
 #                          queue again: that only says another round is wanted), and a redraw asked meanwhile, made once it's done.
 #   SplitterFocus          what had the keys when the mouse took the rail's edge, which gets them back (Initialize-DhcpRailSize).
@@ -158,7 +159,7 @@ $script:DhcpPage = @{
     Answer = ''; AnswerScope = ''; AnswerSince = [datetime]::MinValue; Find = $null; SelectAddress = ''; SelectTried = @(); AnswerKept = $null; AnswerSaid = ''
     Queue = $null; Epoch = 0; Plan = @{}; Refreshing = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false; RowScope = @{}
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailDrawn = $null; ScopeWords = $null; ScopeTemplate = $null
-    SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; ScopeTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0
+    SearchTimer = $null; FilterTimer = $null; ViewAt = [long]0; ViewTimer = $null; ScopeTimer = $null; Timing = $null; ClockTimer = $null; ClockTurn = 0; ClockLeft = @()
     SplitterFocus = $null
     Map = $null; MapAt = $null; MapBlock = $null; MapTile = $null; MapTileClicked = $false; MapKeys = $false; MapFocused = $false; MapScope = ''; MapAnswered = $false
     Leases = $script:DhcpLeasePage; Reservations = $script:DhcpReservationPage
@@ -2442,12 +2443,19 @@ function Update-DhcpFooter([datetime]$Now = [datetime]::Now) {
     $footer.ToolTip = $tip
 }
 
-function Update-DhcpExpiryCell {
-    # The Expire cells in sight drawn again: a lease's row is a plain object, which doesn't tell the grid its text changed.
+function Update-DhcpExpiryCell([object[]]$Rows) {
+    # The Expire cells in sight of the leases that changed ($Rows, what Update-DhcpExpiry gives back) drawn again: a lease's
+    # row is a plain object, which doesn't tell the grid its text changed.
     # Over the rows the grid has drawn, not over the leases, where looking for each one's cell would take long; one scrolled
     # to later is drawn with its text of then. A cell whose text is being selected is left as it is: the keys in it, or
-    # Initialize-GridText's box over it. What a screen reader calls a cell is bound to the same text, and is read again.
-    $grid = $script:DhcpPage.Root.FindName('dhcp_grid')
+    # Initialize-GridText's box over it, and drawn by the next call (ClockLeft). What a screen reader calls a cell is bound
+    # to the same text, and is read again.
+    $page = $script:DhcpPage
+    $changed = [System.Collections.Generic.HashSet[object]]::new($Rows, [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    foreach ($row in $page.ClockLeft) { $null = $changed.Add($row) }
+    $page.ClockLeft = @()
+    if (-not $changed.Count) { return }
+    $grid = $page.Root.FindName('dhcp_grid')
     $column = @($grid.Columns | Where-Object { $_.SortMemberPath -eq 'Expires' })[0]
     $panel = Find-DhcpVisual $grid ([System.Windows.Controls.Primitives.DataGridRowsPresenter])
     if (-not $panel) { return }
@@ -2455,12 +2463,12 @@ function Update-DhcpExpiryCell {
     $spoken = [System.Windows.Automation.AutomationProperties]::NameProperty
     for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($panel); $i++) {
         $row = [System.Windows.Media.VisualTreeHelper]::GetChild($panel, $i)
-        if ($row -isnot [System.Windows.Controls.DataGridRow]) { continue }
+        if ($row -isnot [System.Windows.Controls.DataGridRow] -or -not $changed.Contains($row.Item)) { continue }
         $content = $column.GetCellContent($row.Item)
         if (-not $content) { continue }
         $binding = [System.Windows.Data.BindingOperations]::GetBindingExpression($content.Parent, $spoken)
         if ($binding) { $binding.UpdateTarget() }
-        if ($content.IsKeyboardFocusWithin -or ($selecting -and $content.IsAncestorOf($selecting))) { continue }
+        if ($content.IsKeyboardFocusWithin -or ($selecting -and $content.IsAncestorOf($selecting))) { $page.ClockLeft += $row.Item; continue }
         $content.ContentTemplate = $null
         $content.ContentTemplate = $column.CellTemplate
     }
@@ -2482,12 +2490,12 @@ function Update-DhcpClock([datetime]$Now = [datetime]::Now) {
     $leases = @(if ($model.Read) { $model.Read.Leases })
     if ($page.Mode -eq 'Leases' -and ($leases.Count -le 10000 -or $page.ClockTurn % 5 -eq 0)) {
         $changed = @(Update-DhcpExpiry $leases $Now)
-        Update-DhcpExpiryCell
+        Update-DhcpExpiryCell $changed
         # A filter on Expire reads that text. The rows are filtered again only when it now keeps other ones, as doing so
         # draws every row of the grid anew, the one with the keys too, which are then given back.
         if ($changed.Count -and @($page.Leases.ColumnFilter.List | Where-Object { $_.Property -eq 'ExpiresText' }).Count) {
-            $kept = [System.Collections.Generic.List[object]]::new([object[]]$page.Leases.Rows).FindAll($page.Leases.RowFilter)
-            $set = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.IEnumerable[object]]$kept, [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+            $kept = Select-FilteredRow $page.Leases.Rows (Get-ColumnFilterQuery $page.Leases.ColumnFilter) $page.Leases.ColumnFilter.List
+            $set = [System.Collections.Generic.HashSet[object]]::new([object[]]$kept, [System.Collections.Generic.ReferenceEqualityComparer]::Instance)
             if (-not $set.SetEquals([object[]]@($page.Leases.View))) {
                 $grid = $page.Root.FindName('dhcp_grid')
                 $hadKeys = Test-DhcpGridKeys $grid

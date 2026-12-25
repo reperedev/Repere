@@ -85,6 +85,7 @@ BeforeAll {
         $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false; $page.MapFocused = $false
         foreach ($timer in $page.ViewTimer, $page.ScopeTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
         $page.ClockTurn = 0
+        $page.ClockLeft = @()
         if ($page.Root) {
             $page.Root.FindName('dhcp_query').Clear()
             $page.Root.FindName('dhcp_filter').Clear()
@@ -5959,8 +5960,52 @@ Describe 'The page end to end, on the fake servers' {
                 $script:Root.UpdateLayout()
                 [object]::ReferenceEquals((Get-TestExpireText '10.0.1.14'), $selected) | Should -BeTrue
                 [object]::ReferenceEquals((Get-TestExpireText '10.0.1.15'), $next) | Should -BeFalse
+                $selected.Text | Should -BeExactly 'dans 14 h'
             }
             finally { $state.Block = $null }
+            # Drawn once it's left, though its text is the same as at the call before.
+            $next = Get-TestExpireText '10.0.1.15'
+            Update-DhcpClock $row.Expires.AddMinutes(5)
+            $script:Root.UpdateLayout()
+            (Get-TestExpireText '10.0.1.14').Text | Should -BeExactly 'il y a 5 min'
+            [object]::ReferenceEquals((Get-TestExpireText '10.0.1.15'), $next) | Should -BeTrue -Because 'nothing of it changed'
+            $script:DhcpPage.ClockLeft | Should -BeNullOrEmpty
+        }
+
+        It 'Draws the cell of a lease that is past now, in its color, even when its text stays' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Show-TestGrid
+            $row = Get-TestLease '10.0.1.14'
+            $later = $row.Expires.AddMinutes(5)
+            Update-DhcpClock $later
+            # As if it had been drawn before its end, with the same text.
+            $row.Late = $false
+            Update-DhcpExpiryCell @($row)
+            $script:Root.UpdateLayout()
+            (Get-TestExpireText '10.0.1.14').Foreground.Color | Should -Not -Be $script:Amber.Color
+            Update-DhcpClock $later
+            $script:Root.UpdateLayout()
+            $drawn = Get-TestExpireText '10.0.1.14'
+            $drawn.Text | Should -BeExactly 'il y a 5 min'
+            $drawn.Foreground.Color | Should -Be $script:Amber.Color
+        }
+
+        It 'Shows the texts of now in a column hidden while they changed' {
+            Enter-DhcpPage
+            Wait-DhcpPage
+            Show-TestGrid
+            $row = Get-TestLease '10.0.1.14'
+            $column = @($script:Root.FindName('dhcp_grid').Columns | Where-Object SortMemberPath -EQ 'Expires')[0]
+            $column.Visibility = 'Collapsed'
+            try {
+                $script:Root.UpdateLayout()
+                Update-DhcpClock $row.Expires.AddMinutes(5)
+                $script:Root.UpdateLayout()
+            }
+            finally { $column.Visibility = 'Visible' }
+            $script:Root.UpdateLayout()
+            foreach ($address in '10.0.1.14', '10.0.1.15') { (Get-TestExpireText $address).Text | Should -BeExactly (Get-TestLease $address).ExpiresText }
         }
 
         It 'Says how long ago the scope and the servers were read, the date and the time in the tooltips' {

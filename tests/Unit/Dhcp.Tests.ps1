@@ -221,6 +221,35 @@ Describe 'When a lease ends' {
         @(Update-DhcpExpiry $rows $Now).Count | Should -Be 0 -Because 'nothing changed since'
     }
 
+    It 'Update-DhcpExpiry says what Format-DhcpExpiry says at random dates, most of them near an hour, a day and midnight' {
+        $random = [Random]::new(5)
+        $wrong = [System.Collections.Generic.List[string]]::new()
+        foreach ($try in 1..20) {
+            $now = [datetime]::new(2026, 1, 1).AddTicks($random.NextInt64(500 * [timespan]::TicksPerDay))
+            # Every other one just before or after midnight.
+            if ($try % 2) { $now = $now.Date.AddTicks($random.NextInt64(-6000000000, 6000000000)) }
+            $rows = @(foreach ($i in 1..1000) {
+                    $center = @(0, [timespan]::TicksPerHour, [timespan]::TicksPerDay, (24 * [timespan]::TicksPerHour - $now.TimeOfDay.Ticks), $now.TimeOfDay.Ticks)[$i % 5]
+                    $spread = @([timespan]::TicksPerMinute, [timespan]::TicksPerHour, (3 * [timespan]::TicksPerDay))[$i % 3]
+                    $apart = $center + $random.NextInt64(-$spread, $spread)
+                    [pscustomobject]@{ Expires = $now.AddTicks($(if ($i % 7 -lt 3) { -$apart } else { $apart })); ExpiresText = ''; Late = $null }
+                })
+            $null = Update-DhcpExpiry $rows $now
+            foreach ($row in $rows) {
+                if ($row.ExpiresText -cne (Format-DhcpExpiry $row.Expires $now) -or $row.Late -ne ($row.Expires -lt $now)) { $wrong.Add("$($row.Expires.ToString('o')) at $($now.ToString('o')): $($row.ExpiresText)") }
+            }
+        }
+        $wrong | Select-Object -First 3 | Should -BeNullOrEmpty
+    }
+
+    It 'Update-DhcpExpiry gives back a lease that is past now, even when its text stays' {
+        $row = [pscustomobject]@{ Expires = $script:Now.AddMinutes(-5); ExpiresText = ''; Late = $false }
+        $null = Update-DhcpExpiry @($row) $script:Now
+        $row.Late = $false
+        @(Update-DhcpExpiry @($row) $script:Now).Count | Should -Be 1
+        $row.Late | Should -BeTrue
+    }
+
     It 'Format-DhcpDuration: the largest unit that holds it whole' -ForEach @(
         @{ Duration = [timespan]::FromDays(8); Expected = '8 jours' }
         @{ Duration = [timespan]::FromDays(1); Expected = '1 jour' }
