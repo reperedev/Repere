@@ -265,6 +265,44 @@ Describe 'Get-NextName' {
     }
 }
 
+Describe 'What the names read take of a series (Get-NameSeriesTaken)' {
+    BeforeAll {
+        function Get-ReferenceTaken($Series, [string[]]$Name) {
+            # One name at a time, by the functions that say what a name's number is.
+            $numbers = @($Name | Where-Object { $Series.Regex.IsMatch($_) } | ForEach-Object { Get-NameSeriesNumber $Series $_ } | Sort-Object -Unique)
+            "$($numbers -join ',') | $(@($numbers | Where-Object { Test-NameSeriesNumber $Series $_ }).Count) | $(if ($numbers.Count) { $numbers[-1] } else { -1 })"
+        }
+    }
+
+    It 'Is each name''s number, once: <Format>, without « <Exclude> »' -ForEach @(
+        @{ Format = 'ORD-####'; Exclude = '' }, @{ Format = 'ORD-####'; Exclude = '0' }, @{ Format = 'ORD-####'; Exclude = '13' }, @{ Format = 'ORD-@@-##'; Exclude = '' }
+        @{ Format = 'ORD-##-@#'; Exclude = 'A' }, @{ Format = 'ORD-####-##'; Exclude = '' }, @{ Format = 'O@@@@@@@@@@@@@@'; Exclude = '' }, @{ Format = 'ORD-0001'; Exclude = '' }
+    ) {
+        $names = 'ORD-0000', 'ORD-0001', 'ord-0001', 'ORD-0420', 'ORD-9999', 'ORD-1', 'ORD-AB-00', 'ord-ab-07', 'ORD-ZZ-99', 'ORD-12-B3', 'ORD-12-C0', 'ORD-0012-34', 'ORDABCDEFGHIJKL', 'ordabcdefghijkm', 'LABO-01', ''
+        $series = Get-Series $Format $Exclude
+        $taken = Get-NameSeriesTaken $series $names
+        "$(@($taken.Numbers | Sort-Object) -join ',') | $($taken.Count) | $($taken.Max)" | Should -BeExactly (Get-ReferenceTaken $series $names)
+    }
+
+    It 'Is worked out once for a read, until the series changes, with the same names found' {
+        $names = 'ORD-0001', 'ORD-0002', 'ORD-0007'
+        $kept = @{}
+        $series = Get-Series 'ORD-####'
+        $null = Get-NextName -Series $series -TakenName $names -Kept $kept
+        $first = $kept.Taken
+        foreach ($options in @{ Count = 2 }, @{ FillGaps = $true; Count = 6 }, @{ From = 'ORD-0100' }, @{ Skip = @('ORD-0008') }, @{ Random = 5; Count = 3 }, @{ Count = 2 }) {
+            $again = @{} + $options
+            if ($options['Random']) { $options.Random = [System.Random]::new(5); $again.Random = [System.Random]::new(5) }
+            $found = Get-NextName -Series $series -TakenName $names -Kept $kept @options
+            $alone = Get-NextName -Series $series -TakenName $names @again
+            "$($found.Names) $($found.Taken)" | Should -BeExactly "$($alone.Names) $($alone.Taken)"
+        }
+        [object]::ReferenceEquals($kept.Taken, $first) | Should -BeTrue
+        (Get-NextName -Series (Get-Series 'ORD-####' '1') -TakenName $names -Kept $kept).Names | Should -BeExactly 'ORD-0008'
+        [object]::ReferenceEquals($kept.Taken, $first) | Should -BeFalse
+    }
+}
+
 Describe 'Get-NameSeriesChoice' {
     It 'Offers the series in use, the most used first, and no name without digits' {
         $choices = @(Get-NameSeriesChoice 'ORD' 'ORD-0001', 'ord-0002', 'ORD-MTL-0001', 'ORD-LABO', 'LABO-01')
@@ -276,6 +314,17 @@ Describe 'Get-NameSeriesChoice' {
     It 'Counts a name in two domains once, as « déjà pris » does, and its computers apart' {
         $choice = @(Get-NameSeriesChoice 'ORD' 'ORD-01', 'ORD-02', 'ord-01')[0]
         "$($choice.PSObject.Properties['Count'].Value) $($choice.Accounts)" | Should -BeExactly '2 3'
+    }
+
+    It 'Follows what''s typed, digits included, on what''s kept of the names read' {
+        $kept = @{}
+        $names = 'ORD-01', 'ord-02', 'ORD-02', 'ORD-13', 'ORD1-A', 'LABO-01'
+        $said = { param($start) (@(Get-NameSeriesChoice $start $names -Kept $kept | ForEach-Object { "$($_.Format) $($_.PSObject.Properties['Count'].Value) $($_.Accounts)" }) -join ', ') }
+        & $said 'ord' | Should -BeExactly 'ORD-## 3 4, ORD#-A 1 1'
+        & $said 'ORD-0' | Should -BeExactly 'ORD-## 2 3'
+        & $said 'ORD-01' | Should -BeExactly 'ORD-## 1 1'
+        & $said 'ORD-3' | Should -BeExactly ''
+        & $said 'X' | Should -BeExactly ''
     }
 
     It 'Stops at the pattern part of what''s typed' {
@@ -504,6 +553,13 @@ Describe 'A read a change made useless (#240)' {
         $read.Handle.AsyncWaitHandle.WaitOne(5000) | Should -BeTrue
         Complete-BackgroundRead
         $done.Problem | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'A read asked before the window is there' {
+    It 'Does nothing' {
+        $script:NextNameDialog = $null
+        { Start-NextNameRead } | Should -Not -Throw
     }
 }
 

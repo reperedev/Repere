@@ -122,6 +122,45 @@ function Get-NameSeriesNumber($Series, [string]$Name) {
     $number
 }
 
+function Get-NameSeriesTaken($Series, [string[]]$Name) {
+    # What $Name takes of the series. Numbers: theirs; Count: how many are one of its names (an all-zero one matches the
+    # Regex, but isn't); Max: the highest, -1 without any. With no function called for each name: 20,000 took seconds, on
+    # the window's thread.
+    $numbers = [System.Collections.Generic.HashSet[bigint]]::new()
+    $count = 0
+    $max = [bigint]-1
+    $small = $Series.Space -le [long]::MaxValue
+    if ($small) {
+        $step, $size = [long]$Series.Step, [long]$Series.Size
+        # Neighbouring digits are read at once.
+        $parts = [System.Collections.Generic.List[object]]::new()
+        foreach ($slot in $Series.Slots) {
+            $digits = $slot.Alphabet -ceq '0123456789'
+            $last = if ($parts.Count) { $parts[$parts.Count - 1] }
+            if ($digits -and $last -and $last.Digits -and $last.Offset + $last.Length -eq $slot.Offset) { $last.Length++; $last.Base *= 10 }
+            else { $parts.Add(@{ Offset = $slot.Offset; Length = 1; Base = [long]$slot.Base; Digits = $digits; Alphabet = $slot.Alphabet }) }
+        }
+    }
+    foreach ($each in $Name -match $Series.Regex) {
+        if ($small) {
+            $number = [long]0
+            foreach ($part in $parts) {
+                $value = if ($part.Digits) { [long]::Parse($each.Substring($part.Offset, $part.Length)) } else { $part.Alphabet.IndexOf([char]::ToUpperInvariant($each[$part.Offset])) }
+                $number = $number * $part.Base + $value
+            }
+            if (-not $numbers.Add($number)) { continue }
+            if (-not $size -or (($number - $number % $step) / $step) % $size) { $count++ }
+        }
+        else {
+            $number = Get-NameSeriesNumber $Series $each
+            if (-not $numbers.Add($number)) { continue }
+            if (Test-NameSeriesNumber $Series $number) { $count++ }
+        }
+        if ($number -gt $max) { $max = $number }
+    }
+    @{ Numbers = $numbers; Count = $count; Max = [bigint]$max }
+}
+
 function Get-NameSeriesName($Series, [bigint]$Number) {
     $name = $Series.Template.ToCharArray()
     for ($i = $Series.Slots.Length - 1; $i -ge 0; $i--) {
@@ -156,7 +195,8 @@ function Get-NameSeriesRandom($Series, [System.Random]$Random) {
 function Get-NextName {
     # The free names of a series, $Count at most: Names, and Taken, how many of $TakenName are in the series. In order,
     # after the highest taken or, with -FillGaps, the lowest free, from $From; with $Random, at random. $Skip: names
-    # taken elsewhere (SCCM's), never given, but which don't move where the series goes on from.
+    # taken elsewhere (SCCM's), never given, but which don't move where the series goes on from. $Kept: what's worked out
+    # of $TakenName, for the next call with the same names and series.
     param(
         [Parameter(Mandatory)] $Series,
         [string[]]$TakenName = @(),
@@ -164,16 +204,16 @@ function Get-NextName {
         [int]$Count = 1,
         [switch]$FillGaps,
         [string]$From,
-        [System.Random]$Random
+        [System.Random]$Random,
+        [hashtable]$Kept = @{}
     )
-    $taken = [System.Collections.Generic.HashSet[bigint]]::new()
-    # An all-zero one matches the Regex, but isn't one of the series' Count.
-    $takenNames = 0
-    foreach ($name in $TakenName) {
-        if (-not $Series.Regex.IsMatch($name)) { continue }
-        $used = Get-NameSeriesNumber $Series $name
-        if ($taken.Add($used) -and (Test-NameSeriesNumber $Series $used)) { $takenNames++ }
+    # The Regex says all of the series: its fixed text, its alphabets and their lengths.
+    if (-not $Kept['Taken'] -or $Kept.TakenOf -cne "$($Series.Regex)") {
+        $Kept.Taken = Get-NameSeriesTaken $Series $TakenName
+        $Kept.TakenOf = "$($Series.Regex)"
     }
+    $taken = $Kept.Taken.Numbers
+    $takenNames = $Kept.Taken.Count
     $skipped = [System.Collections.Generic.HashSet[bigint]]::new()
     foreach ($name in $Skip) { if ($Series.Regex.IsMatch($name)) { $null = $skipped.Add((Get-NameSeriesNumber $Series $name)) } }
     $names = [System.Collections.Generic.List[string]]::new()
@@ -198,25 +238,20 @@ function Get-NextName {
         else {
             # A quarter of the draws or more hit. Still, never more draws than this, on the window's thread; out of
             # luck, the rest are the lowest free ones.
+            $drawn = [System.Collections.Generic.HashSet[bigint]]::new()
             for ($draw = 0; $names.Count -lt $Count -and $draw -lt 50 * $Count; $draw++) {
                 $number = Get-NameSeriesRandom $Series $Random
-                if ((Test-NameSeriesNumber $Series $number) -and -not $skipped.Contains($number) -and $taken.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
+                if ((Test-NameSeriesNumber $Series $number) -and -not $skipped.Contains($number) -and -not $taken.Contains($number) -and $drawn.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
             }
             for ($number = Get-NameSeriesValid $Series ([bigint]0); $names.Count -lt $Count -and $number -lt $Series.Space; $number = Get-NameSeriesValid $Series ($number + 1)) {
-                if (-not $skipped.Contains($number) -and $taken.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
+                if (-not $skipped.Contains($number) -and -not $taken.Contains($number) -and $drawn.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
             }
-            # What was drawn isn't what AD has.
-            return @{ Names = $names.ToArray(); Taken = $taken.Count - $names.Count }
         }
     }
     else {
         $number = Get-NameSeriesValid $Series ([bigint]0)
         if ($From) { $number = Get-NameSeriesValid $Series (Get-NameSeriesNumber $Series $From) }
-        if (-not $FillGaps) {
-            foreach ($used in $taken) {
-                if ($used -ge $number) { $number = Get-NameSeriesValid $Series ($used + 1) }
-            }
-        }
+        if (-not $FillGaps -and $Kept.Taken.Max -ge $number) { $number = Get-NameSeriesValid $Series ($Kept.Taken.Max + 1) }
         while ($names.Count -lt $Count -and $number -lt $Series.Space) {
             if (-not $taken.Contains($number) -and -not $skipped.Contains($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
             $number = Get-NameSeriesValid $Series ($number + 1)
@@ -229,21 +264,38 @@ function Get-NameTypedStart([string]$Text) {
     ($Text.Trim() -replace '[#@].*$', '').ToUpperInvariant()
 }
 
-function Get-NameSeriesChoice([string]$Start, [string[]]$Name, [int]$Limit = 6) {
-    # The most used first. Count: its names, as « déjà pris » counts them; Accounts: its computers, a name in two
-    # domains being two.
-    $names = @{}
-    $accounts = @{}
-    foreach ($item in $Name) {
-        if ($item -notmatch '\d' -or -not $item.StartsWith($Start, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        $upper = $item.ToUpperInvariant()
-        $format = [regex]::Replace($upper, '\d', '#')
-        if (-not $names.ContainsKey($format)) { $names[$format] = [System.Collections.Generic.HashSet[string]]::new() }
-        $null = $names[$format].Add($upper)
-        $accounts[$format] = 1 + [int]$accounts[$format]
+function Get-NameSeriesUse([string[]]$Name) {
+    # The names that have digits, by format. Names: each once; All: one a computer.
+    $formats = @{}
+    $uppers = @(foreach ($item in $Name -match '\d') { $item.ToUpperInvariant() })
+    $shapes = @($uppers -replace '\d', '#')
+    for ($i = 0; $i -lt $uppers.Count; $i++) {
+        $use = $formats[$shapes[$i]]
+        if (-not $use) { $use = $formats[$shapes[$i]] = @{ Names = [System.Collections.Generic.HashSet[string]]::new(); All = [System.Collections.Generic.List[string]]::new() } }
+        $null = $use.Names.Add($uppers[$i])
+        $use.All.Add($uppers[$i])
     }
-    $names.GetEnumerator() | Sort-Object @{ Expression = { $_.Value.Count }; Descending = $true }, Name | Select-Object -First $Limit |
-        ForEach-Object { [pscustomobject]@{ Format = $_.Name; Count = $_.Value.Count; Accounts = $accounts[$_.Name] } }
+    $formats
+}
+
+function Get-NameSeriesChoice([string]$Start, [string[]]$Name, [int]$Limit = 6, [hashtable]$Kept = @{}) {
+    # The most used first. Count: its names, as « déjà pris » counts them; Accounts: its computers, a name in two
+    # domains being two. $Kept: as Get-NextName's.
+    if (-not $Kept['Use']) { $Kept.Use = Get-NameSeriesUse $Name }
+    $upperStart = $Start.ToUpperInvariant()
+    $shape = $upperStart -replace '\d', '#'
+    $choices = foreach ($entry in $Kept.Use.GetEnumerator()) {
+        if (-not $entry.Key.StartsWith($shape, [System.StringComparison]::Ordinal)) { continue }
+        $count, $accounts = $entry.Value.Names.Count, $entry.Value.All.Count
+        if ($shape -cne $upperStart) {
+            # Digits typed: only the names that have the same.
+            $count = @($entry.Value.Names | Where-Object { $_.StartsWith($upperStart, [System.StringComparison]::Ordinal) }).Count
+            $accounts = @($entry.Value.All | Where-Object { $_.StartsWith($upperStart, [System.StringComparison]::Ordinal) }).Count
+            if (-not $count) { continue }
+        }
+        [pscustomobject]@{ Format = $entry.Key; Count = $count; Accounts = $accounts }
+    }
+    $choices | Sort-Object @{ Expression = 'Count'; Descending = $true }, Format | Select-Object -First $Limit
 }
 
 function Read-NextNameSetting {
@@ -502,11 +554,11 @@ function Show-NextNameBlock {
     }
 }
 
-function Show-NextNameSeries([string[]]$Name) {
+function Show-NextNameSeries([string[]]$Name, [hashtable]$Kept = @{}) {
     $state = $script:NextNameDialog
     $panel = $state.Root.FindName('next_series')
     $panel.Children.Clear()
-    $choices = @(Get-NameSeriesChoice (Get-NameTypedStart $state.Root.FindName('next_format').Text) $Name)
+    $choices = @(Get-NameSeriesChoice (Get-NameTypedStart $state.Root.FindName('next_format').Text) $Name -Kept $Kept)
     $state.Root.FindName('next_series_panel').Visibility = ConvertTo-Visibility ($choices.Count -gt 0)
     $i = 0
     foreach ($choice in $choices) {
@@ -609,8 +661,9 @@ function Stop-NextNameRead($State) {
 
 function Start-NextNameRead {
     $state = $script:NextNameDialog
+    if (-not $state) { return }
     $state.Timer.Stop()
-    if (-not $state -or $state.Closed) { return }
+    if ($state.Closed) { return }
     $wanted = $state.Wanted
     Stop-NextNameRead $state
     Start-BackgroundRead -Command 'Get-NextNameRead' -Arguments @($wanted.Start, $wanted.Domains) `
@@ -623,7 +676,7 @@ function Start-NextNameRead {
             Show-NextNameResult -Problem $(if ($problem) { ConvertTo-FrenchError $problem } else { Tr 'AD n''a rien renvoyé' })
             return
         }
-        $state.Read = @{ Key = $context.Wanted.Key; Start = $context.Wanted.Start; Names = @($read.Names); Failed = @($read.Failed) }
+        $state.Read = @{ Key = $context.Wanted.Key; Start = $context.Wanted.Start; Names = [string[]]@($read.Names); Failed = @($read.Failed); Kept = @{} }
         Show-NextNameResult
     }
 }
@@ -725,7 +778,7 @@ function Show-NextNameResult {
         else {
             $count = Get-NextNameCount
             # With SCCM, the next ones too: should it have some, one answer is most often enough.
-            $options = @{ Series = $series; TakenName = @($read.Names); Count = $(if ($sccm) { [math]::Max($count, $script:SccmBatchSize) } else { $count }) }
+            $options = @{ Series = $series; TakenName = $read.Names; Kept = $read.Kept; Count = $(if ($sccm) { [math]::Max($count, $script:SccmBatchSize) } else { $count }) }
             if ($sccm) { $options.Skip = @($known.Taken) }
             # The same draw from one answer of SCCM to the next: only the names it has give way.
             if ($random) { $options.Random = [System.Random]::new($state.Seed) }
@@ -759,15 +812,14 @@ function Show-NextNameResult {
                 }
                 else {
                     $root.FindName('next_name').Text = $series.Template
-                    $inAd = @($read.Names | Where-Object { $series.Regex.IsMatch($_) }).Count -gt 0
-                    & $set 'next_count_text' $(if ($inAd) { Tr 'Déjà pris dans l''AD.' } else { Tr 'Libre dans l''AD.' })
+                    & $set 'next_count_text' $(if ($found.Taken) { Tr 'Déjà pris dans l''AD.' } else { Tr 'Libre dans l''AD.' })
                 }
                 Show-NextNameSccm $sccm $known $series $shown $varies
             }
         }
         if ($read.Failed.Count) { & $set 'next_domain_note' ((Tr 'Non vérifié dans : {0}') -f (Get-FailedDomainText $read.Failed)) }
     }
-    if ($covered) { Show-NextNameSeries @($read.Names) } else { Show-NextNameSeries @() }
+    if ($covered) { Show-NextNameSeries $read.Names $read.Kept } else { Show-NextNameSeries @() }
     & $set 'next_problem' $Problem
     $state.Names = @($names)
     $root.FindName('next_copy').IsEnabled = $names.Count -gt 0
