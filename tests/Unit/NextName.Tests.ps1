@@ -609,3 +609,20 @@ Describe 'A read that asks SCCM' {
         }
     }
 }
+
+Describe 'Copier, when another program holds the clipboard' {
+    It 'Says « Copie impossible », and keeps the format out of the recent ones' {
+        $status = [pscustomobject]@{ Text = '' }
+        $root = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name FindName -Value { param($name) if ($name -eq 'next_status') { $status } }.GetNewClosure() -PassThru
+        $script:NextNameDialog = @{ Names = @('ORD-14'); Root = $root; Recent = @(); Blocks = @(ConvertTo-NameFormat 'ORD-##') }
+        Mock Update-NextNameRecent { }
+        Mock Set-ClipboardText { $false }
+        Copy-NextName
+        $status.Text | Should -BeExactly 'Copie impossible'
+        $script:NextNameDialog.Recent.Count | Should -Be 0
+        Mock Set-ClipboardText { $true }
+        Copy-NextName
+        $status.Text | Should -BeExactly 'ORD-14 copié.'
+        $script:NextNameDialog.Recent.Count | Should -Be 1
+    }
+}

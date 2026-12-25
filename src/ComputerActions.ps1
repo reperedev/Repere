@@ -1917,7 +1917,7 @@ $actions.NextName = {
 $actions.Copy = {
     $names = @(Get-SelectedComputer | ForEach-Object { $_.ComputerName })
     if (-not $names.Count) { return }
-    Set-Clipboard -Value ($names -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText ($names -join [Environment]::NewLine))) { $selectionText.Text = Tr 'Copie impossible'; return }
     $selectionText.Text = if ($names.Count -eq 1) { (Tr '{0} copié') -f $names[0] } else { (Tr '{0} noms copiés') -f $names.Count }
 }
 
@@ -1925,7 +1925,7 @@ $actions.CopyOneLine = {
     # For a one-line field, where line breaks vanish and the names would run together.
     $names = @(Get-SelectedComputer | ForEach-Object { $_.ComputerName })
     if (-not $names.Count) { return }
-    Set-Clipboard -Value ($names -join ', ')
+    if (-not (Set-ClipboardText ($names -join ', '))) { $selectionText.Text = Tr 'Copie impossible'; return }
     $selectionText.Text = if ($names.Count -eq 1) { (Tr '{0} copié') -f $names[0] } else { (Tr '{0} noms copiés') -f $names.Count }
 }
 
@@ -1933,7 +1933,7 @@ $actions.CopyRows = {
     # As Exporter writes them, to paste into Excel or a ticket.
     $selected = Get-SelectedComputer
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (Get-RowClipboardText $selected (Get-ComputerExportField $dataGrid.Columns))
+    if (-not (Set-ClipboardText (Get-RowClipboardText $selected (Get-ComputerExportField $dataGrid.Columns)))) { $selectionText.Text = Tr 'Copie impossible'; return }
     $selectionText.Text = if ($selected.Count -eq 1) { Tr '1 ligne copiée' } else { (Tr '{0} lignes copiées') -f $selected.Count }
 }
 

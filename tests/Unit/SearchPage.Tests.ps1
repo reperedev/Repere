@@ -759,3 +759,18 @@ Describe 'Get-ADFilterText: a text typed, in a -like clause of -Filter' {
         @(Get-ADComputer -Server demo.local -Filter "Description -like '*$(Get-ADFilterText '*')*'").Count | Should -Be @($all | Where-Object { "$($_.Description)".Contains('*') }).Count
     }
 }
+
+Describe 'Copies when another program holds the clipboard' {
+    It 'Say « Copie impossible », never what was to be copied' {
+        function Show-ActionNotice([string]$Title, [string]$Text) { $script:Said.Add("$Title : $Text") }
+        $script:Said = [System.Collections.Generic.List[string]]::new()
+        Mock Set-ClipboardText { $false }
+        Mock Get-PageSelection { , @([pscustomobject]@{ Name = 'Julie Bertrand' }) }
+        Copy-PageNotFound @{ NotFound = @('lperrin') }
+        Copy-PageText @{ Copied = @{ Name = 'noms' } } 'Name'
+        $script:Said | Should -BeExactly (@('Copie impossible : ✖ le presse-papiers est occupé par un autre programme') * 2)
+        Mock Set-ClipboardText { $true }
+        Copy-PageText @{ Copied = @{ Name = 'noms' } } 'Name'
+        $script:Said[-1] | Should -BeExactly 'Copié dans le presse-papiers : ✔ Julie Bertrand'
+    }
+}

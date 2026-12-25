@@ -964,10 +964,15 @@ function Set-NotFoundText($Block) {
     $Block.Text = Get-NotFoundText $notFound $unanswered $low
 }
 
+function Show-CopyFailure {
+    # Set-ClipboardText said $false.
+    Show-ActionNotice (Tr 'Copie impossible') (Tr '✖ le presse-papiers est occupé par un autre programme')
+}
+
 function Copy-PageNotFound($Page) {
     $notFound = @($Page.NotFound)
     if (-not $notFound.Count) { return }
-    Set-Clipboard -Value ($notFound -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText ($notFound -join [Environment]::NewLine))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($notFound.Count -eq 1) { "✔ $($notFound[0])" } else { (Tr '✔ {0} {1} copiés') -f $notFound.Count, (Tr 'introuvables') })
 }
 
@@ -1117,7 +1122,7 @@ function Get-PageExportField($Page) {
 function Copy-PageRow($Page) {
     $selected = Get-PageSelection $Page
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (Get-RowClipboardText $selected (Get-PageExportField $Page))
+    if (-not (Set-ClipboardText (Get-RowClipboardText $selected (Get-PageExportField $Page)))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($selected.Count -eq 1) { Tr '✔ 1 ligne copiée' } else { (Tr '✔ {0} lignes copiées') -f $selected.Count })
 }
 
@@ -1173,7 +1178,7 @@ function Copy-PageText($Page, [string]$Property) {
     $selected = Get-PageSelection $Page
     $selected = @($selected | Where-Object { "$($_.$Property)" })
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (@($selected | ForEach-Object { $_.$Property }) -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText (@($selected | ForEach-Object { $_.$Property }) -join [Environment]::NewLine))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($selected.Count -eq 1) { "✔ $($selected[0].$Property)" } else { (Tr '✔ {0} {1} copiés') -f $selected.Count, $Page.Copied[$Property] })
 }
 

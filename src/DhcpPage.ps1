@@ -2957,7 +2957,7 @@ function Copy-DhcpText([string]$Property) {
     $texts = @(foreach ($row in $rows) { $text = "$($row.$Property)"; if ($text) { $text } })
     if (-not $texts.Count) { return }
     $values = Protect-SpreadsheetText ($texts -replace '\s*[\r\n\t]+\s*', ' ')
-    Set-Clipboard -Value ($values -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText ($values -join [Environment]::NewLine))) { Show-CopyFailure; return }
     $notice = if ($texts.Count -eq 1) { "✔ $($texts[0])" }
               else {
                   switch ($Property) {

@@ -371,3 +371,23 @@ Describe 'The selection the actions read' {
         $wrapped | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Copies of Ordinateurs when another program holds the clipboard' {
+    It '<_> says « Copie impossible » under the grid' -ForEach 'Copy', 'CopyOneLine', 'CopyRows' {
+        $wanted = "`$actions.$_"
+        $assignment = (Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')).Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq $wanted
+        }, $true)
+        function Get-SelectedComputer { , @([pscustomobject]@{ ComputerName = 'ORD-01' }) }
+        function Get-ComputerExportField { }
+        Mock Get-RowClipboardText { 'ORD-01' }
+        Mock Set-ClipboardText { $false }
+        $actions = @{}
+        $dataGrid = @{ Columns = @() }
+        $selectionText = [pscustomobject]@{ Text = '' }
+        . ([scriptblock]::Create($assignment.Extent.Text))
+        & $actions.$_
+        $selectionText.Text | Should -BeExactly 'Copie impossible'
+        Should -Invoke Set-ClipboardText -Times 1 -Exactly
+    }
+}

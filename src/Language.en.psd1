@@ -796,6 +796,7 @@
         @('Aucune OU choisie', 'No OU chosen'),
         # SearchPage.ps1
         @('Copié dans le presse-papiers', 'Copied to the clipboard'),
+        @('✖ le presse-papiers est occupé par un autre programme', '✖ another program is using the clipboard'),
         @('1 utilisateur', '1 user'),
         @('{0} utilisateurs', '{0} users'),
         @('Aucun utilisateur trouvé.', 'No users found.'),

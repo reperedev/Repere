@@ -124,6 +124,12 @@ Describe 'The checks, on samples of the mistakes' {
         Find-DispatcherStringArgument (ConvertTo-ParsedScript 'Sample.ps1' $Code) | Should -Be $Expected
     }
 
+    It 'Find-ClipboardCommand: Set-Clipboard, not Set-ClipboardText nor a comment' {
+        $code = "# Set-Clipboard`nif (Set-ClipboardText `$a) { }`nif (`$b) { set-clipboard -Value `$b }"
+        Find-ClipboardCommand (ConvertTo-ParsedScript 'Sample.ps1' $code) |
+            Should -BeExactly "Sample.ps1:3: set-clipboard doesn't say when it fails; use Set-ClipboardText and what it returns"
+    }
+
     It 'Find-ButtonTagData: <Case>' -ForEach @(
         @{ Case = 'a variable named button'; Code = '$button.Tag = $i'
            Expected = "Sample.ps1:1: a button's Tag is its corner radius; put what its click needs in CommandParameter" }
@@ -212,6 +218,10 @@ Describe "The repo's files: parameters" {
 
     It '<Name> gives a Dispatcher no priority as a string' -ForEach @($script:SourceFiles | Where-Object { $_.Path -notlike '*.psd1' }) {
         Find-DispatcherStringArgument (Get-ParsedScript $Path) | Should -BeNullOrEmpty
+    }
+
+    It '<Name> copies with Set-ClipboardText, never Set-Clipboard' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\*' -and $_.Path -notlike '*.psd1' }) {
+        Find-ClipboardCommand (Get-ParsedScript $Path) | Should -BeNullOrEmpty
     }
 
     It '<Name> keeps no data in a button''s Tag, its corner radius' -ForEach @($script:SourceFiles | Where-Object { $_.Path -notlike '*.psd1' }) {

@@ -833,7 +833,7 @@ function Set-NextNameFormat($Blocks) {
 function Copy-NextName {
     $state = $script:NextNameDialog
     if (-not $state.Names.Count) { return }
-    Set-Clipboard -Value $state.Names[0]
+    if (-not (Set-ClipboardText $state.Names[0])) { $state.Root.FindName('next_status').Text = Tr 'Copie impossible'; return }
     $state.Root.FindName('next_status').Text = (Tr '{0} copié.') -f $state.Names[0]
     $state.Recent = @(Add-RecentNameFormat $state.Blocks $state.Recent)
     Update-NextNameRecent
