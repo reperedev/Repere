@@ -145,7 +145,7 @@ function Get-GroupProblem($Groups) {
 # groups, members and the pickers' choices, with what they call.
 Import-RepereCode -FunctionName 'Tr', 'Get-TextCulture', 'Format-TextDate', 'ConvertTo-FrenchError', 'Get-LdapText', 'Get-ADFilterText', 'Get-DomainOfDN',
         'Get-DnName', 'Get-PageFilter', 'Add-ListEntry', 'ConvertTo-UserEntryList', 'ConvertTo-GroupEntryList', 'Format-Age', 'Get-OUPath', 'Test-ServerDown',
-        'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown', 'Get-DomainOfSid', 'Read-TokenGroup', 'Get-ObjectGroup', 'Get-ComputerGroup', 'Test-AdminGroupSid',
+        'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown', 'Get-DomainOfSid', 'Read-TokenGroup', 'Get-ObjectGroup', 'Get-ComputerGroup', 'Test-AdminGroupSid', 'Get-AdminGroupName',
         'Test-PrivilegedGroup', 'Get-UserGroupChoice', 'Get-GroupMemberChoice', 'Get-GlobalCatalog', 'Read-GroupMember', 'Read-GroupDetail', 'Get-BitLockerKey' `
     -VariableName 'FrenchErrorList', 'FrenchErrors', 'UserNameMatch', 'UserSearchTypes', 'UserPage', 'GroupSearchTypes', 'GroupSearchScript', 'GroupPage',
         'GroupTypes', 'GroupScopes', 'DomainSidMap', 'DomainDown', 'MemberKinds', 'MemberListMax', 'MemberForeignMax', 'GlobalCatalog'

@@ -81,9 +81,10 @@ function ConvertTo-ReadComputer($Computers) {
 # By its error code, since its text is in Windows' language (Test-GroupRefusal).
 $script:ComputerNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213 }
 
-function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
+function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server, $Gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)) {
     # The computer first: one that AD refuses for any other reason than the objects it holds keeps everything. Those are
-    # then removed one at a time, then the computer. Returns how many it held.
+    # then removed one at a time, then the computer. Returns how many it held. $Gone: the DNs of those removed, for the
+    # caller to say when the rest fails.
 
     # Checked before anything is removed: the objects under a protected computer or a domain controller would go first,
     # even if AD then refused to delete it. This computer is known by its account's name, since its CN may differ, or
@@ -111,22 +112,17 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
     # BitLocker's keys last: a child that can't be deleted then leaves them where they are.
     $children = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop |
         Sort-Object { @($_.ObjectClass)[-1] -eq 'msFVE-RecoveryInformation' })
-    $gone = 0
     foreach ($child in $children) {
         try {
             Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Confirm:$false -ErrorAction Stop
         }
         catch {
-            # The objects removed before it stay removed: the report must not read as if nothing changed.
-            $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé (1 objet enfant déjà supprimé) : {1}" }
-                    elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé ({2} objets enfants déjà supprimés) : {1}" }
-                    else { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}" }
-            throw ($text -f $child.Name, $_.Exception.Message, $gone)
+            throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}") -f $child.Name, $_.Exception.Message)
         }
-        $gone++
+        $null = $Gone.Add([string]$child.DistinguishedName)
     }
     Remove-ADComputer -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
-    $children.Count
+    $Gone.Count
 }
 
 function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$NoPassword) {
@@ -300,10 +296,11 @@ function Get-ComputerGuard($Computers) {
 
 function Read-ComputerGuard($Computers, [bool]$WithContents) {
     # On a search runspace. The computers are copies, so those allowed come back by their index in the selection.
-    # $WithContents: what goes with them (Supprimer de l'AD), in the same read.
+    # $WithContents: what goes with them, and whether AD can give them back (Supprimer de l'AD), in the same read.
     for ($i = 0; $i -lt $Computers.Count; $i++) { $Computers[$i].Index = $i }
     $guard = Get-ComputerGuard $Computers
     $contents = if ($WithContents -and $guard.Allowed.Count) { Read-ComputerContent $guard.Allowed }
+    if ($contents) { $contents.Recoveries = @(Get-DomainRecovery @($guard.Allowed | ForEach-Object { $_.Domain })) }
     @{ Allowed = @($guard.Allowed | ForEach-Object { $_.Index }); Skipped = @($guard.Skipped); Contents = $contents }
 }
 
@@ -313,7 +310,7 @@ function Start-ComputerGuard([string]$Title, [string]$Icon, $Computers, [scriptb
     $Computers = @($Computers)
     if (-not $Computers.Count) { return }
     Start-WindowRead -Kind 'ComputerGuard' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
-        -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey' `
+        -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey', 'Get-DomainRecovery', 'Get-UserRecovery', 'Get-ADEntryValue' `
         -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout $Computers.Count) -Context @{ Computers = $Computers; Title = $Title; Icon = $Icon; OnAllowed = $OnAllowed; Owner = $Owner; Context = $Context } -OnDone {
         param($context, $guard, $problem)
         if ($problem -or -not $guard) {
@@ -367,10 +364,17 @@ function Get-LapsPassword([string]$DistinguishedName, [string]$Server) {
         }
     }
 
-    # Every attribute rather than the LAPS ones by name: a name the schema doesn't have (legacy LAPS never installed)
-    # would fail the whole query.
-    $computer = Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop |
-        Select-Object 'ms-Mcs-AdmPwd', 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'
+    # An attribute the schema doesn't have (legacy LAPS never installed) fails the whole query (an ArgumentException):
+    # it's asked again without it.
+    $names = 'ms-Mcs-AdmPwd', 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'
+    $read = try { Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties $names -ErrorAction Stop }
+            catch [System.ArgumentException] {
+                $known = @(foreach ($name in $names) {
+                    try { $null = Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties $name -ErrorAction Stop; $name } catch [System.ArgumentException] { }
+                })
+                Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties (@('Name') + $known) -ErrorAction Stop
+            }
+    $computer = $read | Select-Object $names
     if ($computer.'ms-Mcs-AdmPwd') {
         # The built-in account unless a GPO names another.
         return [pscustomobject]@{ Kind = (Tr 'LAPS hérité'); Account = (Tr 'administrateur intégré (ou celui de la GPO LAPS)'); Password = $computer.'ms-Mcs-AdmPwd'; Expires = Format-LapsDate $computer.'ms-Mcs-AdmPwdExpirationTime'; Problem = $null }
@@ -1259,6 +1263,8 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
     # the DC stops answering before the end.
     $index = 0
     @{ Results = @(foreach ($computer in $Computers) {
+        # Kept from the first DC to the one tried after it.
+        $gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $change = {
             param([string]$At)
             switch ($Action) {
@@ -1276,7 +1282,7 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
                     $null = Move-ADObject -Server $At -Identity $computer.DistinguishedName -TargetPath $Value -ErrorAction Stop
                     0
                 }
-                'Remove' { Remove-ComputerFromAD $computer.DistinguishedName $At }
+                'Remove' { Remove-ComputerFromAD $computer.DistinguishedName $At $gone }
             }
         }
         $result = try {
@@ -1288,7 +1294,11 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
                         }
             @{ Problem = $null; Children = [int]$children }
         }
-        catch { @{ Problem = $_.Exception.Message; Children = 0 } }
+        catch {
+            # The objects removed stay removed: the report must not read as if nothing changed.
+            $format = if ($gone.Count -eq 1) { Tr '{0} (1 objet enfant déjà supprimé)' } elseif ($gone.Count) { Tr '{0} ({1} objets enfants déjà supprimés)' } else { '{0}' }
+            @{ Problem = $format -f $_.Exception.Message, $gone.Count; Children = 0 }
+        }
         Add-WriteProgress $index $result
         $index++
         $result
@@ -1864,7 +1874,7 @@ $actions.Remove = {
         }
         $names = @($selected | ForEach-Object { $_.ComputerName })
         $heading = if ($names.Count -eq 1) { (Tr "Supprimer {0} de l'AD ?") -f $names[0] } else { (Tr "Supprimer {0} ordinateurs de l'AD ?") -f $names.Count }
-        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur. Cette action est définitive.") + (Get-ComputerGuardNote $skipped)
+        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur.") + "`n`n" + (Get-UserRecoveryText $contents.Recoveries -Computer) + (Get-ComputerGuardNote $skipped)
         $label = if ($contents.Others) { Tr 'Supprimé avec eux : clés BitLocker (à copier avant au besoin) et autres objets' } else { Tr 'Clés BitLocker supprimées avec lui (à copier avant au besoin)' }
         $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
         $copyRow = if ($contents.Keys) {

@@ -580,6 +580,34 @@ Describe 'The add dialogs, searched at each pause in the typing' {
         foreach ($sid in 'S-1-5-21-1-2-3-513', 'S-1-5-21-1-2-3-514', 'S-1-5-21-1-2-3-517', 'S-1-5-32-555', 'S-1-5-21-1-2-3-1512', '') { Test-AdminGroupSid $sid | Should -BeFalse }
     }
 
+    It 'Groupes… reads a computer on the DC its changes go to, and another when it does not answer' {
+        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'groupes.log'
+        $computer = @{ Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $script:DomainCache = @{}
+        try {
+            $read = Read-ComputerGroup $computer
+            @($read.Groups).Count | Should -BeGreaterThan 0
+            @(Read-FakeADLog | Where-Object Command -eq 'Get-ADComputer' | ForEach-Object Server | Sort-Object -Unique) | Should -Be @('dc1.demo.local')
+            $read.Cache['demo.local'].Pdc | Should -BeExactly 'dc1.demo.local'
+
+            $env:REPERE_FAKEAD_UNREACHABLE = 'dc1.demo.local'
+            @((Read-ComputerGroup $computer).Groups).Count | Should -Be @($read.Groups).Count
+        }
+        finally {
+            $env:REPERE_FAKEAD_LOG = $null
+            $env:REPERE_FAKEAD_UNREACHABLE = $null
+            $script:DomainCache = @{}
+            $script:DomainDown.Clear()
+        }
+    }
+
+    It 'Gives Get-AdminGroupName to every runspace that gets Test-AdminGroupSid, which calls it' {
+        $lists = @(Get-ChildItem -LiteralPath $script:RepereSource -Filter '*.ps1' | Select-String -SimpleMatch "'Test-AdminGroupSid'")
+        $lists.Count | Should -BeGreaterThan 0
+        @($lists | Where-Object Line -NotLike "*'Get-AdminGroupName'*" | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty
+        Get-UserRemovalReadFunction | Should -Contain 'Get-AdminGroupName'
+    }
+
     It 'Ajouter à un groupe marks an administration group without adminCount by its RID, and DnsAdmins by its name (#233)' {
         Mock Get-ADGroup {
             foreach ($group in @(('Opérateurs de sauvegarde', 'CN=Builtin', 'S-1-5-32-551'), ('DnsAdmins', 'CN=Users', 'S-1-5-21-1-2-3-1101'), ('GG-Opérations', 'OU=Groupes', 'S-1-5-21-1-2-3-1102'))) {

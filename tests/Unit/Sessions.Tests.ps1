@@ -106,6 +106,14 @@ Describe 'ConvertFrom-QuserOutput' {
     }
 }
 
+Describe 'Select-ShadowSession' {
+    It 'Selects none when no session is active' {
+        Set-StrictMode -Version Latest
+        Select-ShadowSession @([pscustomobject]@{ UserName = 'lea'; Active = $false }) | Should -BeNullOrEmpty
+        Select-ShadowSession @() | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Format-SessionAbout: a session in a report line' {
     It 'Says an active session, its name, how long it has been idle and when it opened' {
         Format-SessionAbout @(ConvertFrom-QuserOutput $script:French)[0] |

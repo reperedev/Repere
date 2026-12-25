@@ -456,6 +456,7 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-GroupMemberChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('member_query').Focus() })
+    Register-PickerClose $content
 
     Show-Dialog -Title (Tr 'Ajouter des membres') -Heading ((Tr 'Ajouter des membres à {0}') -f $Row.Name) -Icon 'users' -Owner $Owner `
         -Message ((Tr 'Cochez un ou plusieurs comptes de {0}.') -f $Row.Domain) -Content $content -PickFrom $content.FindName('member_results') -OkText (Tr 'Ajouter') `
@@ -463,15 +464,22 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
         param($dialog)
         $dialog.Members = @($dialog.Content.FindName('member_results').SelectedItems)
         if (-not $dialog.Members.Count) { return }
-        # For its adminCount and SID, which a row doesn't carry. One that can't be read is added to as any other: AD
-        # says what it refuses.
-        $group = try { Get-ADGroup -Server $dialog.Row.Domain -Identity $dialog.Row.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
-        $target = [pscustomobject]@{ Name = $dialog.Row.Name; Privileged = [bool]($group -and (Test-PrivilegedGroup $group)) }
-        $who = if ($dialog.Members.Count -eq 1) { [string]$dialog.Members[0].Name } else { (Tr '{0} comptes') -f $dialog.Members.Count }
-        Confirm-PrivilegedGroup @($target) $who $dialog.Owner $dialog {
-            param($dialog)
-            Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
-        }
+        # For its adminCount and SID, which a row doesn't carry.
+        $dn = [string]$dialog.Row.DistinguishedName
+        Start-PrivilegedGroupRead @($dn) "$dn;$(Get-WindowReadTarget $dialog.Members)" $dialog.Owner $dialog { param($dialog, $read) Confirm-GroupMemberAdd $dialog $read }
+    }
+}
+
+function Confirm-GroupMemberAdd($Dialog, $Read) {
+    # $Read: Get-PrivilegedGroupName's.
+    # Closed meanwhile (a Propriétés): over the main window.
+    if ($Dialog.Owner -and -not $Dialog.Owner.IsVisible) { $Dialog.Owner = $null }
+    $unread = if (@($Read.Unread).Count) { [string]$Read.Problem }
+    $target = [pscustomobject]@{ Name = $Dialog.Row.Name; Privileged = [bool](@($Read.Names).Count -or $unread); Unread = $unread }
+    $who = if ($Dialog.Members.Count -eq 1) { [string]$Dialog.Members[0].Name } else { (Tr '{0} comptes') -f $Dialog.Members.Count }
+    Confirm-PrivilegedGroup @($target) $who $Dialog.Owner $Dialog {
+        param($dialog)
+        Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
     }
 }
 
@@ -537,7 +545,8 @@ function Complete-GroupMemberWrite($Write, $Outcome) {
 
 function Find-GroupMemberChoice($Content) {
     # Those ticked stay, at the top, so a user and a computer can be added at once. An answer for a text since changed
-    # is left.
+    # is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('member_query').Text)".Trim()
     $hint = $Content.FindName('member_hint')
     if (-not $text) {
@@ -548,8 +557,9 @@ function Find-GroupMemberChoice($Content) {
     }
     if (-not $Content.FindName('member_results').Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $Content.Tag.Group) -Functions 'Get-LdapText' `
-        -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Variables (Get-DetailReadVariable) -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('member_query').Text)".Trim() -ne $context.Text) { return }
         $hint = $content.FindName('member_hint')
