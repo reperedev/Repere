@@ -598,7 +598,7 @@ function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments,
         return
     }
     try {
-        Start-Process -FilePath $FilePath -ArgumentList $Arguments -ErrorAction Stop
+        Start-Process -FilePath (Get-WindowsProgram $FilePath) -ArgumentList $Arguments -ErrorAction Stop
     }
     catch {
         Show-Dialog -Title $Title -Icon 'xcircle' -Tone 'danger' -Message ((Tr 'Impossible de lancer {0} : {1}') -f $FilePath, $_.Exception.Message)

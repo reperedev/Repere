@@ -251,7 +251,7 @@ function Start-Shutdown([string]$Title, [string]$Kind, $Computer, [string[]]$Arg
         return
     }
     try {
-        $start = [System.Diagnostics.ProcessStartInfo]::new('shutdown.exe')
+        $start = [System.Diagnostics.ProcessStartInfo]::new((Get-WindowsProgram 'shutdown.exe'))
         foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
