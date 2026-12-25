@@ -1,7 +1,7 @@
 ﻿# The changes to many computers (ComputerActions.ps1's Invoke-ComputerWrite), on the fake AD, without the window: each
 # computer changed in its own domain, one failure not stopping the others, a move refused for a protected computer, a
-# DC that doesn't answer left for any DC of the domain, and each result in the change's progress. Start-ComputerWrite,
-# which runs it in the background, is tested by Test-RepereUI.ps1's Actions and Safeguards sessions.
+# DC that doesn't answer left for any DC of the domain, and each result in the change's progress. Then
+# Start-ComputerWrite, which runs it in the background.
 #   In the fake AD, ORD-07 is protected from accidental deletion, and the user may not change ORD-12 (DenyWrite).
 
 BeforeAll {
@@ -171,5 +171,106 @@ Describe 'Invoke-ComputerWrite: its progress, for a DC that stops answering befo
         $script:WriteProgress.Keys | Sort-Object | Should -Be 0, 1
         $script:WriteProgress[0].Problem | Should -BeExactly $write.Results[0].Problem
         $script:WriteProgress[1].Problem | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Start-ComputerWrite, in the background: tracked as the other changes are' {
+    BeforeAll {
+        # The page's and the main script's, not loaded here.
+        foreach ($name in 'Start-ComputerWrite', 'Complete-ComputerWrite', 'ConvertTo-ReadComputer') {
+            $definition = $actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $script:Reports = [System.Collections.Generic.List[string]]::new()
+        function Show-ActionReport([string[]]$Lines, [string]$Title, $Owner, [string]$Many, [string[]]$Outcome) { $script:Reports.Add("$Title | $($Lines -join ' | ')") }
+        function Complete-ComputerDetailChange($State, [string[]]$Lines) { $script:Reports.Add("$($State.Name) | $($Lines -join ' | ')") }
+        function Update-ChangedRow {}
+        function Wait-ComputerChange {
+            for ($i = 0; $i -lt 300 -and @($script:BackgroundReadList | Where-Object { -not $_.Handle.IsCompleted }).Count; $i++) { Start-Sleep -Milliseconds 50 }
+            Complete-BackgroundRead
+        }
+        $script:Line = { param($computer, $result, $value) "✔ $($computer.ComputerName) $value" }
+        # Before the pool, whose runspaces keep the AD they find as they open.
+        Import-RepereFakeAD
+        $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+        $state.ImportPSModule((Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'))
+        $script:rowBuilderScript = $script:LanguageScript
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
+        $script:searchPool.Open()
+        $script:win = [pscustomobject]@{ Cursor = $null }
+        $script:search = @{ Dialogs = 0 }
+    }
+
+    AfterAll {
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    BeforeEach {
+        $script:Self = @{ Computer = @('POSTE-TECH'); ComputerDN = ''; ComputerDomain = 'demo.local'; User = ''; UserDomain = '' }
+        $script:Reports.Clear()
+        $script:DomainCache.Clear()
+    }
+
+    AfterEach {
+        $env:REPERE_FAKEAD_SLOW = $null
+        $script:WriteTimeoutFirst = 45
+        $script:WriteTimeoutEach = 5
+        foreach ($read in @($script:BackgroundStopping)) { $null = $read.Handle.AsyncWaitHandle.WaitOne(10000) }
+        Complete-BackgroundRead
+        $script:ADWrites.Clear()
+    }
+
+    It 'Holds a key per computer while it runs, ignores the same change and Activer against Désactiver, then reports' {
+        $computers = (Get-TestComputer 'ORD-02'), (Get-TestComputer 'ORD-07')
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=500'
+        Start-ComputerWrite 'Disable' $computers $false 'Désactiver' $script:Line
+        $script:ADWrites.Count | Should -Be 2
+        $script:search.Dialogs | Should -Be 1
+        $reads = $script:BackgroundReadList.Count
+        Start-ComputerWrite 'Disable' $computers $false 'Désactiver' $script:Line
+        Start-ComputerWrite 'Enable' $computers $true 'Activer' $script:Line
+        $script:BackgroundReadList.Count | Should -Be $reads
+        Wait-ComputerChange
+        $script:Reports | Should -Be @('Désactiver | ✔ ORD-02 False | ✔ ORD-07 False')
+        $script:ADWrites.Count | Should -Be 0
+        $script:search.Dialogs | Should -Be 0
+        $script:win.Cursor | Should -BeNullOrEmpty
+    }
+
+    It 'Says why for one AD refuses, and gives a deletion the objects it held' {
+        Start-ComputerWrite 'Remove' @((Get-TestComputer 'ORD-09'), (Get-TestComputer 'ORD-07')) $null 'Supprimer' { param($computer, $result) "✔ $($computer.ComputerName) $($result.Children)" }
+        Wait-ComputerChange
+        $script:Reports[0] | Should -BeLike 'Supprimer | ✔ ORD-09 3 | ✖ ORD-07 : *'
+    }
+
+    It 'Writes on the DC a Propriétés reads from, looked up in the background, and keeps it' {
+        $computer = Get-TestComputer 'ORD-02'
+        Start-ComputerWrite 'Description' @($computer) 'Accueil' 'Modifier' $script:Line -Detail @{ Name = 'Propriétés' }
+        $script:DomainCache.Count | Should -Be 0
+        Clear-FakeADLog
+        Wait-ComputerChange
+        $script:Reports | Should -Be @('Propriétés | ✔ ORD-02 Accueil')
+        @(Get-Logged 'Set-ADComputer').Server | Should -Be @('dc1.demo.local')
+        $script:DomainCache['demo.local'].Pdc | Should -BeExactly 'dc1.demo.local'
+    }
+
+    It 'Says ⚠ only for the computers whose change is not known when the DC stops answering' {
+        $computers = (Get-TestComputer 'ORD-01' 'nord.demo.local'), (Get-TestComputer 'ORD-02')
+        $script:WriteTimeoutFirst = 2
+        $script:WriteTimeoutEach = 0
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=8000'
+        Start-ComputerWrite 'Description' $computers 'Accueil' 'Modifier' $script:Line
+        $read = $script:BackgroundReadList[$script:BackgroundReadList.Count - 1]
+        for ($i = 0; $i -lt 300 -and -not ((Test-ReadTimedOut $read) -and $read.Context.Progress.Count); $i++) { Start-Sleep -Milliseconds 50 }
+        Complete-BackgroundRead
+        $script:Reports[0] | Should -BeLike 'Modifier | ✔ ORD-01 Accueil | ⚠ ORD-02 : pas de réponse*vérifiez'
+        $script:search.Dialogs | Should -Be 0
+    }
+
+    It 'Only reports its lines when there is nothing to change' {
+        Start-ComputerWrite 'Move' @() 'OU=x' 'Déplacer' $script:Line @('✔ ORD-02 (déjà dans cette OU)')
+        $script:Reports | Should -Be @('Déplacer | ✔ ORD-02 (déjà dans cette OU)')
+        $script:BackgroundReadList | Should -HaveCount 0
     }
 }

@@ -1296,53 +1296,48 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
 }
 
 function Start-ComputerWrite([string]$Action, $Computers, $Value, [string]$Title, [scriptblock]$Done, [string[]]$Lines, [string[]]$Outcome, [hashtable]$Detail) {
-    # A search that ends waits before replacing the rows being changed. & $Done $computer $result $Value updates each
-    # row that went well and gives its line of the report. $Detail: the Propriétés it was made from. Past the time
-    # limit, the computers the DC said nothing about may have been changed: their line says so.
-    $domain = @($Computers)[0].Domain
-    $server = if ($Detail) { Get-KnownUserServer $domain }
-    $timeout = Get-WriteTimeout @($Computers).Count
-    $progress = [hashtable]::Synchronized(@{})
+    # A computer already being changed so is left out. A search that ends waits before replacing the rows being changed.
+    # & $Done $computer $result $Value updates each row that went well and gives its line of the report. $Detail: the
+    # Propriétés it was made from.
+    $write = @{ Computers = @($Computers | Where-Object { -not (Test-ADWriteBusy (Get-UserWriteKey $Action $_)) }); Value = $Value; Title = $Title; Done = $Done; Lines = $Lines; Outcome = $Outcome; Detail = $Detail }
+    if (-not $write.Computers.Count) {
+        # None to change from the start: only $Lines to report.
+        if (-not @($Computers).Count) { Complete-ComputerWrite $write $null }
+        return
+    }
     $command = 'Invoke-ComputerWrite'
-    $arguments = @($Action, @(ConvertTo-ReadComputer $Computers), $Value, $server)
-    $functions = @('Remove-ComputerFromAD', 'Test-GroupRefusal', 'Test-SelfAccount', 'Get-DomainOfDN', 'Test-ServerDown', 'Add-WriteProgress')
-    $variables = @{ ComputerNotLeaf = $script:ComputerNotLeaf; Self = $script:Self; WriteProgress = $progress }
-    $sent = $null
-    if ($Detail -and -not $server) {
-        $sent = $script:DomainCache.Clone()
-        $arguments = @($domain, 3, $command, $arguments)
+    $arguments = @($Action, @(ConvertTo-ReadComputer $write.Computers), $Value, $null)
+    $functions = @($command, 'Remove-ComputerFromAD', 'Test-GroupRefusal', 'Test-SelfAccount', 'Get-DomainOfDN')
+    if ($Detail) {
+        # On the DC its Propriétés reads from.
+        $arguments = @($write.Computers[0].Domain, 3, $command, $arguments)
         $command = 'Invoke-OnUserServer'
-        $functions += 'Invoke-ComputerWrite', 'Get-UserServer', 'Get-PdcFallback'
-        $variables.DomainCache = $sent.Clone()
     }
     $script:search.Dialogs++
     try {
-        Start-WindowRead -Kind "$Action $([guid]::NewGuid())" -Command $command -Arguments $arguments -Functions $functions -Timeout $timeout -Variables $variables `
-            -Context @{ Computers = @($Computers); Value = $Value; Title = $Title; Done = $Done; Lines = $Lines; Outcome = $Outcome; Detail = $Detail; Progress = $progress; Timeout = $timeout; Sent = $sent } -OnDone {
-            param($write, $read, $problem, $timedOut)
+        $null = Start-ADWrite -Keys @($write.Computers | ForEach-Object { Get-UserWriteKey $Action $_ }) -Command $command -Arguments $arguments -Functions $functions `
+            -Count $write.Computers.Count -Variables @{ ComputerNotLeaf = $script:ComputerNotLeaf; Self = $script:Self } -Context $write -OnDone {
+            param($write, $outcome)
             $script:search.Dialogs--
-            if ($write.Sent -and $read) {
-                Merge-DomainCache $write.Sent $read.Cache
-                $read = $read.Result
-            }
-            $answers = @(if ($read) { $read.Results })
-            $report = @(if ($write.Lines) { $write.Lines }) + @(for ($i = 0; $i -lt $write.Computers.Count; $i++) {
-                $computer = $write.Computers[$i]
-                $answer = if ($timedOut) { $write.Progress[$i] } elseif ($i -lt $answers.Count) { $answers[$i] }
-                if ($timedOut -and -not $answer) { (Tr '⚠ {0} : {1}') -f $computer.ComputerName, (Get-WriteUnsureText $write.Timeout); continue }
-                $why = if ($answer) { $answer.Problem } elseif ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
-                if ($why) { (Tr '✖ {0} : {1}') -f $computer.ComputerName, $why }
-                else { & $write.Done $computer $answer $write.Value }
-            })
-            Update-ChangedRow
-            if ($write.Detail) { Complete-ComputerDetailChange $write.Detail $report $write.Title $write.Outcome }
-            else { Show-ActionReport $report $write.Title -Outcome $write.Outcome }
+            Complete-ComputerWrite $write $outcome
         }
     }
     catch {
         $script:search.Dialogs--
         throw
     }
+}
+
+function Complete-ComputerWrite($Write, $Outcome) {
+    $report = @(if ($Write.Lines) { $Write.Lines }) + @(for ($i = 0; $i -lt $Write.Computers.Count; $i++) {
+        $computer = $Write.Computers[$i]
+        $answer = Get-WriteAnswer $Outcome $i
+        if ($answer.Problem -or $answer.Unsure) { Get-WriteLine $computer.ComputerName $answer $Outcome.Timeout }
+        else { & $Write.Done $computer $answer.Value $Write.Value }
+    })
+    Update-ChangedRow
+    if ($Write.Detail) { Complete-ComputerDetailChange $Write.Detail $report $Write.Title $Write.Outcome }
+    else { Show-ActionReport $report $Write.Title -Outcome $Write.Outcome }
 }
 
 function Set-ComputerEnabled($Computers, [bool]$Enabled, [hashtable]$Detail) {
