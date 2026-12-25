@@ -1032,6 +1032,10 @@ function Complete-UserPassword($Write, $Outcome) {
     }
     $problems = [System.Collections.Generic.List[string]]::new()
     if (-not $password.Unsure) {
+        # For the column's filter: a new password is one that expires later, unless it never does. When isn't known
+        # without another read: sorted last, and no date in Exporter.
+        $row.Password, $row.PasswordTone, $row.PasswordTip, $row.PasswordSort = (Tr 'Réinitialisé'), '', (Tr 'Réinitialisé à l''instant.'), [int64]::MaxValue
+        $row.PasswordState = if ($row.PasswordNeverExpires) { Tr "N'expire jamais" } else { Tr 'Expire dans plus de 14 jours' }
         if ($Write.MustChange) {
             $answer = Get-WriteAnswer $Outcome 'MustChange'
             if ($answer.Unsure) { $problems.Add(((Tr '« doit le changer » peut-être non appliqué ({0})') -f $Outcome.Problem)) }
@@ -1039,11 +1043,6 @@ function Complete-UserPassword($Write, $Outcome) {
             else {
                 $row.Password, $row.PasswordTone, $row.PasswordTip, $row.PasswordSort, $row.PasswordState = (Tr 'À changer à la connexion'), 'warn', (Tr 'Le mot de passe devra être changé à la prochaine connexion.'), [int64]0, (Tr 'À changer à la connexion')
             }
-        }
-        else {
-            # For the column's filter: a new password is one that expires later, unless it never does.
-            $row.Password, $row.PasswordTone, $row.PasswordTip = (Tr 'Réinitialisé'), '', (Tr 'Réinitialisé à l''instant.')
-            $row.PasswordState = if ($row.PasswordNeverExpires) { Tr "N'expire jamais" } else { Tr 'Expire dans plus de 14 jours' }
         }
         if ($Write.Unlock) {
             $answer = Get-WriteAnswer $Outcome 'Unlock'
