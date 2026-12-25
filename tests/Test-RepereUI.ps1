@@ -287,7 +287,7 @@ $secondSessionScenarios = @(
        Filter = "Name -like '*ORD*'"; Count = 0; SearchBases = @() }
     @{ Name = 'An unreachable domain shows its error'
        Prefix = 'ORD'; Term = ''; Type = 'Description contient'; Domain = 'nord.demo.local'
-       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur: Le serveur ne répond pas*' }
+       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur : Le serveur ne répond pas*' }
     @{ Name = 'Tous les domaines shows what the others found and names the unreachable one'
        Prefix = 'ORD-01'; Term = ''; Type = 'Description contient'; Domain = 'Tous les domaines'
        Filter = "Name -like '*ORD-01*'"; Rows = 'ORD-01'; ShownDomains = 'demo.local'; Label = '1 ordinateur (erreur : nord.demo.local)' }

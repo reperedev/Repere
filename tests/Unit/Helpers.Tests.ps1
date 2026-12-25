@@ -426,6 +426,16 @@ Describe 'A color''s box and the color picker (theme editor)' {
     }
 }
 
+Describe 'Set-ClipboardText' {
+    It 'Copies the text as it is, and says whether it could: <_>' -ForEach $true, $false {
+        $script:Answer = $_
+        Mock Set-ClipboardData { $script:Data = $Data; $script:Answer }
+        Set-ClipboardText "a`tb`r`n é" | Should -Be $_
+        $script:Data.GetText() | Should -BeExactly "a`tb`r`n é"
+        $script:Data.GetDataPresent('ExcludeClipboardContentFromMonitorProcessing') | Should -BeFalse
+    }
+}
+
 Describe 'A box of secrets to copy (Register-SecretCopy: the keys a deletion takes with it)' {
     BeforeEach {
         # Set-SecretClipboard as it is; only the clipboard itself is left out.
