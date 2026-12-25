@@ -110,7 +110,9 @@ $script:DhcpReservationPage = @{
 #                          a percent updates the button in place); ScopeWords, the words they're read out with (Get-DhcpScopeWord);
 #                          ScopeTemplate, what they're made from ($script:DhcpScopeItemXaml, parsed once).
 #   RailDrawn              what the rail was last drawn from: its View, and the Groups, Added, Query and Folded it was worked out
-#                          from. While they're the same, a click changes two buttons (Update-DhcpRail -Choice).
+#                          from. While they're the same, a click changes two buttons (Update-DhcpRail -Choice). Known, each
+#                          group's view by the group itself, with the Text and the Selected they're of: a group that's still
+#                          there has only what changed worked out again (Update-DhcpRailView).
 #   RailFocus              what had the keys in the rail when Tout actualiser emptied it (Get-DhcpRailFocus's), until it's back in it
 #                          (Restore-DhcpRailFocus).
 #   RailPinned             the header of the server whose scopes are scrolled, held at the top of the rail (Update-DhcpRailPin).
@@ -1798,6 +1800,57 @@ function Update-DhcpFindNote([object[]]$View = @()) {
     $page.Root.FindName('dhcp_find_filter').Visibility = ConvertTo-Visibility ([bool]$offer)
 }
 
+function Get-DhcpRailKnown($Drawn) {
+    # The groups the rail shows as they were last drawn ($Drawn: RailDrawn), each with its view, without those whose header says
+    # something else now. A dictionary by the group itself: one whose servers were read again is another (Update-DhcpGroup).
+    $known = [System.Collections.Generic.Dictionary[object, object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    if (-not $Drawn) { return , $known }
+    foreach ($group in $Drawn.Known.Keys) {
+        $view = $Drawn.Known[$group]
+        if ($view.Label -cne $group.Label -or $view.Sub -cne $group.Sub -or $view.Warn -ne [bool]$group.Problem) { continue }
+        if ((@($view.Failed) -join "`n") -cne (@($group.Failed) -join "`n")) { continue }
+        $known[$group] = $view
+    }
+    , $known
+}
+
+function Update-DhcpRailView {
+    # A group of the rail as it was last drawn ($View, Get-DhcpRailView's, and $Drawn, RailDrawn), whose reads are the same, brought
+    # up to what that would give now: the scope chosen, the search's text, trimmed, and whether it's folded. Changed in
+    # place; gives back its scopes that changed, whose buttons are the only ones to update.
+    param($View, $Group, $Drawn, [string]$Selected, [string]$Text, [bool]$Folded, $Holding)
+    $keys = Get-DhcpGroupKey $Group
+    if ($Text -ceq $Drawn.Text -and $Folded -eq $View.Folded) {
+        # The search and the fold are the same: only the scope chosen can have changed.
+        if ($Selected -ceq $Drawn.Selected) { return }
+        foreach ($key in $Drawn.Selected, $Selected) {
+            for ($at = [Array]::IndexOf($keys, $key); $at -ge 0; $at = [Array]::IndexOf($keys, $key, $at + 1)) {
+                $View.Scopes[$at].Selected = $key -ceq $Selected
+                $View.Scopes[$at]
+            }
+        }
+        return
+    }
+    $all = -not $Text -or (Test-DhcpFoundServer $Group.Servers $Text)
+    $whole = Test-DhcpWholeAddress $Text
+    $flags = if (-not $all -and -not $whole) { Get-DhcpFoundFlag $Group.Scopes $Text }
+    $found = $all
+    $at = -1
+    foreach ($scope in $View.Scopes) {
+        $at++
+        $match = $all -or $(if ($whole) { $Holding -contains $keys[$at] } else { $flags[$at] })
+        if ($match) { $found = $true }
+        $shown = $match -and -not $Folded
+        $chosen = $keys[$at] -ceq $Selected
+        if ($scope.Shown -eq $shown -and $scope.Selected -eq $chosen) { continue }
+        $scope.Shown = $shown
+        $scope.Selected = $chosen
+        $scope
+    }
+    $View.Folded = $Folded
+    $View.Shown = $found
+}
+
 function Update-DhcpRail {
     # The rail: a group's block built again when its structure changed (its server added, read or failed, a scope more), the
     # others kept, and the buttons kept updated in place, hidden or shown again by a search. Each text searched and each
@@ -1818,6 +1871,7 @@ function Update-DhcpRail {
                 Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope
             }
         }
+        $drawn.Selected = [string]$page.Selected
         Restore-DhcpRailFocus $page.Root.FindName('dhcp_rail')
         Update-DhcpFindNote $drawn.View
         return
@@ -1827,10 +1881,32 @@ function Update-DhcpRail {
     $page.ScopeWords = Get-DhcpScopeWord
     $holding = $null
     if (Test-DhcpWholeAddress $page.Query) { $holding = (Get-DhcpHolding $page.Query.Trim()).Keys }
-    $view = @(Get-DhcpRailView $page.Groups $page.Added ([string]$page.Selected) ([string]$page.Query) $folded $holding)
+    # A group drawn already whose reads are the same isn't worked out again, only what changed in it: its scopes to update
+    # are in $changed, by the group's Id. The others are new: all of theirs are.
+    $selected = [string]$page.Selected
+    $text = "$($page.Query)".Trim()
+    $groups = @(Get-DhcpAddedGroup $page.Groups $page.Added)
+    $known = Get-DhcpRailKnown $(if ($page.RailKey) { $drawn })
+    $new = @($groups | Where-Object { -not $known.ContainsKey($_) })
+    $made = @(Get-DhcpRailView $new $page.Added $selected $text $folded $holding)
+    $changed = @{}
+    $views = [System.Collections.Generic.Dictionary[object, object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    for ($i = 0; $i -lt $new.Count; $i++) {
+        $views[$new[$i]] = $made[$i]
+        $changed[[string]$made[$i].Id] = $made[$i].Scopes
+    }
+    foreach ($group in $groups) {
+        if ($views.ContainsKey($group)) { continue }
+        $views[$group] = $known[$group]
+        $closed = Test-DhcpFolded $group.Servers $folded
+        $changed[[string]$group.Id] = @(Update-DhcpRailView $known[$group] $group $drawn $selected $text $closed $holding)
+    }
+    $view = @(foreach ($group in $groups) { $views[$group] })
     # Not on a small site, where every server is read (nor before AD's list is in: there are none yet).
     $page.Root.FindName('dhcp_servers').Visibility = ConvertTo-Visibility (-not (Test-DhcpSmallSite $page.Servers))
-    $keys = [string[]]@(Get-DhcpRailStructure $view)
+    $keys = [string[]]@(foreach ($group in $groups) {
+            if ($known.ContainsKey($group)) { $page.RailBlocks[[string]$group.Id].Key } else { Get-DhcpRailStructure @($views[$group]) }
+        })
     # With the number of groups first: an empty rail's key isn't '', which says to build every block anew.
     $structure = "$($keys.Count)`n" + [string]::Join("`n", $keys)
     if ($structure -cne $page.RailKey) {
@@ -1856,7 +1932,7 @@ function Update-DhcpRail {
                 $blocks[$order[$i]] = $kept
                 Update-DhcpGroupBlock $kept.Block $group
                 # Kept: its buttons say what changed since (the search, the scope chosen), as they would without a rebuild.
-                foreach ($scope in $group.Scopes) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
+                foreach ($scope in $changed[$order[$i]]) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
                 continue
             }
             $blocks[$order[$i]] = @{ Key = $keys[$i]; Block = (New-DhcpGroupBlock $group); Scopes = [string[]]@($group.Scopes | ForEach-Object { $_.Key }) }
@@ -1887,10 +1963,13 @@ function Update-DhcpRail {
     else {
         foreach ($group in $view) {
             Update-DhcpGroupBlock $page.RailBlocks[[string]$group.Id].Block $group
-            foreach ($scope in $group.Scopes) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
+            foreach ($scope in $changed[[string]$group.Id]) { Update-DhcpScopeItem $page.RailItems[$scope.Key] $scope }
         }
     }
-    $page.RailDrawn = @{ View = $view; Groups = $page.Groups; Added = $page.Added; Query = $page.Query; Folded = $folded -join '|' }
+    $page.RailDrawn = @{
+        View = $view; Groups = $page.Groups; Added = $page.Added; Query = $page.Query; Folded = $folded -join '|'
+        Known = $views; Text = $text; Selected = $selected
+    }
     Restore-DhcpRailFocus $page.Root.FindName('dhcp_rail')
     Update-DhcpFindNote $view
 }

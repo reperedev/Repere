@@ -773,6 +773,133 @@ Describe 'The rail is built once and updated in place' {
     }
 }
 
+Describe 'The rail brought up to date is the one a build from nothing gives' {
+    BeforeAll {
+        if (-not $script:DhcpPage.Root) { Initialize-DhcpPage ([System.Windows.Controls.ContentControl]::new()) }
+        $script:Root = $script:DhcpPage.Root
+        $script:Panel = $script:Root.FindName('dhcp_rail')
+
+        function Get-TestRailText {
+            # All the rail shows and says, a line for each server and each scope.
+            $auto = [System.Windows.Automation.AutomationProperties]
+            foreach ($block in $script:Panel.Children) {
+                $header = $block.Children[0]
+                $fold = $header.FindName('server_fold')
+                "[$($header.FindName('server_label').Text)] $($header.FindName('server_sub').Text) $($block.Visibility) $($fold.IsChecked) $($header.FindName('server_chevron').RenderTransform.Angle) $($auto::GetHelpText($fold))"
+                foreach ($child in $block.Children) {
+                    if ($child -is [System.Windows.Controls.TextBlock]) { "  $($child.Text)"; continue }
+                    if ($child -isnot [System.Windows.Controls.Button]) { continue }
+                    $local = foreach ($property in [System.Windows.Controls.Control]::BackgroundProperty, [System.Windows.Controls.Control]::ForegroundProperty) { $child.ReadLocalValue($property) -ne [System.Windows.DependencyProperty]::UnsetValue }
+                    "  $($child.CommandParameter) $($child.Visibility) $($auto::GetAutomationId($child)) $($auto::GetName($child)) $($child.FindName('scope_count').Text) $($child.FindName('scope_fill').Width) $($child.FindName('scope_track').Visibility) $local"
+                }
+            }
+        }
+
+        function Get-TestNewRailText {
+            # The same of a rail built from nothing for what the page has now. The one there is put back as it was.
+            $page = $script:DhcpPage
+            $names = 'RailKey', 'RailBlocks', 'RailOrder', 'RailItems', 'RailState', 'RailDrawn'
+            $was = @{}
+            foreach ($name in $names) { $was[$name] = $page[$name] }
+            $blocks = @($script:Panel.Children)
+            $script:Panel.Children.Clear()
+            $page.RailKey = ''
+            Update-DhcpRail
+            Get-TestRailText
+            $script:Panel.Children.Clear()
+            foreach ($block in $blocks) { $null = $script:Panel.Children.Add($block) }
+            foreach ($name in $names) { $page[$name] = $was[$name] }
+        }
+
+        function Send-TestServer([int]$Number, [string[]]$Scopes, [string]$Problem = '') {
+            # A server's answer: its scopes as « id name percent », none in use when it has no percent.
+            $name = "dhcp-0$Number.demo.local"
+            $read = New-DhcpServerRead $name $Problem
+            $read.Scopes = @(foreach ($each in $Scopes) {
+                    $id, $label, $percent = $each -split ' '
+                    New-TestScopeRow $name $id $label '' ([int]$percent) ([bool]$percent)
+                })
+            Complete-DhcpRead @{ Key = "server|$name"; Kind = 'Server'; Target = $name; Why = 'Server'; Epoch = $script:DhcpPage.Epoch } $read '' $false
+        }
+
+        function Switch-TestFold([int]$Number) {
+            # A server that isn't in the rail has no header to click.
+            if ($script:DhcpPage.RailBlocks.ContainsKey("dhcp-0$Number.demo.local")) { Switch-DhcpFold "dhcp-0$Number.demo.local" }
+        }
+
+        function Find-TestText([string]$Text) { $script:Root.FindName('dhcp_query').Text = $Text; Start-DhcpSearch }
+
+        # What can happen to the rail, by a letter each.
+        $script:RailSteps = [ordered]@{
+            a = { Send-TestServer 1 '10.1.1.0 Postes 40', '10.1.4.0 Wi-Fi 95', '10.1.9.0 Salles' }
+            b = { Send-TestServer 2 '10.2.1.0 Postes 10', '10.2.4.0 Invités 20' }
+            c = { Send-TestServer 3 @() 'accès refusé' }
+            d = { Send-TestServer 1 '10.1.1.0 Postes 91', '10.1.4.0 Wi-Fi 95', '10.1.9.0 Salles 5' }
+            e = { Send-TestServer 2 '10.2.1.0 Bureaux 10', '10.2.3.0 Postes 0', '10.2.4.0 Invités 20' }
+            f = { Switch-TestFold 1 }
+            g = { Switch-TestFold 2 }
+            h = { Find-TestText 'postes' }
+            i = { Find-TestText '10.1' }
+            j = { Find-TestText '10.2.4.7' }
+            k = { Find-TestText 'dhcp-02' }
+            l = { Find-TestText 'zzz' }
+            m = { Find-TestText '' }
+            n = { Select-DhcpScope 'dhcp-01.demo.local|10.1.4.0' }
+            o = { Select-DhcpScope 'dhcp-02.demo.local|10.2.4.0' }
+            p = { $script:DhcpPage.Saved = @('dhcp-02.demo.local'); Update-DhcpGroup; Update-DhcpView }
+            q = { $script:DhcpPage.Saved = @($script:DhcpPage.Servers.Name); Update-DhcpGroup; Update-DhcpView }
+            r = { Update-DhcpView }
+        }
+    }
+    BeforeEach {
+        Reset-DhcpPage
+        Mock Update-DhcpWork {}
+        Mock Invoke-DhcpQueue {}
+        Mock Save-Appearance {}
+        $page = $script:DhcpPage
+        $page.Servers = @(foreach ($n in 1..3) { [pscustomobject]@{ Name = "dhcp-0$n.demo.local"; Address = "10.0.0.2$n" } })
+        $page.Saved = @($page.Servers.Name)
+        $page.Started = $true
+        Update-DhcpGroup
+        Update-DhcpView
+    }
+    AfterEach { Reset-DhcpPage }
+
+    It 'In the order <Order>' -ForEach @(
+        foreach ($order in 'abcfghmnomfr', 'hbanfocidmgk', 'bakgnlodmjea', 'nafjboemfcdr', 'abnpoqhfpqme', 'cjabdlnkmgfo', 'abfhfnmigdjm', 'ahnbiofekgmc') { @{ Order = $order } }
+    ) {
+        foreach ($step in $Order.ToCharArray()) {
+            . $script:RailSteps["$step"]
+            $shown = @(Get-TestRailText)
+            $shown | Should -BeExactly @(Get-TestNewRailText) -Because "that's the rail after step $step"
+        }
+        @($shown).Count | Should -BeGreaterThan 3
+        $script:Panel.Children.Count | Should -Be $script:DhcpPage.RailBlocks.Count
+    }
+
+    It 'In orders drawn by lot, always the same ones' {
+        $random = [Random]::new(20)
+        $letters = @($script:RailSteps.Keys)
+        $done = ''
+        foreach ($step in 1..150) {
+            $letter = $letters[$random.Next($letters.Count)]
+            $done += $letter
+            . $script:RailSteps[$letter]
+            $same = (@(Get-TestRailText) -join "`n") -ceq (@(Get-TestNewRailText) -join "`n")
+            if (-not $same) { @(Get-TestRailText) | Should -BeExactly @(Get-TestNewRailText) -Because "that's the rail after $done" }
+        }
+        $done.Length | Should -Be 150
+    }
+
+    It 'A server that comes in leaves the others'' scopes alone: none is worked out or updated again' {
+        . $script:RailSteps.a
+        Mock Update-DhcpScopeItem {}
+        . $script:RailSteps.b
+        Should -Invoke Update-DhcpScopeItem -ParameterFilter { $Scope.Key -like 'dhcp-01*' } -Times 0 -Exactly
+        Should -Invoke Update-DhcpScopeItem -ParameterFilter { $Scope.Key -like 'dhcp-02*' } -Times 1
+    }
+}
+
 Describe 'A scope found by its key' {
     BeforeAll {
         if (-not $script:DhcpPage.Root) { Initialize-DhcpPage ([System.Windows.Controls.ContentControl]::new()) }
