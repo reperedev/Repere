@@ -367,6 +367,7 @@ function Start-BitLockerRemoval($State, $Keys) {
     $Keys = @($Keys)
     $State.Removing = $true
     Update-BitLockerFooter $State
+    $problem = Tr 'suppression déjà en cours'
     try {
         $started = Start-ADWrite -Keys @($Keys | ForEach-Object { "BitLocker|$($_.Domain)|$($_.DistinguishedName)" }) -Command 'Remove-BitLockerKeyList' `
             -Arguments @(, @($Keys | ForEach-Object { [pscustomobject]@{ Domain = [string]$_.Domain; DistinguishedName = [string]$_.DistinguishedName } })) `
@@ -375,10 +376,11 @@ function Start-BitLockerRemoval($State, $Keys) {
             Complete-BitLockerRemoval $write.State $write.Keys $outcome
         }
     }
-    catch { $started = $false; Write-Host ((Tr 'Clés BitLocker non supprimées : {0}') -f $_) }
+    catch { $started = $false; $problem = $_.Exception.Message }
     if (-not $started) {
         $State.Removing = $false
         Update-BitLockerFooter $State
+        Show-Dialog -Title (Tr 'Supprimer des clés BitLocker') -Icon 'xcircle' -Tone 'danger' -Message ((Tr 'Clés BitLocker non supprimées : {0}') -f $problem) -Owner $State.Window
     }
 }
 

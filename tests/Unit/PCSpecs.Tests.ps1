@@ -1226,3 +1226,13 @@ Describe 'How old an SCCM inventory is (Get-SccmScanAge)' {
         (Get-SccmScanAge $null 7).Level | Should -BeExactly 'crit'
     }
 }
+
+Describe 'Copier le rapport (Copy-SpecsReport), when another program holds the clipboard' {
+    It 'Says « Copie impossible », not that it was copied' {
+        $status = [pscustomobject]@{ Text = '' }
+        Mock Format-PCSpecReport { 'rapport' }
+        Mock Set-ClipboardText { $false }
+        Copy-SpecsReport @{ Last = @{ General = $null }; Job = $null; SccmRead = $null; Controls = @{ spec_status = $status } }
+        $status.Text | Should -BeExactly 'Copie impossible'
+    }
+}

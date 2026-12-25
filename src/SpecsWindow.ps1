@@ -817,7 +817,7 @@ function Stop-SpecsReading($State, [switch]$Closing) {
 function Copy-SpecsReport($State, [string]$Section) {
     # Not during a reading: Last may be another one's.
     if (-not $State.Last -or $State.Job -or $State.SccmRead) { return }
-    Set-Clipboard -Value (Format-PCSpecReport $State.Last $Section)
+    if (-not (Set-ClipboardText (Format-PCSpecReport $State.Last $Section))) { $State.Controls['spec_status'].Text = Tr 'Copie impossible'; return }
     $what = if ($Section) { (Tr 'Section « {0} » copiée') -f $script:SpecsSections[$Section].Title } else { Tr 'Rapport copié' }
     $State.Controls['spec_status'].Text = "$what ($('{0:HH:mm:ss}' -f (Get-Date)))."
 }

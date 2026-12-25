@@ -981,7 +981,7 @@ function Update-Search {
         $script:searchTimer.Stop()
         $script:search.Current = $null
         Set-Searching $false
-        Show-SearchError ((Tr 'Erreur: recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message)
+        Show-SearchError ((Tr 'Erreur : recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message)
         return
     }
     Start-DomainSearch
@@ -1149,7 +1149,7 @@ function Complete-Search {
             $script:results.Failed = $true
             Show-ResultRow $rows
             Update-ComputerNotFound
-            $message = if ($errors.Count -eq 1) { (Tr 'Erreur: {0}') -f @($errors.Values)[0] } else { Tr 'Erreur dans tous les domaines' }
+            $message = if ($errors.Count -eq 1) { (Tr 'Erreur : {0}') -f @($errors.Values)[0] } else { Tr 'Erreur dans tous les domaines' }
             if ($cancelled.Count) { $message += ' ' + ((Tr '(annulé : {0})') -f ($cancelled -join ', ')) }
             Show-SearchError $message $(if ($errors.Count -gt 1 -or $cancelled.Count) { $details })
             Show-SearchTime $current.Watch
@@ -1193,7 +1193,7 @@ function Complete-Search {
         $script:results.NotFound = @()
         Show-ResultRow ([System.Collections.ObjectModel.ObservableCollection[object]]::new())
         Update-ComputerNotFound
-        Show-SearchError ((Tr 'Erreur: {0}') -f $_.Exception.Message)
+        Show-SearchError ((Tr 'Erreur : {0}') -f $_.Exception.Message)
         Show-SearchTime $current.Watch
     }
 }
@@ -1379,10 +1379,6 @@ function Get-ComputerExportField($Columns) {
     Get-ExportField $Columns $fields @(@{ Header = (Tr 'Nom distinctif'); Value = 'DistinguishedName' })
 }
 
-function Get-ComputerExportRow($Rows) {
-    ConvertTo-ExportRow $Rows (Get-ComputerExportField $dataGrid.Columns)
-}
-
 function Get-ComputerExportName([datetime]$Date) {
     # The domain of the search whose rows are shown, none for several. The date in the Gregorian calendar whatever the
     # culture's (-f would write 2569 in th-TH), so exports sort by name.
@@ -1406,8 +1402,7 @@ function Export-ShownRow {
         $path = $dialog.FileName
     }
     try {
-        $lines = Get-ComputerExportRow $rows | Protect-CsvValue | ConvertTo-Csv -Delimiter (Get-Culture).TextInfo.ListSeparator -UseQuotes AsNeeded
-        Set-Content -LiteralPath $path -Value $lines -Encoding utf8BOM -ErrorAction Stop
+        Set-Content -LiteralPath $path -Value (ConvertTo-ExportCsv $rows (Get-ComputerExportField $dataGrid.Columns)) -Encoding utf8BOM -ErrorAction Stop
         $searchTime.Text = if ($rows.Count -eq 1) { Tr '· 1 ligne exportée' } else { (Tr '· {0} lignes exportées') -f $rows.Count }
         Set-SearchTimingTip $searchTime $null
         $searchTime.ToolTip = $path

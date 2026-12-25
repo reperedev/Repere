@@ -31,8 +31,8 @@ function Read-RestartSetting {
     $settings
 }
 
-function Save-RestartSetting([int]$Amount, [string]$Unit, [string]$Message) {
-    Save-JsonSetting $script:RestartSettingsPath ([ordered]@{ Amount = $Amount; Unit = $Unit; Message = $Message })
+function Save-RestartSetting([int]$Amount, [string]$Unit, [string]$Message, [switch]$PassThru) {
+    Save-JsonSetting $script:RestartSettingsPath ([ordered]@{ Amount = $Amount; Unit = $Unit; Message = $Message }) -PassThru:$PassThru
 }
 
 function Get-RestartUnit($ComboBox) {

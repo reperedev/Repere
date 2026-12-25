@@ -300,7 +300,7 @@ function Select-DhcpAnswerRow {
     $page.Root.UpdateLayout()
     Set-DhcpGridSelected $grid $row
     if (Test-DhcpGridKeys $grid) { Set-GridFocus $grid $row; return }
-    $column = @($grid.Columns | Where-Object { $_.Visibility -eq 'Visible' } | Sort-Object DisplayIndex)[0]
+    $column = $grid.Columns | Where-Object { $_.Visibility -eq 'Visible' } | Sort-Object DisplayIndex | Select-Object -First 1
     if ($column) { $grid.CurrentCell = [System.Windows.Controls.DataGridCellInfo]::new($row, $column) }
 }
 

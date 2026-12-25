@@ -4,6 +4,8 @@
 $script:SettingsFolder = Join-Path $env:APPDATA 'Repere'
 # The files that were there but couldn't be read this run, by name, each with why. All read on the main runspace.
 $script:UnreadableSettings = [ordered]@{}
+# What a toast already said isn't saved, by file, until that file is saved again (Show-SettingNotSaved).
+$script:UnsavedSettings = @{}
 
 function Get-SettingPath([string]$Name) {
     Join-Path $script:SettingsFolder $Name
@@ -57,12 +59,13 @@ function Read-JsonSetting([string]$Path, [string[]]$Property, [ref]$Unreadable, 
     if ($Property) { $saved | Select-Object $Property } else { $saved }
 }
 
-function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Merge, [switch]$PassThru) {
-    # -Merge: the file's other settings are kept as they are. Not being able to save (a read-only profile) mustn't get
-    # in the way: said in the console. -PassThru: whether it was saved. The temporary file's name is this write's own,
-    # for two Repère open at once.
+function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Merge, [switch]$PassThru, [switch]$Quiet, [string[]]$Known) {
+    # -Merge: the file's other settings are kept as they are, but those of $Known, which go when $Setting lacks them. Not being able to save (a read-only profile) mustn't get
+    # in the way: said in the console and in a toast. -Quiet: in the console only, for what isn't a setting (a cache).
+    # -PassThru: whether it was saved. The temporary file's name is this write's own, for two Repère open at once.
     $temporary = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
     $done = $false
+    $what = @($Setting.Keys) -join ','
     try {
         # A file that can't be read has settings this save can't keep: it's moved aside, to <name>.illisible, rather
         # than written over (#243). It's read again first, as it may have been corrected since. A busy file's settings
@@ -79,7 +82,7 @@ function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Mer
         }
         if ($Merge) {
             $settings = [ordered]@{}
-            if ($saved) { foreach ($property in $saved.PSObject.Properties) { $settings[$property.Name] = $property.Value } }
+            if ($saved) { foreach ($property in $saved.PSObject.Properties) { if ($property.Name -notin $Known) { $settings[$property.Name] = $property.Value } } }
             foreach ($key in $Setting.Keys) { $settings[$key] = $Setting[$key] }
             $Setting = $settings
         }
@@ -88,6 +91,7 @@ function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Mer
         $Setting | ConvertTo-Json -Depth $Depth | Set-Content -LiteralPath $temporary -Encoding utf8 -ErrorAction Stop
         Move-SettingFile $temporary $Path
         $done = $true
+        $script:UnsavedSettings.Remove($name)
         # What saves stopped halfway left. An hour old, so not another one's under way.
         Get-ChildItem -LiteralPath (Split-Path $Path) -Filter "$name.*.tmp" -File -ErrorAction Ignore |
             Where-Object LastWriteTime -lt (Get-Date).AddHours(-1) | Remove-Item -ErrorAction Ignore
@@ -95,8 +99,20 @@ function Save-JsonSetting([string]$Path, $Setting, [int]$Depth = 2, [switch]$Mer
     catch {
         Write-Host ((Tr '{0} non enregistré : {1}') -f (Split-Path $Path -Leaf), $_)
         Remove-Item -LiteralPath $temporary -ErrorAction Ignore
+        if (-not $Quiet) { Show-SettingNotSaved (Split-Path $Path -Leaf) $what $_.Exception.GetBaseException().Message }
     }
     if ($PassThru) { $done }
+}
+
+function Show-SettingNotSaved([string]$Name, [string]$What, [string]$Reason) {
+    # Once for the same settings ($What) of a file until it's saved: some are saved at each key press. Nothing before
+    # the window shows, nor while Repère closes. Its Owner isn't Paramètres, whose kept toast it would drop.
+    $window = Get-Variable -Name win -Scope Script -ValueOnly -ErrorAction Ignore
+    if (-not $window -or -not $window.IsVisible -or $script:Settings.Exiting) { return }
+    if ($What -in @($script:UnsavedSettings[$Name])) { return }
+    $script:UnsavedSettings[$Name] = @($script:UnsavedSettings[$Name]) + $What
+    try { $null = Show-ActionNotice (Tr 'Paramètres') ('✖ ' + ((Tr '{0} non enregistré : {1}') -f $Name, $Reason)) -Owner $Name }
+    catch { Write-Host ((Tr 'Erreur : {0}') -f $_) }
 }
 
 function Move-SettingFile([string]$From, [string]$To) {
