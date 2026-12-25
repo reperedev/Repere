@@ -1244,8 +1244,11 @@ function Invoke-DhcpQueue {
 }
 
 function Start-DhcpItemRead($Item) {
-    # One read, on the DHCP runspaces, limited in time (a server that doesn't answer is a failed read, not a wait).
+    # One read, on the DHCP runspaces, limited in time (a server that doesn't answer is a failed read, not a wait). What's
+    # asked for the scope shown or the address answered goes before the servers and Tout actualiser's scopes when they come in
+    # together: its rows don't wait for the rail.
     $common = @{ Functions = (Get-DhcpReadFunction); Variables = (Get-DhcpReadVariable); Pool = (Get-DhcpReadPool); Context = $Item
+                 First = $Item.Kind -ne 'Server' -and $Item.Why -ne 'Plan'
                  OnDone = { param($context, $result, $problem, $timedOut) Complete-DhcpRead $context $result $problem $timedOut } }
     if ($Item.Kind -eq 'Server') {
         Start-BackgroundRead -Command 'Read-DhcpServer' -Arguments @($Item.Target) -Timeout (Get-DhcpTimeout Server) @common

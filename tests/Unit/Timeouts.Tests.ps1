@@ -172,6 +172,81 @@ Describe 'Start-BackgroundRead: a time limit for a DC that stops answering' {
         $script:win.Cursor | Should -BeNullOrEmpty
     }
 
+    Context 'Several reads that ended together' {
+        BeforeAll {
+            function Start-TestRead([string]$Name, [switch]$First, [int]$Takes = 0) {
+                # A read that ends at once, whose OnDone says its name and takes that many milliseconds.
+                Start-BackgroundRead -Command 'Get-QuickRead' -First:$First -Context @{ Name = $Name; Takes = $Takes } -OnDone {
+                    param($context)
+                    $script:Turns.Add($context.Name)
+                    if ($context.Takes) { Start-Sleep -Milliseconds $context.Takes }
+                }
+            }
+            function Wait-Ended { for ($i = 0; $i -lt 400 -and @($script:BackgroundReadList | Where-Object { -not $_.Handle.IsCompleted }).Count; $i++) { Start-Sleep -Milliseconds 20 } }
+        }
+        BeforeEach { $script:Turns = [System.Collections.Generic.List[string]]::new() }
+        AfterEach { $script:BackgroundReadTimer.Stop() }
+
+        It 'Handles the one the user waits for first, the others in the order they were started' {
+            foreach ($name in 'A', 'B') { Start-TestRead $name }
+            Start-TestRead 'shown' -First
+            Start-TestRead 'C'
+            Start-TestRead 'answer' -First
+            Wait-Ended
+            Complete-BackgroundRead
+            @($script:Turns) | Should -Be 'shown', 'answer', 'A', 'B', 'C'
+        }
+
+        It 'Leaves to the next tick those past the time a tick may take, at least one each time, none lost, in order' {
+            foreach ($name in 'A', 'B', 'C', 'D') { Start-TestRead $name -Takes 20 }
+            Wait-Ended
+            Complete-BackgroundRead -Most 10
+            @($script:Turns) | Should -Be 'A'
+            Complete-BackgroundRead -Most 10
+            @($script:Turns) | Should -Be 'A', 'B'
+            $script:BackgroundReadTimer.IsEnabled | Should -BeTrue -Because 'two are left'
+            Complete-BackgroundRead -Most 60000
+            @($script:Turns) | Should -Be 'A', 'B', 'C', 'D'
+            $script:BackgroundReadList.Count | Should -Be 0
+            $script:BackgroundReadTimer.IsEnabled | Should -BeFalse
+            # Without a time, as before: all of them.
+            foreach ($name in 'E', 'F') { Start-TestRead $name -Takes 20 }
+            Wait-Ended
+            Complete-BackgroundRead
+            @($script:Turns | Select-Object -Last 2) | Should -Be 'E', 'F'
+        }
+
+        It 'Never keeps the others waiting for reads that go on ending first' {
+            foreach ($name in 'A', 'B', 'C') { Start-TestRead $name }
+            foreach ($i in 1..3) {
+                foreach ($each in 1, 2) { Start-TestRead "first $i-$each" -First -Takes 5 }
+                Wait-Ended
+                Complete-BackgroundRead -Most 1
+            }
+            @($script:Turns | Where-Object { $_ -notlike 'first*' }) | Should -Be 'A', 'B', 'C' -Because 'one of them at each tick'
+            Complete-BackgroundRead
+            $script:Turns.Count | Should -Be 9
+        }
+
+        It 'Lets the window answer between two of the timer''s ticks' {
+            $script:TurnFrame = [System.Windows.Threading.DispatcherFrame]::new()
+            # Something asked of the window while A is handled is answered before B is.
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone {
+                $script:Turns.Add('A')
+                Start-Sleep -Milliseconds ($script:BackgroundTurnLimit + 20)
+                $null = [System.Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [action]{ $script:Turns.Add('click') })
+            }
+            Start-BackgroundRead -Command 'Get-QuickRead' -OnDone { $script:Turns.Add('B'); $script:TurnFrame.Continue = $false }
+            Wait-Ended
+            $limit = [System.Windows.Threading.DispatcherTimer]@{ Interval = [timespan]::FromSeconds(10) }
+            $limit.Add_Tick({ $script:TurnFrame.Continue = $false })
+            $limit.Start()
+            [System.Windows.Threading.Dispatcher]::PushFrame($script:TurnFrame)
+            $limit.Stop()
+            @($script:Turns) | Should -Be 'A', 'click', 'B'
+        }
+    }
+
     It 'Never starts a read waiting for the runspaces that an OnDone stopped earlier in the same tick' {
         # Both wait for runspaces still to open; the first, stopped, stops the second from its OnDone, in the tick
         # that finds them open.

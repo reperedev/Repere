@@ -121,7 +121,7 @@ Describe 'DHCP reads go only to the servers AD lists, by name' {
         function Start-BackgroundRead {
             # A stand-in with the real one's parameters, which only says whom it was asked to read.
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'The stand-in takes the real one''s parameters.')]
-            param($Command, $Arguments, $Functions, $Variables, $OnDone, $Context, $Timeout, $Pool)
+            param($Command, $Arguments, $Functions, $Variables, $OnDone, $Context, $Timeout, $Pool, $First)
             $script:Started.Add("$($Arguments[0])")
         }
         function Get-DhcpReadPool { $null }

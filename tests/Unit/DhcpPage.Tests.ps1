@@ -6230,6 +6230,18 @@ Describe 'Actualiser and the queue, as the page keeps them' {
         $page.Queue.Wanted.Contains('scope|dhcp-01.demo.local|10.0.1.0') | Should -BeTrue
     }
 
+    It 'What the scope shown or the address answered waits for is handled first, not the servers nor Tout actualiser''s scopes' {
+        $script:Asked = @{}
+        Mock Start-BackgroundRead { $script:Asked[$Context.Key] = [bool]$First }
+        foreach ($item in @(
+                @{ Key = 'server'; Kind = 'Server'; Why = 'Server' }, @{ Key = 'plan'; Kind = 'Scope'; Why = 'Plan' }, @{ Key = 'shown'; Kind = 'Scope'; Why = 'Select' }
+                @{ Key = 'F5'; Kind = 'Scope'; Why = 'Refresh' }, @{ Key = 'answer'; Kind = 'Find'; Why = 'Answer' }, @{ Key = 'map'; Kind = 'Exclusion'; Why = 'Map' })) {
+            Start-DhcpItemRead ($item + @{ Target = 'dhcp-01.demo.local'; ScopeId = '10.0.1.0'; ScopeName = 'Postes'; Address = '10.0.1.20' })
+        }
+        @($script:Asked.Keys | Where-Object { $script:Asked[$_] } | Sort-Object) | Should -Be 'answer', 'F5', 'map', 'shown'
+        @($script:Asked.Keys | Where-Object { -not $script:Asked[$_] } | Sort-Object) | Should -Be 'plan', 'server'
+    }
+
     It 'A list read that cannot start is a list that could not be read, not a tab reading for good' {
         $page = $script:DhcpPage
         Mock Start-BackgroundRead { throw 'pas de pool' } -ParameterFilter { $Command -eq 'Get-DhcpServerList' }
