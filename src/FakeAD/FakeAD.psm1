@@ -2079,6 +2079,17 @@ function Register-ScheduledTask {
     $task
 }
 
+function Set-ScheduledTask {
+    # As the real one by a task's name: what isn't given stays as it is.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Same parameters as the real one.')]
+    [CmdletBinding()]
+    param($CimSession, [string]$TaskName, [string]$TaskPath = '\', $Trigger)
+    $task = Get-ScheduledTask -CimSession $CimSession -TaskName $TaskName -TaskPath $TaskPath -ErrorAction Stop
+    Write-FakeADLog @{ Command = 'Set-ScheduledTask'; Server = $CimSession.FakeHost; TaskName = $TaskName; Triggers = @($Trigger | ForEach-Object { $_.Kind }) }
+    $task.Triggers = @($Trigger)
+    $task
+}
+
 function Get-ScheduledTask {
     [CmdletBinding()]
     param($CimSession, [string]$TaskName, [string]$TaskPath = '\')
@@ -2375,4 +2386,4 @@ function Clear-ADAccountExpiration {
     $user.AccountExpirationDate = $null
 }
 
-Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Stop-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
+Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Set-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Stop-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
