@@ -1394,33 +1394,71 @@ function Format-ComputerList([string[]]$Lines) {
 }
 
 function New-ReportList([string[]]$Lines) {
-    # A row per line. Lines like « ✖ ORD-07 : protégé contre la suppression accidentelle », « ⚠ jdupont : … » (a change
-    # that may have been made: Get-WriteUnsureText) or « ✔ ORD-09 (avec 2 objets enfants) ».
-    $x = { param($value) ConvertTo-XamlValue $value }
-    $rows = foreach ($line in @($Lines | Select-Object -First 15)) {
-        $failed = $line.StartsWith('✖')
-        $unsure = $line.StartsWith('⚠')
-        $rest = $line.TrimStart('✖', '✔', '⚠').Trim()
-        $name, $detail = if ($rest -match '^(?<name>\S+)\s*(?::\s*(?<detail>.*)|(?<detail>\(.*\)))?$') { $Matches.name, $Matches.detail } else { $rest, '' }
-        $icon = if ($failed) { 'xcircle' } elseif ($unsure) { 'warning' } elseif ($line.StartsWith('✔')) { 'checkcircle' } else { 'info' }
-        $color = if ($failed) { 'R.DangerText' } elseif ($unsure) { 'R.WarnText' } elseif ($line.StartsWith('✔')) { 'R.SuccessText' } else { 'R.Muted' }
-        @"
-<Border BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="12,9">
-  <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <Border VerticalAlignment="Top" Margin="0,1,10,0" TextElement.Foreground="{DynamicResource $color}">{{icon:$($icon):16}}</Border>
-    <TextBlock Grid.Column="1" Text="$(& $x $name)" FontWeight="{DynamicResource R.FontWeightStrong}" Margin="0,0,10,0"/>
-    <TextBlock Grid.Column="2" Text="$(& $x $detail)" Style="{StaticResource Txt.Muted}" TextWrapping="Wrap"/>
-  </Grid>
-</Border>
-"@
-    }
-    if ($Lines.Count -gt 15) { $rows += "<TextBlock Style=`"{StaticResource Txt.Muted}`" FontSize=`"12`" Margin=`"12,8`" Text=`"$(& $x ((Tr '… et {0} autres') -f ($Lines.Count - 15)))`"/>" }
-    [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
-<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Style="{StaticResource Card}" ClipToBounds="True">
-  <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto"><StackPanel>$($rows -join "`n")</StackPanel></ScrollViewer>
-</Border>
+    # A row per line, and Copier for all of them. Lines like « ✖ ORD-07 : protégé contre la suppression accidentelle »,
+    # « ⚠ jdupont : … » (a change that may have been made: Get-WriteUnsureText) or « ✔ ORD-09 (avec 2 objets enfants) ».
+    # Only the rows in view are laid out: hundreds would freeze the window. Its styles by DynamicResource: no window's
+    # resources are needed to build it.
+    $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Border Style="{DynamicResource Card}" ClipToBounds="True">
+    <ItemsControl x:Name="report_lines" Focusable="False" VirtualizingPanel.ScrollUnit="Pixel">
+      <ItemsControl.Template>
+        <ControlTemplate TargetType="ItemsControl">
+          <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
+        </ControlTemplate>
+      </ItemsControl.Template>
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+    </ItemsControl>
+  </Border>
+  <Button x:Name="report_copy" Style="{DynamicResource Btn.Ghost}" Padding="8,2" MinHeight="0" FontSize="12" Margin="0,8,0,0" HorizontalAlignment="Left"
+          ToolTip="Copier toutes les lignes" AutomationProperties.Name="Copier toutes les lignes">
+    <StackPanel Orientation="Horizontal">{{icon:copy:14}}<TextBlock Text="Copier" Margin="6,0,0,0"/></StackPanel>
+  </Button>
+</StackPanel>
+'@))
+    $list = $content.FindName('report_lines')
+    $looks = @{ '✖' = 'xcircle', 'R.DangerText'; '⚠' = 'warning', 'R.WarnText'; '✔' = 'checkcircle', 'R.SuccessText'; '' = 'info', 'R.Muted' }
+    $templates = @{}
+    foreach ($line in $Lines) {
+        $mark = if ($line -match '^[✖⚠✔]') { $Matches[0] } else { '' }
+        if (-not $templates.ContainsKey($mark)) {
+            $icon, $color = $looks[$mark]
+            $templates[$mark] = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
+<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+  <Border BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="12,9">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border VerticalAlignment="Top" Margin="0,1,10,0" TextElement.Foreground="{DynamicResource $color}">{{icon:$($icon):16}}</Border>
+      <TextBlock Grid.Column="1" FontWeight="{DynamicResource R.FontWeightStrong}" TextWrapping="Wrap" MaxWidth="260" Margin="0,0,10,0"/>
+      <TextBlock Grid.Column="2" Style="{DynamicResource Txt.Muted}" TextWrapping="Wrap"/>
+    </Grid>
+  </Border>
+</DataTemplate>
 "@))
+        }
+        $row = $templates[$mark].LoadContent()
+        $name, $detail = Split-ReportLine $line.Substring($mark.Length).Trim()
+        $nameBlock = $row.Child.Children[1]
+        $nameBlock.Text = $name
+        $row.Child.Children[2].Text = $detail
+        if (-not $detail) {
+            $nameBlock.MaxWidth = [double]::PositiveInfinity
+            [System.Windows.Controls.Grid]::SetColumnSpan($nameBlock, 2)
+        }
+        $null = $list.Items.Add($row)
+    }
+    $copy = $content.FindName('report_copy')
+    $copy.CommandParameter = $Lines -join "`r`n"
+    $copy.Add_Click({ param($button) Show-CopyFeedback $button (Set-ClipboardText $button.CommandParameter) })
+    $content
+}
+
+function Split-ReportLine([string]$Text) {
+    # The name, which may hold spaces, and what's said of it: after « : », or in brackets at the end.
+    if ($Text -match '^(?<name>.+?)\s*:\s+(?<detail>.+)$' -or $Text -match '^(?<name>.+?)\s+(?<detail>\(.+\))$') { return $Matches.name, $Matches.detail }
+    $Text, ''
 }
 
 function Show-ActionReport([string[]]$Lines, [string]$Title, [System.Windows.Window]$Owner, [string]$Many, [string[]]$Outcome) {

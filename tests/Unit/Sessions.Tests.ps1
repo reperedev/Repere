@@ -128,3 +128,25 @@ Describe 'Format-SessionAbout: a session in a report line' {
             Should -BeExactly 'Listen, rdp-tcp, ouverte le -'
     }
 }
+
+Describe 'New-ConnectedUserList: the users as links, in a report of any length' {
+    BeforeAll {
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        foreach ($name in 'New-ReportList', 'Split-ReportLine') {
+            $definition = $main.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+    }
+
+    It 'Gives the 20th computer its links too' {
+        $entries = @(1..20 | ForEach-Object {
+            $session = [pscustomobject]@{ UserName = "user$_"; Id = 1; Active = $true; SessionName = 'console'; Idle = ''; State = 'Active'; StateText = 'Active'; LogonTime = '08:00' }
+            @{ Computer = [pscustomobject]@{ ComputerName = "ORD-$_"; Domain = 'demo.local' }; Line = "✔ ORD-$_ : user$_"; Sessions = @($session) }
+        })
+        $details = @(Find-ReportDetail (New-ConnectedUserList $entries))
+        $details | Should -HaveCount 20
+        $links = @($details[19].Inlines | Where-Object { $_ -is [System.Windows.Documents.Hyperlink] })
+        $links[0].Tag.Login | Should -BeExactly 'user20'
+        $links | Should -HaveCount 2
+    }
+}

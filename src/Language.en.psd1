@@ -26,6 +26,7 @@
         @('Quitter', 'Quit'),
         @('Quitter Repère maintenant ?', 'Quit Repère now?'),
         @('Des modifications sont encore en cours dans l''AD. Si vous quittez, elles peuvent s''arrêter en route, sans compte rendu.', 'Changes are still being made in AD. If you quit, they may stop partway, with no report.'),
+        @('Copier toutes les lignes', 'Copy all lines'),
         @('Quitter quand même', 'Quit anyway'),
         @('Domaines de la forêt', 'The forest''s domains'),
         @('{0} ajouté', '{0} added'),
