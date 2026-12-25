@@ -1508,12 +1508,35 @@ function Test-PrivilegedGroup($Group) {
     [bool]($protected -and $protected.Value -ge 1) -or (Test-AdminGroupSid "$($Group.SID)") -or [string]$Group.SamAccountName -eq 'DnsAdmins'
 }
 
+function Get-AdminGroupName([string]$Sid) {
+    # The name of the administration group with that SID, nothing for any other. By its RID: Windows gives one under 1000
+    # the same meaning in every domain. Their adminCount says it too, but not before SDProp has run, and dsHeuristics
+    # can leave the Opérateurs groups out.
+    if ($Sid -match '^S-1-5-21-.+-(\d+)$') {
+        switch ($Matches[1]) {
+            '512' { Tr 'Admins du domaine' }
+            '516' { Tr 'Contrôleurs de domaine' }
+            '518' { Tr 'Administrateurs du schéma' }
+            '519' { Tr "Administrateurs de l'entreprise" }
+            '521' { Tr 'Contrôleurs de domaine en lecture seule' }
+            '526' { Tr 'Administrateurs clés' }
+            '527' { Tr 'Administrateurs clés Enterprise' }
+        }
+    }
+    elseif ($Sid -match '^S-1-5-32-(\d+)$') {
+        switch ($Matches[1]) {
+            '544' { Tr 'Administrateurs' }
+            '548' { Tr 'Opérateurs de compte' }
+            '549' { Tr 'Opérateurs de serveur' }
+            '550' { Tr "Opérateurs d'impression" }
+            '551' { Tr 'Opérateurs de sauvegarde' }
+            '552' { Tr 'Duplicateurs' }
+        }
+    }
+}
+
 function Test-AdminGroupSid([string]$Sid) {
-    # By its RID: Admins du domaine (512), Contrôleurs de domaine (516, and 521 read-only), Administrateurs du schéma
-    # (518) and de l'entreprise (519), Administrateurs clés (526, 527), and the built-in Administrateurs (544),
-    # Opérateurs (548 to 551) and Duplicateurs (552). Windows gives a RID under 1000 the same meaning in every domain.
-    # Their adminCount says it too, but not before SDProp has run, and dsHeuristics can leave the Opérateurs groups out.
-    [bool]($Sid -match '-(\d+)$' -and [int]$Matches[1] -in 512, 516, 518, 519, 521, 526, 527, 544, 548, 549, 550, 551, 552)
+    [bool](Get-AdminGroupName $Sid)
 }
 
 function Get-SensitiveAccount($Account) {
@@ -1685,7 +1708,7 @@ function Find-UserGroupChoice($Content) {
         return
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
-    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Test-PrivilegedGroup' `
+    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Get-AdminGroupName', 'Test-PrivilegedGroup' `
         -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text; Others = $others } -OnDone {
         param($context, $found, $problem)
         $content = $context.Content

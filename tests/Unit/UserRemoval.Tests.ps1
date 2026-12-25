@@ -111,6 +111,17 @@ Describe 'Get-UserRemovalFact and Format-UserRemovalFact: what the confirmation 
         Format-UserRemovalFact $fact | Should -Match '⚠ Membre de Admins du domaine, Opérateurs de sauvegarde'
     }
 
+    It 'Names DnsAdmins, by the SID it has in the domain, and the domain controllers'' groups' {
+        $dns = 'S-1-5-21-1111-2222-3333-1101'
+        $fact = Get-UserRemovalFact (New-TestUser) @('S-1-5-21-1111-2222-3333-513', $dns, 'S-1-5-21-1111-2222-3333-516') @() $script:Now $dns
+        $fact.Privileged | Should -Be @('DnsAdmins', 'Contrôleurs de domaine')
+        $fact.Flags | Should -Contain 'Privileged'
+        # AD doesn't protect DnsAdmins: adminCount = 1 then comes from another group, once.
+        $text = Format-UserRemovalFact (Get-UserRemovalFact (New-TestUser -More @{ adminCount = 1 }) @($dns) @() $script:Now $dns)
+        $text | Should -Match '⚠ Membre de DnsAdmins'
+        $text | Should -Match '⚠ A été dans un groupe protégé'
+    }
+
     It 'Says an account with adminCount = 1 and no protected group once was in one, which AD doesn''t clear' {
         $fact = Get-UserRemovalFact (New-TestUser -More @{ adminCount = 1 }) @('S-1-5-21-1111-2222-3333-513') @() $script:Now
         $fact.WasPrivileged | Should -BeTrue
@@ -303,6 +314,26 @@ Describe 'Read-UserRemoval: the confirmation''s read, on the DC each account is 
         @($read.Recoveries) | Should -HaveCount 1
         @($read.Recoveries[0].Domains | Sort-Object) | Should -Be @('demo.local', 'nord.demo.local')
         Get-Logged 'Get-ADOptionalFeature' | Should -HaveCount 1
+    }
+
+    It 'Names DnsAdmins for its members, its SID read once per domain, and goes on without it' {
+        $rows = @((Get-TestRow 'lperrin'), (Get-TestRow 'jbertrand'), (Get-TestRow 'nmoreau' 'nord.demo.local'))
+        # The fake AD has no such group: added for this test.
+        $store = [System.AppDomain]::CurrentDomain.GetData('Repere.FakeAD')
+        $group = ($store.Groups | Where-Object Name -eq 'DL-Partage-Accueil').PSObject.Copy()
+        $group.Name = $group.SamAccountName = 'DnsAdmins'
+        $group.DistinguishedName = 'CN=DnsAdmins,CN=Users,DC=demo,DC=local'
+        $group.SID = 'S-1-5-21-1111-2222-3333-1101'
+        $group.Members = @($rows[0].DistinguishedName)
+        $store.Groups = @($store.Groups) + $group
+        $read = Read-UserRemoval $rows
+        @($read.Users | ForEach-Object { $_.Fact.Privileged -join ',' }) | Should -Be @('DnsAdmins', '', '')
+        @(Get-Logged 'Get-ADGroup' | ForEach-Object Server) | Should -Be @('dc1.demo.local', 'dc1.nord.demo.local')
+
+        Mock Get-ADGroup { throw [System.Exception]::new('Access is denied') }
+        $read = Read-UserRemoval $rows
+        @($read.Users | Where-Object Fact) | Should -HaveCount 3
+        Should -Invoke Get-ADGroup -Times 2 -Exactly
     }
 
     It 'Skips an account it can''t read, saying why: no informed decision without its facts' {

@@ -580,6 +580,13 @@ Describe 'The add dialogs, searched at each pause in the typing' {
         foreach ($sid in 'S-1-5-21-1-2-3-513', 'S-1-5-21-1-2-3-514', 'S-1-5-21-1-2-3-517', 'S-1-5-32-555', 'S-1-5-21-1-2-3-1512', '') { Test-AdminGroupSid $sid | Should -BeFalse }
     }
 
+    It 'Gives Get-AdminGroupName to every runspace that gets Test-AdminGroupSid, which calls it' {
+        $lists = @(Get-ChildItem -LiteralPath $script:RepereSource -Filter '*.ps1' | Select-String -SimpleMatch "'Test-AdminGroupSid'")
+        $lists.Count | Should -BeGreaterThan 0
+        @($lists | Where-Object Line -NotLike "*'Get-AdminGroupName'*" | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty
+        Get-UserRemovalReadFunction | Should -Contain 'Get-AdminGroupName'
+    }
+
     It 'Ajouter à un groupe marks an administration group without adminCount by its RID, and DnsAdmins by its name (#233)' {
         Mock Get-ADGroup {
             foreach ($group in @(('Opérateurs de sauvegarde', 'CN=Builtin', 'S-1-5-32-551'), ('DnsAdmins', 'CN=Users', 'S-1-5-21-1-2-3-1101'), ('GG-Opérations', 'OU=Groupes', 'S-1-5-21-1-2-3-1102'))) {

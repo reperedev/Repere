@@ -1113,6 +1113,8 @@
         @('compte intégré du domaine', 'built-in domain account'),
         @('compte d''approbation entre domaines', 'interdomain trust account'),
         @('Admins du domaine', 'Domain Admins'),
+        @('Contrôleurs de domaine', 'Domain Controllers'),
+        @('Contrôleurs de domaine en lecture seule', 'Read-only Domain Controllers'),
         @('Administrateurs du schéma', 'Schema Admins'),
         @('Administrateurs de l''entreprise', 'Enterprise Admins'),
         @('Administrateurs clés', 'Key Admins'),

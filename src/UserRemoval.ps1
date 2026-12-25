@@ -31,26 +31,11 @@ function Get-UserRemovalRefusal($User, [string]$Domain) {
     if (Get-ADEntryValue $User 'ProtectedFromAccidentalDeletion') { return Tr 'protégé contre la suppression accidentelle' }
 }
 
-function Get-UserRemovalPrivilege($Tokens) {
-    # Among the SIDs of tokenGroups, nested ones included, by their names.
+function Get-UserRemovalPrivilege($Tokens, [string]$DnsAdmins) {
+    # Among the SIDs of tokenGroups, nested ones included, by their names. $DnsAdmins: that group's SID in the account's
+    # domain, as its RID is any (Test-PrivilegedGroup).
     foreach ($sid in @($Tokens)) {
-        $text = [string]$sid
-        $rid = if ($text -match '^S-1-5-32-(\d+)$' -or $text -match '^S-1-5-21-.+-(\d+)$') { [int]$Matches[1] }
-        $builtin = $text.StartsWith('S-1-5-32-')
-        $name = switch ($rid) {
-            512 { if (-not $builtin) { Tr 'Admins du domaine' } }
-            518 { if (-not $builtin) { Tr 'Administrateurs du schéma' } }
-            519 { if (-not $builtin) { Tr "Administrateurs de l'entreprise" } }
-            526 { if (-not $builtin) { Tr 'Administrateurs clés' } }
-            527 { if (-not $builtin) { Tr 'Administrateurs clés Enterprise' } }
-            544 { if ($builtin) { Tr 'Administrateurs' } }
-            548 { if ($builtin) { Tr 'Opérateurs de compte' } }
-            549 { if ($builtin) { Tr 'Opérateurs de serveur' } }
-            550 { if ($builtin) { Tr "Opérateurs d'impression" } }
-            551 { if ($builtin) { Tr 'Opérateurs de sauvegarde' } }
-            552 { if ($builtin) { Tr 'Duplicateurs' } }
-        }
-        if ($name) { $name }
+        if ($DnsAdmins -and "$sid" -eq $DnsAdmins) { 'DnsAdmins' } else { Get-AdminGroupName "$sid" }
     }
 }
 
@@ -73,7 +58,7 @@ function Get-UserRemovalDNName([string]$DistinguishedName) {
     $first.Substring($first.IndexOf('=') + 1) -replace '\\([,+"\\<>;=#])', '$1'
 }
 
-function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
+function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now, [string]$DnsAdmins) {
     # What the confirmation says of an account. $Tokens: its tokenGroups, $null when they couldn't be read. Flags: what
     # the counts above several accounts count (Get-UserRemovalSummary).
     $dn = [string](Get-ADEntryValue $User 'DistinguishedName')
@@ -81,10 +66,11 @@ function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
     if (-not $name) { $name = [string](Get-ADEntryValue $User 'Name') }
     $enabled = [bool](Get-ADEntryValue $User 'Enabled')
     $expires = Get-ADEntryValue $User 'AccountExpirationDate'
-    $privileged = @(if ($null -ne $Tokens) { Get-UserRemovalPrivilege $Tokens })
+    $privileged = @(if ($null -ne $Tokens) { Get-UserRemovalPrivilege $Tokens $DnsAdmins })
     # adminCount = 1: in a protected group, or once in one (AD doesn't clear it). Only tokenGroups tell which.
     $adminCount = [int](Get-ADEntryValue $User 'adminCount') -eq 1
-    $wasPrivileged = $null -ne $Tokens -and $adminCount -and -not $privileged.Count
+    # DnsAdmins isn't one AD protects.
+    $wasPrivileged = $null -ne $Tokens -and $adminCount -and -not @($privileged | Where-Object { $_ -ne 'DnsAdmins' }).Count
     # A mailbox in Exchange (user, linked, shared, room, equipment: 1, 2, 4, 16, 32), or in Exchange Online (2^31 and
     # above); a mail user or contact has none.
     $type = [int64](Get-ADEntryValue $User 'msExchRecipientTypeDetails')
@@ -127,7 +113,7 @@ function Format-UserRemovalFact($Fact) {
     $lines.Add(('  {0} {1}' -f $state[0], $state[1]))
     if ($Fact.Expired) { $lines.Add('  · ' + ((Tr 'Expiré depuis le {0}') -f (& $date ([datetime]$Fact.Expired).AddDays(-1)))) }
     if (@($Fact.Privileged).Count) { $lines.Add('  ⚠ ' + ((Tr 'Membre de {0}') -f (@($Fact.Privileged) -join ', '))) }
-    elseif ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
+    if ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
     elseif ($Fact.PrivilegedUnknown -and $Fact.AdminCount) { $lines.Add('  ⚠ ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé), adminCount = 1')) }
     elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé)')) }
     if ($Fact.Mailbox -eq 'Exchange') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres Exchange : la suppression la déconnecte')) }
@@ -201,6 +187,7 @@ function Read-UserRemoval($Users) {
     # Get-UserRecovery's, with the domains of each forest.
     $forests = [ordered]@{}
     $domainForest = @{}
+    $dnsAdmins = @{}
     $answers = for ($i = 0; $i -lt @($Users).Count; $i++) {
         $user = @($Users)[$i]
         try {
@@ -221,7 +208,11 @@ function Read-UserRemoval($Users) {
                 $forests[$forest].Domains = @($forests[$forest].Domains) + $domain
                 $domainForest[$domain] = $forest
             }
-            @{ Index = $i; Skip = $null; Fact = Get-UserRemovalFact $read.User $tokens $children (Get-Date) }
+            if (-not $dnsAdmins.ContainsKey($domain)) {
+                # Without it, the rest is still said.
+                $dnsAdmins[$domain] = try { [string](Get-ADGroup -Server $server -LDAPFilter '(sAMAccountName=DnsAdmins)' -ErrorAction Stop | Select-Object -First 1).SID } catch { '' }
+            }
+            @{ Index = $i; Skip = $null; Fact = Get-UserRemovalFact $read.User $tokens $children (Get-Date) $dnsAdmins[$domain] }
         }
         catch { @{ Index = $i; Skip = '{0} ({1})' -f $user.Login, ((Tr 'non lu : {0}') -f (ConvertTo-FrenchError $_.Exception.Message)); Fact = $null } }
     }
@@ -343,7 +334,7 @@ function Invoke-UserRemoval($Rows, [string]$Folder) {
 
 function Get-UserRemovalReadFunction {
     # Besides Invoke-UserChange's (Get-ADWriteFunction).
-    'Read-UserRemoval', 'Get-UserRemovalRefusal', 'Get-UserRemovalPrivilege', 'Get-UserRemovalChangeTime', 'Get-UserRemovalDNName', 'Get-UserRemovalFact',
+    'Read-UserRemoval', 'Get-UserRemovalRefusal', 'Get-UserRemovalPrivilege', 'Get-AdminGroupName', 'Get-UserRemovalChangeTime', 'Get-UserRemovalDNName', 'Get-UserRemovalFact',
     'Get-UserRecovery', 'Get-ADEntryValue', 'Test-SelfAccount', 'Get-DomainOfDN'
 }
 
