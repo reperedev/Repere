@@ -2069,6 +2069,26 @@ function Complete-ADWrite($Write, $Read, [string]$Problem, [bool]$TimedOut) {
     & $Write.OnDone $Write.Context $outcome
 }
 
+$script:ExitAsked = $false
+
+function Confirm-RepereExit {
+    # $true when Repère may close: no change in AD is under way, or the technician quits all the same. While it asks,
+    # another close (the taskbar's still gets through) is refused.
+    if ($script:ExitAsked) { return $false }
+    if (-not $script:ADWrites.Count) { return $true }
+    $script:ExitAsked = $true
+    $answer = @{ Leave = $false }
+    try {
+        # A dialog doesn't show over a reduced window.
+        if ($script:win.WindowState -eq 'Minimized') { $script:win.WindowState = if ($script:windowMaximized) { 'Maximized' } else { 'Normal' } }
+        $null = Show-Dialog -Title (Tr 'Quitter') -Heading (Tr 'Quitter Repère maintenant ?') -Icon 'warning' -Tone 'warn' `
+            -Message (Tr 'Des modifications sont encore en cours dans l''AD. Si vous quittez, elles peuvent s''arrêter en route, sans compte rendu.') `
+            -OkText (Tr 'Quitter quand même') -CancelIsDefault -Owner $script:win -State $answer -OnOk { param($state) $state.Leave = $true }
+    }
+    finally { $script:ExitAsked = $false }
+    $answer.Leave
+}
+
 function Get-WriteAnswer($Outcome, $Key) {
     # Problem: why the step wasn't done, $null when it was. Unsure: the DC stopped answering before it said. Value: what
     # the step gave.

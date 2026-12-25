@@ -971,6 +971,9 @@ $win = [System.Windows.Window]::new()
 $win.Title = Tr 'Repère'
 $win.Icon = $windowIcon
 $win.Add_ContentRendered({ param($window) Close-RepereSplash $window })
+# The first of its Closing handlers, so it asks before the others. They all still run when it cancels: those that stop
+# something check Cancel.
+$win.Add_Closing({ param($window, $e) if (-not (Confirm-RepereExit)) { $e.Cancel = $true } })
 # What a pin of the taskbar button starts: Repère with its options, not PowerShell.
 $script:relaunchCommand = try { Get-RepereRelaunchCommand (Get-Process -Id $PID).Path $PSCommandPath $PSBoundParameters }
 catch { Write-Verbose "Épinglage non configuré : $_" }
@@ -1695,6 +1698,8 @@ if ($script:DomainLookup) { $win.Add_ContentRendered({ if ($script:DomainLookup)
 # WinRM is put back where only Repère's windows used it, a few seconds at most. The DHCP reads are stopped, so that a
 # server that hangs doesn't keep the process alive.
 $win.Add_Closing({
+    param($window, $e)
+    if ($e.Cancel) { return }
     $script:Settings.Exiting = $true
     if ($script:Settings.Window) { $script:Settings.Window.Close() }
     Save-WindowSetting
