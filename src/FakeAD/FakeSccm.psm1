@@ -39,7 +39,7 @@ if (-not ('FakeSccm.WqlQueryException' -as [type])) {
 }
 
 function New-Device([int64]$Id, [string]$Name, [string]$Sid, [hashtable]$More = @{}) {
-    # A SMS_R_System record, current and with a client unless $More says otherwise.
+    # Current and with a client unless $More says otherwise.
     $device = [ordered]@{
         ResourceID = [uint32]$Id; Name = $Name; SID = $Sid; FullDomainName = 'demo.local'; ResourceDomainORWorkgroup = 'DEMO'
         Active = 1; Client = 1; ClientVersion = '5.00.9999.1000'; Obsolete = 0; Decommissioned = 0
@@ -76,7 +76,6 @@ function New-Row([int64]$Id, [hashtable]$Values) {
     $row
 }
 
-# The inventory, by class: ORD-01's in full, and a computer system for the others that have a client.
 $script:Classes = @{
     SMS_R_System                               = $script:Devices
     SMS_G_System_WORKSTATION_STATUS            = @(
@@ -148,7 +147,7 @@ $script:Classes = @{
 }
 
 function Get-PSDrive {
-    # The site's drive, once it's mounted. The real module can mount one by itself (REPERE_FAKEAD_SCCM_MOUNTED).
+    # The real module can mount one by itself (REPERE_FAKEAD_SCCM_MOUNTED).
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Standing in for the CMSite provider is the point.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PSProvider', Justification = 'Same parameters as the real cmdlet.')]
     [CmdletBinding()]
@@ -192,7 +191,6 @@ function Assert-Reachable {
 }
 
 function Enter-Query([string]$Text) {
-    # What every query goes through: the drive, the log, the time it takes, and whether the site answers.
     if (-not $script:OnSiteDrive) { throw 'This command cannot be run from the current drive. To run this command you must first connect to a Configuration Manager drive.' }
     if ($env:REPERE_FAKEAD_SCCM_LOG) { Add-Content -LiteralPath $env:REPERE_FAKEAD_SCCM_LOG -Value $Text }
     $delay = 0
@@ -212,12 +210,11 @@ function Enter-Query([string]$Text) {
 }
 
 function Test-Visible([string]$Name) {
-    # Whether the account sees a device of this name.
     -not $env:REPERE_FAKEAD_SCCM_LIMITED -or $Name -in ($env:REPERE_FAKEAD_SCCM_LIMITED -split ',')
 }
 
 function Get-CMDevice {
-    # The devices whose name matches, as -Resource gives them: without it, a real read would take far longer.
+    # Without -Resource, a real read would take far longer.
     [CmdletBinding()]
     param([string]$Name, [switch]$Resource)
 

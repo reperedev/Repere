@@ -24,8 +24,7 @@ BeforeAll {
         'languagechoice'
     )
 
-    # Parameters overwritten under another case and accepted, each a « Function:variable »: none (the four found when
-    # these checks came were renamed: Show-Dialog's $cancelIsDefault, Get-DetailCardXaml's $note, $count and $footer).
+    # Parameters overwritten under another case and accepted, each a « Function:variable »: none.
     $script:OverwrittenParameters = @()
 
     # What a screen reader can't say yet, from before these checks: how many in each file. A new one fails, and so does a

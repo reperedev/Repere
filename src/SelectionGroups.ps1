@@ -1,15 +1,9 @@
 ﻿# Ajouter à un groupe… and Retirer d'un groupe… for the rows selected on the Utilisateurs and Ordinateurs pages: many
-# users or computers into, or out of, several groups at once, rather than one Propriétés at a time. Adding uses the
-# group picker of a user's Propriétés (New-GroupPickerContent); removing offers the groups at least one of them is a
-# direct member of. Their groups are read in batches (Read-SelectionMemberOf), then one AD call per group, and a line per
-# object and group (Show-ActionReport). Dot-sourced by the main script after UserDetails.ps1 (the picker),
-# GroupsDialog.ps1 (Get-DomainOfDN) and SearchPage.ps1 (Get-LdapText).
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+# users or computers into, or out of, several groups at once. Their groups are read in batches, then one AD call per
+# group, and a line per object and group.
 
 function ConvertTo-GroupMember($Rows, [string]$Kind) {
-    # The rows selected, as the group changes take them: Label (the login, or the computer's name, in the report), Name
-    # (in a heading), Domain, DistinguishedName, Kind ('User' or 'Computer'), and the Row.
+    # Label: in the report; Name: in a heading. Kind: 'User' or 'Computer'.
     foreach ($row in $Rows) {
         if ($Kind -eq 'Computer') { @{ Label = $row.ComputerName; Name = $row.ComputerName; Domain = $row.Domain; DistinguishedName = $row.DistinguishedName; Kind = $Kind; Row = $row } }
         else { @{ Label = $row.Login; Name = $row.Name; Domain = $row.Domain; DistinguishedName = $row.DistinguishedName; Kind = $Kind; Row = $row } }
@@ -17,11 +11,9 @@ function ConvertTo-GroupMember($Rows, [string]$Kind) {
 }
 
 function Get-GroupMemberObject($Member, [string]$Server, [hashtable]$Read) {
-    # What the DC of a group's domain ($Server) takes for $Member (Domain, DistinguishedName, Kind: User, Computer, Group,
-    # or none when unknown): its DN when it's of that domain; otherwise the account as read in its own (once, kept in
-    # $Read), since a DC can't find another domain's account by DN. Read with its class's cmdlet, which brings the SID AD
-    # names it by; of another class (a contact, with no SID), it can't be given: said. Also used by a group's Propriétés
-    # (Remove-GroupMemberList).
+    # What the DC of a group's domain ($Server) takes for $Member: its DN when it's of that domain; otherwise the
+    # account as read in its own (once, kept in $Read), since a DC can't find another domain's account by DN. A contact
+    # has no SID to give: said.
     if (-not $Server -or $Server -eq $Member.Domain) { return $Member.DistinguishedName }
     if (-not $Read.ContainsKey($Member.DistinguishedName)) {
         $at = @{ Server = $Member.Domain; Identity = $Member.DistinguishedName; ErrorAction = 'Stop' }
@@ -42,9 +34,8 @@ function Get-GroupMemberObject($Member, [string]$Server, [hashtable]$Read) {
 }
 
 function Read-SelectionAccount($Members, [hashtable]$Read) {
-    # The accounts going into a group of another domain, read in their own (Get-GroupMemberObject takes them from
-    # $Read): one search per domain and kind, by their DNs, 100 at a time, rather than one by one. One a search doesn't
-    # return is read alone when it's needed, and said then if it can't be.
+    # The accounts going into a group of another domain, kept in $Read for Get-GroupMemberObject: 100 per search rather
+    # than one by one. One a search doesn't return is read alone when it's needed, and said then if it can't be.
     foreach ($batch in @($Members | Group-Object { "$($_.Domain)|$($_.Kind)" })) {
         $all = @($batch.Group)
         for ($start = 0; $start -lt $all.Count; $start += 100) {
@@ -60,23 +51,20 @@ function Read-SelectionAccount($Members, [hashtable]$Read) {
 }
 
 function Get-SelectionDnFilter($Members) {
-    # An LDAP filter that finds these objects by their DNs.
     '(|' + (@($Members | ForEach-Object { "(distinguishedName=$(Get-LdapText $_.DistinguishedName))" }) -join '') + ')'
 }
 
-# How AD says a change of a group's members can't be made: that this account may not change the group (for every
-# member at once: 8344, insufficient rights, or 5, access denied), that a member is already in it, or isn't (as wanted,
-# then). By their Win32 error codes, their text being in Windows' language; the text, in English or French, only for
-# an error without a code.
-# Their French in a French Windows, its accents matched by any letter: these patterns aren't shown.
+# How AD says a change of a group's members can't be made: this account may not change the group (8344, insufficient
+# rights, or 5, access denied), or a member is already in it, or isn't (as wanted, then). By their Win32 error codes,
+# their text being in Windows' language; the text, in English or French, only for an error without a code. The accents
+# are matched by any letter.
 $script:GroupDenied = @{ Pattern = 'Insufficient access rights|Access is denied|Acc.s refus.|0x80070005|droits d.acc.s insuffisants'; Code = 8344, 5 }
 $script:GroupAlreadyIn = @{ Pattern = 'already a member|d.j. membre'; Code = 1378 }
 $script:GroupNotIn = @{ Pattern = 'is not a member|n.est pas membre'; Code = 1377 }
 
 function Test-GroupRefusal($Exception, $Refusal) {
-    # Whether AD's refusal is this one: one of its Win32 codes, as ADException's ErrorCode, Win32Exception's
-    # NativeErrorCode, or an HRESULT 0x8007xxxx (an UnauthorizedAccessException's is 0x80070005). Its text otherwise,
-    # for an error that has none of these.
+    # As ADException's ErrorCode, Win32Exception's NativeErrorCode, or an HRESULT 0x8007xxxx (an
+    # UnauthorizedAccessException's is 0x80070005).
     $codes = @(foreach ($name in 'ErrorCode', 'NativeErrorCode') {
         $property = $Exception.PSObject.Properties[$name]
         if ($property -and ($property.Value -is [int] -or $property.Value -is [uint32])) { [int64]$property.Value }
@@ -87,25 +75,21 @@ function Test-GroupRefusal($Exception, $Refusal) {
     "$($Exception.Message)" -match $Refusal.Pattern
 }
 
-# The DC each domain's reads and changes go to (Get-GroupServerMap), and those found not answering
-# (Invoke-OnGroupServer): given to the search runspace a change runs on, by the window's thread.
+# By domain, given to the search runspace a change runs on: the DC to ask, and those found not answering.
 $script:GroupServers = @{}
 $script:GroupServersDown = @{}
 
 function Get-GroupServerMap($Domains) {
-    # On the window's thread, before the selection's groups are read or changed: each domain's DC (Get-UserServer: its
-    # PDC, where a user's Propriétés reads its groups, or the DC used in its place), so the window read again shows the
-    # change (#256). For Invoke-OnGroupServer, on a search runspace, which can't keep that choice itself.
+    # On the window's thread: each domain's DC (Get-UserServer), so the window read again shows the change (#256).
     $map = @{}
     foreach ($domain in @($Domains | Where-Object { $_ } | Select-Object -Unique)) { $map[$domain] = Get-UserServer $domain }
     $map
 }
 
 function Invoke-OnGroupServer([string]$Domain, [scriptblock]$Call, $Value) {
-    # & $Call $Value <server>: on $Domain's DC of $script:GroupServers (Get-GroupServerMap), its domain (any DC) without
-    # one. One that doesn't answer: another DC that does (Get-DomainFallback) instead, for this call and the rest of the
-    # change, so each doesn't wait for it; $script:GroupServersDown says which, for the window's thread to read from it
-    # next (Register-GroupServerDown).
+    # On $Domain's DC of $script:GroupServers, or its domain (any DC) without one. When it doesn't answer, another DC
+    # does, for this call and the rest of the change; $script:GroupServersDown says which, for the window's thread
+    # (Register-GroupServerDown).
     $server = if ($script:GroupServers) { $script:GroupServers[$Domain] }
     if (-not $server) { $server = $Domain }
     try { & $Call $Value $server }
@@ -122,19 +106,15 @@ function Invoke-OnGroupServer([string]$Domain, [scriptblock]$Call, $Value) {
 }
 
 function Register-GroupServerDown($Down) {
-    # On the window's thread, after a read or change of the selection's groups: each DC Invoke-OnGroupServer found not
-    # answering kept as such, and the one it used instead for the next changes and Propriétés (Register-ServerDown).
     if (-not $Down) { return }
     foreach ($domain in @($Down.Keys)) { Register-ServerDown $domain $Down[$domain] }
 }
 
 function Invoke-GroupMemberBatch($Pending, [scriptblock]$Change, [string]$Done, [string]$Failed, [string]$GroupName, $Settled, [string]$Domain) {
-    # $Change with every pending member at once (each @{ Member; As }: As is what AD takes) and the DC of the group's
-    # $Domain (Invoke-OnGroupServer), then a line each: $Done ({0} the member, {1} the group), or $Failed ({2} why). AD
-    # takes the whole call or none of it. Refused for the group (access): said for each member, without trying again.
-    # Otherwise each member is tried alone, so one it can't take (an account of another domain, for a global group)
-    # doesn't keep the others out; one already as wanted ($Settled, a refusal of Test-GroupRefusal: already in it, for an
-    # addition) is $Done.
+    # $Change with every pending member at once (each @{ Member; As }: As is what AD takes), then a line each: $Done
+    # ({0} the member, {1} the group), or $Failed ({2} why). AD takes the whole call or none of it. Refused for the
+    # group (access): not tried again. Otherwise each member is tried alone, so one it can't take (an account of another
+    # domain, for a global group) doesn't keep the others out. $Settled: a refusal that means already as wanted.
     if (-not $Pending.Count) { return }
     try {
         Invoke-OnGroupServer $Domain $Change @($Pending | ForEach-Object { $_.As })
@@ -162,12 +142,10 @@ function Invoke-GroupMemberBatch($Pending, [scriptblock]$Change, [string]$Done, 
 }
 
 function Add-SelectionGroupMember($Groups, $Members) {
-    # Each member into each group ($Groups: the picker's items, Name and DistinguishedName): one Add-ADGroupMember per
-    # group with those not in it yet, then a line per member and group. AD refuses the whole call when one is already
-    # in, so those are left out first and said: by the members' own groups, read once for every group in batches
-    # (Read-SelectionMemberOf), however big the group. A group of another domain lists its members of other domains only
-    # in its own member, as foreign security principals: its member is read for those. One found in after all (its
-    # primary group, which memberOf leaves out) counts as done.
+    # AD refuses the whole call when one is already in, so those are left out first and said: by the members' own
+    # groups, read once for every group, however big the group. A group of another domain lists them only in its own
+    # member, as foreign security principals: its member is read for those. The primary group, which memberOf leaves
+    # out, is found by AD's refusal.
     $read = @{}
     $memberOf = (Read-SelectionMemberOf $Members).MemberOf
     $foreign = @($Members | Where-Object { $domain = $_.Domain; @($Groups | Where-Object { (Get-DomainOfDN $_.DistinguishedName) -ne $domain }).Count })
@@ -207,10 +185,8 @@ function Add-SelectionGroupMember($Groups, $Members) {
 }
 
 function Read-SelectionMemberOf($Members) {
-    # Each member's direct groups (memberOf, as its domain's DC has it: groups of that domain; the primary group isn't
-    # there): MemberOf, the group DNs by member DN. Unread: each member that couldn't be read (Member, Problem). One
-    # search per domain, by their DNs, 100 at a time: 200 computers are two queries, not 200. On the DC the changes go
-    # to (Invoke-OnGroupServer), so a group just left isn't offered again.
+    # MemberOf: the group DNs by member DN (groups of its own domain; the primary group isn't there). 100 per search:
+    # 200 computers are two queries, not 200. On the DC the changes go to, so a group just left isn't offered again.
     $memberOf = [System.Collections.Generic.Dictionary[string, string[]]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $unread = [System.Collections.Generic.List[object]]::new()
     foreach ($domain in @($Members | Group-Object { $_.Domain })) {
@@ -236,9 +212,7 @@ function Read-SelectionMemberOf($Members) {
 }
 
 function Read-SelectionDirectGroup($Members) {
-    # The groups at least one member is a direct member of (Read-SelectionMemberOf; the primary group can't be removed):
-    # Groups, each with its Name, DistinguishedName, Domain and the Members in it, by name. Unread: each member that
-    # couldn't be read (Member, Problem). Run in the background (Start-BackgroundRead).
+    # On a search runspace. The primary group can't be removed: not there.
     $read = Read-SelectionMemberOf $Members
     $groups = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($member in $Members) {
@@ -251,8 +225,7 @@ function Read-SelectionDirectGroup($Members) {
             $groups[$dn].Members.Add($member)
         }
     }
-    # Which of them are privileged (Test-PrivilegedGroup), for the dialog's note when the technician's own account is
-    # among the members: each read in its domain; one that can't be read isn't marked.
+    # For the dialog's note when the technician's own account is among the members. One that can't be read isn't marked.
     foreach ($group in $groups.Values) {
         $privileged = try { Get-ADGroup -Server $group.Domain -Identity $group.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
         $group.Privileged = [bool]($privileged -and (Test-PrivilegedGroup $privileged))
@@ -261,8 +234,6 @@ function Read-SelectionDirectGroup($Members) {
 }
 
 function Remove-SelectionGroupMember($Groups) {
-    # Each group ticked, the members of the selection in it out of it (Read-SelectionDirectGroup's Members): one
-    # Remove-ADGroupMember per group, then a line per member and group.
     $read = @{}
     foreach ($group in $Groups) {
         $dn = [string]$group.DistinguishedName
@@ -278,8 +249,8 @@ function Remove-SelectionGroupMember($Groups) {
 }
 
 function Get-SelectionGroupSummary($Members, [string[]]$GroupNames, [switch]$Remove) {
-    # The status bar's notice when every line went well: « ✔ jbertrand dans GG-VPN et GG-Ventes », « ✔ 3 utilisateurs
-    # retirés de 2 groupes ». Show-ActionReport formats it with the lines' count: its braces doubled.
+    # « ✔ jbertrand dans GG-VPN et GG-Ventes », « ✔ 3 utilisateurs retirés de 2 groupes ». Show-ActionReport formats it
+    # with the lines' count: its braces doubled.
     $Members = @($Members)
     $groups = if ($GroupNames.Count -eq 1) { $GroupNames[0] } else { (Tr '{0} groupes') -f $GroupNames.Count }
     $text = if ($Members.Count -eq 1) {
@@ -299,7 +270,6 @@ function Get-SelectionGroupSummary($Members, [string[]]$GroupNames, [switch]$Rem
 }
 
 function Get-SelectionGroupHeading($Members, [switch]$Remove) {
-    # « Ajouter Julie Bertrand à des groupes », « Retirer 3 ordinateurs de groupes ».
     $Members = @($Members)
     if ($Members.Count -eq 1) {
         $format = if ($Remove) { Tr 'Retirer {0} de groupes' } else { Tr 'Ajouter {0} à des groupes' }
@@ -315,23 +285,20 @@ function Get-SelectionGroupHeading($Members, [switch]$Remove) {
 }
 
 function Complete-SelectionGroupChange($Members, [string[]]$Lines, [string]$Title, [string[]]$GroupNames, [switch]$Remove) {
-    # After the change: the users' open Propriétés read themselves again, and the report.
     if ($Members[0].Kind -eq 'User') { Update-OpenUserDetail @($Members | ForEach-Object { $_.Row }) }
     Show-ActionReport @($Lines) $Title -Many (Get-SelectionGroupSummary $Members $GroupNames -Remove:$Remove)
 }
 
 function Invoke-SelectionGroupChange([string]$Command, [object[]]$Arguments) {
-    # On a search runspace: the change's report, as one object (a read gives back the last one written), and the DCs
-    # found not answering (Invoke-OnGroupServer).
+    # On a search runspace, as one object: a read gives back the last one written.
     @{ Lines = @(& $Command @Arguments); Down = $script:GroupServersDown }
 }
 
 function Start-SelectionGroupChange([string]$Command, [object[]]$Arguments, $Members, [string]$Title, [string[]]$GroupNames, [switch]$Remove) {
-    # The change in the background, many objects being many AD calls, then the report. On each domain's DC chosen here
-    # (Get-GroupServerMap): the groups' ($Arguments' first, each with its DistinguishedName) and the members'.
+    # $Arguments' first: the groups.
     $domains = @(@($Arguments[0]) | ForEach-Object { Get-DomainOfDN ([string]$_.DistinguishedName) }) + @($Members | ForEach-Object { $_.Domain })
-    # The report comes whole at the end: a DC that doesn't answer within the changes' time limit (Get-WriteTimeout, a
-    # call per group then per member at worst) leaves every member's change unsure, which their lines say.
+    # The report comes whole at the end: a DC that doesn't answer in time (a call per group then per member at worst)
+    # leaves every member's change unsure.
     $timeout = Get-WriteTimeout (@($Arguments[0]).Count * [Math]::Max(1, @($Members).Count))
     Start-WindowRead -Kind "$Command $([guid]::NewGuid())" -Command 'Invoke-SelectionGroupChange' -Arguments @($Command, $Arguments) -Timeout $timeout `
         -Functions $Command, 'Get-GroupMemberObject', 'Read-SelectionMemberOf', 'Read-SelectionAccount', 'Get-SelectionDnFilter', 'Invoke-GroupMemberBatch', 'Test-GroupRefusal', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Test-ServerDown', 'Get-DomainFallback' `
@@ -354,9 +321,7 @@ function Start-SelectionGroupChange([string]$Command, [object[]]$Arguments, $Mem
 }
 
 function Show-SelectionGroupAdd($Members) {
-    # Ajouter à un groupe…: the picker of a user's Propriétés, the first object's domain first; each group ticked
-    # takes them all. More objects than Supprimer de l'AD lets go with one OK: their number to type. A privileged group
-    # ticked: a second confirmation (Confirm-PrivilegedGroup).
+    # $TypeToConfirmAbove: more objects need their number typed.
     $Members = @($Members)
     if (-not $Members.Count) { return }
     $first = $Members[0]
@@ -378,7 +343,6 @@ function Show-SelectionGroupAdd($Members) {
 }
 
 function Get-SelectionGroupWho($Members) {
-    # Who a privileged group's confirmation names: « Julie Bertrand », « 3 ordinateurs », « 2 utilisateurs ».
     $Members = @($Members)
     if ($Members.Count -eq 1) { return [string]$Members[0].Name }
     $format = if ($Members[0].Kind -eq 'Computer') { Tr '{0} ordinateurs' } else { Tr '{0} utilisateurs' }
@@ -388,14 +352,12 @@ function Get-SelectionGroupWho($Members) {
 $script:SelectionGroupReading = $false
 
 function Show-SelectionGroupRemove($Members) {
-    # Retirer d'un groupe…: their direct groups, read in the background (the cursor says so), then a dialog to tick those
-    # to leave. One read at a time.
     $Members = @($Members)
     if (-not $Members.Count -or $script:SelectionGroupReading) { return }
     $script:SelectionGroupReading = $true
     Enter-BusyWindow $script:win
     try {
-        # Read where the changes go (Get-GroupServerMap), so a group just left isn't offered again.
+        # Read where the changes go, so a group just left isn't offered again.
         $servers = @{ GroupServers = Get-GroupServerMap @($Members | ForEach-Object { $_.Domain }); GroupServersDown = @{} }
         Start-BackgroundRead -Command 'Read-SelectionDirectGroup' -Arguments @(, $Members) -Functions 'Read-SelectionMemberOf', 'Get-SelectionDnFilter', 'Get-DnName', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Test-ServerDown', 'Get-DomainFallback', 'Test-PrivilegedGroup', 'Test-AdminGroupSid' `
             -Variables ((Get-DetailReadVariable) + $servers) -Context @{ Members = $Members } -OnDone {
@@ -413,7 +375,7 @@ function Show-SelectionGroupRemove($Members) {
         }
     }
     catch {
-        # The error kept before the pipeline: there, $_ is the member.
+        # Kept before the pipeline: there, $_ is the member.
         $why = $_.Exception.Message
         $script:SelectionGroupReading = $false
         Exit-BusyWindow $script:win
@@ -422,8 +384,7 @@ function Show-SelectionGroupRemove($Members) {
 }
 
 function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
-    # The groups read, each with how many of the selection are in it; those ticked lose them all, after the number is
-    # typed for many objects. None: said, with the members that couldn't be read.
+    # None: said, with the members that couldn't be read.
     $title = Tr "Retirer d'un groupe"
     if (-not $Groups.Count) {
         if ($Unread.Count) { Show-ActionReport $Unread $title; return }
@@ -445,7 +406,6 @@ function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
       <DataTemplate>
         <Grid Margin="2,2">
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-          <!-- Ticked as the group is chosen: a click on the row ticks or unticks it. -->
           <CheckBox IsHitTestVisible="False" Focusable="False" VerticalAlignment="Center" Margin="0,0,8,0"
                     IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
           <StackPanel Grid.Column="1">
@@ -472,7 +432,6 @@ function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
         'UserTrue' { Tr "Cochez les groupes d'où le retirer : il perd ce qu'ils donnent (accès, logiciels, stratégies) à sa prochaine ouverture de session." }
         default { Tr "Cochez les groupes d'où les retirer : ils perdent ce qu'ils donnent (accès, logiciels, stratégies) à leur prochaine ouverture de session." }
     }
-    # The technician's own account among them: said, with the privileged groups listed (Get-GroupRemovalNote).
     $own = @($Members | Where-Object { $_.Kind -eq 'User' -and (Test-OwnAccount $_.Row) })
     if ($own.Count) { $message += "`n`n" + (Get-GroupRemovalNote $own[0].Label @($Groups | Where-Object { $_.Privileged } | ForEach-Object { $_.Name })) }
     if ($Unread.Count) { $message += "`n`n" + ($Unread -join "`n") }

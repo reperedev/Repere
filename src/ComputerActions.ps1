@@ -1,14 +1,7 @@
 ﻿# The actions on the selected computers (the Ordinateurs page), from the action bar or the right-click menu, with the
-# current user's AD rights: Propriétés… (ComputerDetails.ps1), Modifier la description, Déplacer vers…, Groupes…, Ajouter à un groupe… and Retirer d'un
-# groupe… (SelectionGroups.ps1), Prochain nom de cette série… (NextName.ps1), Clés BitLocker…, Mot de passe LAPS…,
-# Activer / Désactiver, Supprimer de l'AD, Vérifier en ligne, Caractéristiques, Prendre la main…, Utilisateurs
-# connectés…, the remote tools, Forcer les stratégies, Redémarrer… and Copier le nom; those that take a while run in the
-# background. Also what the dialogs read: BitLocker keys (BitLockerDialog.ps1), LAPS passwords (LapsDialog.ps1), the
-# OUs of a domain (SettingsWindow.ps1's Déplacer vers).
-# Dot-sourced by the main script after ComputerPage.ps1 (the rows, the grid) and the dialogs (Show-Dialog,
-# Show-ActionReport, Show-ActionNotice): it finds the action bar's and the menu's controls and wires them as it loads.
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+# current user's AD rights; those that take a while run in the background. Also what the dialogs read: BitLocker keys
+# and LAPS passwords. Dot-sourced after ComputerPage.ps1 and the dialogs: it wires the action bar and the menu as it
+# loads.
 
 $selectionText = $root.FindName('selection_text')
 
@@ -71,36 +64,30 @@ $actRemove     = $root.FindName('act_remove')
 $actRemoteMore.Add_Click({ Open-ButtonMenu $actRemoteMore })
 
 function Get-SelectedComputer {
-    # The selected rows, as a copy: editing or removing rows changes the selection.
+    # A copy: editing or removing rows changes the selection.
     $selected = [System.Collections.Generic.List[object]]::new()
     foreach ($row in $dataGrid.SelectedItems) { $selected.Add($row) }
     , $selected
 }
 
 function ConvertTo-ReadComputer($Computers) {
-    # What a background read needs of each computer (Start-WindowRead): a copy of the row's name, DN and domain, rather
-    # than the row the grid shows.
+    # A copy for the background read, rather than the rows the grid shows.
     foreach ($computer in $Computers) { @{ ComputerName = $computer.ComputerName; DistinguishedName = $computer.DistinguishedName; Domain = $computer.Domain } }
 }
 
-# Without -Server, AD commands go to the user's domain, so every action passes the domain the row was found in
-# (-Server $computer.Domain). Otherwise a computer of another domain is "not found".
+# Without -Server, AD commands go to the user's domain, and a computer of another domain is "not found": every action
+# passes the domain the row was found in.
 
-# How AD says a computer can't be deleted because it holds objects: its error code, its text being in Windows' language
-# (Test-GroupRefusal).
+# By its error code, since its text is in Windows' language (Test-GroupRefusal).
 $script:ComputerNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213 }
 
 function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
-    # The computer first: one that holds nothing is gone, and one AD refuses for any other reason (rights) keeps
-    # everything. When the objects it holds are what's in the way, they're removed one at a time, BitLocker's keys last,
-    # then the computer, a leaf object by then. Returns how many objects it held.
+    # The computer first: one that AD refuses for any other reason than the objects it holds keeps everything. Those are
+    # then removed one at a time, then the computer. Returns how many it held.
 
-    # Checked before anything is removed: a protected computer keeps its BitLocker information too.
-    # The protection is reported, never removed. A domain controller is refused again here, whatever its row said:
-    # the objects under it (its RID Set) would go first, even if AD then refused to delete it. So is the computer Repère
-    # runs on, by its account as AD has it now (Get-ComputerGuard): its CN isn't always its name. Only without one, by
-    # the DN Windows wrote, which may be another computer's by now. Without $Self (not passed to this runspace), it
-    # can't say which computer is its own: refused, rather than deleted.
+    # Checked before anything is removed: the objects under a protected computer or a domain controller would go first,
+    # even if AD then refused to delete it. This computer is known by its account's name, since its CN may differ, or
+    # without one by the DN Windows wrote. Without $Self (not passed to this runspace), refused rather than deleted.
     if (-not $script:Self) { throw (Tr "l'ordinateur où Repère est ouvert inconnu, non supprimé") }
     $computer = Get-ADObject -Server $Server -Identity $DistinguishedName -Properties ProtectedFromAccidentalDeletion, PrimaryGroupID, sAMAccountName -ErrorAction Stop
     if ([int]$computer.PrimaryGroupID -in 516, 521) {
@@ -130,8 +117,7 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
             Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Confirm:$false -ErrorAction Stop
         }
         catch {
-            # The objects removed before it stay removed (BitLocker's keys among them): said, or the report would read
-            # as if nothing changed.
+            # The objects removed before it stay removed: the report must not read as if nothing changed.
             $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé (1 objet enfant déjà supprimé) : {1}" }
                     elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé ({2} objets enfants déjà supprimés) : {1}" }
                     else { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}" }
@@ -144,15 +130,10 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
 }
 
 function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$NoPassword) {
-    # The BitLocker recovery information stored under a computer. Each object is named "<date>{<key ID>}", and says
-    # which volume it's for (msFVE-VolumeGuid, 16 bytes). Reading the recovery password needs extra AD rights; without
-    # them it's empty. When sorts: the moment in UTC, seconds kept, as two keys of a disk can be saved in the same minute
-    # (a key renewed right after the installation) or an hour apart that the local time shows the other way round (the
-    # autumn's change of time). A name that isn't a date has none (MinValue): it sorts last, and Update-BitLockerStatus
-    # makes its key a disk of its own rather than an old one. Date is the local time as text, for a spreadsheet
-    # (yyyy-MM-dd HH:mm, or the name's text when it isn't a date); DateLabel is shown. -NoPassword: the recovery
-    # password isn't asked for (RecoveryPassword $null), so reading the keys isn't a read of their passwords, which AD
-    # may audit.
+    # Each object is named "<date>{<key ID>}" and says which volume it's for. The recovery password needs extra AD
+    # rights; without them it's empty. When is in UTC with its seconds: two keys can be saved in the same minute, or
+    # around the autumn's change of time. A name that isn't a date has MinValue. -NoPassword: the password isn't asked
+    # for, so reading the keys isn't a read of their passwords, which AD may audit.
     $properties = @(if (-not $NoPassword) { 'msFVE-RecoveryPassword' }) + 'msFVE-VolumeGuid'
     $keys = Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $DistinguishedName -SearchScope OneLevel -Properties $properties -ErrorAction Stop
     foreach ($key in $keys) {
@@ -183,13 +164,8 @@ function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$
 }
 
 function Format-BitLockerKey($Computers, [switch]$WithOthers, [switch]$WithPasswords) {
-    # The keys of each computer, as text, before anything happens to them: Text, and Keys, how many; Unread, the
-    # computers whose keys couldn't be read (their line says why). By their date and ID, their recovery passwords not
-    # read (Get-BitLockerKey -NoPassword): Supprimer de l'AD's confirmation shows them so. -WithPasswords: each one's
-    # recovery password too, read then, for Copier les clés to copy; NoPassword, how many of the keys AD gave without
-    # it (this account may not read it), so that the copy says what it lacks. -WithOthers (Supprimer de l'AD): the
-    # other objects under it too, deleted with it (a Hyper-V entry, what some software keeps there), each with its
-    # kind; Others says how many there are.
+    # As text. -WithPasswords: for Copier les clés; NoPassword is then how many AD gave without theirs. -WithOthers: the
+    # other objects under the computer too, deleted with it. Unread: how many computers' keys couldn't be read.
     $others = 0
     $count = 0
     $noPassword = 0
@@ -229,21 +205,18 @@ function Format-BitLockerKey($Computers, [switch]$WithOthers, [switch]$WithPassw
 }
 
 function Read-ComputerContent($Computers) {
-    # On a search runspace: what Supprimer de l'AD says goes with the computers, the keys without their passwords.
+    # On a search runspace.
     Format-BitLockerKey $Computers -WithOthers
 }
 
 function Read-ComputerKeyCopy($Computers) {
-    # On a search runspace: the keys Copier les clés copies, from Supprimer de l'AD's confirmation, their recovery
-    # passwords read only now.
+    # On a search runspace. The passwords are read only now.
     Format-BitLockerKey $Computers -WithPasswords
 }
 
 function Start-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Computers) {
-    # Copier les clés, in Supprimer de l'AD's confirmation: the keys read again with their passwords, in the background,
-    # the confirmation's pointer saying so. Meanwhile Supprimer and Copier les clés wait, so the keys are read before
-    # they're deleted, and asked once: Supprimer marked as waiting (Update-DialogOk -Busy), so that the number typed
-    # meanwhile (-TypeToConfirm) doesn't enable it. Then Complete-ComputerKeyCopy.
+    # The keys read again with their passwords. Supprimer waits meanwhile, so they're read before they're deleted; it's
+    # marked as busy, so the number typed (-TypeToConfirm) doesn't enable it.
     $dialog = [System.Windows.Window]::GetWindow($Button)
     $Button.IsEnabled = $false
     Update-DialogOk $Button -Busy $true
@@ -259,10 +232,7 @@ function Start-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Compute
 }
 
 function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dialog, $Read, [string]$Problem) {
-    # The keys read for Copier les clés (or not: failed, or out of time): copied as a secret, or why not, said by the
-    # button and under it, with what the copy lacks; Supprimer no longer waits (Update-DialogOk -Busy $false), usable
-    # again once the number is typed when it's asked for. Nothing is copied once the confirmation has closed (Annuler,
-    # Échap): no one asked any more.
+    # Nothing is copied once the confirmation has closed: no one asks any more.
     Exit-BusyWindow $Dialog
     if (-not $Dialog.IsVisible) { return }
     $Button.IsEnabled = $true
@@ -274,15 +244,12 @@ function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dial
     }
     Copy-BitLockerKeyText $Button $Read.Text $Read.Keys $Read.NoPassword $Read.Unread
 }
-# Supprimer de l'AD for more computers than this asks for their number to be typed: one OK can't delete a whole search.
-# $env:REPERE_TYPE_TO_CONFIRM_ABOVE, for the UI tests, sets another (the sample data is small), with the fake AD only
-# (Get-TestHook): this file loads once the main script knows whether it is in use.
+# Above this many, the number has to be typed: one OK can't delete a whole search.
 $script:TypeToConfirmAbove = [int]((Get-TestHook TYPE_TO_CONFIRM_ABOVE) ?? 25)
 
 function Get-DomainControllerDN([string]$Domain) {
-    # The DNs of a domain's controllers: its computers whose primary group is Domain Controllers (516), or Read-only
-    # Domain Controllers (521). One query, when an action needs it: not read from each computer a search finds, which
-    # AD's module makes slow.
+    # Primary groups: 516 for Domain Controllers, 521 for the read-only ones. One query, when an action needs it: the
+    # property is slow to read from each computer a search finds.
     $controllers = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($controller in Get-ADObject -Server $Domain -LDAPFilter '(|(primaryGroupID=516)(primaryGroupID=521))' -ErrorAction Stop) {
         $null = $controllers.Add($controller.DistinguishedName)
@@ -291,11 +258,8 @@ function Get-DomainControllerDN([string]$Domain) {
 }
 
 function Get-SelfComputerDN {
-    # The DNs AD has now for the computer Repère runs on: the account of each of its names ($script:Self.Computer,
-    # followed by $), which renaming the object in ADUC doesn't change, unlike its CN. One query, when an action needs it,
-    # as for the domain controllers. When AD can't answer, none: Windows' DN and the names are left (Get-ComputerGuard),
-    # said in the console only: AD answered the controllers' query to that domain just before, so it's rare, and the DN
-    # Windows wrote is still there.
+    # By its account's name, which renaming the object in ADUC doesn't change, unlike its CN. When AD can't answer,
+    # Windows' DN and the names are left (Get-ComputerGuard).
     $self = $script:Self
     $names = @($self.Computer | Where-Object { $_ })
     if (-not $names.Count -or -not $self.ComputerDomain) { return }
@@ -307,15 +271,10 @@ function Get-SelfComputerDN {
 }
 
 function Get-ComputerGuard($Computers) {
-    # The computers an action that would cut them off (Désactiver, Supprimer, Déplacer) leaves alone, each « name
-    # (why) » (Skipped): domain controllers, asked to AD once per domain (Get-DomainControllerDN), and the computer
-    # Repère runs on. The others: Allowed. When AD can't say which are its controllers, none of that domain's computers
-    # is allowed.
-    # The computer Repère runs on is known by its DN, compared as AD does, whatever the case: the DN AD has for its
-    # account, asked once and only when a computer of its domain is selected (Get-SelfComputerDN), its domain read from
-    # the row's DN, since the row's Domain may be a DC's name (-Domains). Without an answer, the DN Windows wrote at its
-    # last policy refresh; not with one, since after a rename in ADUC that DN may be a new computer's. Then by its names
-    # (Test-SelfAccount), for when neither is known.
+    # The computers an action would cut off (Désactiver, Supprimer, Déplacer) are left alone: domain controllers, and
+    # the computer Repère runs on. When AD can't say which are its controllers, none of that domain's computers is
+    # allowed. This computer is known by the DN AD has now, else by the one Windows wrote at its last policy refresh,
+    # then by its names. Its domain comes from the row's DN: the row's Domain may be a DC's name (-Domains).
     $allowed = [System.Collections.Generic.List[object]]::new()
     $skipped = [System.Collections.Generic.List[string]]::new()
     $controllers = @{}
@@ -340,11 +299,8 @@ function Get-ComputerGuard($Computers) {
 }
 
 function Read-ComputerGuard($Computers, [bool]$WithContents) {
-    # On a search runspace: Get-ComputerGuard, whose queries would otherwise hold the window for a slow or unreachable
-    # DC's timeout. The computers are copies (ConvertTo-ReadComputer), so those allowed come back by their place in the
-    # selection (Allowed), for the window's thread to take its own rows. With $WithContents (Supprimer de l'AD), what
-    # goes with those allowed too (Read-ComputerContent, the keys without their passwords): one read before its
-    # confirmation, not two.
+    # On a search runspace. The computers are copies, so those allowed come back by their index in the selection.
+    # $WithContents: what goes with them (Supprimer de l'AD), in the same read.
     for ($i = 0; $i -lt $Computers.Count; $i++) { $Computers[$i].Index = $i }
     $guard = Get-ComputerGuard $Computers
     $contents = if ($WithContents -and $guard.Allowed.Count) { Read-ComputerContent $guard.Allowed }
@@ -352,12 +308,8 @@ function Read-ComputerGuard($Computers, [bool]$WithContents) {
 }
 
 function Start-ComputerGuard([string]$Title, [string]$Icon, $Computers, [scriptblock]$OnAllowed, [switch]$WithContents, [System.Windows.Window]$Owner, $Context) {
-    # Désactiver, Supprimer de l'AD and Déplacer vers: their guard read in the background (Read-ComputerGuard), the
-    # window usable meanwhile, then on the window's thread & $OnAllowed $allowed $skipped $contents $Context, or
-    # Show-ComputerGuard when every computer is left alone. One at a time for the same computers: another click on any
-    # of the three while it reads them is ignored (Start-WindowRead), so a double click asks once. A read that fails
-    # allows nothing: each computer is said not done, as a domain AD can't say the controllers of is refused. $Owner:
-    # the window what it says opens over (a computer's Propriétés), and whose pointer says it reads; the main one without.
+    # The guard is read in the background, then & $OnAllowed $allowed $skipped $contents $Context runs on the window's
+    # thread. One at a time for the same computers, so a double click asks once. A read that fails allows nothing.
     $Computers = @($Computers)
     if (-not $Computers.Count) { return }
     Start-WindowRead -Kind 'ComputerGuard' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
@@ -379,36 +331,29 @@ function Start-ComputerGuard([string]$Title, [string]$Icon, $Computers, [scriptb
 }
 
 function Show-ComputerGuard([string]$Title, [string]$Icon, [string[]]$Skipped, [System.Windows.Window]$Owner) {
-    # Every computer selected is one the action leaves alone: said, and nothing else happens.
     Show-Dialog -Title $Title -Icon $Icon -Tone 'warn' -Heading ((Tr '{0} : rien à faire') -f $Title) -Owner $Owner `
         -Message ((Tr 'Repère ne touche pas à ces ordinateurs, pour ne pas couper le domaine ou votre session : {0}.') -f ($Skipped -join ', '))
 }
 
 function Get-ComputerGuardNote([string[]]$Skipped) {
-    # What a confirmation adds when some of the computers selected are left alone.
     if ($Skipped.Count) { "`n`n" + ((Tr 'Laissés de côté : {0}.') -f ($Skipped -join ', ')) }
 }
 
-# Windows LAPS's Get-LapsADPassword comes with Windows 11 22H2, Windows 10 and Server 2019 since April 2023. Without it,
-# only legacy LAPS passwords can be read.
+# Windows LAPS's command comes with Windows since April 2023. Without it, only legacy LAPS passwords can be read.
 $hasLapsCommand = [bool](Get-Command Get-LapsADPassword -ErrorAction SilentlyContinue)
 
 function Get-LapsPassword([string]$DistinguishedName, [string]$Server) {
-    # The computer's local administrator password: Kind (Windows LAPS or LAPS hérité, $null without one), Account,
-    # Password, Expires, and Problem when it can't be shown, all in the run's language (LapsDialog.ps1 compares Kind
-    # and Expires with their Tr text). Windows LAPS first, which decrypts an encrypted password
-    # when the user is allowed to. Then the attributes themselves: legacy LAPS, and which password exists but can't be
-    # read (its expiration can be, its password is confidential).
+    # Kind is $null without a password; Problem says why one can't be shown. Windows LAPS first, which decrypts an
+    # encrypted password when the user is allowed to, then the attributes: legacy LAPS, and which password exists but
+    # can't be read (its expiration can be).
     $windowsError = $null
     if ($hasLapsCommand) {
         try {
-            # Nothing for a computer without a Windows LAPS password: then the attributes below.
             $laps = Get-LapsADPassword -Identity $DistinguishedName -Domain $Server -AsPlainText -ErrorAction Stop | Select-Object -First 1
             if ($laps) {
                 $kind = if ("$($laps.Source)" -like 'Legacy*') { Tr 'LAPS hérité' } else { 'Windows LAPS' }
                 if ($laps.Password) {
-                    # Legacy LAPS doesn't keep the account's name: Get-LapsADPassword gives none for it, so it's named as
-                    # when ms-Mcs-AdmPwd is read below.
+                    # Legacy LAPS doesn't keep the account's name.
                     $account = if (-not $laps.Account -and "$($laps.Source)" -like 'Legacy*') { Tr 'administrateur intégré (ou celui de la GPO LAPS)' } else { $laps.Account }
                     return [pscustomobject]@{ Kind = $kind; Account = $account; Password = $laps.Password; Expires = Format-LapsDate $laps.ExpirationTimestamp; Problem = $null }
                 }
@@ -424,11 +369,10 @@ function Get-LapsPassword([string]$DistinguishedName, [string]$Server) {
 
     # Every attribute rather than the LAPS ones by name: a name the schema doesn't have (legacy LAPS never installed)
     # would fail the whole query.
-    # Only the attributes that have a value come back: the others read as none, strict mode or not.
     $computer = Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop |
         Select-Object 'ms-Mcs-AdmPwd', 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'
     if ($computer.'ms-Mcs-AdmPwd') {
-        # Legacy LAPS doesn't keep the account's name: it's the built-in one unless a GPO names another.
+        # The built-in account unless a GPO names another.
         return [pscustomobject]@{ Kind = (Tr 'LAPS hérité'); Account = (Tr 'administrateur intégré (ou celui de la GPO LAPS)'); Password = $computer.'ms-Mcs-AdmPwd'; Expires = Format-LapsDate $computer.'ms-Mcs-AdmPwdExpirationTime'; Problem = $null }
     }
     $windowsExpires = Format-LapsDate $computer.'msLAPS-PasswordExpirationTime'
@@ -442,13 +386,12 @@ function Get-LapsPassword([string]$DistinguishedName, [string]$Server) {
     if ($legacyExpires) {
         return [pscustomobject]@{ Kind = (Tr 'LAPS hérité'); Account = $null; Password = $null; Expires = $legacyExpires; Problem = (Tr 'non lisible (droits insuffisants)') }
     }
-    # Neither expiration is set, so there's no password (Get-LapsADPassword may have failed only for that).
+    # No expiration, so no password: Get-LapsADPassword may have failed only for that.
     [pscustomobject]@{ Kind = $null; Account = $null; Password = $null; Expires = $null; Problem = $null }
 }
 
 function Update-MenuItem {
-    # Follows the selection (and the rows' state) rather than the menu opening, so the items are already right
-    # when it opens. Activer / Désactiver are greyed out when every selected computer is already in that state.
+    # Follows the selection rather than the menu opening, so the items are already right when it opens.
     $selected = Get-SelectedComputer
     $count = $selected.Count
     $hasSelection = $count -gt 0
@@ -478,12 +421,10 @@ function Update-MenuItem {
     $menuCShare.IsEnabled = $single
     foreach ($item in $menuShadow, $menuPwsh, $menuServices, $menuEvents, $menuGpupdate, $menuRestart, $menuRestartCancel) { $item.IsEnabled = $single }
     foreach ($item in $menuCopy, $menuCopyOneLine, $menuCopyRows) { $item.IsEnabled = $hasSelection }
-    # A submenu is enabled while one of its items is.
     foreach ($group in $menuGroups) {
         $group.IsEnabled = [bool]@($group.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.IsEnabled }).Count
     }
-    # The action bar offers the same. Its Désactiver button becomes Activer when every selected computer is disabled
-    # (with some of each, Activer is in the right-click menu).
+    # Désactiver becomes Activer when every selected computer is disabled.
     $actRdp.IsEnabled = $single
     $actRemoteMore.IsEnabled = $single
     $actCompMgmt.IsEnabled = $single
@@ -512,18 +453,12 @@ function Update-MenuItem {
     }
 }
 
-# The fake AD's computers don't exist on the network: it provides its own Test-Connection and Resolve-DnsName, which
-# the online check loads in each of its parallel runspaces, and the commands the other remote tools use.
+# The fake AD brings its own Test-Connection and Resolve-DnsName, loaded in each parallel runspace.
 $fakeADModule = if ($useFakeAD) { "$PSScriptRoot\FakeAD\FakeAD.psm1" }
 
-# Vérifier en ligne: ping first; many networks block it, so an open file sharing (445) or Remote Desktop (3389) port also
-# counts. The two ports are tried together, only when the ping gets no answer: the same connections as one after the
-# other, but a computer that's off takes 2 s instead of 3. In parallel with a short timeout, 48 computers at a time (it
-# only waits on the network: 96 computers that are off take 4.5 s rather than 12 at 16, for about 50 MB more), in the
-# background: each computer's answer comes out as soon as it's known
-# (Id, How it answered or $null, and the address its name resolves to, IPv4 when it has one, even when it's offline: a
-# name that still points to an old address is worth seeing; '' when the DNS doesn't know the name, said by the window,
-# which has the language).
+# Many networks block ping, so an open file sharing (445) or Remote Desktop (3389) port also counts. 48 at a time: 96
+# computers that are off take 4.5 s rather than 12 at 16, for about 50 MB more. The address is given even when the
+# computer is offline: a name that still points to an old address is worth seeing.
 $onlineCheckScript = {
     param($Computers, [string]$FakeModule)
     $Computers | ForEach-Object -ThrottleLimit 48 -Parallel {
@@ -539,7 +474,7 @@ $onlineCheckScript = {
             $how = 'ping'
         }
         else {
-            # Both ports at once, the first that accepts a connection within 1 s. The fake AD answers for its computers.
+            # The first that accepts a connection within 1 s. The fake AD answers for its computers.
             $hostName = $_.HostName
             $port = $null
             if (Get-Command Test-ComputerPort -ErrorAction SilentlyContinue) { $port = Test-ComputerPort $hostName 445, 3389 1000 }
@@ -566,14 +501,12 @@ $onlineCheckScript = {
     }
 }.ToString()
 
-# The checks under way: each its PowerShell, the answers read so far, and its rows by Id.
 $onlineChecks = [System.Collections.Generic.List[object]]::new()
 $onlineTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $onlineTimer.Interval = [timespan]::FromMilliseconds(150)
 
 function Start-OnlineCheck($Computers, [switch]$Quiet) {
-    # Shows En ligne if it's hidden, marks the rows as being checked, then checks them in the background. Quiet: no toast
-    # at the end, for a check nobody asked for (Show-SearchResult).
+    # -Quiet: no toast at the end, for a check nobody asked for.
     if (-not $gridColumns.Shown['Online']) {
         $gridColumns.Shown['Online'] = $true
         Update-ColumnVisibility
@@ -602,7 +535,6 @@ function Start-OnlineCheck($Computers, [switch]$Quiet) {
 }
 
 function Update-OnlineCheck {
-    # On each tick: the answers that came, in their rows; then, once a check has ended, its summary in the status bar.
     foreach ($check in @($onlineChecks)) {
         $changed = $false
         while ($check.Read -lt $check.Output.Count) {
@@ -623,7 +555,7 @@ function Update-OnlineCheck {
             $onlineChecks.Remove($check) | Out-Null
             try { $null = $check.Shell.EndInvoke($check.Handle) } catch { Write-Host ((Tr 'Vérifier en ligne : {0}') -f $_) }
             finally { $check.Shell.Dispose() }
-            # A computer the check couldn't answer for (an error) isn't left « … ».
+            # A computer the check couldn't answer for isn't left « … ».
             foreach ($row in $check.Rows.Values) {
                 if ($row.Online -eq '…') {
                     $row.Online = '✖ ' + (Tr 'non vérifié'); $row.OnlineTip = Tr 'La vérification a échoué.'; $row.IsOnline = $false
@@ -632,7 +564,6 @@ function Update-OnlineCheck {
             }
             $online = @($check.Lines | Where-Object { $_.StartsWith('✔') }).Count
             $sorted = @($check.Lines | Where-Object { $_.StartsWith('✖') }) + @($check.Lines | Where-Object { $_.StartsWith('✔') })
-            # Headed by the answer: « Hors ligne » and why, for one; « 2 en ligne sur 4 » and which aren't, for several.
             $offline = @($check.Rows.Values | Where-Object { -not $_.IsOnline } | ForEach-Object ComputerName | Sort-Object)
             $heading, $text = if ($check.Lines.Count -eq 1) {
                 $(if ($online) { Tr 'En ligne' } else { Tr 'Hors ligne' }), $check.Lines[0]
@@ -642,7 +573,7 @@ function Update-OnlineCheck {
             }
             if (-not $check.Quiet) { Show-ActionNotice $heading $text ($sorted -join "`n") }
         }
-        # Each redraw goes through every row: thousands of them get one a second, and one more when the check ends.
+        # Each redraw goes through every row: with thousands, one a second at most.
         if ($changed) { $check.Stale = $true }
         if ($check.Stale -and ($script:results.Rows.Count -lt 1000 -or $check.Drawn.ElapsedMilliseconds -ge 1000 -or -not $onlineChecks.Contains($check))) {
             $check.Stale = $false
@@ -655,10 +586,9 @@ function Update-OnlineCheck {
 $onlineTimer.Add_Tick({ Update-OnlineCheck })
 
 function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments, $Computer) {
-    # Starts the tool without waiting for it. With the fake AD, the computers don't exist: shows the command instead.
-    # $Computer: the row whose HostName is in $Arguments. Its name comes from AD (dNSHostName, which whoever may write
-    # the object sets) and reaches the tool's command line: only what a host name can hold gets there, as for
-    # PowerShell à distance. A space would give the tool another argument (mstsc: a connection file on someone's share).
+    # The host name comes from AD (dNSHostName, which whoever may write the object sets) and reaches the tool's command
+    # line: only what a host name can hold gets there. A space would give the tool another argument (mstsc: a connection
+    # file on someone's share).
     if ($Computer -and "$($Computer.HostName)" -notmatch '^[A-Za-z0-9._-]+\z') {
         Show-ActionReport @((Tr '✖ {0} : {1}') -f $Computer.ComputerName, ((Tr "nom d'ordinateur invalide : '{0}'") -f $Computer.HostName)) -Title $Title
         return
@@ -675,14 +605,13 @@ function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments,
     }
 }
 
-# Actions that can take a while on a remote computer run in their own runspace: the window stays usable, and a timer
-# hands each one's output (or error) to its OnDone script block once it ends, or after its time limit.
+# Each action has its own runspace; a timer gives its output or error to OnDone, or stops it at its time limit.
 $backgroundActions = [System.Collections.Generic.List[object]]::new()
 $backgroundTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $backgroundTimer.Interval = [timespan]::FromMilliseconds(250)
 
 function Start-BackgroundAction([string]$Script, [hashtable]$Parameters, [int]$TimeoutSeconds, [scriptblock]$OnDone, $State) {
-    # The runspace follows the process's execution policy, as the search runspaces do (the main script).
+    # It follows the process's execution policy.
     $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     $shell = [powershell]::Create($sessionState)
     $null = $shell.AddScript($Script).AddParameters($Parameters)
@@ -706,7 +635,6 @@ function Update-BackgroundAction {
             $failure = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f $action.Timeout
         }
         else {
-            # The message, with what its codes say (Add-ErrorKind) for Test-RemoteUnreachable and Get-RemoteFailureReason.
             try {
                 $output = @($action.Shell.EndInvoke($action.Handle))
                 if ($action.Shell.Streams.Error.Count) { $failure = Add-ErrorKind $action.Shell.Streams.Error[0].Exception.Message $action.Shell.Streams.Error[0] }
@@ -724,11 +652,8 @@ function Update-BackgroundAction {
 }
 $backgroundTimer.Add_Tick({ Update-BackgroundAction })
 
-# Forcer les stratégies: Invoke-GPUpdate when the GPMC tools are installed (a task on the computer runs gpupdate /force
-# for the computer and in each user session, at once). Without them, or when it fails (its connection, the remote
-# Task Scheduler's, is often closed by the firewall), Repère's own task, created over CIM, which runs gpupdate for the
-# computer only (RemoteAccess.ps1). Returns the method used and gpupdate's exit code. With the fake AD, Repère's task,
-# on its fake computers.
+# Invoke-GPUpdate when the GPMC tools are installed: it also covers each user session. Without them, or when the
+# firewall closes its connection, Repère's own task over CIM, for the computer only.
 $policyUpdateScript = {
     param([string]$HostName, [string]$FakeModule, [string]$RemoteAccessScript)
     $ErrorActionPreference = 'Stop'
@@ -746,7 +671,7 @@ $policyUpdateScript = {
     try { $code = Invoke-PolicyUpdateTask $HostName }
     catch {
         if (-not $gpmcError) { throw }
-        # Both messages in one, and both errors kept with it, for their codes (Get-ErrorKind).
+        # Both errors kept with the message, for their codes (Get-ErrorKind).
         $failure = [System.Exception]::new("Invoke-GPUpdate : $($gpmcError.Exception.Message.Trim()) | $($_.Exception.Message.Trim())", $_.Exception)
         $failure.Data['Repere.Causes'] = @($gpmcError, $_)
         throw $failure
@@ -755,14 +680,11 @@ $policyUpdateScript = {
 }.ToString()
 
 function Get-RemoteFailureReason($Failure) {
-    # Why a remote action failed. « Injoignable » only for Windows' transport errors: Repère's own messages name WinRM
-    # and Repere-WinRM too, about a computer that was reached. By the error's codes (Get-ErrorKind: the background
-    # action's failure carries them, Add-ErrorKind), whatever Windows' language; by Windows' message, in French or
-    # English, only for a failure that came as a text alone.
+    # By the error's codes, whatever Windows' language; by its message only for a failure that came as text. «
+    # Injoignable » only for transport errors: Repère's own messages name WinRM too, about a computer that was reached.
     $kinds = @(Get-ErrorKind $Failure)
     if ($kinds -contains 'AccessDenied') { return Tr "accès refusé (il faut être administrateur de l'ordinateur)" }
-    # A computer that answered, but not the one the name stands for (a stale DNS record): not « injoignable », and no
-    # firewall to look at.
+    # A stale DNS record: the computer that answered isn't the one asked for.
     if ($kinds -contains 'WrongPrincipal') { return (Tr 'un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée ({0})') -f $Failure }
     if ($kinds -contains 'RpcUnavailable' -or $kinds -contains 'WinRMUnreachable') { return (Tr 'ordinateur injoignable ({0})') -f $Failure }
     if ($kinds.Count) { return "$Failure" }
@@ -774,14 +696,9 @@ function Get-RemoteFailureReason($Failure) {
 }
 
 function Test-RemoteUnreachable($Failure) {
-    # Whether a remote action failed only because the computer didn't answer (off, or behind a firewall): Windows' « RPC
-    # server unavailable », or no answer in time. That's said in a toast, as Vérifier en ligne says it; a refusal or
-    # another error stays a report, with Windows' message. By the error's codes first (Get-ErrorKind), as
-    # Get-RemoteFailureReason; then by the text: Repère's own « pas de réponse », and Windows' message for a failure
-    # that came as a text alone.
+    # Off, or behind a firewall: said in a toast rather than a report.
     $kinds = @(Get-ErrorKind $Failure)
-    # Not when WinRM reached another computer than the name stands for (WrongPrincipal): DCOM failing beside it doesn't make
-    # that a computer that's off or behind a firewall.
+    # DCOM failing beside it doesn't make that a computer that's off.
     if ($kinds.Count) { return $kinds -notcontains 'AccessDenied' -and $kinds -notcontains 'WrongPrincipal' -and $kinds -contains 'RpcUnavailable' }
     $timedOut = [regex]::Escape((Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)')).Replace('\{0}', '\d+')
     $Failure -notmatch 'Accès refusé|Access is denied|0x80070005' -and
@@ -789,24 +706,18 @@ function Test-RemoteUnreachable($Failure) {
 }
 
 function Show-UnreachableNotice([string]$Title, [string]$Name, [string]$Reason, [string]$Details, [switch]$Persist) {
-    # « ✖ ORD-05 : hors ligne (…) » in a toast, with the action's name as its heading: nothing to choose or to close, as
-    # for a computer with no BitLocker key. Details (Windows' messages) in its tooltip. Persist: it stays until closed.
     Show-ActionNotice $Title ((Tr '✖ {0} : {1}') -f $Name, $Reason) $Details -Persist:$Persist
 }
 
-# The computers whose policies are being updated, so a second click doesn't run gpupdate there again.
 $script:PolicyUpdates = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 function Start-PolicyUpdate($Computer) {
-    # gpupdate can take up to 2 minutes: « ORD-05 : en cours… » stays in the bar at the bottom from the click, then
-    # turns into the outcome, in a word, with the rest in its tooltip. A failure stays until it's closed, since the
-    # technician may have moved on meanwhile.
+    # A failure stays until it's closed: the technician may have moved on during the 2 minutes.
     $title = Tr 'Forcer les stratégies'
     $running = (Tr '{0} : en cours…') -f $Computer.ComputerName
     $waitTip = Tr "gpupdate peut prendre jusqu'à 2 minutes."
     Show-ActionNotice $title $running $waitTip -Persist
     if (-not $script:PolicyUpdates.Add($Computer.HostName)) { return }
-    # Up to 2 minutes for gpupdate, after the connections tried before it.
     Start-BackgroundAction $policyUpdateScript @{ HostName = $Computer.HostName; FakeModule = $fakeADModule; RemoteAccessScript = $script:RemoteAccessScript } 300 {
         param($output, $failure, $computer)
         $null = $script:PolicyUpdates.Remove($computer.HostName)
@@ -824,7 +735,7 @@ function Start-PolicyUpdate($Computer) {
         if ($result.Method -eq 'Invoke-GPUpdate') {
             Show-ActionNotice $title ((Tr '✔ {0} : mise à jour lancée') -f $name) (Tr "Pour l'ordinateur et chaque session ouverte.")
         }
-        # Repère's task: the sessions of logged-on users weren't refreshed.
+        # The sessions of logged-on users weren't refreshed.
         elseif ($result.ExitCode -eq 0) {
             Show-ActionNotice $title ((Tr "✔ {0} : stratégies de l'ordinateur à jour") -f $name) (Tr 'Les sessions des utilisateurs les recevront à leur prochaine mise à jour.')
         }
@@ -834,20 +745,16 @@ function Start-PolicyUpdate($Computer) {
     } $Computer
 }
 
-# PowerShell à distance and Caractéristiques: the computers where Repère turned WinRM on, each with what uses it there
-# (Holders: the terminals open to it, and the Caractéristiques windows, done once they've exited or closed), when the
-# computer puts WinRM back on its own (Until), and the title its report has (Title). Once the last one is done, Repère
-# puts it back.
+# The computers where Repère turned WinRM on. Holders: the terminals and Caractéristiques windows that use it; once the
+# last one is done, Repère puts WinRM back. Until: when the computer does it on its own.
 $script:WinRMLeases = @{}
-# The computers where Repère is putting WinRM back, each with what was asked for there meanwhile: the computer whose
-# terminal (Terminal) or whose Caractéristiques (Specs) was asked for, $null when none was. Each is asked again once
-# WinRM is back as it was, rather than opened on a WinRM about to go.
+# The computers where WinRM is being put back, each with what was asked for meanwhile, done after rather than on a WinRM
+# about to go.
 $script:WinRMRestoring = @{}
 $winrmTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $winrmTimer.Interval = [timespan]::FromSeconds(2)
 
-# Whether the computer answers on WinRM's port, or else on DCOM's (RPC, 135), through which Repère can turn WinRM on;
-# when neither does, whether it answers ping (Ping: it's on, and a firewall may only be slow or strict), or not (None).
+# DCOM (135) is how Repère can turn WinRM on. Ping: the computer is on, but a firewall may be slow or strict.
 $winrmCheckScript = {
     param([string]$HostName, [string]$FakeModule, [string]$RemoteAccessScript)
     if ($FakeModule) { Import-Module $FakeModule }
@@ -866,7 +773,6 @@ $winrmEnableScript = {
     [pscustomobject]@{ Until = Enable-TemporaryWinRM $HostName (Get-LocalAddress) $Hours }
 }.ToString()
 
-# Whether WinRM answers this account now: its port, then WinRM itself.
 $winrmAnswerScript = {
     param([string]$HostName, [string]$FakeModule, [string]$RemoteAccessScript)
     if ($FakeModule) { Import-Module $FakeModule }
@@ -883,15 +789,12 @@ $winrmRestoreScript = {
 }.ToString()
 
 function Start-RemotePowerShell($Computer) {
-    # A new PowerShell window (the one Repère runs in), already in a session on the computer. When WinRM doesn't
-    # answer there, Repère offers to turn it on for the session. Its name comes from AD and goes into that window's
-    # command line: only what a host name can hold gets there.
+    # The host name comes from AD and goes into the new window's command line: only what a host name can hold gets
+    # there.
     if ($Computer.HostName -notmatch '^[A-Za-z0-9._-]+\z') {
         Show-ActionReport @((Tr '✖ {0} : {1}') -f $Computer.ComputerName, ((Tr "nom d'ordinateur invalide : '{0}'") -f $Computer.HostName)) -Title (Tr 'PowerShell à distance')
         return
     }
-    # WinRM being put back there (its last terminal just closed): asked again once that's done (Update-WinRMLease),
-    # when it may be turned on again, rather than opened on a WinRM about to go.
     if ($script:WinRMRestoring.ContainsKey($Computer.HostName)) {
         $script:WinRMRestoring[$Computer.HostName].Terminal = $Computer
         Show-ActionNotice (Tr 'PowerShell à distance') ((Tr '{0} : WinRM est en train d''être remis comme avant. PowerShell à distance reprend ensuite.') -f $Computer.ComputerName)
@@ -911,8 +814,7 @@ function Start-RemotePowerShell($Computer) {
         elseif ($failure) { Show-ActionReport @((Tr '✖ {0} : {1}') -f $computer.ComputerName, $failure) -Title $title }
         elseif ($answer -eq 'WinRM') { Open-RemoteTerminal $computer }
         elseif ($answer -eq 'Ping') {
-            # On, but neither port answered in time: a firewall, or a slow network. Turning WinRM on goes through DCOM,
-            # so it may fail too; that failure is then reported.
+            # Turning WinRM on goes through DCOM, so it may fail too.
             $message = Tr "Ni WinRM ni DCOM n'ont répondu : un pare-feu les bloque peut-être. Repère peut essayer d'activer WinRM pour cette session. Il est remis comme avant à la fermeture du terminal."
             Request-TemporaryWinRM $computer $title $message 'terminal' $hours 'Terminal' -Heading ((Tr '{0} répond au ping, mais pas à Repère') -f $computer.ComputerName)
         }
@@ -924,12 +826,8 @@ function Start-RemotePowerShell($Computer) {
 }
 
 function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [string]$Icon, [int]$Hours, [string]$OpenWith, [string]$AltText, [string]$Heading, [string]$SccmWhy) {
-    # Asks to turn WinRM on for a while, then turns it on in the background and opens what needed it (OpenWith: Terminal,
-    # or Specs, the Caractéristiques window). AltText: a way to go on without it, which opens the same over DCOM.
-    # Heading: « WinRM n'est pas activé sur ORD-04 » unless it's said otherwise (a computer that only answers ping).
-    # SccmWhy: Caractéristiques with a site in Paramètres › SCCM, a third way, Lire depuis SCCM, which doesn't reach
-    # the computer at all: its window opens on SCCM's inventory, under a banner that says why after its name (« n'a pas
-    # été lu : WinRM n'y est pas activé »); the heading says it when SCCM has nothing either.
+    # $OpenWith: Terminal or Specs. $AltText: go on without WinRM, over DCOM. $SccmWhy: also offer Lire depuis SCCM,
+    # whose banner says why the computer wasn't read.
     if (-not $Heading) { $Heading = (Tr "WinRM n'est pas activé sur {0}") -f $Computer.ComputerName }
     $state = @{ Computer = $Computer; Hours = $Hours; Title = $Title; OpenWith = $OpenWith; SccmWhy = $SccmWhy; SccmFailure = $Heading }
     $sccm = @{}
@@ -940,8 +838,6 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
     Show-Dialog -Title $Title -Heading $Heading -Message $Message -Icon $Icon -Tone 'warn' @sccm `
         -OkText (Tr 'Activer WinRM') -AltText $AltText -State $state -OnAlt { param($state) Open-WinRMClient $state.Computer $state.OpenWith -Dcom } -OnOk {
         param($state)
-        # Turning it on takes up to a minute: « ORD-05 : activation de WinRM… » stays in the bar at the bottom, and the
-        # pointer says something runs, until the terminal or the window opens, or the failure is said.
         Show-ActionNotice $state.Title ((Tr '{0} : activation de WinRM…') -f $state.Computer.ComputerName) (Tr "Repère active WinRM, puis attend qu'il réponde : jusqu'à une minute.") -Persist -Owner 'WinRM'
         if ($script:WinRMEnabling.Add($state.Computer.HostName)) { Enter-BusyWindow $script:win }
         $parameters = @{ HostName = $state.Computer.HostName; Hours = $state.Hours; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
@@ -954,9 +850,8 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
                 Open-WinRMClient $computer $state.OpenWith
                 return
             }
-            # A step can fail once WinRM is on already (#316: « The CancellationTokenSource has been disposed », from
-            # PowerShell, after the task had turned it on), and a second click then worked. So WinRM is asked first:
-            # when it answers, Repère goes on, as that click would; otherwise it says why turning it on failed.
+            # A step can fail once WinRM is on already (#316), and a second click then worked. So WinRM is asked first:
+            # when it answers, Repère goes on.
             $state.Failure = $failure
             $parameters = @{ HostName = $computer.HostName; FakeModule = $script:fakeADModule; RemoteAccessScript = $script:RemoteAccessScript }
             Start-BackgroundAction $script:winrmAnswerScript $parameters 30 {
@@ -968,7 +863,7 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
                     return
                 }
                 Write-Host ((Tr 'Activer WinRM ({0}) : {1}, mais WinRM répond.') -f $computer.HostName, $state.Failure)
-                # When the computer puts it back on its own isn't known: the task that does it says so, not the failure.
+                # When the computer puts it back on its own isn't known.
                 Add-WinRMLease $computer $null $state.Title
                 Open-WinRMClient $computer $state.OpenWith
             } $state
@@ -976,36 +871,27 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
     }
 }
 
-# The computers where WinRM is being turned on, each one more thing the main window's pointer waits on
-# (Enter-BusyWindow), and its notice until the last one is done.
 $script:WinRMEnabling = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 function Complete-WinRMEnable($Computer) {
-    # Turning WinRM on is over there: one thing less for the pointer, and its notice goes once no other computer is left.
     if ($script:WinRMEnabling.Remove($Computer.HostName)) { Exit-BusyWindow $script:win }
     if ($script:WinRMEnabling.Count) { return }
     Hide-ActionNotice -Owner 'WinRM'
 }
 
 function Add-WinRMLease($Computer, $Until, [string]$Title) {
-    # WinRM turned on by Repère: put back once what uses it there is done. Turned on twice at once (two clicks before it
-    # answered): one lease, with both.
+    # Two clicks before it answered: one lease.
     if ($script:WinRMLeases.ContainsKey($Computer.HostName)) { return }
     $script:WinRMLeases[$Computer.HostName] = @{ Computer = $Computer; Holders = [System.Collections.Generic.List[object]]::new(); Until = $Until; Title = $Title }
 }
 
 function Open-WinRMClient($Computer, [string]$OpenWith, [switch]$Dcom) {
-    # What Request-TemporaryWinRM asked WinRM for, now that it's on (or without it, over DCOM: -Dcom, Lire par DCOM).
     if ($OpenWith -eq 'Specs') { Open-SpecsWindow $Computer -Protocol $(if ($Dcom) { 'DCOM' } else { '' }) }
     else { Open-RemoteTerminal $Computer }
 }
 
-# Caractéristiques, before its window opens: whether the computer can be read, in a few seconds when it can't. Its name
-# in the DNS, then WinRM's port and DCOM's (RPC, 135) at once, 2 s at most; when one answers, a CIM session through it
-# and one small reading, which says whether this account may read the computer. Returns State: Ready (over WinRM, or
-# over DCOM when WinRM's port answers but WinRM doesn't), NoWinRM (WinRM's port is closed, DCOM reads: Repère can turn
-# WinRM on), Failed with WinRMError and DcomError (Windows' messages; WinRMError $null when its port is closed), Offline
-# with Ping (neither port answers; whether ping does), or NoDns.
+# Whether the computer can be read, in a few seconds when it can't. State: Ready, NoWinRM (DCOM reads: Repère can turn
+# WinRM on), Failed (WinRMError is $null when its port is closed), Offline or NoDns.
 $specsCheckScript = {
     param([string]$HostName, [string]$FakeModule)
     if ($FakeModule) { Import-Module $FakeModule }
@@ -1013,7 +899,6 @@ $specsCheckScript = {
         try { $null = Resolve-DnsName -Name $HostName -QuickTimeout -ErrorAction Stop }
         catch { return [pscustomobject]@{ State = 'NoDns' } }
     }
-    # The fake AD answers for its computers.
     $open = @()
     if (Get-Command Test-ComputerPort -ErrorAction SilentlyContinue) { $open = @(foreach ($port in 5985, 135) { if (Test-ComputerPort $HostName @($port) 2000) { $port } }) }
     else {
@@ -1052,31 +937,22 @@ $specsCheckScript = {
         try { & $read; return [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM' } }
         catch { $winrmError = $_.Exception.Message.Trim(); $winrmCause = $_ }
     }
-    # WinRM's port closed, or WinRM refused: DCOM, as the window would (whether 135 answered in time or not). The
-    # errors themselves too, for their codes (Get-SpecsCheckWarning).
+    # DCOM, as the window would, whether 135 answered in time or not.
     try { & $read -Dcom }
     catch { return [pscustomobject]@{ State = 'Failed'; WinRMError = $winrmError; DcomError = $_.Exception.Message.Trim(); Causes = @($winrmCause, $_) } }
     if ($winrmError) { return [pscustomobject]@{ State = 'Ready'; Protocol = 'DCOM' } }
     [pscustomobject]@{ State = 'NoWinRM' }
 }.ToString()
 
-# The computers whose Caractéristiques are being checked, so a second click doesn't check them again; the toast each
-# one shows, and which is up (Show-SpecsCheckNotice): the bar shows one at a time, so one that ends while another runs
-# puts the other's back rather than leave its own up. The kept toast a check's replaced comes back once none runs
-# (the main script's Restore-ReplacedNotice).
+# The bar shows one toast at a time: when a check ends while another runs, the other's comes back.
 $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $script:SpecsCheckNotices = @{}
 $script:SpecsCheckNoticeShown = @{ HostName = ''; Text = '' }
 
 function Start-SpecsCheck($Computer) {
-    # Caractéristiques: its window opens once the computer answers and can be read. Until then, a toast says Repère is
-    # reaching it (and the pointer that it's working); a computer that's off says so within a few seconds, and one
-    # without WinRM offers to turn it on, as PowerShell à distance does. A window already open comes to the front at
-    # once. With a site in Paramètres › SCCM: off, not in the DNS or too slow, SCCM's inventory instead, by itself
-    # (Start-SpecsSccmFallback); reached but unreadable, or without WinRM, Lire depuis SCCM.
+    # The window opens once the computer answers and can be read. With a site in Paramètres › SCCM, a computer that's
+    # off gets SCCM's inventory instead (Start-SpecsSccmFallback).
     if (Show-OpenSpecsWindow $Computer) { return }
-    # WinRM being put back there (the window that used it just closed): checked again once that's done
-    # (Update-WinRMLease), as PowerShell à distance is, rather than read over a WinRM about to go.
     if ($script:WinRMRestoring.ContainsKey($Computer.HostName)) {
         $script:WinRMRestoring[$Computer.HostName].Specs = $Computer
         Show-ActionNotice (Tr 'Caractéristiques') ((Tr '{0} : WinRM est en train d''être remis comme avant. Caractéristiques reprend ensuite.') -f $Computer.ComputerName)
@@ -1088,9 +964,8 @@ function Start-SpecsCheck($Computer) {
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
         Exit-SpecsCheck $computer.HostName
-        # WinRM began being put back there while the check ran (its window, which held it, closed just before): what
-        # the check found may be gone already, and a window opened now would hold no lease. Checked again once that's
-        # done, as above.
+        # WinRM began being put back while the check ran: what it found may be gone, and a window opened now would hold
+        # no lease.
         if ($script:WinRMRestoring.ContainsKey($computer.HostName)) {
             $script:WinRMRestoring[$computer.HostName].Specs = $computer
             Show-ActionNotice (Tr 'Caractéristiques') ((Tr '{0} : WinRM est en train d''être remis comme avant. Caractéristiques reprend ensuite.') -f $computer.ComputerName)
@@ -1099,10 +974,8 @@ function Start-SpecsCheck($Computer) {
         $title = Tr 'Caractéristiques'
         $answer = if (-not $failure) { @($output)[-1] }
         $name = $computer.ComputerName
-        # Why it can't be read. Off, or not in the DNS: a toast, which takes the place of « Connexion à… », as
-        # Vérifier en ligne says it. Otherwise a warning rather than a failure report (nothing went wrong in Repère): a
-        # heading, one short line, and Windows' own messages, when there are some, in a box that can be copied. Notice
-        # and Details are read by key: some warnings have none, and strict mode refuses a missing key read as a property.
+        # Off, or not in the DNS: a toast. Otherwise a warning with Windows' own messages. Notice and Details are read
+        # by key: strict mode refuses a missing key read as a property.
         $warning = Get-SpecsCheckWarning $name $answer $failure
         $sccm = if ($warning) { Read-SccmSetting }
         if ($warning -and $warning['Notice']) {
@@ -1116,8 +989,8 @@ function Start-SpecsCheck($Computer) {
                 Title = $title; Heading = $warning.Heading; Message = $warning.Message; Icon = $warning.Icon; Tone = 'warn'
                 Details = $details; DetailsLabel = $(if ($details) { Tr 'Message de Windows' })
             }
-            # Reached, but it can't be read: SCCM's inventory is offered, not opened by itself, as the computer may
-            # well be read once the problem is fixed.
+            # SCCM's inventory is offered, not opened by itself: the computer may well be read once the problem is
+            # fixed.
             if ($sccm) {
                 $dialog.OkText = Tr 'Lire depuis SCCM'
                 $dialog.State = @{ Computer = $computer; Why = Get-SpecsCheckWhy $answer $failure; Failure = (Tr '{0} : {1}') -f $warning.Heading, $warning.Message }
@@ -1127,17 +1000,14 @@ function Start-SpecsCheck($Computer) {
             return
         }
         if ($answer.State -eq 'Ready') {
-            # Over the protocol the check read it with: WinRM that refused isn't tried again first.
+            # WinRM that refused isn't tried again first.
             Open-SpecsWindow $computer -Protocol $answer.Protocol
             return
         }
         $hours = 4
-        # With a site in Paramètres › SCCM, its inventory too (Lire depuis SCCM): $why, how its banner says why the
-        # computer wasn't read.
         $site = Read-SccmSetting
         if ($answer.State -eq 'Offline') {
-            # It answers ping, but neither port answered in time: a firewall, or a slow network. Turning WinRM on goes
-            # through DCOM, as Lire par DCOM does, so either may fail too; that failure is then reported.
+            # Turning WinRM on goes through DCOM, as Lire par DCOM does: either may fail too.
             $message = Tr "Ni WinRM ni DCOM n'ont répondu : un pare-feu les bloque peut-être. Repère peut essayer d'activer WinRM pour cette lecture, ou de lire par DCOM. WinRM est remis comme avant à la fermeture de la fenêtre."
             $why = if ($site) { Tr 'répond au ping, mais pas à Repère' }
             Request-TemporaryWinRM $computer $title $message 'cpu' $hours 'Specs' (Tr 'Lire par DCOM') -Heading ((Tr '{0} répond au ping, mais pas à Repère') -f $name) -SccmWhy $why
@@ -1150,19 +1020,14 @@ function Start-SpecsCheck($Computer) {
 }
 
 function Show-SpecsCheckNotice([string]$HostName, [string]$Text, [switch]$Quiet) {
-    # The toast of a check under way, kept up until it ends (Exit-SpecsCheck). What the bar shows is noted too: a
-    # notice shown since, by anything, isn't this one's. Another action's kept toast it replaces comes back after.
-    # Quiet: back in the bar, already read.
+    # What the bar shows is noted: a notice shown since, by anything, isn't this one's.
     Show-ActionNotice (Tr 'Caractéristiques') $Text -Persist -Check -Quiet:$Quiet
     $script:SpecsCheckNotices[$HostName] = $Text
     $script:SpecsCheckNoticeShown = @{ HostName = $HostName; Text = $script:toastText.Text }
 }
 
 function Exit-SpecsCheck([string]$HostName) {
-    # A check of Caractéristiques, or its read of SCCM, that ended: the computer can be clicked again, and the pointer
-    # waits on one thing less (Exit-BusyWindow). The toast goes only while it still says a check's: another's shown
-    # since (enabling WinRM) stays; once none runs, the kept toast a check replaced comes back (Hide-ActionNotice).
-    # While another check runs, a toast still saying this one's gives way to the other's.
+    # The toast goes only while it still says a check's: another action's stays.
     if ($script:SpecsChecks.Remove($HostName)) { Exit-BusyWindow $script:win }
     $script:SpecsCheckNotices.Remove($HostName)
     $shown = $script:SpecsCheckNoticeShown
@@ -1176,7 +1041,7 @@ function Exit-SpecsCheck([string]$HostName) {
 }
 
 function Show-RunningSpecsCheckNotice {
-    # The toast of a check still under way, back in the bar; $false when none runs.
+    # $false when none runs.
     $other = @($script:SpecsCheckNotices.Keys | Where-Object { $script:SpecsChecks.Contains($_) }) | Select-Object -First 1
     if (-not $other) { return $false }
     $null = Show-SpecsCheckNotice $other $script:SpecsCheckNotices[$other] -Quiet
@@ -1184,24 +1049,17 @@ function Show-RunningSpecsCheckNotice {
 }
 
 function Show-KeptNotice {
-    # What's still kept, back in the bar once what was over it is gone: a check under way's toast, or once none runs,
-    # the kept toast a check replaced. $false when there's none.
+    # $false when there's none.
     if (Show-RunningSpecsCheckNotice) { return $true }
     if ($script:SpecsChecks.Count) { return $false }
     Restore-ReplacedNotice
 }
 
-# A notice shown over a check's toast (how another check ended, say) fades after its few seconds: the check's comes
-# back, or the toast it replaced, rather than an empty bar. After the main script's tick, which hides the notice; kept
-# notices don't tick. (× on a kept one: the main script's Close-ActionNotice.)
+# A notice shown over a check's toast fades: the check's comes back rather than an empty bar.
 $script:noticeTimer.Add_Tick({ $null = Show-KeptNotice })
 
 function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why, [string]$Short) {
-    # Caractéristiques of a computer that's off, not in the DNS or too slow ($Notice, the toast that says it): SCCM's
-    # inventory, read before the window opens, so that a computer SCCM has no record of only gets the toast, which
-    # then says so too, after $Short when it has one (« hors ligne », without the details). The toast says the inventory is being read, and the pointer that something runs, until then;
-    # a second click meanwhile doesn't read it again. No SID: the results don't read it, and Select-SccmDevice does
-    # without.
+    # SCCM's inventory is read before the window opens, so that a computer SCCM has no record of only gets the toast.
     if ($script:SpecsChecks.Add($Computer.HostName)) { Enter-BusyWindow $script:win }
     Show-SpecsCheckNotice $Computer.HostName ((Tr '{0} : lecture de son inventaire SCCM…') -f $Computer.ComputerName)
     $lead = if ($Short) { $Short } else { $Notice }
@@ -1211,26 +1069,24 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
             -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Sccm -Context $context -OnDone {
             param($context, $read, $problem)
             $computer = $context.Computer
-            # First: whatever fails below, the computer isn't left blocked, nor the toast and the pointer up.
+            # First: whatever fails below, the computer isn't left blocked.
             Exit-SpecsCheck $computer.HostName
             Start-SccmStopSweep
             try {
                 if (-not $problem -and $read -and $read.Inventory) {
-                    # How long it took, for the window's status.
                     $read.Seconds = $context.Watch.Elapsed.TotalSeconds
                     Open-SpecsWindow $computer -SccmRead $read -Why $context.Why -Failure ($context.Notice -replace '^✖\s*')
                     return
                 }
                 $answer = if ($problem -or -not $read) { 'NotChecked' } else { [string]$read.Answer }
                 $reason = if ($problem) { ConvertTo-FrenchError $problem } elseif ($read -and $read.Reason) { [string]$read.Reason } else { Tr "sa réponse n'est pas lisible" }
-                # A record without an inventory has nothing to show, as one SCCM doesn't have: its reason says which.
                 $sccm = if ($answer -eq 'NotFound') { Tr 'introuvable dans SCCM (avec vos accès)' }
                         elseif ($answer -eq 'NoInventory') { $reason }
                         else { (Tr 'SCCM non vérifié : {0}') -f $reason }
                 Show-ActionNotice (Tr 'Caractéristiques') "$($context.Lead) · $sccm"
             }
             catch {
-                # Said in the toast, and logged as Complete-BackgroundRead would: not thrown, so the toast stays.
+                # Logged, not thrown, so the toast stays.
                 $sccm = (Tr 'Erreur inattendue : {0}') -f $_.Exception.Message
                 Show-ActionNotice (Tr 'Caractéristiques') "$($context.Lead) · $sccm"
                 Write-Host ((Tr '{0} : {1}') -f (Tr 'Caractéristiques'), $_)
@@ -1238,9 +1094,7 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
         }
     }
     catch {
-        # Not started: the computer can be clicked again, and the toast says what it would have without SCCM, and why.
-        # Logged, not thrown: Start-SpecsCheck's OnDone has no catch, and the Dispatcher's handler would put the raw
-        # error in the toast's place.
+        # Logged, not thrown: the Dispatcher's handler would put the raw error in the toast's place.
         Exit-SpecsCheck $Computer.HostName
         $notChecked = (Tr 'SCCM non vérifié : {0}') -f (ConvertTo-FrenchError $_.Exception.Message)
         Show-ActionNotice (Tr 'Caractéristiques') "$lead · $notChecked"
@@ -1249,9 +1103,7 @@ function Start-SpecsSccmFallback($Computer, $Sccm, [string]$Notice, [string]$Why
 }
 
 function Get-SpecsCheckWhy($Answer, [string]$Failure) {
-    # Why the computer wasn't read, as the banner over SCCM's inventory says it after its name: « ORD-06 ne répond
-    # pas. » ($Answer and $Failure: Get-SpecsCheckWarning's). Too slow only for the check's own time limit; access
-    # denied by the errors' codes, or by their text as Get-SpecsCheckWarning reads it.
+    # For the banner over SCCM's inventory, after the computer's name.
     $denied = 'Accès refusé|Access is denied|0x80070005'
     if ($Failure -or -not $Answer) {
         if ($Failure -eq ((Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f 30)) { return Tr "n'a pas répondu à temps" }
@@ -1273,10 +1125,8 @@ function Get-SpecsCheckWhy($Answer, [string]$Failure) {
 }
 
 function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
-    # What Caractéristiques says when the computer can't be read ($Answer from $specsCheckScript, or the background
-    # action's $Failure): Notice, the toast's line, when it's only off, too slow or not in the DNS; otherwise Heading,
-    # Message (one short line), Icon and Details (Windows' messages, or nothing). $null when it can be read, when WinRM
-    # only needs turning on, or when it answers ping only (Repère then offers to turn WinRM on, or to read over DCOM).
+    # Notice: a toast's line. Otherwise Heading, Message, Icon and Details. $null when the computer can be read, or when
+    # Repère can offer to turn WinRM on.
     $cannotRead = (Tr 'Impossible de lire {0}') -f $Name
     if ($Failure -or -not $Answer) {
         $timedOut = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f 30
@@ -1287,15 +1137,12 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
         'NoDns' { return @{ Notice = (Tr "✖ {0} : introuvable (son nom n'est pas dans le DNS)") -f $Name } }
         'Offline' {
             if ($Answer.Ping) { return $null }
-            # Short: before what SCCM says (Start-SpecsSccmFallback), which the details would make too long.
             return @{ Notice = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)'); Short = (Tr '✖ {0} : {1}') -f $Name, (Tr 'hors ligne') }
         }
         'Failed' {
-            # Both messages, WinRM's first: its port closed says so.
             $winrm = if ($Answer.WinRMError) { $Answer.WinRMError } else { Tr 'le port 5985 ne répond pas' }
             $details = ((Tr 'WinRM : {0}') -f $winrm) + "`n" + ((Tr 'DCOM : {0}') -f $Answer.DcomError)
-            # Access denied by the errors' codes (Get-ErrorKind), whatever Windows' language; by their text, in French or
-            # English, only for an answer without its errors.
+            # By the errors' codes, whatever Windows' language; by their text only for an answer without its errors.
             $causes = $Answer.PSObject.Properties['Causes']
             $kinds = @(if ($causes) { Get-ErrorKind $causes.Value })
             $denied = if ($kinds.Count) { $kinds -contains 'AccessDenied' }
@@ -1303,7 +1150,7 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
             if ($denied) {
                 return @{ Heading = $cannotRead; Message = Tr "Accès refusé : il faut être administrateur de l'ordinateur."; Icon = 'lock'; Details = $details }
             }
-            # Another computer answered to the name (WrongPrincipal): a stale DNS record, not a firewall or the rights.
+            # A stale DNS record, not a firewall or the rights.
             if ($kinds -contains 'WrongPrincipal') {
                 return @{ Heading = $cannotRead; Message = Tr 'Un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée.'; Icon = 'info'; Details = $details }
             }
@@ -1315,8 +1162,7 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
 }
 
 function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol) {
-    # The window, once the computer answered, or on SCCM's inventory (Show-SpecsWindow's -SccmRead and -FromSccm); it
-    # keeps WinRM on while it's open when Repère turned it on there. $Protocol: how the check reached it (WinRM, DCOM).
+    # The window keeps WinRM on while it's open, when Repère turned it on there.
     Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm -Protocol $Protocol
     $lease = $script:WinRMLeases[$Computer.HostName]
     $window = $script:SpecsWindows["$($Computer.Domain)|$($Computer.DistinguishedName)"]
@@ -1326,10 +1172,10 @@ function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, 
 }
 
 function Open-RemoteTerminal($Computer) {
-    # With the fake AD, nothing is started: the dialog shows the command, and closing it stands for closing the terminal.
+    # With the fake AD, closing the dialog stands for closing the terminal.
     $title = Tr 'PowerShell à distance'
     $path = (Get-Process -Id $PID).Path
-    # Quoted for PowerShell: one word, whatever it holds (Start-RemotePowerShell only lets a host name's characters by).
+    # Quoted for PowerShell: one word, whatever it holds.
     $arguments = "-NoExit -Command `"Enter-PSSession -ComputerName '$($Computer.HostName.Replace("'", "''"))'`""
     $lease = $script:WinRMLeases[$Computer.HostName]
     $process = $null
@@ -1344,13 +1190,11 @@ function Open-RemoteTerminal($Computer) {
 }
 
 function Test-WinRMHolderDone($Holder) {
-    # A terminal that exited, or a Caractéristiques window that closed (its state, SpecsWindow.ps1).
     if ($Holder -is [System.Diagnostics.Process]) { return $Holder.HasExited }
     [bool]$Holder.Closed
 }
 
 function Update-WinRMLease {
-    # The terminals and windows that closed are let go; WinRM is put back on a computer that has none left.
     foreach ($hostName in @($script:WinRMLeases.Keys)) {
         $lease = $script:WinRMLeases[$hostName]
         foreach ($holder in @($lease.Holders)) { if (Test-WinRMHolderDone $holder) { $null = $lease.Holders.Remove($holder) } }
@@ -1367,7 +1211,6 @@ function Update-WinRMLease {
                     elseif ($lease.Until) { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera vers {2}, ou à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure), $lease.Until.ToString('HH:mm') }
                     else { (Tr "✖ {0} : WinRM pas encore remis comme avant ({1}). L'ordinateur le fera de lui-même, au plus tard à son prochain démarrage.") -f $name, (Get-RemoteFailureReason $failure) }
             Show-ActionReport @($line) -Title $lease.Title
-            # A terminal or Caractéristiques asked for meanwhile: asked again, now that WinRM is as it was.
             if ($waiting -and $waiting.Terminal) { Start-RemotePowerShell $waiting.Terminal }
             if ($waiting -and $waiting.Specs) { Start-SpecsCheck $waiting.Specs }
         } $lease
@@ -1376,7 +1219,7 @@ function Update-WinRMLease {
 }
 $winrmTimer.Add_Tick({ Update-WinRMLease })
 
-# Repère closing: the task that puts WinRM back, started on the computer and left to end there.
+# Started on the computer and left to end there.
 $winrmExitScript = {
     param([string]$HostName, [string]$FakeModule, [string]$RemoteAccessScript)
     $ErrorActionPreference = 'Stop'
@@ -1386,9 +1229,8 @@ $winrmExitScript = {
 }.ToString()
 
 function Get-WinRMExitHost {
-    # As Repère closes, the computers where it puts WinRM back: those where nothing but its own windows uses it (they
-    # close with it), and those where putting it back was under way. Not where a terminal is still open: it goes on
-    # after Repère, and the computer puts WinRM back on its own at its time, or when it starts.
+    # Those where only Repère's own windows use WinRM, or where putting it back was under way. A terminal still open
+    # goes on after Repère: the computer then puts WinRM back on its own.
     $hosts = foreach ($hostName in @($script:WinRMLeases.Keys)) {
         $terminals = @($script:WinRMLeases[$hostName].Holders | Where-Object { $_ -is [System.Diagnostics.Process] -and -not $_.HasExited })
         if (-not $terminals.Count) { $hostName }
@@ -1397,10 +1239,8 @@ function Get-WinRMExitHost {
 }
 
 function Exit-WinRMLease([int]$Seconds = 5) {
-    # Repère closing (the main script's Closing): the task that puts WinRM back is started on each of those computers
-    # (Get-WinRMExitHost), all at once, and isn't waited for. Repère waits at most $Seconds in all for them to have
-    # started it, so that closing doesn't hang on a computer that no longer answers: the one not reached by then puts
-    # WinRM back on its own, at its time or when it starts.
+    # All at once, $Seconds at most in all, so that closing doesn't hang on a computer that no longer answers: it puts
+    # WinRM back on its own later.
     $script:winrmTimer.Stop()
     $hosts = @(Get-WinRMExitHost)
     if (-not $hosts.Count) { return }
@@ -1414,11 +1254,9 @@ function Exit-WinRMLease([int]$Seconds = 5) {
 }
 
 function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Server) {
-    # On a search runspace: the change, one computer at a time, each in its domain. Results, in their order: each one's
-    # Problem ($null when it went well) and how many Children it held. $Server: the DC a Propriétés reads from (its
-    # domain's PDC: Get-UserServer), for its one computer, so the window read again shows the change; when it doesn't
-    # answer, any DC of the domain. Each one's result goes in the change's progress too (Add-WriteProgress, by index),
-    # for when the DC stops answering before the end.
+    # On a search runspace, one computer at a time. $Server: the DC a Propriétés reads from, so the window read again
+    # shows the change; when it doesn't answer, any DC of the domain. Each result also goes in the progress, for when
+    # the DC stops answering before the end.
     $index = 0
     @{ Results = @(foreach ($computer in $Computers) {
         $change = {
@@ -1432,7 +1270,7 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
                     0
                 }
                 'Move' {
-                    # Checked first, as for a deletion: the protection forbids moves too, and is reported, never removed.
+                    # The protection forbids moves too: reported, never removed.
                     $object = Get-ADObject -Server $At -Identity $computer.DistinguishedName -Properties ProtectedFromAccidentalDeletion -ErrorAction Stop
                     if ($object.ProtectedFromAccidentalDeletion) { throw (Tr 'protégé contre la suppression accidentelle, non déplacé') }
                     $null = Move-ADObject -Server $At -Identity $computer.DistinguishedName -TargetPath $Value -ErrorAction Stop
@@ -1458,16 +1296,9 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
 }
 
 function Start-ComputerWrite([string]$Action, $Computers, $Value, [string]$Title, [scriptblock]$Done, [string[]]$Lines, [string[]]$Outcome, [hashtable]$Detail) {
-    # A change to many computers, in the background (Invoke-ComputerWrite): a slow DC doesn't freeze the window, and a
-    # search that ends waits, as for a dialog, before replacing the rows it's changing. Then, on the window's thread,
-    # & $Done $computer $result $Value for each that went well, which updates its row and gives its line of the report.
-    # $Lines: lines the report starts with. $Outcome: the notice's heading when all went well (Show-ActionReport).
-    # $Detail: the computer's Propriétés it was made from, which reads it again and says what it did
-    # (Complete-ComputerDetailChange); made on the DC it reads from.
-    # A DC that doesn't answer within the changes' time limit (Get-WriteTimeout): the computers it said nothing about
-    # may have been changed, which their line says rather than that they failed.
-    # The DC a Propriétés reads from, when known; the first time, looked up on the change's runspace
-    # (Invoke-OnUserServer), so the window doesn't wait for AD to name the PDC.
+    # A search that ends waits before replacing the rows being changed. & $Done $computer $result $Value updates each
+    # row that went well and gives its line of the report. $Detail: the Propriétés it was made from. Past the time
+    # limit, the computers the DC said nothing about may have been changed: their line says so.
     $domain = @($Computers)[0].Domain
     $server = if ($Detail) { Get-KnownUserServer $domain }
     $timeout = Get-WriteTimeout @($Computers).Count
@@ -1490,7 +1321,6 @@ function Start-ComputerWrite([string]$Action, $Computers, $Value, [string]$Title
             -Context @{ Computers = @($Computers); Value = $Value; Title = $Title; Done = $Done; Lines = $Lines; Outcome = $Outcome; Detail = $Detail; Progress = $progress; Timeout = $timeout; Sent = $sent } -OnDone {
             param($write, $read, $problem, $timedOut)
             $script:search.Dialogs--
-            # Through Invoke-OnUserServer: what it looked up kept, and the change's own result.
             if ($write.Sent -and $read) {
                 Merge-DomainCache $write.Sent $read.Cache
                 $read = $read.Result
@@ -1516,8 +1346,6 @@ function Start-ComputerWrite([string]$Action, $Computers, $Value, [string]$Title
 }
 
 function Set-ComputerEnabled($Computers, [bool]$Enabled, [hashtable]$Detail) {
-    # Enables or disables each computer in its domain, then updates its row (Compte column). $Detail: from its
-    # Propriétés (Start-ComputerWrite).
     Start-ComputerWrite $(if ($Enabled) { 'Enable' } else { 'Disable' }) $Computers $Enabled $(if ($Enabled) { Tr 'Activer' } else { Tr 'Désactiver' }) {
         param($computer, $result, $value)
         Set-RowState $computer $value
@@ -1526,8 +1354,7 @@ function Set-ComputerEnabled($Computers, [bool]$Enabled, [hashtable]$Detail) {
 }
 
 function Request-ComputerDisable($Computers, [hashtable]$Detail) {
-    # Désactiver…: the enabled ones, after the guard (never a domain controller nor this computer) and a confirmation,
-    # Annuler the default: reversible, but it cuts the computer off the domain. Over its Propriétés, from there ($Detail).
+    # Annuler is the default: reversible, but it cuts the computer off the domain.
     $owner = if ($Detail) { $Detail.Window }
     Start-ComputerGuard (Tr 'Désactiver') 'ban' @($Computers | Where-Object { $_.IsOn }) -Owner $owner -Context $Detail {
         param($selected, $skipped, $contents, $detail)
@@ -1543,9 +1370,8 @@ function Request-ComputerDisable($Computers, [hashtable]$Detail) {
 }
 
 function Request-ComputerMove($Computers, [hashtable]$Detail) {
-    # Déplacer vers…: one domain at a time, as AD only moves a computer within its own domain. Never a domain controller
-    # (out of Domain Controllers, its policy no longer applies) nor the computer Repère runs on. Over its Propriétés,
-    # from there ($Detail).
+    # AD only moves a computer within its own domain. A domain controller moved out of Domain Controllers would lose its
+    # policy.
     $owner = if ($Detail) { $Detail.Window }
     Start-ComputerGuard (Tr 'Déplacer') 'move' $Computers -Owner $owner -Context $Detail {
         param($selected, $skipped, $contents, $detail)
@@ -1559,8 +1385,6 @@ function Request-ComputerMove($Computers, [hashtable]$Detail) {
 }
 
 function Show-ComputerDescriptionDialog($Computers, [hashtable]$Detail) {
-    # Modifier la description: one computer's, its own text to change, or several at once, replaced by the same. Over
-    # its Propriétés, from there ($Detail).
     $names = @($Computers | ForEach-Object { $_.ComputerName })
     if ($names.Count -eq 1) {
         $heading = (Tr 'Description de {0}') -f $names[0]
@@ -1577,7 +1401,6 @@ function Show-ComputerDescriptionDialog($Computers, [hashtable]$Detail) {
     Show-Dialog -Title (Tr 'Modifier la description') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -MessageName $readAs -Icon 'pencil' -WithTextBox -Text $text -OkText (Tr 'Enregistrer') `
         -Owner $(if ($Detail) { $Detail.Window }) -State @{ Selected = $Computers; Detail = $Detail } -OnOk {
         param($state)
-        # An empty description clears it.
         $description = "$($state.TextBox.Text)".Trim()
         Start-ComputerWrite 'Description' $state.Selected $description (Tr 'Modifier la description') {
             param($computer, $result, $value)
@@ -1587,9 +1410,6 @@ function Show-ComputerDescriptionDialog($Computers, [hashtable]$Detail) {
     }
 }
 
-# Déplacer vers…: each domain's OUs are read and kept by OuTree.ps1 (Start-OuLoad, $ouCache).
-
-# The move dialog's window. Names double as UI Automation ids.
 $moveDialogXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Déplacer vers…" Width="540" Height="580" MinWidth="440" MinHeight="420" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
@@ -1599,8 +1419,7 @@ $moveDialogXaml = @'
       <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
       <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
-    <!-- Like the other dialogs: an icon, what's moved and where from. The heading reads as the whole message for UI
-         Automation (move_message). -->
+    <!-- The heading reads as the whole message for UI Automation. -->
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Border Width="36" Height="36" CornerRadius="8" VerticalAlignment="Top" Margin="0,0,14,0" Background="{DynamicResource R.Selection}" TextElement.Foreground="{DynamicResource R.AccentText}">
@@ -1610,7 +1429,6 @@ $moveDialogXaml = @'
         <TextBlock x:Name="move_message" FontSize="15" FontWeight="{DynamicResource R.FontWeightStrong}" TextWrapping="Wrap"/>
         <TextBlock x:Name="move_from" Style="{StaticResource Txt.Muted}" Margin="0,4,0,0" TextWrapping="Wrap"/>
         <WrapPanel x:Name="move_names" Margin="0,10,0,0" Visibility="Collapsed"/>
-        <!-- Chercher dans une OU, with several domains: the domain whose OUs are shown. -->
         <ComboBox x:Name="move_domain" MinWidth="200" Margin="0,10,0,0" HorizontalAlignment="Left" ItemContainerStyle="{StaticResource Combo.Item}"
                   AutomationProperties.Name="Domaine" Visibility="Collapsed"/>
       </StackPanel>
@@ -1629,8 +1447,7 @@ $moveDialogXaml = @'
                    TextWrapping="Wrap" TextAlignment="Center" Margin="16" Text="Chargement des OU…"/>
       </Grid>
     </Border>
-    <!-- The destination, highlighted once chosen (Set-MoveTarget). It reads as « Destination : domain/OU » for UI
-         Automation. -->
+    <!-- Reads as « Destination : domain/OU » for UI Automation. -->
     <Border x:Name="move_target_box" Grid.Row="3" Margin="0,10,0,0" Padding="12,9" CornerRadius="8" BorderThickness="1"
             Background="{DynamicResource R.Surface}" BorderBrush="{DynamicResource R.Border}">
       <Grid>
@@ -1652,16 +1469,11 @@ $moveDialogXaml = @'
 </Window>
 '@
 
-# The move dialog while it's open: its window and tree, the computers, their domain, their OU when they share one
-# (CurrentDN), the destination chosen (Target), the tree's items by DN, the read of the domain's OUs under way (OuLoad)
-# and the Key of those the tree shows (OuKey, Start-OuLoad).
-# Pick: the same dialog as Chercher dans une OU (Show-OuPicker), for the Recherche avancée: no computers, every OU
-# offered, and the OU searched now as CurrentDN.
+# CurrentDN: the computers' OU when they share one. OuLoad: the read under way. OuKey: which read the tree shows. Pick:
+# the dialog as Chercher dans une OU (Show-OuPicker), with no computers and every OU.
 $move = @{ Current = $null }
 
 function Set-MoveTarget($Dialog, [string]$Text, [string]$ReadAs, [bool]$Chosen) {
-    # The destination strip: the accent's colors once an OU is chosen. It reads as $ReadAs (« Destination :
-    # domain/OU ») for UI Automation.
     $box = $Dialog.FindName('move_target')
     $box.Text = $Text
     [System.Windows.Automation.AutomationProperties]::SetName($box, $ReadAs)
@@ -1675,7 +1487,7 @@ function Set-MoveTarget($Dialog, [string]$Text, [string]$ReadAs, [bool]$Chosen) 
 }
 
 function Get-ParentDN([string]$DistinguishedName) {
-    # CN=ORD-01,OU=Postes,DC=demo,DC=local -> OU=Postes,DC=demo,DC=local. A comma escaped in a name is kept.
+    # A comma escaped in a name is kept.
     $parts = $DistinguishedName -split '(?<!\\),', 2
     if ($parts.Count -gt 1) { $parts[1] } else { '' }
 }
@@ -1685,10 +1497,8 @@ function Test-UnderDN([string]$DistinguishedName, [string]$Root) {
 }
 
 function Get-MoveTarget([string]$Domain, [switch]$All) {
-    # The destinations offered in a domain: its OUs and default computers container, except Domain Controllers (never
-    # a place for a workstation). With -MoveRoots (or the OUs chosen in Paramètres), only those roots and what's under
-    # them, unless -All (Paramètres lists them all to choose from). Each domain has its own: by the DN's domain, as the
-    # DN of an OU of a child domain ends like its parent's.
+    # Never Domain Controllers. With -MoveRoots, only those roots and what's under them, unless -All (Paramètres). Roots
+    # are matched by the DN's domain, as the DN of an OU of a child domain ends like its parent's.
     $info = $script:ouCache[$Domain]
     $hidden = "OU=Domain Controllers,$($info.DomainDN)"
     $domainName = Get-DomainOfDN $info.DomainDN
@@ -1706,9 +1516,7 @@ function Get-MoveTarget([string]$Domain, [switch]$All) {
 }
 
 function Update-OuTree {
-    # Fills the tree with the domain's OUs as last read: each OU under its parent (at the top when its parent isn't
-    # offered), sorted by name, opened down to the computers' current OU, which is marked « (actuel) ». Built again with
-    # OUs read since, it keeps the OUs opened and the one chosen, when they're still there, and the filter.
+    # Built again with OUs read since, it keeps the OUs opened, the one chosen and the filter.
     $state = $script:move.Current
     $shown = [bool]$state.OuKey
     $opened = @(Get-OuOpened $state.Items)
@@ -1733,7 +1541,7 @@ function Update-OuTree {
     $state.Items = $items
     $state.OuKey = $script:ouCache[$state.Domain].Key
     foreach ($dn in $opened) { if ($items[$dn]) { $items[$dn].IsExpanded = $true } }
-    # No current OU (computers from several OUs): nothing to show (a $null key fails, strict mode or not).
+    # Computers from several OUs have no current OU, and a $null key fails.
     $current = if ($state.CurrentDN) { $items[$state.CurrentDN] }
     if ($current) {
         for ($parent = $current.Parent; $parent -is [System.Windows.Controls.TreeViewItem]; $parent = $parent.Parent) { $parent.IsExpanded = $true }
@@ -1747,14 +1555,12 @@ function Update-OuTree {
 }
 
 function Start-MoveOuLoad($State) {
-    # The domain's OUs read for the dialog (Start-OuLoad): read again when the tree already shows them from the last read,
-    # so that an OU made since appears, and one deleted goes. Until a read comes, the tree says why it's empty: still
-    # reading, or why the OUs couldn't be read, a DC that doesn't answer included.
+    # Read again even when the tree already shows the last read, so that an OU made since appears.
     Start-OuLoad $State $State.Domain {
         param($state, $domain, $problem, $changed)
         if (-not [object]::ReferenceEquals($script:move.Current, $state)) { return }
         if ($problem) {
-            # The OUs of the last read stay: a move to one deleted since is refused by AD, which the move says.
+            # The OUs of the last read stay: a move to one deleted since is refused by AD.
             if (-not $state.OuKey) { $state.Status.Text = (Tr 'OU non lues : {0}') -f $problem }
             return
         }
@@ -1763,8 +1569,7 @@ function Start-MoveOuLoad($State) {
 }
 
 function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
-    # Asks where to move the computers (all in one domain), then moves them. $Skipped: those selected that it leaves
-    # alone (Get-ComputerGuard), said under the heading. $Detail: a computer's Propriétés, which it opens over.
+    # $Skipped: those the guard leaves alone, said under the heading.
     $dialog = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $script:moveDialogXaml))
     $dialog.Owner = if ($Detail) { $Detail.Window } else { $script:win }
     $dialog.Icon = $script:windowIcon
@@ -1776,8 +1581,6 @@ function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
         CurrentDN = if ($currentOUs.Count -eq 1) { $currentOUs[0] } else { $null }
     }
     $script:move.Current = $state
-    # The heading, where they come from, and several computers as chips (their OU in the tooltip). The heading reads as
-    # the whole message for UI Automation.
     $heading = $dialog.FindName('move_message')
     if ($Computers.Count -eq 1) {
         $heading.Text = (Tr 'Déplacer {0}') -f $Computers[0].ComputerName
@@ -1805,7 +1608,7 @@ function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
     [System.Windows.Automation.AutomationProperties]::SetName($heading, $readAs)
 
     Initialize-OuDialog $state
-    # While it's open, a search that ends waits before replacing the rows it acts on.
+    # A search that ends waits before replacing the rows it acts on.
     $script:search.Dialogs++
     try { $confirmed = $dialog.ShowDialog() }
     finally {
@@ -1817,8 +1620,7 @@ function Show-MoveDialog($Computers, [string[]]$Skipped, [hashtable]$Detail) {
 }
 
 function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
-    # Chercher dans une OU (the Recherche avancée's Choisir…): the OU where to search, in $Domain or, with several
-    # domains, another chosen in the dialog. Returns the OU chosen (DN, Domain), or nothing.
+    # The Recherche avancée's Choisir…. Returns the OU chosen (DN, Domain), or nothing.
     $dialog = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $script:moveDialogXaml))
     $dialog.Owner = $script:win
     $dialog.Icon = $script:windowIcon
@@ -1838,7 +1640,6 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
     $choose = Tr "Choisissez l'OU où chercher."
     Set-MoveTarget $dialog $choose $choose $false
     if ($script:showDomains) {
-        # Another domain: its OUs, from the last read and read again, or read the first time, and nothing chosen.
         $domains = $dialog.FindName('move_domain')
         foreach ($name in $script:domainList) { $null = $domains.Items.Add($name) }
         $domains.SelectedItem = $Domain
@@ -1867,9 +1668,6 @@ function Show-OuPicker([string]$Domain, [string]$CurrentDN) {
 }
 
 function Initialize-OuDialog($State) {
-    # The OU tree's dialog, to move computers or to choose where to search: the destination follows the OU selected,
-    # the filter box narrows the tree, and the domain's OUs show at once from the last read, if any, and are read
-    # (again) in the background while it shows (Start-MoveOuLoad).
     $State.Tree.Add_SelectedItemChanged({
         $state = $script:move.Current
         $item = $state.Tree.SelectedItem
@@ -1904,7 +1702,7 @@ function Initialize-OuDialog($State) {
         if ($state) { $null = Set-OuFilter $state.Tree.Items "$($state.Dialog.FindName('move_filter').Text)".Trim() }
     }
     $State.Dialog.FindName('move_ok').Add_Click({
-        # Text typed just before (Entrée included) may hide the OU chosen: applied first, the OU is then no longer chosen.
+        # Text typed just before may hide the OU chosen, which is then no longer chosen.
         $state = $script:move.Current
         Sync-OuFilter $state.Dialog.FindName('move_filter')
         if ($state.Target) { $state.Dialog.DialogResult = $true }
@@ -1923,11 +1721,9 @@ function Set-RowLocation($Row, [string]$DistinguishedName) {
 }
 
 function Move-Computer($Computers, [string]$Target, [hashtable]$Detail) {
-    # Moves each computer to the OU, in its domain, then updates its row (Emplacement column). $Detail: from its
-    # Propriétés (Start-ComputerWrite).
     $there = @($Computers | Where-Object { (Get-ParentDN $_.DistinguishedName) -eq $Target } | ForEach-Object { (Tr '✔ {0} (déjà dans cette OU)') -f $_.ComputerName })
     $moving = @($Computers | Where-Object { (Get-ParentDN $_.DistinguishedName) -ne $Target })
-    # « Déplacé » only when one was: all already there, the notice keeps the action's name.
+    # All already there: the notice keeps the action's name.
     Start-ComputerWrite 'Move' $moving $Target (Tr 'Déplacer') {
         param($computer, $result, $value)
         $from = $computer.ShortPath
@@ -1939,15 +1735,12 @@ function Move-Computer($Computers, [string]$Target, [hashtable]$Detail) {
 $actions = @{}
 
 $actions.Ping = {
-    # In the En ligne column, row by row, while the window stays usable (Ctrl+A first checks every row shown).
     $selected = Get-SelectedComputer
     if (-not $selected.Count) { return }
     Start-OnlineCheck $selected
 }
 
 $actions.Specs = {
-    # A window of its own, which reads the computer in the background: the main window stays usable. It opens once the
-    # computer answers.
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
     Start-SpecsCheck $selected[0]
@@ -1960,14 +1753,13 @@ $actions.Rdp = {
 }
 
 $actions.Shadow = {
-    # The person's own session, rather than a new one: one computer at a time.
+    # One computer at a time.
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
     Start-ShadowSession $selected[0] $fakeADModule
 }
 
 $actions.Sessions = {
-    # Who's logged on, for each selected computer: only read, nothing is joined.
     $selected = Get-SelectedComputer
     if (-not $selected.Count) { return }
     Show-ConnectedUser $selected $fakeADModule
@@ -1980,8 +1772,6 @@ $actions.CompMgmt = {
 }
 
 $actions.Pwsh = {
-    # Needs WinRM on the computer, which Repère offers to turn on for the session. An error of Enter-PSSession itself
-    # (access denied) shows in the terminal.
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
     Start-RemotePowerShell $selected[0]
@@ -2006,7 +1796,7 @@ $actions.Gpupdate = {
 }
 
 $actions.Restart = {
-    # One computer at a time: restarting a whole selection by mistake would be costly.
+    # One at a time: restarting a whole selection by mistake would be costly.
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
     Invoke-ComputerRestart $selected[0] $win $windowIcon
@@ -2019,14 +1809,14 @@ $actions.RestartCancel = {
 }
 
 $actions.CShare = {
-    # Needs admin rights on the computer; if they're missing, Explorer shows its own error.
+    # Without admin rights on the computer, Explorer shows its own error.
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
     Start-RemoteTool (Tr 'Ouvrir C$') 'explorer.exe' "\\$($selected[0].HostName)\c$" $selected[0]
 }
 
 $actions.Enable = {
-    # Only the disabled ones; enabling is harmless, so there's no confirmation.
+    # Enabling is harmless, so there's no confirmation.
     $all = Get-SelectedComputer
     $selected = @($all | Where-Object { -not $_.IsOn })
     if (-not $selected.Count) { return }
@@ -2034,9 +1824,7 @@ $actions.Enable = {
 }
 
 $actions.Disable = {
-    # Only the enabled ones (Request-ComputerDisable).
-    # Stored first, as everywhere: @() around the call would make the whole selection one item, which the guard (the
-    # domain controllers, this computer) wouldn't know.
+    # Stored first: @() around the call would make the whole selection one item, which the guard wouldn't know.
     $selected = Get-SelectedComputer
     Request-ComputerDisable $selected
 }
@@ -2048,7 +1836,7 @@ $actions.BitLocker = {
 }
 
 $actions.Laps = {
-    # Only shown, in its own window: nothing is saved or written to AD.
+    # Only shown: nothing is saved or written to AD.
     $selected = Get-SelectedComputer
     if (-not $selected.Count) { return }
     Show-LapsDialog $selected $win $windowIcon
@@ -2061,17 +1849,13 @@ $actions.EditDescription = {
 }
 
 $actions.Properties = {
-    # Propriétés…: what AD knows of one computer, in a window of its own (ComputerDetails.ps1).
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
     Show-ComputerDetail $selected[0] $win $windowIcon
 }
 
 $actions.Remove = {
-    # What goes with them, read with the guard before asking, in the background (two queries per computer): the keys by
-    # their date and ID, and any other object (the label says there's more). Their recovery passwords aren't read
-    # unless Copier les clés is clicked (Start-ComputerKeyCopy): the keys can be copied before they're deleted, and a
-    # confirmation cancelled has read none.
+    # The recovery passwords aren't read unless Copier les clés is clicked: a confirmation cancelled has read none.
     Start-ComputerGuard (Tr "Supprimer de l'AD") 'trash' (Get-SelectedComputer) -WithContents {
         param($selected, $skipped, $contents)
         if (-not $contents) {
@@ -2083,7 +1867,6 @@ $actions.Remove = {
         $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur. Cette action est définitive.") + (Get-ComputerGuardNote $skipped)
         $label = if ($contents.Others) { Tr 'Supprimé avec eux : clés BitLocker (à copier avant au besoin) et autres objets' } else { Tr 'Clés BitLocker supprimées avec lui (à copier avant au besoin)' }
         $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
-        # With keys, the label has Copier les clés by it; without, the details' own label.
         $copyRow = if ($contents.Keys) {
             New-BitLockerCopyRow $label -Context $selected -OnCopy { param($button, $computers) Start-ComputerKeyCopy $button $computers }
         }
@@ -2103,27 +1886,24 @@ $actions.Remove = {
 }
 
 $actions.Groups = {
-    # One computer at a time; viewing only.
     $selected = Get-SelectedComputer
     if ($selected.Count -ne 1) { return }
     Show-GroupsDialog $selected[0] $win $windowIcon
 }
 
-# Many computers into or out of groups at once (SelectionGroups.ps1), from the right-click menu: the action bar has no
-# room for them at the window's narrowest.
+# Only in the right-click menu: the action bar has no room for them at the window's narrowest.
 $actions.GroupsAdd = { Show-SelectionGroupAdd @(ConvertTo-GroupMember (Get-SelectedComputer) 'Computer') }
 $actions.GroupsRemove = { Show-SelectionGroupRemove @(ConvertTo-GroupMember (Get-SelectedComputer) 'Computer') }
 
 $actions.Move = {
-    # Stored first, as for Désactiver: the guard reads the computers one by one.
+    # Stored first, as for Désactiver.
     $selected = Get-SelectedComputer
     Request-ComputerMove $selected
 }
 
 $actions.NextName = {
-    # Prochain nom… (NextName.ps1) on the series of the computer selected: its name, which the window turns into a
-    # format. With none or several, on the last format used. Its domain is the one ticked first, when it's one of those
-    # offered (a row's can be a DC's name); otherwise the page's.
+    # With none or several selected, on the last format used. A row's domain can be a DC's name: the page's is then
+    # used.
     $selected = Get-SelectedComputer
     $name = ''
     $domain = [string]$comboBoxDomain.SelectedItem
@@ -2135,7 +1915,6 @@ $actions.NextName = {
 }
 
 $actions.Copy = {
-    # The names, one per line, to paste into a ticket or another tool.
     $names = @(Get-SelectedComputer | ForEach-Object { $_.ComputerName })
     if (-not $names.Count) { return }
     Set-Clipboard -Value ($names -join [Environment]::NewLine)
@@ -2151,7 +1930,7 @@ $actions.CopyOneLine = {
 }
 
 $actions.CopyRows = {
-    # The rows as Exporter writes them, the columns shown, a tab between them, to paste into Excel or a ticket.
+    # As Exporter writes them, to paste into Excel or a ticket.
     $selected = Get-SelectedComputer
     if (-not $selected.Count) { return }
     Set-Clipboard -Value (Get-RowClipboardText $selected (Get-ComputerExportField $dataGrid.Columns))
@@ -2213,9 +1992,7 @@ $actBitLocker.Add_Click($actions.BitLocker)
 $actLaps.Add_Click($actions.Laps)
 $actCopy.Add_Click($actions.Copy)
 
-# In the results: Ctrl+C copies the names (rather than the grid's cells) and Ctrl+Maj+C the whole rows, F2 changes the
-# description, Suppr asks to remove the computers, as their buttons do, and Alt+Entrée opens Propriétés (as in the
-# Explorer).
+# Rather than the grid's own keys: Ctrl+C would copy its cells.
 $dataGrid.Add_PreviewKeyDown({
     $e = $args[1]
     if (Enter-GridByKey $dataGrid $e) { return }
@@ -2237,14 +2014,13 @@ $dataGrid.Add_PreviewKeyDown({
         & $script:actions.Remove
         $e.Handled = $true
     }
-    # With Alt, WPF says the key as System (only Alt or F10 make one), and which in SystemKey.
+    # With Alt, WPF gives the key as System, and which one in SystemKey.
     elseif ($e.Key -eq 'System' -and $e.SystemKey -eq 'Return') {
         & $script:actions.Properties
         $e.Handled = $true
     }
 })
-# A double-click on a row opens its Propriétés, as Alt+Entrée does, and as one on a user or a group opens theirs (one on
-# a header has no row behind it). Caractéristiques… is in the window, as in the menu.
+# One on a header has no row behind it.
 $dataGrid.Add_MouseDoubleClick({
     param($grid, $e)
     $element = $e.OriginalSource
@@ -2256,11 +2032,9 @@ $dataGrid.Add_MouseDoubleClick({
 })
 $actRemove.Add_Click($actions.Remove)
 
-# The icon buttons' labels, when the whole bar fits beside the selection text with them (room kept for its longest,
-# « 12 ordinateurs sélectionnés », so selecting doesn't make them come and go). Without them, the buttons are square.
-# When even that doesn't fit, Vérifier en ligne, Caractéristiques and Désactiver lose theirs too and become square, their
-# name in their tooltip. The window is never narrower than the bar with every button square and that text: in a wider
-# font than Segoe UI (JetBrains Mono), more than its minimum width says.
+# Labels show when the whole bar fits beside the selection text's longest, so selecting doesn't make them come and go.
+# The window is never narrower than the bar with every button square: a wide font (JetBrains Mono) needs more than its
+# minimum width.
 $actionLabelButtons = @($actEdit, $actMove, $actGroups, $actNextName, $actBitLocker, $actLaps, $actCopy, $actRemove)
 $actionTextButtons = @(
     @{ Button = $actPing; Label = $root.FindName('act_ping_label'); Tip = $actPing.ToolTip }
@@ -2269,7 +2043,7 @@ $actionTextButtons = @(
 )
 $actionLabels = @{ Level = $null; Pending = $false }
 function Set-ActionLabel([int]$Level) {
-    # 2: every button labelled. 1: the icon buttons square. 0: Vérifier en ligne, Caractéristiques and Désactiver too.
+    # 2: every button labelled. 1: the icon buttons square. 0: the others too.
     $Shown = $Level -eq 2
     foreach ($button in $actionLabelButtons) {
         $root.FindName("$($button.Name)_label").Visibility = ConvertTo-Visibility $Shown
@@ -2287,8 +2061,7 @@ function Set-ActionLabel([int]$Level) {
         $button = $text.Button
         $text.Label.Visibility = ConvertTo-Visibility (-not $square)
         if ($square) {
-            # As wide as the icon buttons (Btn.Icon). Its name above what its tooltip said; Désactiver's follows it as it
-            # becomes Activer.
+            # 34: as wide as the icon buttons (Btn.Icon). Désactiver's tooltip follows its label, which becomes Activer.
             $button.Width = 34
             $button.Padding = [System.Windows.Thickness]::new(0)
             if ($text.Tip) { $button.ToolTip = "$($text.Label.Text)`n$($text.Tip)" }
@@ -2312,7 +2085,6 @@ function Update-ActionLabel {
     if (-not $row.ActualWidth) { return }
     $actionLabels.Pending = $false
     $unbounded = [System.Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity)
-    # The selection text's longest, in the font shown, then what it says again.
     $said = $selectionText.Text
     $selectionText.Text = (Tr '{0} ordinateurs sélectionnés') -f 12
     $selectionText.Measure($unbounded)
@@ -2321,7 +2093,6 @@ function Update-ActionLabel {
     Set-ActionLabel 0
     $bar.Measure($unbounded)
     $narrow = $bar.DesiredSize.Width
-    # The most labels that fit.
     $level = 2
     while ($level) {
         Set-ActionLabel $level
@@ -2331,21 +2102,20 @@ function Update-ActionLabel {
     }
     if (-not $level) { Set-ActionLabel 0 }
     $actionLabels.Level = $level
-    # The window's width for the row's: what's around the row stays, the row needs the bar with every button square and
-    # the text (both scaled with the text size, as the row is).
+    # What's around the row stays as wide; the row is scaled with the text size.
     $scale = $script:Appearance.TextScale
     Set-WindowContentWidth $win ([Math]::Ceiling($win.ActualWidth + ($narrow + $textWidth - $row.ActualWidth) * $scale))
 }
 $win.Add_SizeChanged({ Update-ActionLabel })
 $win.Add_ContentRendered({ Update-ActionLabel })
-# Another font or text size (Paramètres) changes the bar's width, not the window's: measured again once it's drawn.
+# Another font or text size changes the bar's width, not the window's: measured again once it's drawn.
 $root.FindName('action_bar').Add_SizeChanged({
     if ($actionLabels.Pending) { return }
     $actionLabels.Pending = $true
     $null = $win.Dispatcher.BeginInvoke([Action]{ Update-ActionLabel }, [System.Windows.Threading.DispatcherPriority]::Background)
 })
 
-# A right click selects the row under the pointer first (unless it's already selected), so the menu acts on it.
+# The menu acts on the row under the pointer.
 $dataGrid.Add_PreviewMouseRightButtonDown({
     param($grid, $e)
     $element = $e.OriginalSource
@@ -2363,6 +2133,5 @@ Update-MenuItem
 $dataGrid.Add_SelectionChanged({ Update-MenuItem })
 Initialize-GridText $dataGrid
 
-# Accès rapide at the top of the right-click menu (QuickAccess.ps1): until the user changes it, four actions often used,
-# so that someone who never pins one still sees what it is.
+# Four actions often used, so that someone who never pins one still sees what it is.
 $null = Initialize-QuickAccess $dataGrid.ContextMenu 'Computers' @('menu_properties', 'menu_specs', 'menu_rdp', 'menu_copy')

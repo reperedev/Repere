@@ -1,19 +1,15 @@
 ﻿# Repère's look: the palettes, the themes (presets and the user's own), the icons, the shared styles and Paramètres'
-# Apparence section (mode and theme, saved in %APPDATA%\Repere\apparence.json). Dot-sourced by the main script.
-#
-# A theme has an accent color and a light and a dark palette. Each preset has its own hand-tuned palettes and an accent
-# for each of them; a theme of one's own starts from the neutral LightGrey and DarkGrey palettes, tinted toward its
-# accent (Tint: Neutre, Teinté or Intense, see Get-SchemePalette).
-#
-# WPF's Fluent theme (Application.ThemeMode) draws the controls left as they are: combo boxes, menus, scroll bars and
-# tooltips. Its styles read its own colors directly, so they can't be recolored: the controls that show the palette or
-# the accent (buttons, toggles, text boxes, list items, the grid) get Repère's own styles instead, from the
-# application's resources, which win over Fluent's and also reach the dialogs and menus.
+# Apparence section (saved in %APPDATA%\Repere\apparence.json). A theme has an accent color and a light and a dark
+# palette. Each preset has its own hand-tuned palettes and an accent for each of them; a theme of one's own starts from
+# the neutral LightGrey and DarkGrey palettes, tinted toward its accent (Get-SchemePalette). WPF's Fluent theme
+# (Application.ThemeMode) draws the controls left as they are: combo boxes, menus, scroll bars and tooltips. Its styles
+# read its own colors directly, so they can't be recolored: the controls that show the palette or the accent get
+# Repère's own styles instead, from the application's resources, which win over Fluent's and also reach the dialogs and
+# menus.
 
-# DarkGrey and LightGrey: neutral, for the themes of one's own. Then each preset's dark and light palettes (<Key>Dark,
-# <Key>Light). Every text color is at least 4.5:1 on Surface, Bg, Control and a selected row, and the status colors on
-# their own backgrounds too (Faint, for placeholders and hints, is 3:1 or more). Hover, press, BorderStrong and RowHover
-# are mixed from the others the way the neutral palettes' are.
+# DarkGrey and LightGrey: neutral, for the themes of one's own. Every text color is at least 4.5:1 on Surface, Bg,
+# Control and a selected row, and the status colors on their own backgrounds too (Faint, for placeholders and hints, is
+# 3:1 or more). Hover, press, BorderStrong and RowHover are mixed from the others the way the neutral palettes' are.
 $script:Palettes = @{
     DarkGrey = [ordered]@{
         Bg = '#121212'; Chrome = '#181818'; Surface = '#1E1E1E'; Input = '#161616'
@@ -223,10 +219,9 @@ $script:Presets = [ordered]@{
 }
 # Presets that were renamed or removed, and the one a saved choice of them now opens on.
 $script:RenamedPresets = @{ Ocean = 'Marine'; Foret = 'Mousse'; Braise = 'Terracotta'; Rose = 'Framboise'; Iris = 'Repere' }
-# The colors a theme of one's own can set in each mode (its Colors.Light and Colors.Dark, by key): every color Repère
-# draws with, and the editor's label for each (Accent's is the same in English), in the groups of its Couleurs table.
-# One left out comes from the quick settings, the accent and the Fond, as in a theme that sets none; one set is used as
-# it is, and those mixed from it follow unless they're set too (Set-ThemeColor, Get-ThemeBrush).
+# The colors a theme of one's own can set in each mode (its Colors.Light and Colors.Dark, by key), in the groups of the
+# editor's Couleurs table. One left out comes from the quick settings, the accent and the Fond; one set is used as it
+# is, and those mixed from it follow unless they're set too (Set-ThemeColor, Get-ThemeBrush).
 $script:ThemeColorGroups = [ordered]@{
     (Tr 'Fenêtre et listes')           = 'Bg', 'Chrome', 'Surface', 'RowHover', 'Selection', 'SelectionHover'
     (Tr 'Texte')                       = 'Text', 'Muted', 'Faint'
@@ -309,26 +304,22 @@ $script:Icons = @{
 }
 
 $script:AppearancePath = Get-SettingPath 'apparence.json'
-# Theme: the mode (Système, Clair or Sombre). Scheme: the theme's key, a preset's or one of CustomThemes' Id (c1, c2…).
-# CustomThemes: the user's own, each an Id, a Name, an Accent (#RRGGBB) and a Tint. Columns: the results grid's columns
-# as the user left them (each a Key, Visible, Width, Unit and Index), $null until they're changed; ComputerPage.ps1
-# checks them. UserColumns and GroupColumns: the same for the Utilisateurs and Groupes pages (UserPage.ps1, GroupPage.ps1);
-# DhcpLeaseColumns and DhcpReservationColumns, for the two grids of the DHCP page (DhcpPage.ps1). DhcpRailWidth: the width of
-# its list of servers, 0 until it's changed. FoldedDhcpServers: the servers folded in it, by DNS name (lower case).
-# FoldedSections: the cards folded in a user's or a group's Propriétés (UserDetails.ps1), by key. HiddenColumnFilters:
-# the pages (Computers, Users, Groups) whose Filtres button is off (ColumnFilter.ps1). Density: one of Densities' names.
+# Scheme: the theme's key, a preset's or one of CustomThemes' Id (c1, c2…). Columns and the other …Columns: a grid's
+# columns as the user left them (each a Key, Visible, Width, Unit and Index), $null until they're changed.
+# DhcpRailWidth: 0 until it's changed. FoldedDhcpServers: by DNS name, lower case. FoldedSections: the cards folded in a
+# Propriétés window, by key. HiddenColumnFilters: the pages whose Filtres button is off.
 $script:Appearance = @{ Theme = 'Système'; Scheme = 'Repere'; CustomThemes = [System.Collections.Generic.List[object]]::new(); Columns = $null
                         UserColumns = $null; GroupColumns = $null; DhcpLeaseColumns = $null; DhcpReservationColumns = $null; DhcpRailWidth = 0.0; FoldedDhcpServers = @(); FoldedSections = @(); HiddenColumnFilters = @()
                         FontFamily = 'Segoe UI'; TextScale = 1.0; FontWeight = 'SemiBold'; Density = 'Normale' }
-# The weights offered: Normale (ordinary text semi-bold, Windows' regular weight being thin on screen) and Grasse.
-# Names and labels (Strong) and titles (Title) go one step further, so they keep standing out.
+# Ordinary text is semi-bold by default, Windows' regular weight being thin on screen. Names and labels (Strong) and
+# titles (Title) go one step further, so they keep standing out.
 $script:FontWeights = [ordered]@{
     SemiBold = @{ Label = 'Normale'; Text = 'SemiBold'; Strong = 'Bold'; Title = 'Bold' }
     Bold     = @{ Label = 'Grasse'; Text = 'Bold'; Strong = 'Black'; Title = 'Black' }
 }
-# The fonts offered (Paramètres › Apparence), each its name and its family: Windows' own, then those shipped in fonts\
-# (OFL licences beside them), loaded from there so that nothing has to be installed. A font this computer doesn't have
-# (Segoe UI Variable before Windows 11, a font removed from fonts\) isn't offered.
+# Each its name and its family: Windows' own, then those shipped in fonts\ (OFL licences beside them), loaded from there
+# so that nothing has to be installed. One this computer doesn't have (Segoe UI Variable before Windows 11) isn't
+# offered.
 $script:FontChoices = [ordered]@{
     'Segoe UI' = 'Segoe UI'; 'Segoe UI Variable' = 'Segoe UI Variable Text'; Calibri = 'Calibri'; Verdana = 'Verdana'
     Tahoma = 'Tahoma'; Bahnschrift = 'Bahnschrift'; Consolas = 'Consolas'; 'Atkinson Hyperlegible Next' = 'Atkinson Hyperlegible Next'
@@ -336,20 +327,19 @@ $script:FontChoices = [ordered]@{
 }
 $script:FontFolder = Join-Path $PSScriptRoot 'fonts'
 $script:FontFamilies = $null
-# The text sizes offered (Paramètres › Apparence), as a scale of every window's content: its text, icons and spacing.
+# A scale of every window's content: its text, icons and spacing.
 $script:TextScales = [ordered]@{ Normale = 1.0; Grande = 1.15; 'Très grande' = 1.3 }
-# The densities offered (Paramètres › Apparence): the height of the grids' rows (Row) and headers (Header), of the
-# search row's fields and buttons (Bar) and of the other buttons and fields (Control), the vertical padding of buttons
-# (Button) and list items (Item), and the gaps above the action bar, the search row and the results' bar (Gaps) and
-# around the status line (Status). Widths stay as they are, so the action bar's labels fit as before; the text keeps its
-# size (TextScales). Each one's Id names its toggle (density_<Id>), and its Note says what it does, under its name.
+# The height of the grids' rows (Row) and headers (Header), of the search row's fields and buttons (Bar) and of the
+# other buttons and fields (Control), the vertical padding of buttons (Button) and list items (Item), and the gaps above
+# the action bar, the search row and the results' bar (Gaps) and around the status line (Status). Widths stay as they
+# are, so the action bar's labels fit; the text keeps its size (TextScales). Id names its toggle (density_<Id>).
 $script:Densities = [ordered]@{
     Compacte = @{ Id = 'compact'; Note = (Tr 'Lignes de 32 px'); Row = 32; Header = 32; Bar = 32; Control = 30; Button = 3; Item = 4; Gaps = 10, 8, 12, 6; Status = 5 }
     Normale  = @{ Id = 'normal'; Note = (Tr 'Lignes de 40 px'); Row = 40; Header = 38; Bar = 38; Control = 34; Button = 6; Item = 7; Gaps = 14, 12, 16, 8; Status = 8 }
     'Aérée'  = @{ Id = 'airy'; Note = (Tr 'Lignes de 48 px'); Row = 48; Header = 44; Bar = 44; Control = 40; Button = 9; Item = 10; Gaps = 18, 16, 20, 10; Status = 11 }
 }
-# The languages offered (Paramètres › Apparence), each by its own name, in every language, then the choice saved in
-# parametres.json (Language.ps1), '' for Windows's. It applies at the next launch.
+# Each by its own name, in every language, then the choice saved in parametres.json, '' for Windows's. It applies at the
+# next launch.
 $script:LanguageChoices = [ordered]@{ (Tr 'Langue de Windows') = ''; (Tr 'Français') = 'fr'; English = 'en' }
 # One scale shared by every window, menu and tooltip, so a new size applies to all of them at once.
 $script:UiScale = [System.Windows.Media.ScaleTransform]::new(1, 1)
@@ -385,8 +375,8 @@ function Get-Contrast([string]$A, [string]$B) {
 }
 
 function Get-ThemeAccent([string]$Accent, $Palette, [bool]$IsDark) {
-    # Any accent the user picks, made visible in this theme: darkened on the light background, lightened on a dark one,
-    # just enough to stand out at 3:1, so selected rows, a checked toggle button (Filtres) and focus borders don't vanish.
+    # Darkened on the light background, lightened on a dark one, just enough to stand out at 3:1, so selected rows and
+    # focus borders don't vanish.
     $against = if ($IsDark) { $Palette.Bg } else { $Palette.Surface }
     $toward = if ($IsDark) { '#FFFFFF' } else { '#000000' }
     $adjusted = $Accent
@@ -395,7 +385,7 @@ function Get-ThemeAccent([string]$Accent, $Palette, [bool]$IsDark) {
 }
 
 function ConvertTo-Hsl([string]$Hex) {
-    # Hue (0-360), saturation and lightness (0-100), for the editor's sliders.
+    # Hue (0-360), saturation and lightness (0-100).
     $r, $g, $b = ConvertFrom-HexColor $Hex | ForEach-Object { $_ / 255 }
     $max = [Math]::Max($r, [Math]::Max($g, $b))
     $min = [Math]::Min($r, [Math]::Min($g, $b))
@@ -423,7 +413,7 @@ function ConvertFrom-Hsl([double]$H, [double]$S, [double]$L) {
 }
 
 function Get-ThemeColor($Spec, [string]$Variant) {
-    # The colors a theme of one's own sets in this variant, by key (empty for a preset, which has no Colors).
+    # By key; empty for a preset, which has no Colors.
     $colors = if ($Spec -is [System.Collections.IDictionary]) { $Spec['Colors'] } elseif ($Spec.PSObject.Properties['Colors']) { $Spec.Colors }
     if ($colors -and $colors[$Variant]) { $colors[$Variant] } else { @{} }
 }
@@ -447,8 +437,7 @@ function Set-ThemeColor($Palette, $Colors, [bool]$IsDark) {
 }
 
 function Get-SchemePalette($Spec, [string]$Variant) {
-    # A theme's palette for Light or Dark: a preset's own, or the neutral one tinted toward the theme's accent, with the
-    # colors a theme of one's own sets.
+    # A preset's own, or the neutral one tinted toward the theme's accent, with the colors a theme of one's own sets.
     $colors = Get-ThemeColor $Spec $Variant
     # By key: a theme of one's own has no Palettes, nor Accents (Get-ThemeBrush).
     if ($Spec['Palettes']) { return $script:Palettes[$Spec['Palettes'][$Variant]] }
@@ -471,20 +460,19 @@ function Get-SchemePalette($Spec, [string]$Variant) {
 }
 
 function Get-ThemeBrush([string]$Variant, $Spec) {
-    # Every color of a theme in one variant, palette and accent shades included, as R.<name> => hex.
+    # Palette and accent shades included, as R.<name> => hex.
     $isDark = $Variant -eq 'Dark'
     $p = Get-SchemePalette $Spec $Variant
     $own = Get-ThemeColor $Spec $Variant
     $source = if ($own.Contains('Accent')) { $own.Accent } elseif ($Spec['Accents']) { $Spec['Accents'][$Variant] } else { $Spec.Accent }
-    # The quick accent (the theme's Accent, a preset's) is made visible in each mode. A mode's own, set in the editor's
-    # Couleurs, is used as typed by a theme saved since 0.13 (Exact), which warns instead when it's hard to see; one of a
-    # theme saved before is made visible, as it was then.
+    # A mode's own accent, set in the editor's Couleurs, is used as typed by a theme saved since 0.13 (Exact), which
+    # warns instead when it's hard to see. Any other is made visible in each mode.
     $Accent = if ($own.Contains('Accent') -and $Spec['Exact']) { $own.Accent } else { Get-ThemeAccent $source $p $isDark }
     $c = [ordered]@{}
     foreach ($key in $p.Keys) { $c[$key] = $p[$key] }
     $c.Accent = $Accent
-    # What's mixed from the accent, unless the theme sets it. The text on the accent: white, or dark when that reads
-    # better (a light custom accent), black when neither reads at 4.5:1 (a mid-tone one; one of the two always does).
+    # The text on the accent: white, or dark when that reads better (a light custom accent), black when neither reads at
+    # 4.5:1 (a mid-tone one; one of white and black always does).
     $c.OnAccent = if ($own.Contains('OnAccent')) { $own.OnAccent }
                   elseif ((Get-Contrast $Accent '#FFFFFF') -ge 4.5) { '#FFFFFF' }
                   elseif ((Get-Contrast $Accent '#17121C') -ge 4.5) { '#17121C' }
@@ -511,7 +499,6 @@ function Get-ThemeBrush([string]$Variant, $Spec) {
         for ($step = 1; $step -le $steps -and (Get-Contrast $p.Text (Merge-Color $p.Surface $Accent $amount)) -lt 4.5; $step++) { $amount = $start - 0.04 * $step }
     }
     $c.Selection = if ($own.Contains('Selection')) { $own.Selection } else { Merge-Color $p.Surface $Accent $amount }
-    # The selected row under the pointer, a little stronger.
     $c.SelectionHover = if ($own.Contains('SelectionHover')) { $own.SelectionHover }
                         elseif ($own.Contains('Selection')) { Merge-Color $own.Selection $Accent 0.12 }
                         else { Merge-Color $p.Surface $Accent ($amount + $(if ($isDark) { 0.08 } else { 0.06 })) }
@@ -522,7 +509,7 @@ function Get-ThemeBrush([string]$Variant, $Spec) {
 }
 
 function Get-SystemColorHex {
-    # Windows' own colors, as #RRGGBB, for Get-HighContrastBrush.
+    # As #RRGGBB, for Get-HighContrastBrush.
     $sc = [System.Windows.SystemColors]
     $hex = { param($Color) '#{0:X2}{1:X2}{2:X2}' -f $Color.R, $Color.G, $Color.B }
     @{ Window = & $hex $sc::WindowColor; WindowText = & $hex $sc::WindowTextColor; GrayText = & $hex $sc::GrayTextColor
@@ -530,10 +517,9 @@ function Get-SystemColorHex {
 }
 
 function Get-HighContrastBrush($Brushes, [hashtable]$System) {
-    # The colors of a theme (Get-ThemeBrush's) replaced by Windows' own, each by its role, when Windows' high contrast is
-    # on: whatever theme is chosen, the user's contrast theme is what they asked to see. Surfaces and states are the
-    # window's color, edges and text its text color (a state is told by its border and its text, as the contrast themes
-    # do), the accent the highlight color with the text on it.
+    # Each color replaced by Windows' own, by its role, when Windows' high contrast is on: whatever theme is chosen, the
+    # user's contrast theme is what they asked to see. A state is told by its border and its text, as the contrast
+    # themes do.
     $surface = $System.Window
     $text = $System.WindowText
     $role = @{ Accent = $System.Highlight; AccentHover = $System.Highlight; AccentPressed = $System.Highlight; OnAccent = $System.HighlightText
@@ -549,9 +535,8 @@ function Get-HighContrastBrush($Brushes, [hashtable]$System) {
 }
 
 function Update-ThemeResource([string]$Scheme = $script:Appearance.Scheme) {
-    # Replaces each color in the application's resources (every DynamicResource follows), then switches Fluent's
-    # controls to the same variant. -Scheme: a theme to show rather than the one chosen (Show-ThemePreview). In Windows'
-    # high contrast, the colors are Windows' (Get-HighContrastBrush), whatever the theme.
+    # -Scheme: a theme to show rather than the one chosen (Show-ThemePreview). In Windows' high contrast, the colors are
+    # Windows', whatever the theme.
     $variant = Get-ThemeVariant
     $brushes = Get-ThemeBrush $variant (Get-SchemeSpec $Scheme)
     if ([System.Windows.SystemParameters]::HighContrast) { $brushes = Get-HighContrastBrush $brushes (Get-SystemColorHex) }
@@ -572,10 +557,9 @@ $script:FluentAccentKeys = [System.Collections.Generic.List[object]]::new()
 
 function Set-FluentAccent($Brushes, [string]$Variant) {
     # Fluent's own controls (check boxes, radio buttons, sliders, toggles, the focused text box's border, list
-    # selections, links) take Windows' accent color, not the theme's. Their brushes are replaced at the application's
-    # level, each by the theme's color for its role. They're found by their color in Fluent's dictionary for the mode,
-    # which the replacements don't change: its fill shade (lighter in dark mode, darker in light mode), Windows' accent
-    # itself, and the other shades for text and links.
+    # selections, links) take Windows' accent color, not the theme's: their brushes are replaced at the application's
+    # level, each by the theme's color for its role. They're found by their color in Fluent's dictionary, which the
+    # replacements don't change: Windows' accent itself, or one of its shades.
     $app = [System.Windows.Application]::Current
     foreach ($key in $script:FluentAccentKeys) { $app.Resources.Remove($key) }
     $script:FluentAccentKeys.Clear()
@@ -610,13 +594,13 @@ function Set-FluentAccent($Brushes, [string]$Variant) {
 #region Appearance settings
 
 function Test-AccentColor([string]$Accent) {
-    # Any #RRGGBB color: Get-ThemeAccent makes the quick accent visible in each mode, and the editor warns when a color
-    # of one's own is hard to see (Update-EditorColor).
+    # Any #RRGGBB: one that's hard to see is made visible (Get-ThemeAccent), or the editor warns of it
+    # (Update-EditorColor).
     $Accent -match '^#[0-9A-Fa-f]{6}\z'
 }
 
 function Get-SchemeSpec([string]$Key) {
-    # A theme by its key: a preset, one of the user's, or Repère's when it no longer exists.
+    # Repère's when it no longer exists.
     if ($script:Presets.Contains($Key)) { return $script:Presets[$Key] }
     foreach ($theme in $script:Appearance.CustomThemes) {
         if ($theme.Id -eq $Key) { return $theme }
@@ -626,8 +610,7 @@ function Get-SchemeSpec([string]$Key) {
 
 function Read-Appearance {
     try {
-        # Every setting this version knows, $null when the file doesn't have it (an older or newer Repère wrote it):
-        # strict mode or not, a setting that's missing then reads as none.
+        # Every setting this version knows, $null when the file doesn't have it (an older or newer Repère wrote it).
         $saved = Read-JsonSetting $script:AppearancePath Theme, Scheme, CustomThemes, Columns, UserColumns, GroupColumns, DhcpLeaseColumns, DhcpReservationColumns, DhcpRailWidth, FoldedDhcpServers, FoldedSections, HiddenColumnFilters, FontFamily, FontWeight, TextScale, Density, Accent, DarkStyle
         if (-not $saved) { return }
         if ($saved.Theme -in 'Système', 'Clair', 'Sombre') { $script:Appearance.Theme = $saved.Theme }
@@ -662,7 +645,6 @@ function Read-Appearance {
         $scale = 0.0
         if ([double]::TryParse("$($saved.TextScale)", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$scale) -and
             @($script:TextScales.Values | Where-Object { [Math]::Abs($_ - $scale) -lt 0.001 }).Count) { $script:Appearance.TextScale = $scale }
-        # A density that isn't offered stays Normale.
         $density = @($script:Densities.Keys | Where-Object { $_ -eq "$($saved.Density)".Trim() })
         if ($density.Count) { $script:Appearance.Density = $density[0] }
         if ($saved.Scheme) {
@@ -696,7 +678,7 @@ function Read-Appearance {
 }
 
 function ConvertFrom-SavedThemeColor($Saved) {
-    # A theme's own colors as saved: per mode, only those known, each a #RRGGBB. $null when none is left.
+    # Per mode, only the colors known, each a #RRGGBB. $null when none is left.
     $colors = @{}
     if ($Saved) { $Saved = $Saved | Select-Object Light, Dark }
     foreach ($variant in 'Light', 'Dark') {
@@ -712,8 +694,7 @@ function ConvertFrom-SavedThemeColor($Saved) {
 }
 
 function Add-CustomTheme([string]$Name, [string]$Accent, [string]$Tint, $Colors, [switch]$Exact) {
-    # Adds one of the user's themes (with its own colors, if any) and returns its Id. -Exact: saved by the editor, whose
-    # colors of one's own are used as typed.
+    # Returns its Id. -Exact: saved by the editor, whose colors of one's own are used as typed.
     $numbers = @($script:Appearance.CustomThemes | ForEach-Object { [int]$_.Id.Substring(1) })
     $id = 'c' + ((@($numbers + 0) | Measure-Object -Maximum).Maximum + 1)
     $theme = @{ Id = $id; Name = $Name; Accent = $Accent; Tint = $Tint }
@@ -779,9 +760,9 @@ function Expand-Icon([string]$Xaml) {
 }
 
 function Set-TextBoxUse([System.Windows.Controls.Control]$Box, [bool]$Used, [string]$Why) {
-    # A text box (or password box) that a choice makes useless, or useful again (#183). Unused, it's disabled, which its
-    # style greys like a disabled segmented choice, what's typed kept and shown faint, and $Why is its tooltip,
-    # shown even though it's disabled, and what Narrator reads. Used again, its own tooltip is back.
+    # A box that a choice makes useless, or useful again (#183). Unused, it's disabled, what's typed kept and shown
+    # faint, and $Why is its tooltip, shown even though it's disabled, and what Narrator reads. Used again, its own
+    # tooltip is back.
     if (-not $Box.Resources.Contains('Repere.OwnToolTip')) { $Box.Resources['Repere.OwnToolTip'] = [string]$Box.ToolTip }
     [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($Box, $true)
     $Box.IsEnabled = $Used
@@ -791,8 +772,8 @@ function Set-TextBoxUse([System.Windows.Controls.Control]$Box, [bool]$Used, [str
 }
 
 function Register-PasswordEye([System.Windows.Controls.PasswordBox]$Box, [System.Windows.Controls.TextBox]$Text, [System.Windows.Controls.Button]$Show, [System.Windows.Controls.Button]$Hide) {
-    # A password typed hidden, with an eye: $Show puts it in $Text, in plain text, to check its spelling, and what's
-    # typed there goes to $Box, the one read; $Hide hides it again. $Text sits over $Box, collapsed; $Hide, collapsed.
+    # $Show puts the password in $Text, in plain text, to check its spelling, and what's typed there goes to $Box, the
+    # one read; $Hide hides it again. $Text sits over $Box.
     $parts = @{ Box = $Box; Text = $Text; Show = $Show; Hide = $Hide }
     $Show.CommandParameter = $parts
     $Hide.CommandParameter = $parts
@@ -810,14 +791,12 @@ function Register-PasswordEye([System.Windows.Controls.PasswordBox]$Box, [System
 }
 
 function Set-EyeButton([System.Windows.Controls.Button]$Show, [System.Windows.Controls.Button]$Hide, [bool]$Shown) {
-    # A password's eye: Afficher while it's hidden, Masquer while it's shown (Set-PasswordShown, Mot de passe LAPS).
     $Show.Visibility = ConvertTo-Visibility (-not $Shown)
     $Hide.Visibility = ConvertTo-Visibility $Shown
 }
 
 function Set-PasswordShown($Parts, [bool]$Shown) {
-    # Register-PasswordEye's password in plain text, focused at its end, or hidden again: $Text is then emptied, the
-    # password stays only in the PasswordBox.
+    # Hidden again, $Text is emptied: the password stays only in the PasswordBox.
     if ($Shown) { $Parts.Text.Text = $Parts.Box.Password }
     $Parts.Text.Visibility = ConvertTo-Visibility $Shown
     $Parts.Box.Visibility = ConvertTo-Visibility (-not $Shown)
@@ -829,16 +808,15 @@ function Set-PasswordShown($Parts, [bool]$Shown) {
     }
 }
 
-# The copy button showing what its copy did (Show-CopyFeedback), and what it looked like before.
+# The copy button showing what its copy did, and what it looked like before.
 $script:CopyFeedback = @{ Button = $null; Content = $null; ToolTip = $null; Name = $null; MinWidth = 0; Timer = [System.Windows.Threading.DispatcherTimer]::new() }
 $script:CopyFeedback.Timer.Interval = [timespan]::FromMilliseconds(1500)
 $script:CopyFeedback.Timer.Add_Tick({ Reset-CopyFeedback })
 
 function Show-CopyFeedback([System.Windows.Controls.Button]$Button, [bool]$Copied) {
-    # What a copy did, on the button clicked (#200): for 1.5 seconds its copy icon is a ✔ in the success color, or a ✖
-    # in red when another program held the clipboard, and its text (when it has one), tooltip and name say « Copié » or
-    # « Copie impossible », which Narrator reads. Only the last button shows it: another copy puts the one before back
-    # first. It stays the same button, so the focus stays on it, and it keeps its width.
+    # On the button clicked (#200), for 1.5 seconds: a ✔, or a ✖ when another program held the clipboard; its text,
+    # tooltip and name say so, which Narrator reads. Only the last button shows it. It stays the same button, so the
+    # focus stays on it, and it keeps its width.
     Reset-CopyFeedback
     $feedback = $script:CopyFeedback
     $label = if ($Copied) { Tr 'Copié' } else { Tr 'Copie impossible' }
@@ -875,7 +853,7 @@ function Show-CopyFeedback([System.Windows.Controls.Button]$Button, [bool]$Copie
 }
 
 function Reset-CopyFeedback {
-    # The copy button back to its own look (Show-CopyFeedback), unless its window closed or its list was built again.
+    # Unless its window closed or its list was built again.
     $feedback = $script:CopyFeedback
     $feedback.Timer.Stop()
     $button = $feedback.Button
@@ -892,16 +870,15 @@ function Reset-CopyFeedback {
     $button.ClearValue([System.Windows.Automation.AutomationProperties]::LiveSettingProperty)
 }
 
-# The application's resources: the R.* colors are added by Update-ThemeResource. Styles without a key apply to every
-# control of that type; the others are picked with Style="{StaticResource …}". Buttons and toggles share one template
-# whose corner radius is the Tag (« 6 », or « 6,0,0,6 » for the left half of a split button), so what a button's click
-# needs goes in its CommandParameter, never its Tag (a Tag that isn't a radius falls back to 6); a text box's Tag is its
+# The application's resources; Update-ThemeResource adds the R.* colors. Buttons and toggles share one template whose
+# corner radius is the Tag (« 6 », or « 6,0,0,6 » for the left half of a split button), so what a button's click needs
+# goes in its CommandParameter, never its Tag (a Tag that isn't a radius falls back to 6); a text box's Tag is its
 # placeholder.
 $script:SharedResources = @'
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
 <!-- A submenu's name in a right-click menu, kept clear of its arrow, which Fluent puts right after the longest name
-     (« Clés et mots de passe › » touched in a wide font, #275). The header stays a string, its UI Automation name. -->
+     (#275). The header stays a string, its UI Automation name. -->
 <DataTemplate x:Key="Menu.GroupHeader"><TextBlock Text="{Binding}" Margin="0,0,16,0"/></DataTemplate>
 
 <Style x:Key="FocusRing">
@@ -968,8 +945,6 @@ $script:SharedResources = @'
   </Style.Triggers>
 </Style>
 
-<!-- A button on a warning banner (the names not found): in the banner's amber, outlined, filled with its border's color
-     when hovered. -->
 <Style x:Key="Btn.Warn" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
   <Setter Property="Background" Value="Transparent"/>
   <Setter Property="BorderBrush" Value="{DynamicResource R.WarnBorder}"/>
@@ -981,7 +956,7 @@ $script:SharedResources = @'
   </Style.Triggers>
 </Style>
 
-<!-- An icon button: as high as the others, as wide whatever the density, so the action bar's labels fit as before. -->
+<!-- As wide whatever the density, so the action bar's labels fit as before. -->
 <Style x:Key="Btn.Icon" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
   <Setter Property="Width" Value="34"/><Setter Property="Height" Value="{DynamicResource R.ControlHeight}"/><Setter Property="Padding" Value="0"/>
 </Style>
@@ -1021,7 +996,6 @@ $script:SharedResources = @'
   </Style.Triggers>
 </Style>
 
-<!-- A page tab of the title bar (Ordinateurs, Utilisateurs): quiet, the page shown in the selection's colors. -->
 <Style x:Key="Toggle.Tab" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
   <Setter Property="Tag" Value="6"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/>
   <Setter Property="Foreground" Value="{DynamicResource R.Muted}"/><Setter Property="Padding" Value="12,6"/><Setter Property="MinHeight" Value="0"/>
@@ -1032,9 +1006,7 @@ $script:SharedResources = @'
   </Style.Triggers>
 </Style>
 
-<!-- An item of a column of sections (Paramètres, Nouveautés), in the theme's colors (Windows' own list style uses
-     Windows' accent color): the section shown has the selection color and an accent bar, its text staying the usual
-     one; the one under the mouse the hover color. -->
+<!-- In the theme's colors: Windows' own list style uses Windows' accent color. -->
 <Style x:Key="Nav.Item" TargetType="ListBoxItem">
   <Setter Property="Foreground" Value="{DynamicResource R.Text}"/>
   <Setter Property="Background" Value="Transparent"/>
@@ -1058,7 +1030,6 @@ $script:SharedResources = @'
   </Setter>
 </Style>
 
-<!-- One part of a segmented choice (Dernière connexion, its units). -->
 <Style x:Key="Toggle.Seg" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
   <Setter Property="Tag" Value="0"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/>
   <Setter Property="Padding" Value="0,6"/><Setter Property="MinHeight" Value="0"/><Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -1069,7 +1040,7 @@ $script:SharedResources = @'
       <MultiTrigger.Conditions><Condition Property="IsChecked" Value="True"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions>
       <Setter Property="Background" Value="{DynamicResource R.AccentHover}"/>
     </MultiTrigger>
-    <!-- Disabled (Dernière connexion on « Peu importe », #274): the choice kept shows, muted, not in the accent. -->
+    <!-- Disabled (#274): the choice kept shows, muted, not in the accent. -->
     <MultiTrigger>
       <MultiTrigger.Conditions><Condition Property="IsChecked" Value="True"/><Condition Property="IsEnabled" Value="False"/></MultiTrigger.Conditions>
       <Setter Property="Background" Value="{DynamicResource R.ControlHover}"/><Setter Property="Foreground" Value="{DynamicResource R.Faint}"/>
@@ -1077,8 +1048,8 @@ $script:SharedResources = @'
   </Style.Triggers>
 </Style>
 
-<!-- Paramètres › Apparence's choices, on a Pick.Track: the one chosen is outlined in the accent rather than filled, so a
-     page of them doesn't compete with the accent of the theme being looked at. -->
+<!-- The one chosen is outlined in the accent rather than filled, so a page of them doesn't compete with the accent of
+     the theme being looked at. -->
 <Style x:Key="Pick.Track" TargetType="Border">
   <Setter Property="Background" Value="{DynamicResource R.Bg}"/><Setter Property="CornerRadius" Value="6"/><Setter Property="Padding" Value="2"/>
   <Setter Property="Height" Value="{DynamicResource R.ControlHeight}"/>
@@ -1135,8 +1106,7 @@ $script:SharedResources = @'
           <Trigger Property="Text" Value=""><Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/></Trigger>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource R.BorderStrong}"/></Trigger>
           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource R.Accent}"/></Trigger>
-          <!-- A box that a choice makes useless (#183): greyed like a disabled segmented choice (Dernière connexion's
-               units), its frame kept, what's typed or its hint shown faint. Its tooltip says why (Set-TextBoxUse). -->
+          <!-- A box that a choice makes useless (#183): its tooltip says why (Set-TextBoxUse). -->
           <Trigger Property="IsEnabled" Value="False">
             <Setter TargetName="Frame" Property="Background" Value="{DynamicResource R.Control}"/>
             <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource R.Border}"/>
@@ -1148,8 +1118,7 @@ $script:SharedResources = @'
   </Setter>
 </Style>
 
-<!-- A password box, drawn as a text box (without a hint: a PasswordBox doesn't say whether it's empty); unused, greyed the
-     same way. Its eye is Register-PasswordEye. -->
+<!-- Without a hint: a PasswordBox doesn't say whether it's empty. -->
 <Style TargetType="PasswordBox">
   <Setter Property="Background" Value="{DynamicResource R.Input}"/>
   <Setter Property="BorderBrush" Value="{DynamicResource R.Border}"/>
@@ -1223,7 +1192,6 @@ $script:SharedResources = @'
     <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource R.Accent}"/></Trigger>
   </Style.Triggers>
 </Style>
-<!-- A key, as Paramètres › Raccourcis shows it. -->
 <Style x:Key="Pill.Key" TargetType="Border">
   <Setter Property="CornerRadius" Value="5"/><Setter Property="Padding" Value="8,2"/><Setter Property="BorderThickness" Value="1"/>
   <Setter Property="Background" Value="{DynamicResource R.Control}"/><Setter Property="BorderBrush" Value="{DynamicResource R.Border}"/>
@@ -1240,9 +1208,8 @@ $script:SharedResources = @'
   </Style.Resources>
 </Style>
 
-<!-- A label on a row (#199): what a member or a group is (Utilisateur, Directe, Sécurité), in Propriétés,
-     Caractéristiques and Comparer les groupes. Small corners, no bold and no accent, so it doesn't read as a button.
-     Badge: Text on Control; Badge.Quiet, outlined: Muted on the card. Both pairs are checked by the theme editor. -->
+<!-- A label on a row (#199). Small corners, no bold and no accent, so it doesn't read as a button. Both pairs of colors
+     are checked by the theme editor. -->
 <Style x:Key="Badge" TargetType="Border">
   <Setter Property="CornerRadius" Value="4"/><Setter Property="Padding" Value="6,1"/><Setter Property="BorderThickness" Value="1"/>
   <Setter Property="VerticalAlignment" Value="Center"/>
@@ -1254,8 +1221,8 @@ $script:SharedResources = @'
   <Setter Property="Background" Value="Transparent"/><Setter Property="TextElement.Foreground" Value="{DynamicResource R.Muted}"/>
 </Style>
 
-<!-- A column's filter, in its header (ColumnFilter.ps1): a funnel, filled once the column is filtered (BorderBrush). Its
-     tooltip is set by the code, in the run's language. It takes the click: no sort, no drag. -->
+<!-- A column's filter, in its header (ColumnFilter.ps1): a funnel, filled once the column is filtered (BorderBrush).
+     Its tooltip is set by the code, in the run's language. -->
 <Style x:Key="Grid.FilterButton" TargetType="Button">
   <Setter Property="Width" Value="22"/><Setter Property="Height" Value="22"/><Setter Property="Margin" Value="4,0,-4,0"/>
   <Setter Property="Focusable" Value="False"/><Setter Property="VerticalAlignment" Value="Center"/>
@@ -1304,8 +1271,8 @@ $script:SharedResources = @'
                       AutomationProperties.AutomationId="{Binding Column.SortMemberPath, RelativeSource={RelativeSource TemplatedParent}, StringFormat=colfilter_{0}}"/>
             </Grid>
           </Border>
-          <!-- Where the column ends: a thin line, in the accent under the pointer where it can be dragged to resize. The
-               left grip resizes the previous column, so it lights up this header's left edge, next to that column's line. -->
+          <!-- Where the column ends, in the accent under the pointer where it can be dragged. The left grip resizes the
+               previous column, so it lights up this header's left edge. -->
           <Border x:Name="RightEdge" HorizontalAlignment="Right" Width="1" Margin="0,10" Background="{DynamicResource R.Border}" IsHitTestVisible="False"/>
           <Border x:Name="LeftEdge" HorizontalAlignment="Left" Width="2" Margin="0,6" Background="Transparent" IsHitTestVisible="False"/>
           <Thumb x:Name="PART_LeftHeaderGripper" HorizontalAlignment="Left" Width="6" Opacity="0" Cursor="SizeWE"/>
@@ -1366,7 +1333,7 @@ $script:SharedResources = @'
   </Setter>
 </Style>
 
-<!-- The text of a cell. Every cell's text is named CellTextBlock, for the UI tests. -->
+<!-- Every cell's text is named CellTextBlock, for the UI tests. -->
 <Style x:Key="Grid.Text" TargetType="TextBlock">
   <Setter Property="Margin" Value="12,0"/>
   <Setter Property="VerticalAlignment" Value="Center"/>
@@ -1374,13 +1341,11 @@ $script:SharedResources = @'
   <Setter Property="AutomationProperties.AutomationId" Value="CellTextBlock"/>
 </Style>
 
-<!-- A grid column of names: its text a step bolder than the rest, as the chosen weight says. -->
 <Style x:Key="Grid.Text.Strong" TargetType="TextBlock" BasedOn="{StaticResource Grid.Text}">
   <Setter Property="FontWeight" Value="{DynamicResource R.FontWeightStrong}"/>
 </Style>
 
-<!-- The title bar's buttons (Set-WindowChrome), drawn like Windows 11's: Segoe Fluent Icons' glyphs (Segoe MDL2 Assets
-     on Windows 10), the theme's hover, red for Fermer. -->
+<!-- Drawn like Windows 11's: Segoe Fluent Icons' glyphs (Segoe MDL2 Assets on Windows 10), red for Fermer. -->
 <Style x:Key="Btn.Caption" TargetType="Button">
   <Setter Property="Width" Value="46"/><Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
   <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource R.Text}"/>
@@ -1414,7 +1379,6 @@ $script:SharedResources = @'
   </Style.Triggers>
 </Style>
 
-<!-- An OU of the « Déplacer vers… » tree: an arrow to open it, a folder and its name. The tree items are made in code. -->
 <Style x:Key="Tree.Item" TargetType="TreeViewItem">
   <Setter Property="Foreground" Value="{DynamicResource R.Text}"/>
   <Setter Property="Padding" Value="2,3"/>
@@ -1471,7 +1435,7 @@ $script:SharedResources = @'
   </Setter>
 </Style>
 
-<!-- A slider over a color gradient (the Background), for the theme editor. -->
+<!-- The gradient is the Background. -->
 <Style x:Key="Slider.Color" TargetType="Slider">
   <Setter Property="Height" Value="22"/>
   <Setter Property="IsMoveToPointEnabled" Value="True"/>
@@ -1515,8 +1479,7 @@ $script:BaseMinSize = @{}
 $script:ContentMinWidth = @{}
 
 function Get-OfferedFont {
-    # The fonts offered that this computer has, by name: installed ones as they are, the others from fonts\. Looked
-    # for once.
+    # Installed ones as they are, the others from fonts\. Looked for once.
     if ($null -ne $script:FontFamilies) { return $script:FontFamilies }
     $installed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($family in [System.Windows.Media.Fonts]::SystemFontFamilies) { $null = $installed.Add($family.Source) }
@@ -1536,8 +1499,7 @@ function Get-OfferedFont {
 }
 
 function Set-UiText {
-    # The font and text size chosen, for every window: the font through R.FontFamily, the size through the shared scale.
-    # Segoe UI, always there, isn't looked for.
+    # The font through R.FontFamily, the size through the shared scale. Segoe UI, always there, isn't looked for.
     $resources = [System.Windows.Application]::Current.Resources
     $family = if ($script:Appearance.FontFamily -ne 'Segoe UI') { (Get-OfferedFont)[$script:Appearance.FontFamily] }
     if (-not $family) { $family = [System.Windows.Media.FontFamily]::new('Segoe UI') }
@@ -1562,12 +1524,11 @@ function Set-UiText {
 
 function Set-TextCache {
     # Over Remote Desktop, WPF draws in software and redraws only what changed. Text that doesn't fall on a whole pixel
-    # (Inter, Bahnschrift, Verdana, Tahoma: Segoe UI happens to) then comes out half a pixel higher or lower from one
-    # key to the next, and the text being typed jumps (#313). Drawn into a bitmap of their own (R.TextCache, the text
-    # boxes' and password boxes'), at the text size and the screen's scale so it stays as sharp, it comes out the same
-    # each time. Only then: the graphics card, which doesn't do it, keeps drawing text as it does. Checked again as the
-    # main window is activated (Register-ThemeFollow), since a Repère started at the desk can be reached over Remote
-    # Desktop later.
+    # (Inter, Bahnschrift, Verdana, Tahoma) then comes out half a pixel higher or lower from one key to the next, and
+    # the text being typed jumps (#313). Drawn into a bitmap of its own (R.TextCache), at the text size and the screen's
+    # scale so it stays as sharp, it comes out the same each time. Only then: the graphics card doesn't do it. Checked
+    # again as the main window is activated (Register-ThemeFollow): a Repère started at the desk can be reached over
+    # Remote Desktop later.
     $software = ([System.Windows.Media.RenderCapability]::Tier -shr 16) -eq 0 -or [System.Windows.SystemParameters]::IsRemoteSession -or
         [System.Windows.Media.RenderOptions]::ProcessRenderMode -eq 'SoftwareOnly'
     $dpi = 1.0
@@ -1587,8 +1548,6 @@ function Set-TextCache {
 }
 
 function Set-UiDensity {
-    # The density chosen, for every window: the R.* sizes the shared styles and the pages take their heights, vertical
-    # paddings and gaps from. The text keeps the size Set-UiText gives it.
     $resources = [System.Windows.Application]::Current.Resources
     $density = $script:Densities[$script:Appearance.Density]
     $resources['R.RowHeight'] = [double]$density.Row
@@ -1605,10 +1564,9 @@ function Set-UiDensity {
 }
 
 function Set-WindowMinSize($Window) {
-    # A larger text needs a larger window: its minimum size grows with it (within the screen), which widens it when it's
-    # narrower, so the action bar or a dialog's buttons aren't cut off. A wider font too: the width its content was
-    # measured to need, when it's more. Within the work area of the screen it's on (Get-ScreenWorkArea), not only the
-    # main screen's: a window that grows past that screen's right or bottom edge is moved back in first.
+    # A larger text or a wider font needs a larger window: its minimum size grows with them, within the work area of the
+    # screen it's on, so the action bar or a dialog's buttons aren't cut off. A window that grows past that screen's
+    # right or bottom edge is moved back in first.
     $base = $script:BaseMinSize[$Window]
     if (-not $base) { return }
     $width = if ($Window.ActualWidth -gt 0) { $Window.ActualWidth } else { $Window.Width }
@@ -1633,18 +1591,16 @@ function Set-WindowMinSize($Window) {
 }
 
 function Set-WindowContentWidth($Window, [double]$Width) {
-    # The width a window's content needs, as measured in the font and text size shown (the main window's action bar,
-    # Update-ActionLabel): its minimum width is at least that.
+    # As measured in the font and text size shown (the main window's action bar, Update-ActionLabel).
     if ($script:ContentMinWidth[$Window] -eq $Width) { return }
     $script:ContentMinWidth[$Window] = $Width
     Set-WindowMinSize $Window
 }
 
 function Get-WindowPlacement($Saved, [System.Windows.Rect]$Area, [double]$Width, [double]$Height, [double]$MinWidth, [double]$MinHeight) {
-    # The main window's size and place as it opens: always centered on $Area, the work area of the screen Repère was
-    # launched on (Get-CursorWorkArea), wherever it was closed. Its size as saved (fenetre.json), or $Width by $Height
-    # without a usable one; at least its minimum size (at the text size chosen: Set-WindowMinSize), at most $Area's,
-    # even when that minimum is larger. Maximized if it was closed maximized.
+    # The main window always opens centered on $Area, the work area of the screen Repère was launched on
+    # (Get-CursorWorkArea), wherever it was closed. Its size as saved (fenetre.json), or $Width by $Height without a
+    # usable one; at most $Area's, even when the minimum is larger.
     $size = @{ Width = $Width; Height = $Height }
     if ($Saved) {
         $Saved = $Saved | Select-Object Width, Height, Maximized
@@ -1668,12 +1624,11 @@ function Get-WindowPlacement($Saved, [System.Windows.Rect]$Area, [double]$Width,
 
 #region Title bar
 
-# Each window draws its own title bar, in the theme's colors, instead of Windows' (Set-WindowChrome): by window, its
-# WindowChrome, the part of its content that serves as title bar, and its buttons.
+# Each window draws its own title bar, in the theme's colors, instead of Windows' (Set-WindowChrome). By window.
 $script:WindowChromes = @{}
 $script:MaximizedPadding = 4
 
-# A title bar for a window without a header of its own: its icon, its title, then its buttons.
+# For a window without a header of its own.
 $script:TitleBarXaml = @'
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="32">
   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -1686,10 +1641,8 @@ $script:TitleBarXaml = @'
 '@
 
 function Set-WindowChrome {
-    # Replaces the window's title bar with its own: $TitleBar, the header at the top of its content (the main window,
-    # Caractéristiques, Clés BitLocker), its buttons added to $ButtonHost; without one, a slim title bar is added above
-    # the content. Dragging it moves the window, a double-click maximizes it, a right-click opens the window menu, and
-    # the edges still resize it. Call once its content and ResizeMode are set.
+    # $TitleBar: the header at the top of the window's content, its buttons added to $ButtonHost; without one, a slim
+    # title bar is added above the content. Call once its content and ResizeMode are set.
     param(
         [Parameter(Mandatory)] [System.Windows.Window]$Window,
         [System.Windows.FrameworkElement]$TitleBar,
@@ -1713,8 +1666,7 @@ function Set-WindowChrome {
         $null = $dock.Children.Add($content)
         $Window.Content = $dock
     }
-    # The buttons: Réduire for a window in the taskbar (a dialog reduced on its own would leave the main window blocked),
-    # Agrandir when it can be resized, and Fermer.
+    # Réduire only for a window in the taskbar: a dialog reduced on its own would leave the main window blocked.
     $resizable = $Window.ResizeMode -in 'CanResize', 'CanResizeWithGrip'
     $buttons = [ordered]@{}
     if ($Window.ResizeMode -ne 'NoResize' -and $Window.ShowInTaskbar) { $buttons.caption_minimize = @{ Glyph = 0xE921; Tip = (Tr 'Réduire') } }
@@ -1764,7 +1716,6 @@ function Set-WindowChrome {
 
     $TitleBar.Add_SizeChanged({ param($bar) Update-WindowCaption ([System.Windows.Window]::GetWindow($bar)) })
     $Window.Add_StateChanged({ param($window) Update-WindowCaption $window })
-    # An inactive window's title bar fades, as Windows does.
     $Window.Add_Activated({ param($window) Set-WindowCaptionFade $window $false })
     $Window.Add_Deactivated({ param($window) Set-WindowCaptionFade $window $true })
     $Window.Add_Closed({ param($window) $script:WindowChromes.Remove($window) })
@@ -1778,23 +1729,21 @@ function Set-WindowChrome {
             $window.SizeToContent = $sizing
         })
     }
-    # A window opened over another (every one but the main window, which opens where it was closed) stays within the
-    # work area of its screen, as it's placed, before it's drawn. WPF already keeps a window centered over its owner on
-    # the owner's screen, but neither shrinks one taller than that screen nor checks a place set by hand.
+    # A window opened over another stays within the work area of its screen, before it's drawn. WPF already keeps a
+    # window centered over its owner on the owner's screen, but neither shrinks one taller than that screen nor checks a
+    # place set by hand.
     $Window.Add_SourceInitialized({ param($window) if ($window.Owner) { Set-WindowInWorkArea $window } })
     Update-WindowCaption $Window
 }
 
 #region Screens
 
-# Whether System.Windows.Forms is loaded, for its screens (Get-ScreenWorkArea): the first time it's needed.
 $script:FormsScreen = $false
 
 function Get-ScreenWorkArea([System.Windows.Rect]$Rect = [System.Windows.Rect]::Empty) {
-    # The work area (the screen without its taskbar, wherever that is) of the screen that holds most of $Rect, or the
-    # nearest one, as Windows picks a window's screen: in WPF's units, as a window's Left, Top, Width and Height.
-    # SystemParameters.WorkArea is only the main screen's. Without $Rect, or before a window has a place: the main
-    # screen's. Repère runs aware of the system's DPI (pwsh), not of each screen's: one scale for every screen.
+    # The work area of the screen that holds most of $Rect, or the nearest one, as Windows picks a window's screen, in
+    # WPF's units; the main screen's without $Rect, or before a window has a place. Repère runs aware of the system's
+    # DPI (pwsh), not of each screen's: one scale for every screen.
     $main = [System.Windows.SystemParameters]::WorkArea
     if ($Rect.IsEmpty -or [double]::IsNaN($Rect.X) -or [double]::IsNaN($Rect.Y) -or [double]::IsNaN($Rect.Width) -or [double]::IsNaN($Rect.Height)) { return $main }
     if (-not $script:FormsScreen) {
@@ -1809,8 +1758,8 @@ function Get-ScreenWorkArea([System.Windows.Rect]$Rect = [System.Windows.Rect]::
 }
 
 function Get-CursorWorkArea([int[]]$Pixel) {
-    # The work area of the screen under the mouse pointer, in WPF's units, for the main window to open centered on: the
-    # pointer at $Pixel, where it was as Repère was launched (Get-RepereLaunchCursor, in pixels), or where it is now.
+    # In WPF's units. $Pixel: where the pointer was as Repère was launched (Get-RepereLaunchCursor), else where it is
+    # now.
     if (-not $script:FormsScreen) {
         Add-Type -AssemblyName System.Windows.Forms
         $script:FormsScreen = $true
@@ -1822,8 +1771,8 @@ function Get-CursorWorkArea([int[]]$Pixel) {
 }
 
 function Get-RectInArea([System.Windows.Rect]$Rect, [System.Windows.Rect]$Area) {
-    # $Rect moved into $Area, the least it can be: up or left until its bottom and right are in, then down or right
-    # until its top and left are, so its title bar can always be reached. Larger than $Area, it's shrunk to it.
+    # Moved the least it can be: up or left until its bottom and right are in, then down or right until its top and left
+    # are, so its title bar can always be reached. Larger than $Area, it's shrunk to it.
     $width = [Math]::Min($Rect.Width, $Area.Width)
     $height = [Math]::Min($Rect.Height, $Area.Height)
     $left = [Math]::Max($Area.Left, [Math]::Min($Rect.Left, $Area.Right - $width))
@@ -1832,10 +1781,9 @@ function Get-RectInArea([System.Windows.Rect]$Rect, [System.Windows.Rect]$Area) 
 }
 
 function Set-WindowInWorkArea([System.Windows.Window]$Window) {
-    # A window kept within the work area of the screen it's on (Get-ScreenWorkArea), above or beside the taskbar: moved
-    # first, then shrunk if it's still too large, its minimum size with it (a large text on a small screen). A window
-    # that sizes itself to its content isn't shrunk: Update-WindowHeightCap keeps it shorter than the screen. Maximized
-    # or minimized, Windows places it.
+    # Moved first, then shrunk if it's still too large, its minimum size with it (a large text on a small screen). A
+    # window that sizes itself to its content isn't shrunk: Update-WindowHeightCap keeps it shorter than the screen.
+    # Maximized or minimized, Windows places it.
     if ($Window.WindowState -ne 'Normal') { return }
     $width = if ($Window.ActualWidth -gt 0) { $Window.ActualWidth } else { $Window.Width }
     $height = if ($Window.ActualHeight -gt 0) { $Window.ActualHeight } else { $Window.Height }
@@ -1857,37 +1805,33 @@ function Set-WindowInWorkArea([System.Windows.Window]$Window) {
 #endregion
 
 function Update-WindowHeightCap([System.Windows.Window]$Window) {
-    # While the window sizes itself to its content, it stays shorter than its screen, on it, and its content scrolls.
-    # Sized by hand or maximized, the content has all the window's room: a fixed MaxHeight inside the window would leave
-    # a band above and below it, WPF centring an element in a larger slot.
+    # Sized to its content, the window stays shorter than its screen, and its content scrolls. Sized by hand or
+    # maximized, the content has all the window's room: a fixed MaxHeight would leave a band above and below it, WPF
+    # centring an element in a larger slot.
     $place = if ($Window.IsLoaded) { [System.Windows.Rect]::new($Window.Left, $Window.Top, $Window.ActualWidth, $Window.ActualHeight) } else { [System.Windows.Rect]::Empty }
     $area = Get-ScreenWorkArea $place
     $sizing = $Window.WindowState -eq 'Normal' -and $Window.SizeToContent -ne 'Manual'
     $Window.Content.MaxHeight = if ($sizing) { ($area.Height - 40) / $script:UiScale.ScaleY } else { [double]::PositiveInfinity }
-    # Grown past the bottom of its screen: up.
     if ($sizing -and $Window.IsLoaded) { Set-WindowInWorkArea $Window }
 }
 
 function Register-WindowHeightCap([System.Windows.Window]$Window) {
-    # A window with SizeToContent whose content scrolls: Update-WindowHeightCap, now and as its size or state changes.
+    # For a window with SizeToContent whose content scrolls.
     Update-WindowHeightCap $Window
     $Window.Add_SizeChanged({ param($window) Update-WindowHeightCap $window })
     $Window.Add_StateChanged({ param($window) Update-WindowHeightCap $window })
 }
 
 function Register-OwnerFocus([System.Windows.Window]$Window) {
-    # A window that leaves its owner usable (Propriétés, Caractéristiques, Comparer les groupes; Paramètres calls
-    # Set-OwnerFocus itself): when it
-    # closes, or hides, while it's the active window, Windows gives the focus to the next window in its own order, which
-    # can be another application's: Repère then goes behind it, as if minimized. The window it was opened from is
-    # activated first: its Tag's ReturnTo (a group's Propriétés opened from Comparer les groupes is owned by the main
-    # window, so it outlives the comparison), while that's shown, otherwise its owner. Not while Repère closes.
+    # For a window that leaves its owner usable: when it closes while it's the active one, Windows gives the focus to
+    # the next window in its own order, which can be another application's, and Repère goes behind it, as if minimized.
+    # So the window it was opened from is activated first: its Tag's ReturnTo (a group's Propriétés opened from Comparer
+    # les groupes is owned by the main window, so it outlives the comparison), while that's shown, otherwise its owner.
     $Window.Add_Closing({ param($window) Set-OwnerFocus $window })
 }
 
 function Set-OwnerFocus($Window) {
-    # Register-OwnerFocus's part, for a window that may refuse to close: called once it's sure to close or hide, just
-    # before (Paramètres hides itself, or stays on what it can't save, and then keeps the keyboard).
+    # For a window that may refuse to close (Paramètres): called once it's sure to close or hide, just before.
     if (-not $Window.IsActive -or $script:Settings.Exiting) { return }
     $back = if ($Window.Tag -is [hashtable] -and $Window.Tag['ReturnTo'] -is [System.Windows.Window]) { $Window.Tag['ReturnTo'] }
     if (-not $back -or -not $back.IsVisible) { $back = $Window.Owner }
@@ -1895,9 +1839,8 @@ function Set-OwnerFocus($Window) {
 }
 
 function Update-WindowCaption($Window) {
-    # The part that moves the window is as tall as the title bar, at the text size chosen (which scales the content).
-    # Maximized, Windows puts the window's edges off the screen: the content keeps clear of them, and Agrandir becomes
-    # Restaurer.
+    # The text size scales the title bar, so the part that moves the window follows. Maximized, Windows puts the
+    # window's edges off the screen: the content keeps clear of them.
     $entry = $script:WindowChromes[$Window]
     if (-not $entry) { return }
     $height = if ($entry.TitleBar.ActualHeight) { $entry.TitleBar.ActualHeight } elseif ($entry.TitleBar.Height -gt 0) { $entry.TitleBar.Height } else { 32 }
@@ -1926,9 +1869,9 @@ function Set-WindowCaptionFade($Window, [bool]$Faded) {
 #endregion
 
 function Register-UiText {
-    # Every window, right-click menu and tooltip takes the chosen font and weight, and its content the shared scale, as it opens:
-    # registered once for the whole application, so windows built anywhere follow. Text set to another font on purpose
-    # (Consolas for BitLocker keys and LAPS passwords) keeps it.
+    # Every window, right-click menu and tooltip takes the font, the weight and the scale as it opens: registered once
+    # for the whole application, so windows built anywhere follow. Text set to another font on purpose (Consolas for
+    # BitLocker keys and LAPS passwords) keeps it.
     $follow = {
         param($element)
         $element.SetResourceReference([System.Windows.Controls.Control]::FontFamilyProperty, 'R.FontFamily')
@@ -1951,14 +1894,11 @@ function Register-UiText {
 }
 
 function Initialize-Theme {
-    # Creates the application (one per process), gives it the shared styles, then the saved appearance's colors, font,
-    # text size and density. Call once, before any window.
+    # Call once, before any window.
     Read-Appearance
     $app = [System.Windows.Application]::Current
     if (-not $app) { $app = [System.Windows.Application]::new() }
     $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources)
-    # What a disabled text box shows in its place (the TextBox style), in this run's language: SharedResources isn't
-    # translated.
     Set-UiText
     Set-UiDensity
     Register-UiText
@@ -1971,7 +1911,7 @@ function Initialize-Theme {
         $script:Appearance.Scheme = 'Repere'
         Update-ThemeResource
     }
-    # Windows' high contrast switched on or off while Repère runs: the colors follow (once the system colors have changed).
+    # Windows' high contrast switched on or off while Repère runs: followed once the system colors have changed.
     [System.Windows.SystemParameters]::add_StaticPropertyChanged([System.ComponentModel.PropertyChangedEventHandler]{
         param($Sender, $Event)
         if ($Event.PropertyName -ne 'HighContrast') { return }
@@ -1985,16 +1925,15 @@ function Initialize-Theme {
 
 #region Apparence menu
 
-# The theme editor: the theme being edited (Id, $null for a new one), its background tint, the mode its preview shows,
-# and whether the color controls are being updated from code (so their change events don't loop).
+# Id: the theme being edited, $null for a new one. Updating: the color controls are being set from code, so that their
+# change events don't loop.
 $script:Editor = @{ Id = $null; Tint = 'Teinté'; PreviewVariant = 'Light'; Updating = $false; Colors = @{ Light = @{}; Dark = @{} } }
-# The mode toggles of Paramètres › Apparence, and the mode each one saves.
 $script:ThemeModes = [ordered]@{ theme_system = 'Système'; theme_light = 'Clair'; theme_dark = 'Sombre' }
-# The list of themes: the variant its colors were drawn for, and whether it's being filled from code (its selection
-# then picks nothing).
+# Variant: the one the list's colors were drawn for. Updating: it's being filled from code, so its selection picks
+# nothing.
 $script:ThemeList = @{ Variant = $null; Updating = $false }
-# The theme tried while the list is open: the one to try once the highlight settles (Key), the one showing (Shown, $null
-# when it's the chosen one) and the timer between the two, so that running down the list doesn't recolor every row.
+# The theme tried while the list is open: the one to try once the highlight settles (Key) and the one showing (Shown,
+# $null when it's the chosen one). The timer between the two keeps a run down the list from recoloring every row.
 $script:ThemePreview = @{ Key = $null; Shown = $null; Timer = $null }
 
 function New-Color([string]$Hex, [byte]$Alpha = 255) {
@@ -2003,14 +1942,12 @@ function New-Color([string]$Hex, [byte]$Alpha = 255) {
 }
 
 function New-ThemeListItem([string]$Key, $Spec, [string]$Variant) {
-    # A row of the list of themes: its name, and its background and accent in this mode, as hex for the list's bindings.
     $c = Get-ThemeBrush $Variant $Spec
     [pscustomobject]@{ Key = $Key; Name = $Spec.Name; Border = $c['R.BorderStrong']; Bg = $c['R.Bg']; Accent = $c['R.Accent'] }
 }
 
 function Update-ThemeList {
-    # Fills the list: the presets, then the user's themes under their heading, each in the mode in use. The theme chosen
-    # is selected by Update-AppearancePanel.
+    # The theme chosen is selected by Update-AppearancePanel.
     $list = $script:AppearanceRoot.FindName('theme_list')
     $variant = if ($script:CurrentVariant -eq 'Dark') { 'Dark' } else { 'Light' }
     $script:ThemeList.Variant = $script:CurrentVariant
@@ -2052,8 +1989,7 @@ function Get-PreviewXaml {
 }
 
 function Get-HexBoxXaml([string]$Name, [string]$ReadAs, [string]$ToolTip) {
-    # A color's box, inside a Field border: its # is drawn before it, so only the six digits are typed (Repair-HexBox
-    # drops a # typed or pasted).
+    # Its # is drawn before it, so only the six digits are typed (Repair-HexBox drops a # typed or pasted).
     $tip = if ($ToolTip) { " ToolTip=`"$ToolTip`"" }
     "<Grid><Grid.ColumnDefinitions><ColumnDefinition Width=`"Auto`"/><ColumnDefinition Width=`"*`"/></Grid.ColumnDefinitions>" +
     "<TextBlock Text=`"#`" Foreground=`"{DynamicResource R.Muted}`" Margin=`"8,0,0,0`" VerticalAlignment=`"Center`"/>" +
@@ -2061,7 +1997,7 @@ function Get-HexBoxXaml([string]$Name, [string]$ReadAs, [string]$ToolTip) {
 }
 
 function Get-PickXaml($Choices) {
-    # A row of toggles on their track: each choice its name, its text and, if any, its tooltip.
+    # Each choice: its name, its text and, if any, its tooltip.
     $toggles = foreach ($choice in $Choices) {
         $tip = if ($choice.Count -gt 2) { " ToolTip=`"$($choice[2])`"" }
         "<ToggleButton x:Name=`"$($choice[0])`" Style=`"{StaticResource Toggle.Pick}`" Content=`"$($choice[1])`"$tip/>"
@@ -2070,9 +2006,7 @@ function Get-PickXaml($Choices) {
 }
 
 function Get-SettingRowXaml([string]$Title, [string]$Note, [string]$Control, [string]$NoteName, [switch]$First) {
-    # A setting of Paramètres › Apparence, in a card: its name and what it does on the left, its control on the right.
-    # -NoteName: the note is set in code. A row without a note is its name alone, and a note set to '' in code hides.
-    # Rows after the first have a line above them.
+    # -NoteName: the note is set in code, and hides when it's ''. Rows after the first have a line above them.
     $line = if (-not $First) { '<Border Height="1" Background="{DynamicResource R.Border}"/>' }
     $name = if ($NoteName) { " x:Name=`"$NoteName`"" }
     $text = if ($Note) { " Text=`"$Note`"" }
@@ -2100,13 +2034,11 @@ $noteXaml
 }
 
 function Get-AppearanceXaml {
-    # Paramètres › Apparence: the settings, in rows grouped in cards, and the theme editor, one page shown at a time.
     $picks = foreach ($key in $script:Presets.Keys) {
         $preset = $script:Presets[$key]
         "<Button x:Name=`"editor_pick_$key`" Style=`"{StaticResource Btn.Swatch}`" ToolTip=`"$($preset.Name)`" AutomationProperties.Name=`"$($preset.Name)`"><Border Width=`"20`" Height=`"20`" CornerRadius=`"10`" Background=`"$($preset.Accent)`"/></Button>"
     }
-    # Couleurs: a row per color a theme can set, by group, its light and dark box side by side. An empty box shows, in
-    # grey, the color it gets from the accent and the Fond (Update-EditorColor).
+    # Couleurs: an empty box shows, in grey, the color it gets from the accent and the Fond (Update-EditorColor).
     $colorRows = foreach ($key in $script:ThemeColors.Keys) {
         $group = @($script:ThemeColorGroups.Keys | Where-Object { $script:ThemeColorGroups[$_][0] -eq $key })
         if ($group) { "<TextBlock Style=`"{StaticResource Txt.Faint}`" FontSize=`"12`" FontWeight=`"{DynamicResource R.FontWeightStrong}`" Text=`"$($group[0])`" Margin=`"0,10,0,0`"/>" }
@@ -2123,8 +2055,7 @@ function Get-AppearanceXaml {
     $sliders = foreach ($slider in @(@('hue', (Tr 'Teinte'), 360), @('saturation', 'Saturation', 100), @('lightness', (Tr 'Luminosité'), 100))) {
         "<Grid Margin=`"0,4,0,0`"><Grid.ColumnDefinitions><ColumnDefinition Width=`"80`"/><ColumnDefinition Width=`"*`"/></Grid.ColumnDefinitions><TextBlock Style=`"{StaticResource Txt.Label}`" Text=`"$($slider[1])`" VerticalAlignment=`"Center`"/><Slider x:Name=`"editor_$($slider[0])`" Grid.Column=`"1`" Style=`"{StaticResource Slider.Color}`" Minimum=`"0`" Maximum=`"$($slider[2])`" SmallChange=`"1`" LargeChange=`"10`" AutomationProperties.Name=`"$($slider[1])`"/></Grid>"
     }
-    # The list of themes: each one's background and accent in the mode chosen, then its name. Going through it open tries
-    # each theme (Show-ThemePreview); only picking one keeps it. Typing a name's first letters goes to it.
+    # Going through the open list tries each theme (Show-ThemePreview); only picking one keeps it.
     $themeList = @"
 <ComboBox x:Name="theme_list" Height="{DynamicResource R.ControlHeight}" FontFamily="Segoe UI" AutomationProperties.Name="Thème"
           IsTextSearchEnabled="True" TextSearch.TextPath="Name" MaxDropDownHeight="420">
@@ -2146,9 +2077,8 @@ function Get-AppearanceXaml {
   </ComboBox.ItemTemplate>
 </ComboBox>
 "@
-    # A theme can always be created. A preset can also be copied into a new theme; one of the user's edited or deleted.
     # For a preset, Créer and Copier take half the row each. For one of the user's, Créer takes its text's width and
-    # Modifier and Supprimer share the rest equally (Update-AppearancePanel sets the columns).
+    # Modifier and Supprimer share the rest (Update-AppearancePanel sets the columns).
     $themeActions = @"
 <Grid x:Name="theme_actions">
   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -2158,7 +2088,6 @@ function Get-AppearanceXaml {
   <Button x:Name="theme_delete" Grid.Column="2" Content="Supprimer" Margin="8,0,0,0" ToolTip="Supprimer ce thème"/>
 </Grid>
 "@
-    # Each font's name, in that font. Typing a name's first letters goes to it.
     $fontList = @"
 <ComboBox x:Name="text_font" Height="{DynamicResource R.ControlHeight}" FontFamily="Segoe UI" AutomationProperties.Name="Police"
           IsTextSearchEnabled="True" TextSearch.TextPath="Name" MaxDropDownHeight="420">
@@ -2193,7 +2122,7 @@ function Get-AppearanceXaml {
     <Grid Margin="0,14,0,6">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock Text="Texte" FontSize="13" FontWeight="{DynamicResource R.FontWeightStrong}" Foreground="{DynamicResource R.Muted}" VerticalAlignment="Bottom"/>
-      <!-- Outlined, so it reads as a button beside the heading (#186); disabled while the text is already the default. -->
+      <!-- Outlined, so it reads as a button beside the heading (#186). -->
       <Button x:Name="text_reset" Grid.Column="1" Padding="10,3" MinHeight="0" Content="Par défaut" ToolTip="Segoe UI, taille et épaisseur normales"
               ToolTipService.ShowOnDisabled="True"/>
     </Grid>
@@ -2235,11 +2164,10 @@ function Get-AppearanceXaml {
       </Grid>
       $($sliders -join '')
       <WrapPanel Margin="76,8,0,0">$($picks -join '')</WrapPanel>
-      <!-- How the accent shows in a mode, when not as typed: that mode's own, or adjusted to stand out (Get-ThemeAdvice). -->
       <TextBlock x:Name="editor_accent_note" Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
       <TextBlock Style="{StaticResource Txt.Label}" Text="Fond" Margin="0,14,0,6"/>
       $(Get-PickXaml @(@('editor_tint_neutre', (Tr 'Neutre'), (Tr 'Gris neutres')), @('editor_tint_teinte', (Tr 'Teinté'), (Tr "Gris teintés de la couleur d'accent")), @('editor_tint_intense', (Tr 'Intense'), (Tr 'Fonds nettement colorés'))))
-      <!-- Folded when the editor opens, so that it stays short (and its buttons in view) for an accent alone. -->
+      <!-- Folded when the editor opens, so that it stays short for an accent alone. -->
       <Button x:Name="editor_colors_toggle" Style="{StaticResource Btn.Ghost}" HorizontalAlignment="Left" Padding="8,3" MinHeight="0" Margin="-8,12,0,0">
         <StackPanel Orientation="Horizontal">{{icon:palette:14}}<TextBlock x:Name="editor_colors_toggle_text" Text="Personnaliser les couleurs" Margin="6,0,0,0"/></StackPanel>
       </Button>
@@ -2254,7 +2182,7 @@ function Get-AppearanceXaml {
         <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
                    Text="Une case vide suit l'accent et le fond (en gris)."/>
       </StackPanel>
-      <!-- Contrast warnings, one per line (Update-EditorColor): they don't stop the theme from being saved. -->
+      <!-- They don't stop the theme from being saved. -->
       <Border x:Name="editor_contrast_panel" Visibility="Collapsed" Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,10,0,0">
         <StackPanel>
           <TextBlock Text="Contraste faible" Foreground="{DynamicResource R.WarnText}" FontSize="12" FontWeight="{DynamicResource R.FontWeightStrong}"/>
@@ -2267,7 +2195,7 @@ function Get-AppearanceXaml {
 
     <StackPanel Grid.Row="1" Grid.Column="2">
       <TextBlock Style="{StaticResource Txt.Label}" Text="Aperçu" Margin="0,0,0,6"/>
-      <!-- One mock-up, of the mode in use at first; a color changed in Couleurs shows it in that color's mode. -->
+      <!-- The mode in use at first; a color changed in Couleurs shows that color's. -->
       $(Get-PickXaml @(@('editor_preview_light', (Tr 'Clair')), @('editor_preview_dark', (Tr 'Sombre'))))
       <Border Height="8"/>
       $(Get-PreviewXaml)
@@ -2284,9 +2212,8 @@ function Get-AppearanceXaml {
     </Grid>
   </Grid>
 
-  <!-- The color picker, under the square clicked (the accent's or a color's): saturation across and brightness down,
-       the hue below, then the code. It writes in that square's box (Open-ColorPicker). Outside the editor's page, so
-       that its keys don't reach the page's (Entrée saves the theme). -->
+  <!-- The color picker writes in the box of the square clicked (Open-ColorPicker). Outside the editor's page, so that
+       its keys don't reach the page's (Entrée saves the theme). -->
   <Popup x:Name="color_popup" StaysOpen="False" Placement="Bottom" AllowsTransparency="True" PopupAnimation="Fade" VerticalOffset="4">
     <Border x:Name="picker_panel" Background="{DynamicResource R.Surface}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,10,10">
       <Border.Effect><DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.25"/></Border.Effect>
@@ -2310,7 +2237,6 @@ function Get-AppearanceXaml {
             </Ellipse>
           </Canvas>
         </Grid>
-        <!-- Every hue, at full saturation and brightness: the square's color at its top right. -->
         <Slider x:Name="picker_hue" Style="{StaticResource Slider.Color}" Minimum="0" Maximum="360" SmallChange="1" LargeChange="10" Margin="0,10,0,0" AutomationProperties.Name="Teinte">
           <Slider.Background>
             <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
@@ -2334,14 +2260,12 @@ function Get-AppearanceXaml {
 }
 
 function Select-FontItem($FontBox) {
-    # Selects the chosen font in Texte's list, or Segoe UI when it isn't there.
     $items = @($FontBox.Items)
     $FontBox.SelectedItem = @(@($items | Where-Object Name -eq $script:Appearance.FontFamily) + @($items | Where-Object Name -eq 'Segoe UI'))[0]
 }
 
 function Connect-AppearancePanel($Root) {
-    # Fills the list of themes and wires the editor, in Paramètres. Changes apply at once and are saved. Each handler finds what to apply from
-    # the name of the control clicked.
+    # Changes apply at once and are saved. Each handler finds what to apply from the name of the control clicked.
     $script:AppearanceRoot = $Root
     foreach ($name in $script:ThemeModes.Keys) {
         $Root.FindName($name).Add_Click({ param($control) Set-ThemeMode $script:ThemeModes[$control.Name] })
@@ -2352,14 +2276,12 @@ function Connect-AppearancePanel($Root) {
     $Root.FindName('theme_edit').Add_Click({ Open-ThemeEditor -Id $script:AppearanceRoot.FindName('theme_list').SelectedItem.Key })
     $Root.FindName('theme_delete').Add_Click({ Remove-CustomTheme $script:AppearanceRoot.FindName('theme_list').SelectedItem.Key })
 
-    # The editor. The hex box and the sliders follow each other; every change redraws the preview.
     $Root.FindName('editor_accent').Add_TextChanged({
         param($box)
         if ((Repair-HexBox $box) -or $script:Editor.Updating) { return }
         $hex = ConvertTo-HexInput $box.Text
         if ($hex) { Set-EditorColor $hex -FromText }
     })
-    # A color's square opens the picker, which writes in its box.
     $Root.FindName('pick_accent').Add_Click({ param($button) Open-ColorPicker $button })
     foreach ($key in $script:ThemeColors.Keys) {
         foreach ($variant in 'light', 'dark') { $Root.FindName("pick_${key}_$variant").Add_Click({ param($button) Open-ColorPicker $button }) }
@@ -2417,8 +2339,7 @@ function Connect-AppearancePanel($Root) {
         $panel.Visibility = if ($panel.Visibility -eq 'Visible') { 'Collapsed' } else { 'Visible' }
         Update-EditorPreview
     })
-    # A color box: empty, the automatic color; a color, that one; anything else waits until it's one (Save-ThemeEditor
-    # names it).
+    # What isn't a color yet waits until it's one (Save-ThemeEditor names it).
     foreach ($key in $script:ThemeColors.Keys) {
         foreach ($variant in 'light', 'dark') {
             $Root.FindName("editor_color_${key}_$variant").Add_TextChanged({
@@ -2451,7 +2372,6 @@ function Connect-AppearancePanel($Root) {
             Update-EditorPreview
         })
     }
-    # Texte: the fonts offered, then the size and weight. Each change applies to every window at once, and is saved.
     $fontBox = $Root.FindName('text_font')
     foreach ($font in (Get-OfferedFont).GetEnumerator()) { $fontBox.Items.Add([pscustomobject]@{ Name = $font.Key; Family = $font.Value }) | Out-Null }
     Select-FontItem $fontBox
@@ -2481,7 +2401,6 @@ function Connect-AppearancePanel($Root) {
             Save-Appearance
         })
     }
-    # Densité: the same, through Set-UiDensity.
     foreach ($density in $script:Densities.Values) {
         $Root.FindName("density_$($density.Id)").Add_Click({
             param($control)
@@ -2491,8 +2410,8 @@ function Connect-AppearancePanel($Root) {
             Save-Appearance
         })
     }
-    # Langue: saved with Paramètres' other settings (Save-LanguageChoice), for the next launch. Only the language: the
-    # rest of the file stays as another Repère open meanwhile may have saved it.
+    # For the next launch. Only the language is saved: the rest of the file stays as another Repère open meanwhile may
+    # have saved it.
     $languageBox = $Root.FindName('language_list')
     foreach ($name in $script:LanguageChoices.Keys) { $languageBox.Items.Add($name) | Out-Null }
     $languageBox.Add_SelectionChanged({
@@ -2531,8 +2450,8 @@ function Connect-AppearancePanel($Root) {
 }
 
 function Connect-ThemeList($Root) {
-    # The list of themes: picking one keeps it, and going through the open list, with the mouse or the arrows, tries each
-    # one until the list closes.
+    # Picking one keeps it; going through the open list, with the mouse or the arrows, tries each one until the list
+    # closes.
     $list = $Root.FindName('theme_list')
     Update-ThemeList
     $timer = [System.Windows.Threading.DispatcherTimer]::new()
@@ -2558,7 +2477,7 @@ function Connect-ThemeList($Root) {
 }
 
 function Show-ThemePreview {
-    # The theme highlighted, on every window, unsaved. The row of the theme chosen shows it again.
+    # On every window, unsaved.
     $preview = $script:ThemePreview
     $preview.Timer.Stop()
     $key = $preview.Key
@@ -2572,7 +2491,7 @@ function Show-ThemePreview {
 }
 
 function Stop-ThemePreview([switch]$Keep) {
-    # The list closed: the theme chosen comes back. -Keep: what's about to be chosen follows, with no need to.
+    # -Keep: what's about to be chosen follows, so the theme chosen before needn't come back.
     $preview = $script:ThemePreview
     $preview.Timer.Stop()
     $preview.Key = $null
@@ -2594,8 +2513,6 @@ function Register-ThemeFollow($Window) {
 }
 
 function Update-TextSetting {
-    # The size, the weight and the density chosen are those toggled on, the density's note says what it does, and the
-    # language chosen is the one selected.
     $root = $script:AppearanceRoot
     $scales = @{ text_size_normal = 1.0; text_size_large = 1.15; text_size_larger = 1.3 }
     foreach ($name in $scales.Keys) { $root.FindName($name).IsChecked = [Math]::Abs($scales[$name] - $script:Appearance.TextScale) -lt 0.001 }
@@ -2609,22 +2526,20 @@ function Update-TextSetting {
 }
 
 function Update-LanguageRestart {
-    # Redémarrer Repère is offered once the language chosen would change this run's (Langue de Windows may be the one
-    # it is in already).
+    # Langue de Windows may be the one this run is in already.
     $script:AppearanceRoot.FindName('language_restart').Visibility = if ((Resolve-Language $script:LanguageChoice) -ne $script:UILanguage) { 'Visible' } else { 'Collapsed' }
 }
 
 function ConvertTo-HexInput([string]$Text) {
-    # The color typed, with or without its #, as #RRGGBB; $null if it isn't one.
+    # With or without its #; nothing if it isn't one.
     $hex = "$Text".Trim()
     if ($hex -notmatch '^#') { $hex = "#$hex" }
     if (Test-AccentColor $hex) { $hex.ToUpperInvariant() }
 }
 
 function Repair-HexBox($Box) {
-    # A color's box holds the six digits only, its # being drawn before it: a # (or a space) typed or pasted is
-    # dropped, and so is what's past the sixth character. $true when the box was changed: its TextChanged then runs
-    # again, with what's left.
+    # The box's # is drawn before it: a # (or a space) typed or pasted is dropped, and so is what's past the sixth
+    # character. $true when the box was changed: its TextChanged then runs again, with what's left.
     $clean = "$($Box.Text)" -replace '[#\s]', ''
     if ($clean.Length -gt 6) { $clean = $clean.Substring(0, 6) }
     if ($clean -ceq $Box.Text) { return $false }
@@ -2634,12 +2549,11 @@ function Repair-HexBox($Box) {
 }
 
 function ConvertTo-HexDigit([string]$Hex) {
-    # #RRGGBB as its box shows it, without the #.
     "$Hex".TrimStart('#')
 }
 
 function ConvertTo-Hsv([string]$Hex) {
-    # Hue (0-360), saturation and value (0-100), for the color picker's square: saturation across, value down.
+    # Hue (0-360), saturation and value (0-100).
     $r, $g, $b = ConvertFrom-HexColor $Hex | ForEach-Object { $_ / 255 }
     $max = [Math]::Max($r, [Math]::Max($g, $b))
     $d = $max - [Math]::Min($r, [Math]::Min($g, $b))
@@ -2663,12 +2577,11 @@ function ConvertFrom-Hsv([double]$H, [double]$S, [double]$V) {
     '#' + ((($r, $g, $b) | ForEach-Object { '{0:X2}' -f [int][Math]::Round(($_ + $m) * 255) }) -join '')
 }
 
-# The color picker: the box it writes in (the accent's or a color's), its color as hue, saturation and value, and
-# whether it's being drawn (its controls' events then do nothing).
+# Box: the one the picker writes in. Updating: it's being drawn, so its controls' events do nothing.
 $script:ColorPicker = @{ Box = $null; H = 0.0; S = 0.0; V = 0.0; Updating = $false }
 
 function Open-ColorPicker($Button) {
-    # Under a color's square: its box's color, or for an empty box the automatic one it shows in grey.
+    # An empty box opens on the automatic color it shows in grey.
     $root = $script:AppearanceRoot
     $isAccent = $Button.Name -eq 'pick_accent'
     $box = $root.FindName($(if ($isAccent) { 'editor_accent' } else { 'editor_color_' + $Button.Name.Substring('pick_'.Length) }))
@@ -2687,9 +2600,8 @@ function Open-ColorPicker($Button) {
 }
 
 function Set-PickerColor([string]$Hex, [switch]$FromText, [switch]$Keep, [switch]$Write) {
-    # The picker's color: its square's hue, the thumb, the hue slider, the code and the preview. -FromText: the code was
-    # typed (it stays as it is). -Keep: the hue, saturation and value are already set (from the square or the slider),
-    # rather than read back from $Hex, which would lose the hue of a grey. -Write: also in the box it was opened for.
+    # -FromText: the code was typed, and stays as it is. -Keep: the hue, saturation and value are already set, rather
+    # than read back from $Hex, which would lose the hue of a grey. -Write: also in the box it was opened for.
     $root = $script:AppearanceRoot
     $picker = $script:ColorPicker
     if (-not $Keep) {
@@ -2717,7 +2629,6 @@ function Set-PickerColor([string]$Hex, [switch]$FromText, [switch]$Keep, [switch
 }
 
 function Set-PickerPoint($Area, $Point) {
-    # A click or a drag on the square: saturation from left to right, value from top to bottom.
     $picker = $script:ColorPicker
     $picker.S = [Math]::Min([Math]::Max($Point.X / $Area.ActualWidth, 0), 1) * 100
     $picker.V = (1 - [Math]::Min([Math]::Max($Point.Y / $Area.ActualHeight, 0), 1)) * 100
@@ -2725,7 +2636,6 @@ function Set-PickerPoint($Area, $Point) {
 }
 
 function Set-Scheme([string]$Key) {
-    # A theme, in the mode chosen.
     $script:Appearance.Scheme = $Key
     Update-ThemeResource
     Update-AppearancePanel
@@ -2733,7 +2643,6 @@ function Set-Scheme([string]$Key) {
 }
 
 function Set-ThemeMode([string]$Mode) {
-    # Système, Clair or Sombre. The list's colors follow (Update-AppearancePanel).
     $script:Appearance.Theme = $Mode
     Update-ThemeResource
     Update-AppearancePanel
@@ -2741,8 +2650,7 @@ function Set-ThemeMode([string]$Mode) {
 }
 
 function Update-AppearancePanel {
-    # The chosen mode and theme, its colors in the list following the mode in use (also while following Windows), and the
-    # buttons of that theme. Nothing to do until Paramètres is built.
+    # Nothing to do until Paramètres is built.
     $root = $script:AppearanceRoot
     if (-not $root) { return }
     foreach ($name in $script:ThemeModes.Keys) { $root.FindName($name).IsChecked = $script:ThemeModes[$name] -eq $script:Appearance.Theme }
@@ -2777,7 +2685,8 @@ function Show-ThemeGallery {
 }
 
 function Open-ThemeEditor([string]$Id, [string]$FromPreset) {
-    # Edits one of the user's themes (-Id), or starts a new one: from a preset (-FromPreset) or from the current theme.
+    # -Id: one of the user's themes. -FromPreset: a new one from a preset. Without either, a new one from the current
+    # theme.
     $root = $script:AppearanceRoot
     if ($Id) {
         $spec = Get-SchemeSpec $Id
@@ -2834,10 +2743,8 @@ function Open-ThemeEditor([string]$Id, [string]$FromPreset) {
 }
 
 function Set-EditorColor([string]$Hex, [switch]$FromText, [switch]$FromSlider, [switch]$Initial) {
-    # The editor's color, shown in the hex box and the sliders (except the one it came from), then the preview. It's the
-    # accent of both modes: a color chosen replaces a mode's own accent (its Accent box in Couleurs is emptied), so each
-    # mode takes this one, made visible there (Get-ThemeBrush). -Initial: the theme's, as the editor opens, which keeps
-    # them.
+    # The accent of both modes: a color chosen replaces a mode's own accent, whose box in Couleurs is emptied. -Initial:
+    # the theme's, as the editor opens, which keeps them.
     $root = $script:AppearanceRoot
     $script:Editor.Updating = $true
     try {
@@ -2867,7 +2774,6 @@ function Set-EditorColor([string]$Hex, [switch]$FromText, [switch]$FromSlider, [
 }
 
 function Update-SliderGradient {
-    # Each slider shows the colors it leads to: every hue, then this hue from grey to vivid, and from black to white.
     $root = $script:AppearanceRoot
     $h = $root.FindName('editor_hue').Value
     $s = $root.FindName('editor_saturation').Value
@@ -2889,7 +2795,6 @@ function Update-SliderGradient {
 }
 
 function Update-EditorPreview {
-    # The mock-up, in the theme being edited and the mode it shows.
     $root = $script:AppearanceRoot
     foreach ($name in 'editor_tint_neutre', 'editor_tint_teinte', 'editor_tint_intense') {
         $root.FindName($name).IsChecked = @{ editor_tint_neutre = 'Neutre'; editor_tint_teinte = 'Teinté'; editor_tint_intense = 'Intense' }[$name] -eq $script:Editor.Tint
@@ -2923,10 +2828,9 @@ function Update-EditorPreview {
 }
 
 function Get-ThemeAdvice($Spec, $Brushes) {
-    # What the editor says about a theme, per mode (Light, then Dark), from each mode's colors (Get-ThemeBrush, by
-    # variant). Notes: how the quick accent shows in a mode, when not as typed: replaced there by the mode's own, or
-    # lightened or darkened to stand out. Warnings: the text that reads worst, under 4.5:1 on what it's drawn on; the
-    # accent, under 3:1 on the background (as Get-ThemeAccent measures it); the text on the accent, under 4.5:1.
+    # Per mode, from each mode's colors ($Brushes, by variant). Notes: how the quick accent shows, when not as typed.
+    # Warnings: the text that reads worst, under 4.5:1 on what it's drawn on; the accent, under 3:1 on the background
+    # (as Get-ThemeAccent measures it); the text on the accent, under 4.5:1.
     $culture = Get-TextCulture
     $notes = [System.Collections.Generic.List[string]]::new()
     $warnings = [System.Collections.Generic.List[string]]::new()
@@ -2962,9 +2866,7 @@ function Get-ThemeAdvice($Spec, $Brushes) {
 }
 
 function Update-EditorColor($Spec, $Brushes) {
-    # The Couleurs table: each swatch shows the color in use, and an empty box the automatic one, in grey. Then, under the
-    # quick accent, how it shows in each mode, and the contrast warnings (Get-ThemeAdvice): the theme is still saved, its
-    # colors as typed. $Brushes: each mode's colors (Get-ThemeBrush), by variant.
+    # An empty box shows the automatic color, in grey.
     $root = $script:AppearanceRoot
     foreach ($variant in 'Light', 'Dark') {
         $v = $variant.ToLowerInvariant()
@@ -2980,7 +2882,6 @@ function Update-EditorColor($Spec, $Brushes) {
     $note = $root.FindName('editor_accent_note')
     $note.Text = $advice.Notes -join "`n"
     $note.Visibility = ConvertTo-Visibility ([bool]$advice.Notes.Count)
-    # Folded, the button says how many colors the theme sets.
     $count = $Spec.Colors.Light.Count + $Spec.Colors.Dark.Count
     $root.FindName('editor_colors_toggle_text').Text = if ($root.FindName('editor_colors').Visibility -eq 'Visible') { Tr 'Masquer les couleurs' }
                                                        elseif ($count -eq 1) { Tr '1 couleur personnalisée' }
@@ -2989,7 +2890,6 @@ function Update-EditorColor($Spec, $Brushes) {
 }
 
 function Save-ThemeEditor {
-    # Saves the theme being edited and makes it the current one.
     $root = $script:AppearanceRoot
     $errorText = $root.FindName('editor_error')
     $hex = ConvertTo-HexInput $root.FindName('editor_accent').Text
@@ -3009,7 +2909,6 @@ function Save-ThemeEditor {
     }
     $name = "$($root.FindName('editor_name').Text)".Trim()
     if (-not $name) { $name = Tr 'Mon thème' }
-    # Only the modes with colors of their own are kept.
     $colors = @{}
     foreach ($variant in 'Light', 'Dark') {
         if ($script:Editor.Colors[$variant].Count) { $colors[$variant] = $script:Editor.Colors[$variant].Clone() }
@@ -3039,10 +2938,8 @@ function Remove-EditedTheme {
 }
 
 function Remove-CustomTheme([string]$Id) {
-    # Deletes one of the user's themes (the list's Supprimer or the editor's), once confirmed: it can't be recovered, and
-    # Annuler is the default, as for the other deletions. It's named as saved, not as the editor may have it unsaved, and
-    # found by its Id, so two themes of the same name can't be mixed up. If it was the current one, Repère's comes back:
-    # the confirmation says so beforehand, and the note under Mes thèmes afterwards.
+    # It can't be recovered: Annuler is the default, as for the other deletions. Named as saved, not as the editor may
+    # have it unsaved, and found by its Id, so two themes of the same name can't be mixed up.
     $theme = Get-SchemeSpec $Id
     $current = $script:Appearance.Scheme -eq $Id
     $message = if ($current) { Tr 'Il ne pourra pas être récupéré. Repère reprendra son thème.' } else { Tr 'Il ne pourra pas être récupéré.' }

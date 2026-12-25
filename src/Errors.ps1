@@ -1,14 +1,9 @@
-﻿# The errors of the AD cmdlets, ADWS, LDAP and RPC, in French: on an English Windows they reach the French UI in
-# English (« ✖ nlevy : mot de passe non réinitialisé (Access is denied) »). Only messages known whole are replaced,
-# wherever they are in a text, and the rest of the text is kept; any other message is left as it is, so a French
-# Windows' own messages pass through unchanged. The display functions call ConvertTo-FrenchError on what they show
-# (Show-Dialog, Show-ActionReport, Show-ActionNotice, Show-DetailNotice…), not each place that catches an error. When
-# Repère is in English (Language.ps1), the messages stay as AD says them. Dot-sourced by the main script, after
-# Language.ps1.
+﻿# The errors of the AD cmdlets, ADWS, LDAP and RPC, in French: an English Windows gives them in English. Only messages
+# known whole are replaced, wherever they are in a text. The functions that display text call ConvertTo-FrenchError, not
+# each place that catches an error.
 
-# Each English message as a regex (spaces match any blank, case is ignored), and its French. A message with a variable
-# part names it (?<name>…), and its French puts it back with ${name}. The longer messages come before those they
-# contain. A message's last period isn't part of it: the text keeps its own.
+# Each English message as a regex, and its French. (?<name>…) comes back as ${name}. The longer messages come before
+# those they contain. A message's last period isn't part of it: the text keeps its own.
 $script:FrenchErrorList = @(
     , @('Access is denied', 'Accès refusé')
     , @('Insufficient access rights to perform the operation', 'Droits insuffisants pour cette opération')
@@ -19,7 +14,6 @@ $script:FrenchErrorList = @(
     , @('The server is not operational', 'Le serveur ne répond pas')
     , @('The specified domain either does not exist or could not be contacted', 'Domaine inexistant ou injoignable')
     , @('The operation being requested was not performed because the user has not been authenticated', 'Opération non effectuée : utilisateur non authentifié')
-    # Set-ADAccountPassword's, and the same refusal as LDAP and Windows word it.
     , @('(?:Unable to update the password\. )?The value provided for the new password does not meet the length, complexity, or history requirements? of the domain',
         'Mot de passe refusé par la stratégie du domaine (longueur, complexité ou historique)')
     , @('The password does not meet the length, complexity, or history requirements? of the domain',
@@ -27,7 +21,6 @@ $script:FrenchErrorList = @(
     , @('The password does not meet the password policy requirements\. Check the minimum password length, password complexity and password history requirements',
         'Mot de passe refusé par la stratégie du domaine (longueur, complexité ou historique)')
     , @("Cannot find an object with identity: '(?<identity>.+?)' under: '(?<base>.+?)'", 'Objet « ${identity} » introuvable dans « ${base} »')
-    # The fake AD names the object it didn't find; the ActiveDirectory module doesn't.
     , @("Directory object not found: '(?<object>.+?)'", "Objet introuvable dans l'annuaire : « `${object} »")
     , @('Directory object not found', "Objet introuvable dans l'annuaire")
     , @('There is no such object on the server', 'Objet inexistant sur le serveur')
@@ -41,7 +34,6 @@ $script:FrenchErrorList = @(
     , @('A constraint violation occurred', "Contrainte de l'annuaire non respectée")
     , @('The size limit for this request was exceeded', 'Trop de résultats : limite de la requête dépassée')
     , @('The search filter cannot be recognized', 'Filtre de recherche non reconnu')
-    # tokenGroups asked for in a search rather than of one object by its DN.
     , @('The requested search operation is only supported for base searches', "Opération possible seulement sur un objet lu par son chemin (recherche de base)")
     , @('The operation returned because the timeout limit was exceeded', "Délai d'attente dépassé")
     , @('This operation returned because the timeout period expired', "Délai d'attente dépassé")
@@ -50,7 +42,7 @@ $script:FrenchErrorList = @(
     , @('The target principal name is incorrect', "Le nom du principal cible est incorrect : l'ordinateur joint n'est pas celui que ce nom désigne")
 )
 
-# Built once: whole messages only, so « Access is denied » inside a longer word or message of its own isn't touched.
+# Whole messages only, so « Access is denied » inside a longer word isn't touched.
 $script:FrenchErrors = @($script:FrenchErrorList | ForEach-Object {
     [pscustomobject]@{
         Pattern = [regex]::new("(?<!\w)$($_[0] -replace ' ', '\s+')(?!\w)", 'IgnoreCase, CultureInvariant')
@@ -59,30 +51,20 @@ $script:FrenchErrors = @($script:FrenchErrorList | ForEach-Object {
 })
 
 function ConvertTo-FrenchError([string]$Text) {
-    # $Text with each English message it holds in French; the rest as it is. Empty stays empty. In English, $Text as it
-    # is: AD's own message rather than its French put back in English.
+    # In English, AD's own message rather than its French put back in English.
     if (-not $Text -or [System.AppDomain]::CurrentDomain.GetData('Repere.TextTable')) { return $Text }
     foreach ($entry in $script:FrenchErrors) { $Text = $entry.Pattern.Replace($Text, $entry.French) }
     $Text
 }
 
-# What an error means, for the code that decides what to say (a toast or a report, « accès refusé »…): read from its
-# codes and its type, never from its text, which is in Windows' language. ConvertTo-FrenchError only changes how a
-# message reads, and leaves a message in another language as Windows wrote it; these decide. Each kind is a Win32 code,
-# in any of the forms Windows gives it (an HRESULT 0x8007xxxx, a CIM error's error_Code or MessageId, PowerShell's
-# FullyQualifiedErrorId), or a code of its own:
-# - AccessDenied: 5, an UnauthorizedAccessException, a CIM or WMI AccessDenied (0x80041003).
-# - RpcUnavailable: 1722 (0x800706BA), « the RPC server is unavailable »: the computer didn't answer DCOM or RPC.
-# - WinRMUnreachable: 0x80338012, WinRM's client couldn't connect to the computer.
-# - InvalidNamespace: WMI's 0x8004100E, or a CIM InvalidNamespace (an SCCM site that isn't on its server).
-# - WrongPrincipal: 0x80090322 (SEC_E_WRONG_PRINCIPAL), Kerberos reached a computer that isn't the one the name
-#   stands for: a stale DNS record, usually. WinRM gives it only inside its message (« errorcode 0x80090322 »), in
-#   Windows' language: the number is read from there.
+# What an error means, for the code that decides what to do: read from its codes and its type, never from its text,
+# which is in Windows' language. Each kind is a Win32 code, in any of the forms Windows gives it, or a code of its own.
+# WrongPrincipal (SEC_E_WRONG_PRINCIPAL): Kerberos reached a computer that isn't the one the name stands for, usually a
+# stale DNS record.
 function Get-ErrorKind($Failure) {
-    # The kinds above that $Failure holds, each once; none when it has no code Repère knows. $Failure: an
-    # ErrorRecord, an exception, and everything inside them (InnerException, the ErrorRecord PowerShell wraps an error
-    # in, an AggregateException's, and the causes Repère joined into one message, in Data['Repere.Causes']: WinRM's and
-    # DCOM's), a list of them, or a text Add-ErrorKind gave its kinds. Self-contained, for the runspaces' -Functions.
+    # The kinds $Failure holds, each once. $Failure: an ErrorRecord, an exception, a list of them, everything inside
+    # them (with the causes Repère joined into one message, in Data['Repere.Causes']), or a text Add-ErrorKind gave its
+    # kinds. Self-contained, for the runspaces' -Functions.
     if ($null -eq $Failure) { return }
     $given = $Failure.PSObject.Properties['ErrorKind']
     if ($given) { return @($given.Value) }
@@ -98,7 +80,7 @@ function Get-ErrorKind($Failure) {
         $item = $pending.Dequeue()
         if ($null -eq $item -or $item -is [string] -or -not $seen.Add($item)) { continue }
         if ($item -is [System.Management.Automation.ErrorRecord]) {
-            # « HRESULT 0x800706ba,Microsoft.Management.Infrastructure.CimCmdlets.NewCimSessionCommand »
+            # Such as « HRESULT 0x800706ba,Microsoft.Management.Infrastructure.CimCmdlets.NewCimSessionCommand ».
             & $addHex $item.FullyQualifiedErrorId
             $pending.Enqueue($item.Exception)
             continue
@@ -111,19 +93,17 @@ function Get-ErrorKind($Failure) {
         $found.Add($item.HResult)
         # WinRM says this one only in its message: the number is the same in every language.
         if ("$($item.Message)" -match '\b0x80090322\b') { $kinds.Add('WrongPrincipal') }
-        # ADException's and PSRemotingTransportException's ErrorCode, Win32Exception's NativeErrorCode: a Win32 code, or
-        # an HRESULT. CimException's NativeErrorCode and ManagementException's ErrorCode are enums, read by their name:
-        # their values aren't Win32 codes (a CIM AccessDenied is 2).
+        # CimException's NativeErrorCode and ManagementException's ErrorCode are enums, read by their name: their values
+        # aren't Win32 codes (a CIM AccessDenied is 2).
         foreach ($name in 'ErrorCode', 'NativeErrorCode') {
             $property = $item.PSObject.Properties[$name]
             if (-not $property -or $null -eq $property.Value) { continue }
             if ($property.Value -is [enum]) { if ("$($property.Value)" -in 'AccessDenied', 'InvalidNamespace') { $kinds.Add("$($property.Value)") } }
             elseif ($property.Value -is [int] -or $property.Value -is [uint32] -or $property.Value -is [int64]) { $found.Add([int64]$property.Value) }
         }
-        # A CimException's StatusCode: CIM's status, in NativeErrorCode's numbers (2: access denied). A CIM error made
-        # from its error instance has it alone, its NativeErrorCode saying Ok.
+        # CIM's status: 2 is access denied. A CIM error made from its error instance has it alone, its NativeErrorCode
+        # saying Ok.
         if ($item.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException' -and $item.StatusCode -eq 2) { $kinds.Add('AccessDenied') }
-        # A CIM error's own: error_Code (an HRESULT or a Win32 code) and MessageId (« HRESULT 0x80338012 »).
         $data = $item.PSObject.Properties['ErrorData']
         if ($data -and $data.Value -and $data.Value.PSObject.Properties['CimInstanceProperties']) {
             $code = $data.Value.CimInstanceProperties['error_Code']
@@ -148,9 +128,7 @@ function Get-ErrorKind($Failure) {
 }
 
 function Add-ErrorKind([string]$Text, $Cause) {
-    # $Text, the message of $Cause as Repère shows it, with what Get-ErrorKind finds in $Cause as its ErrorKind: a
-    # failure passed on as a text (to an OnDone, into a line) still says what it was once its exception is gone. As it
-    # is when $Cause holds no known code.
+    # $Text with $Cause's kinds as its ErrorKind, so a failure passed on as a text still says what it was.
     $kinds = @(Get-ErrorKind $Cause)
     if (-not $Text -or -not $kinds.Count) { return $Text }
     $failure = [psobject]::new($Text)

@@ -396,7 +396,6 @@ Describe 'What the card shows' {
         $name[1] | Should -BeExactly 'srv-paie.demo.local'
         $name.Count | Should -Be 3 -Because 'no amber tone'
         $card.Warn | Should -BeNullOrEmpty
-        # Its own name: nothing more to say.
         (Get-CardRow (Get-TestCard $result 'SRV-PAIE') 'name') | Should -BeNullOrEmpty
     }
 
@@ -1008,7 +1007,6 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         $second.Dhcp.Result.Answers[0].Kept | Should -BeTrue
         $second.Dhcp.Result.Answers[0].Problem | Should -BeExactly $first.Dhcp.Result.Answers[0].Problem
         (Get-CardRow (Get-ComputerDhcpCardOf $second) 'server')[1] | Should -BeExactly 'DHCP-02'
-        # Actualiser (F5) asks again, whatever failed.
         Remove-Item -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG
         $second.Refresh = $true
         Start-ComputerDhcpRead $second

@@ -1,16 +1,8 @@
-﻿# Groupes: the main window's third page (its tab in the title bar). Groups are found by name or description, or from a
-# pasted list of names, or listed when they have no member, in one domain or all of them, in the background like users.
-# Propriétés… opens a group: its members, added or removed, and the groups it belongs to (GroupDetails.ps1); Ajouter des
-# membres… adds to one group without opening it (the same picker). Deleting groups is left out, like users.
-# Its search, count, filter, Exporter, Copier, keys and columns are those of Utilisateurs (SearchPage.ps1): the page
-# hashtable says what's the groups'. Dot-sourced by the main script, after SearchPage.ps1 and GroupsDialog.ps1.
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+﻿# Groupes: the main window's third page. Its search, count, filter, Exporter, Copier, keys and columns are those of
+# Utilisateurs too (SearchPage.ps1): the page hashtable says what's the groups'. Deleting groups is left out.
 
-# The search types: the LDAP clause each adds, whether it needs text (« Sans membres » alone lists every group of the
-# domain that lists no member), what its text matches, and what the scope then says. Name and description are matched
-# anywhere: groups are named GG-…, DL-… and the like. Each type is known by its name as shown, in this run's language
-# (the search type box lists the keys, and gives back the one chosen): none is saved.
+# As the users' ($script:UserSearchTypes). Name and description are matched anywhere: groups are named GG-…, DL-… and
+# the like.
 $script:GroupSearchTypes = [ordered]@{
     (Tr 'Nom contient')         = @{ Id = 'Name'; Clause = ''; NeedsText = $true; Match = '(name=*{0}*)'; Prompt = (Tr "Entrez une partie du nom d'un groupe")
                                      Tag = (Tr 'Une partie du nom (ex. vpn)'); Tip = (Tr 'Une partie du nom du groupe (Ctrl+F)') }
@@ -27,32 +19,28 @@ $script:GroupSearchTypes = [ordered]@{
                                      Tip = (Tr 'Noms entiers, séparés par des virgules (Ctrl+F)') }
 }
 
-# A group search, in a search runspace: the groups of one domain, as rows. Their members aren't read (a group can hold
-# thousands): its Propriétés lists them, a few at a time. Get-OUPath comes from ComputerPage.ps1's $rowBuilderScript.
+# In a search runspace: the groups of one domain, as rows. Their members aren't read (a group can hold thousands).
+# Get-OUPath comes from $rowBuilderScript.
 $script:GroupSearchScript = {
     param([string]$Domain, [string]$LdapFilter, [string]$RowBuilder, [int]$Limit, [string[]]$Entries, [bool]$Empty, $Clock)
     try {
         if (-not (Get-Command Get-OUPath -ErrorAction SilentlyContinue)) { . ([scriptblock]::Create($RowBuilder)) }
-        # The page's time limit counts from here, until AD answers: its first object, or the end of a query that found
-        # none (New-SearchClock).
+        # The page's time limit counts from here, until AD answers (New-SearchClock).
         if ($Clock) { $Clock.Started = [datetime]::UtcNow }
         $heard = { process { if ($Clock -and -not $Clock.Answered) { $Clock.Answered = $true }; $_ } end { if ($Clock) { $Clock.Answered = $true } } }
-        # As GroupsDialog.ps1's $GroupTypes and $GroupScopes say them (Tr: the row builder's).
+        # As GroupsDialog.ps1's $GroupTypes and $GroupScopes say them.
         $types = @{ Security = (Tr 'Sécurité'); Distribution = (Tr 'Distribution') }
         $scopes = @{ Global = (Tr 'Globale'); DomainLocal = (Tr 'Domaine local'); Universal = (Tr 'Universelle') }
-        # $Limit at most (none when 0): AD is asked for one more, to tell there are others.
+        # AD is asked for one more than $Limit, to tell there are others.
         $bounded = if ($Limit -gt 0) { @{ ResultSetSize = $Limit + 1 } } else { @{} }
-        # How long AD took, then the rows: said in the search time's tooltip.
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         # Sans membres: AD doesn't list an account in its primary group's member, the account names that group by its
-        # RID (primaryGroupID). So Utilisateurs du domaine, Ordinateurs du domaine and Contrôleurs de domaine list no
-        # member, and aren't empty. The RIDs this domain's accounts have as primary group are read first: the accounts
-        # whose primary group isn't one of the usual four (few), then one account at most for each of those four. A
-        # group whose RID is one of them isn't shown. Every account has a primary group: one AD sends without it is one
-        # whose primaryGroupID this user can't read (AD takes it as absent, so the (!(…)) clauses let it through), and
-        # the domain's search fails, as it does when a search fails: a group isn't said empty when that can't be told.
-        # Each RID is one group of this domain, so AD is asked for as many more groups as there are RIDs: the limit is
-        # still that of the groups shown.
+        # RID (primaryGroupID). So Utilisateurs du domaine and the like list no member, and aren't empty. The RIDs this
+        # domain's accounts have as primary group are read first: the accounts whose primary group isn't one of the
+        # usual four (few), then one account at most for each of those four. An account AD sends without a primary group
+        # is one whose primaryGroupID this user can't read: the domain's search fails, as a group isn't said empty when
+        # that can't be told. AD is asked for as many more groups as there are RIDs, so the limit is still that of the
+        # groups shown.
         $primary = [System.Collections.Generic.HashSet[string]]::new()
         if ($Empty) {
             $usual = '513', '515', '516', '521'
@@ -68,13 +56,13 @@ $script:GroupSearchScript = {
             if ($Limit -gt 0) { $bounded.ResultSetSize = $Limit + 1 + $primary.Count }
         }
         $groups = @(Get-ADGroup -Server $Domain -LDAPFilter $LdapFilter -Properties Description, mail, ManagedBy @bounded -ErrorAction Stop | & $heard)
-        # A domain's own groups (S-1-5-21-…), not the built-in ones (S-1-5-32-…), which are no one's primary group.
+        # Not the built-in groups (S-1-5-32-…), which are no one's primary group.
         if ($Empty) { $groups = @($groups | Where-Object { -not ("$($_.SID)" -match '^S-1-5-21-.+-(\d+)$' -and $primary.Contains($Matches[1])) }) }
         $queryTime = $watch.ElapsedMilliseconds
         $truncated = $Limit -gt 0 -and $groups.Count -gt $Limit
         if ($truncated) { $groups = @($groups | Select-Object -First $Limit) }
         $rows = foreach ($group in $groups) {
-            # Géré par: the manager's name, from its DN (CN=Nathalie Lévy,OU=… -> Nathalie Lévy).
+            # From the DN: CN=Nathalie Lévy,OU=… -> Nathalie Lévy.
             $manager = if ($group.ManagedBy -match '^CN=((?:[^,\\]|\\.)+)') { $Matches[1] -replace '\\([,+"\\<>;=#])', '$1' }
             $row = [pscustomobject]@{
                 Name              = [string]$group.Name
@@ -93,7 +81,7 @@ $script:GroupSearchScript = {
             $row
         }
         $rows = @($rows | Sort-Object Name)
-        # Liste de noms: the entries these groups answer to, by name or pre-Windows 2000 name (whatever their case).
+        # By name or pre-Windows 2000 name, whatever their case.
         $matched = @()
         if ($Entries) {
             $keys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -108,30 +96,26 @@ $script:GroupSearchScript = {
     }
 }.ToString()
 
-# The page once built (Initialize-GroupPage), whether it's shown, its rows and the search under way, and what makes it
-# the groups' page (SearchPage.ps1 says what each key is); its columns as the users' (Initialize-PageColumn).
+# SearchPage.ps1 says what each key is.
 $script:GroupPage = @{ Root = $null; Shown = $false; Rows = $null; View = $null; Search = $null; Timer = $null; Filter = ''; FilterTimer = $null; Errors = $null; MultiDomain = $false
                        LastRequest = $null; Truncated = $null; NotFound = @(); Unanswered = @(); TimedOut = @()
                        Prefix = 'group'; Types = $script:GroupSearchTypes; SearchSetting = 'Groups'
                        Ldap = '(&(objectCategory=group){0})'; Script = $script:GroupSearchScript
-                       # Sans membres: leave out the groups that are someone's primary group.
+                       # Leave out the groups that are someone's primary group.
                        Parameters = { param($Type) @{ Empty = $Type.Id -eq 'Empty' } }
                        Action = 'Update-GroupAction'; Detail = 'Show-GroupDetail'; RowProperty = 'Scope'
                        Copy = 'Name'; Copied = @{ Name = (Tr 'noms'); DistinguishedName = (Tr 'noms distinctifs') }
-                       # The columns shown, each under its header and as it shows (Get-ExportField), then the
-                       # distinguished name, always: Domaine shows only after a search of several domains.
+                       # The distinguished name last, always: Domaine shows only after a search of several domains.
                        Export = @{
                            Title = (Tr 'Exporter les groupes'); FileName = (Tr 'Repere_groupes_{0:yyyy-MM-dd}.csv')
                            Fields = @{}; Last = , @{ Header = (Tr 'Nom distinctif'); Value = 'DistinguishedName' }
                        }
                        Setting = 'GroupColumns'; Hidden = 'SamAccountName', 'Mail', 'ManagedBy'
-                       # Each column's filter reads its own value, Nom's and Nom pré-Windows 2000's the text they contain (ColumnFilter.ps1).
                        ColumnFilter = $null; FilterSpecs = { @{ Name = @{ Mode = 'Text' }; SamAccountName = @{ Mode = 'Text' } } }
                        Columns = @{ ByKey = [ordered]@{}; Shown = @{}; Items = @{}; Default = $null; Loaded = ''; Updating = $false; Menu = $null } }
 
 $script:GroupPageXaml = @'
 <DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- What can be done to the selected groups. -->
   <Grid DockPanel.Dock="Top" Margin="{DynamicResource R.ActionRowMargin}">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal">
@@ -146,8 +130,7 @@ $script:GroupPageXaml = @'
     <TextBlock x:Name="group_selection" Grid.Column="2" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Text="Aucune sélection"/>
   </Grid>
 
-  <!-- The search: the domain, what to look for, the text. Entrée searches. Above the rows below it (ZIndex), for what a
-       search is missing (group_search_hint). -->
+  <!-- Above the rows below it (ZIndex), for what a search is missing (group_search_hint). -->
   <Grid DockPanel.Dock="Top" Margin="{DynamicResource R.SearchRowMargin}" Panel.ZIndex="1">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/>
@@ -161,7 +144,6 @@ $script:GroupPageXaml = @'
         <Border Margin="12,0,2,0" TextElement.Foreground="{DynamicResource R.Muted}">{{icon:search}}</Border>
         <TextBox x:Name="group_query" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="Une partie du nom (ex. vpn)"
                  ToolTip="Une partie du nom du groupe (Ctrl+F)"/>
-        <!-- The last searches, to run one again (or ↓ in the box). -->
         <Button x:Name="group_recent" Grid.Column="2" Style="{StaticResource Btn.Mini}" Margin="0,0,5,0" ToolTip="Recherches récentes (↓)" AutomationProperties.Name="Recherches récentes">
           {{icon:history:15}}
           <Button.ContextMenu><ContextMenu x:Name="group_recent_menu"/></Button.ContextMenu>
@@ -171,9 +153,7 @@ $script:GroupPageXaml = @'
     <Button x:Name="group_search" Grid.Column="5" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
       <StackPanel Orientation="Horizontal">{{icon:search}}<TextBlock Text="Rechercher" Margin="8,0,0,0"/></StackPanel>
     </Button>
-    <!-- Shown while a search runs. -->
     <Button x:Name="group_cancel" Grid.Column="6" Height="{DynamicResource R.BarHeight}" Margin="8,0,0,0" Visibility="Collapsed" Content="Annuler" ToolTip="Arrêter la recherche (Échap)"/>
-    <!-- What a search is missing, just under the box (Show-SearchHint), over the row below: gone once the search changes. -->
     <Canvas Grid.Column="3" Grid.ColumnSpan="4" VerticalAlignment="Bottom" Height="0" IsHitTestVisible="False">
       <Border x:Name="group_search_hint" Canvas.Top="6" Visibility="Collapsed" Padding="10,5" CornerRadius="6" BorderThickness="1"
               Background="{DynamicResource R.DangerBg}" BorderBrush="{DynamicResource R.DangerBorder}">
@@ -209,7 +189,6 @@ $script:GroupPageXaml = @'
     </StackPanel>
   </Grid>
 
-  <!-- Liste de noms: the names no domain had, to copy. -->
   <Border x:Name="group_not_found" DockPanel.Dock="Top" Visibility="Collapsed" Margin="16,0,16,10" Padding="12,6" CornerRadius="8" BorderThickness="1"
           Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}">
     <Grid>
@@ -229,7 +208,6 @@ $script:GroupPageXaml = @'
       <StackPanel Orientation="Horizontal">
         <TextBlock x:Name="group_count" Style="{StaticResource Txt.Muted}" FontSize="12"/>
         <TextBlock x:Name="group_time" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="4,0,0,0"/>
-        <!-- When a domain found more than the limit: the same search again, without it. -->
         <Button x:Name="group_show_all" Style="{StaticResource Btn.Ghost}" Visibility="Collapsed" Margin="8,-4,0,-4" Padding="8,2" MinHeight="0" FontSize="12"
                 Foreground="{DynamicResource R.AccentText}" Content="Tout afficher" ToolTip="La même recherche, sans limite : peut prendre un moment"/>
       </StackPanel>
@@ -246,7 +224,6 @@ $script:GroupPageXaml = @'
                 RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
         <DataGrid.Columns>
           <DataGridTextColumn Header="Nom" Binding="{Binding Name}" SortMemberPath="Name" Width="1.5*" MinWidth="140" ElementStyle="{StaticResource Grid.Text.Strong}"/>
-          <!-- Nom pré-Windows 2000, Courriel and Géré par: hidden until chosen in Colonnes. -->
           <DataGridTextColumn Header="Nom pré-Windows 2000" Binding="{Binding SamAccountName}" SortMemberPath="SamAccountName" Width="*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="Type" Binding="{Binding Type}" SortMemberPath="Type" Width="105" MinWidth="95" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="Étendue" Binding="{Binding Scope}" SortMemberPath="Scope" Width="120" MinWidth="105" ElementStyle="{StaticResource Grid.Text}"/>
@@ -267,7 +244,6 @@ $script:GroupPageXaml = @'
             <MenuItem x:Name="group_menu_details" Header="Propriétés…" FontWeight="{DynamicResource R.FontWeightStrong}"><MenuItem.Icon>{{icon:users}}</MenuItem.Icon></MenuItem>
             <MenuItem x:Name="group_menu_add_members" Header="Ajouter des membres…"><MenuItem.Icon>{{icon:userplus}}</MenuItem.Icon></MenuItem>
             <Separator/>
-            <!-- The copies in a submenu, as on Ordinateurs and Utilisateurs. -->
             <MenuItem x:Name="group_menu_group_copy" Header="Copier" HeaderTemplate="{StaticResource Menu.GroupHeader}"><MenuItem.Icon>{{icon:copy}}</MenuItem.Icon>
               <MenuItem x:Name="group_menu_copy" Header="Copier le nom" InputGestureText="Ctrl+C"><MenuItem.Icon>{{icon:copy}}</MenuItem.Icon></MenuItem>
               <MenuItem x:Name="group_menu_copy_dn" Header="Copier le nom distinctif"/>
@@ -276,7 +252,6 @@ $script:GroupPageXaml = @'
           </ContextMenu>
         </DataGrid.ContextMenu>
       </DataGrid>
-      <!-- Before the first search, and when nothing is found. -->
       <StackPanel x:Name="group_empty" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
         <Border HorizontalAlignment="Center" TextElement.Foreground="{DynamicResource R.Faint}">{{icon:users:26}}</Border>
         <TextBlock x:Name="group_empty_text" Style="{StaticResource Txt.Muted}" HorizontalAlignment="Center" Margin="0,10,0,0"
@@ -290,15 +265,13 @@ $script:GroupPageXaml = @'
 '@
 
 function Initialize-GroupPage($HostControl) {
-    # Builds the page the first time its tab is chosen (Initialize-SearchPage), then wires what only groups have.
     Initialize-SearchPage $script:GroupPage $HostControl $script:GroupPageXaml
     $script:GroupPage.Root.FindName('group_menu_copy_dn').Add_Click({ Copy-PageText $script:GroupPage 'DistinguishedName' })
     foreach ($name in 'group_add_members', 'group_menu_add_members') { $script:GroupPage.Root.FindName($name).Add_Click({ Invoke-GroupMemberAdd }) }
 }
 
 function Invoke-GroupMemberAdd {
-    # Ajouter des membres… to the selected group: the picker of its Propriétés (Show-GroupMemberPicker), with the same
-    # rules and messages. Its Propriétés, if open, reads itself again afterwards, and leaves out the members it lists.
+    # The picker of its Propriétés, with the same rules. Its Propriétés, if open, reads itself again afterwards.
     $selected = Get-PageSelection $script:GroupPage
     if ($selected.Count -ne 1) { return }
     $open = $script:DetailWindows[(Get-DetailWindowKey 'group_detail' $selected[0])]
@@ -312,7 +285,6 @@ function Invoke-GroupMemberAdd {
 }
 
 function Update-GroupAction {
-    # Propriétés… and Ajouter des membres… for one group; Copier for any.
     $root = $script:GroupPage.Root
     $selected = Get-PageSelection $script:GroupPage
     foreach ($name in 'group_details', 'group_menu_details', 'group_add_members', 'group_menu_add_members') { $root.FindName($name).IsEnabled = $selected.Count -eq 1 }

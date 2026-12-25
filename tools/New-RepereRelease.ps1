@@ -12,7 +12,6 @@
 #   .\tools\New-RepereRelease.ps1
 [CmdletBinding()]
 param(
-    # Where the zip goes.
     [string]$OutDir = (Join-Path $PSScriptRoot '..\dist')
 )
 
@@ -35,7 +34,6 @@ function Get-DotSourcedName([string]$Path) {
     }
 }
 
-# The version, as the main script sets it.
 $mainPath = Join-Path $repo "src\$mainName"
 $versionLine = Select-String -LiteralPath $mainPath -Pattern "^\`$script:RepereVersion = '(?<version>\d+\.\d+\.\d+)'" | Select-Object -First 1
 if (-not $versionLine) { throw "No `$script:RepereVersion = '<x.y.z>' in $mainName." }
@@ -88,7 +86,6 @@ if ($changed) { throw "Uncommitted changes, commit them first:`n$($changed -join
 
 # The commit released: HEAD, as on GitHub's master and as tagged, and one CI passed on.
 function Get-CommitOf([string]$Ref) {
-    # The commit $Ref names, or $null when git doesn't know it.
     $commit = git -C $repo rev-parse --verify --quiet "$Ref^{commit}" 2>$null
     if ($LASTEXITCODE -eq 0 -and $commit) { "$commit".Trim() }
 }
@@ -119,7 +116,6 @@ if (-not $passed) {
     throw "No CI run passed on $commit (lint.yml). Its runs:`n$seen"
 }
 
-# A folder named after the release, zipped: extracted, it gives Repere-<version>\ with everything in it.
 $name = "Repere-$version"
 $staging = Join-Path ([System.IO.Path]::GetTempPath()) "repere-release-$PID"
 $folder = Join-Path $staging $name

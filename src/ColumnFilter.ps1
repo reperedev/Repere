@@ -1,31 +1,14 @@
-﻿# Column filters: a results grid's rows narrowed down by the values of its columns, as in Excel. The funnel of a column's
-# header (or Filtrer cette colonne…, a right-click on it) opens the column's filter, by the column's Mode:
-#   Values  the values the column holds, each with how many rows have it, to tick. Text typed in the list's search with
-#           every value it finds left ticked makes a Contains rule instead: rows added later (Tout afficher) are kept
-#           when they contain it too.
-#   Text    only that text (names, all different: a list would hold every row).
-#   Age     a date column's: at least or less than so many days, weeks, months or years ago, with or without the rows
-#           that have none (« Jamais »). Counted as the advanced search counts: from midnight, that long ago.
-# The rows shown are those every filtered column keeps and the filter box finds. A filtered column's funnel always
-# shows, in the accent; the others while the Filtres button is on (kept in apparence.json, per page). A new search
-# clears the filters (Tout afficher keeps them), and so does hiding a filtered column. Ordinateurs (ComputerPage.ps1),
-# Utilisateurs and Groupes (SearchPage.ps1) each have theirs.
-#
-# A grid's filters are a hashtable (Initialize-ColumnFilter): its Grid; the Prefix of its controls' names (user_ for
-# the users', none for the computers'); each column's Specs, by key (its SortMemberPath): its Mode, the row Property
-# its values are read from, the Empty label of a row that has none, and the Order of its values when it isn't
-# alphabetical; the Active filters, by key (New-ColumnFilterRule's) and as a List for New-RowFilter; whether the
-# funnels are Shown; the page's Setting in apparence.json; the page's filter box text, $Holder[$QueryKey]; and
-# OnChange, given the filters once they change, which shows the page's rows and count again. A header draws its funnel
-# by its Tag (Theme.ps1's Grid.Header): Filter, Active, or none. Dot-sourced by the main script after Theme.ps1.
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+﻿# Column filters: a results grid's rows narrowed down by the values of its columns, as in Excel. By the column's Mode:
+# Values (a list to tick; text typed with every value found left ticked makes a Contains rule, which rows added later
+# follow too), Text (names, all different: a list would hold every row) or Age (a date column's). A new search clears
+# the filters, and so does hiding a filtered column. A grid's filters are a hashtable (Initialize-ColumnFilter). Each
+# column's Specs, by key (its SortMemberPath): Mode, the row Property its values are read from, the Empty label of a row
+# that has none, and the Order of its values when it isn't alphabetical. OnChange shows the page's rows and count again.
+# A header draws its funnel by its Tag (Theme.ps1's Grid.Header).
 
-# Each grid's filters, by the names of the controls that act on them (the grid, the Filtres button, the menu items).
+# By the names of the controls that act on them.
 $script:ColumnFilters = @{}
-# The filter Filtrer cette colonne… opens once the menu has closed (Open-PendingColumnFilter).
 $script:PendingColumnFilter = $null
-# The list whose Tout sélectionner and OK are about to follow its values (Request-ColumnFilterAll).
 $script:PendingColumnFilterAll = $null
 
 $script:ColumnFilterXaml = @'
@@ -41,8 +24,7 @@ $script:ColumnFilterXaml = @'
         <TextBox x:Name="colfilter_search" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="Rechercher une valeur"/>
       </Grid>
     </Border>
-    <!-- A date column's filter: how long ago, at least or less than. Buttons rather than lists: a list's drop-down
-         would close this popup. Its buttons can widen the card, not its note. -->
+    <!-- Buttons rather than lists: a list's drop-down would close this popup. -->
     <StackPanel x:Name="colfilter_age" DockPanel.Dock="Top" Visibility="Collapsed">
       <TextBlock Style="{StaticResource Txt.Muted}" Margin="2,0,0,6" Text="Dernière connexion il y a"/>
       <Border BorderBrush="{DynamicResource R.Border}" BorderThickness="1" CornerRadius="6" Height="{DynamicResource R.ControlHeight}">
@@ -69,11 +51,9 @@ $script:ColumnFilterXaml = @'
       <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" Margin="0,10,0,0" Padding="2,0,0,0" TextWrapping="Wrap" Width="{Binding ActualWidth, ElementName=colfilter_footer}"
                  Text="À 2 semaines près."/>
     </StackPanel>
-    <!-- What OK keeps once text is typed: the rows whose column contains it. -->
     <TextBlock x:Name="colfilter_hint" DockPanel.Dock="Top" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="0,8,0,0" Padding="2,0,0,0" TextWrapping="Wrap" Visibility="Collapsed"
                Width="{Binding ActualWidth, ElementName=colfilter_footer}"/>
     <CheckBox x:Name="colfilter_all" DockPanel.Dock="Top" Margin="6,8,0,4" Content="Tout sélectionner"/>
-    <!-- The buttons set the card's width (wider at a large text size); the list only takes it. -->
     <Grid x:Name="colfilter_footer" DockPanel.Dock="Bottom" Margin="0,10,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*" MinWidth="16"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Button x:Name="colfilter_clear" Style="{StaticResource Btn.Ghost}" Content="Effacer le filtre" ToolTip="Afficher de nouveau toutes les valeurs de cette colonne"/>
@@ -94,8 +74,7 @@ $script:ColumnFilterXaml = @'
               </Setter.Value>
             </Setter>
             <Style.Triggers>
-              <!-- Fluent's scroll bar lies over the list's right edge, and widens under the mouse: once the list
-                   scrolls, the counts end before it. -->
+              <!-- Fluent's scroll bar lies over the list's right edge. -->
               <DataTrigger Binding="{Binding ComputedVerticalScrollBarVisibility, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" Value="Visible">
                 <Setter Property="Padding" Value="4,1,18,1"/>
               </DataTrigger>
@@ -121,11 +100,9 @@ $script:ColumnFilterXaml = @'
 '@
 
 function Initialize-ColumnFilter {
-    # A grid's filters, wired to its funnels, its Filtres button ($Toggle) and its column menu ($Menu, the header's
-    # right-click): Filtrer cette colonne… and Effacer les filtres go first in it. The filter box's text, lowercase, is
-    # $Holder[$QueryKey] (the page's). Call once the headers have their styles.
+    # Call once the headers have their styles. The filter box's text, lowercase, is $Holder[$QueryKey].
     param($Grid, [string]$Prefix, [hashtable]$Specs, $Toggle, $Menu, [string]$Setting, $Holder, [string]$QueryKey, [scriptblock]$OnChange)
-    # The funnel's tooltip, which the shared header template (not translated itself) takes from here.
+    # The shared header template isn't translated itself.
     [System.Windows.Application]::Current.Resources['R.FilterTip'] = Tr 'Filtrer cette colonne'
     $state = @{
         Grid = $Grid; Prefix = $Prefix; Specs = @{}; Active = [ordered]@{}; List = @(); Setting = $Setting; OnChange = $OnChange
@@ -138,12 +115,12 @@ function Initialize-ColumnFilter {
         $spec = @{ Mode = 'Values'; Property = $key; Empty = (Tr '(vide)'); Order = $null }
         if ($Specs -and $Specs.ContainsKey($key)) { foreach ($name in @($Specs[$key].Keys)) { $spec[$name] = $Specs[$key][$name] } }
         $state.Specs[$key] = $spec
-        # The header's own style, if any (with its tooltip), else the grid's: the funnel's styles are based on it.
+        # The funnel's styles are based on the header's own style, if any, else on the grid's.
         $state.Bases[$key] = $column.HeaderStyle
     }
     $script:ColumnFilters[$Grid.Name] = $state
 
-    # A click on a funnel: its header's column, not a sort (the funnel takes the click).
+    # Not a sort: the funnel takes the click.
     $Grid.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{
         param($grid, $e)
         $button = $e.OriginalSource
@@ -155,7 +132,6 @@ function Initialize-ColumnFilter {
 
     $script:ColumnFilters[$Toggle.Name] = $state
     $Toggle.IsChecked = $state.Shown
-    # Turned on or off by a click or a screen reader.
     $toggled = {
         param($toggle)
         $state = $script:ColumnFilters[$toggle.Name]
@@ -195,7 +171,7 @@ function Initialize-ColumnFilter {
     $Menu.Items.Insert(1, $clearItem)
     $Menu.Items.Insert(2, [System.Windows.Controls.Separator]::new())
     $state.MenuItems = @{ Filter = $filterItem; Clear = $clearItem; Separator = $Menu.Items[2] }
-    # Filtrer cette colonne… on a header only (not from the Colonnes button), and Effacer les filtres while there are some.
+    # Filtrer cette colonne… on a header only, not from the Colonnes button.
     $Menu.Add_Opened({
         param($menu)
         $state = $script:ColumnFilters[$menu.Items[0].Name]
@@ -212,16 +188,14 @@ function Initialize-ColumnFilter {
 }
 
 function New-ColumnFilterRule($Spec, [string]$Kind) {
-    # A column's filter, of one Kind: Values (the Allowed ones, a set), Contains (its Text) or Age (rows dated before
-    # the Cutoff when AtLeast, from it otherwise, and those without a date when Never; the Number and Unit it was made
-    # from, to show them again). Every key always there: the row filter reads them without checking.
+    # Kind: Values (the Allowed ones), Contains (Text) or Age (before the Cutoff when AtLeast, from it otherwise; Never:
+    # with the rows that have no date). Every key is always there: the row filter reads them without checking.
     @{ Kind = $Kind; Property = $Spec.Property; Empty = $Spec.Empty; Allowed = $null; Text = ''
        Cutoff = ''; AtLeast = $true; Never = $true; Number = 0; Unit = 0 }
 }
 
 function Get-AgeCutoff([int]$Number, [int]$Unit, [datetime]$Today) {
-    # Midnight, that long ago: $Number days, weeks, months or years ($Unit 0 to 3). From midnight, so it's the same all
-    # day. A column's Age filter and the advanced search's Dernière connexion (AdvancedSearch.ps1) both count so.
+    # From midnight, so it's the same all day. $Unit, 0 to 3: days, weeks, months, years.
     switch ($Unit) {
         0 { $Today.Date.AddDays(-$Number) }
         1 { $Today.Date.AddDays(-7 * $Number) }
@@ -231,15 +205,13 @@ function Get-AgeCutoff([int]$Number, [int]$Unit, [datetime]$Today) {
 }
 
 function Get-ColumnFilterCutoff([int]$Number, [int]$Unit, [datetime]$Today) {
-    # An Age filter's cutoff, as the rows write their dates (yyyy-MM-dd HH:mm, which sorts as text). The same as the
-    # advanced search's, so « au moins 90 jours » keeps what that search finds.
+    # As the rows write their dates, which sort as text.
     (Get-AgeCutoff $Number $Unit $Today).ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
 }
 
 function New-RowFilter($State) {
-    # The predicate of a grid's view: a row the filter box finds (its text against the row's Text) and that every
-    # filtered column keeps. Run for each row: no function is called (Get-ColumnFilterChoice has the same loop,
-    # and Select-FilteredRow says the same of a whole list).
+    # Run for each row: no function is called (Get-ColumnFilterChoice has the same loop, and Select-FilteredRow says the
+    # same of a whole list).
     $holder = $State.Holder
     $queryKey = $State.QueryKey
     [Predicate[object]]{
@@ -305,18 +277,17 @@ function New-RowSetFilter($State, $Rows) {
 }
 
 function Get-ColumnFilterChoice($State, [string]$Key, [string]$Query) {
-    # A column's list: each value of the rows the filter box ($Query) and the other columns' filters let through, as
-    # Excel does, once whatever its case, with how many rows have it, and ticked when the column's filter keeps it (or
-    # it has none). The empty value first, then in the column's Order, then alphabetical. Counted in a hashtable ($counts[$v]++):
-    # a Dictionary's TryGetValue with a [ref] cost 0.9 s for 56,000 rows (a DHCP scope), the hashtable 40 ms.
+    # The values of the rows the filter box and the other columns' filters let through, as Excel does, each with how
+    # many rows have it. Counted in a hashtable: a Dictionary's TryGetValue with a [ref] cost 0.9 s for 56,000 rows (a
+    # DHCP scope), the hashtable 40 ms.
     $spec = $State.Specs[$Key]
     $others = @(foreach ($other in $State.Active.Keys) { if ($other -ne $Key) { $State.Active[$other] } })
     $property = $spec.Property
     $counts = [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
     $rows = $State.Grid.ItemsSource
     $values = $null
-    # Nothing else filters: the column's values all at once (member enumeration), when there's one a row (a value that is
-    # a list would give several: then the loop, which takes it as one).
+    # Nothing else filters: member enumeration, when it gives one value a row (a value that is a list would give
+    # several).
     if (-not $Query -and -not $others.Count -and $rows) {
         $values = @(@($rows).$property)
         if ($values.Count -ne @($rows).Count) { $values = $null }
@@ -341,7 +312,6 @@ function Get-ColumnFilterChoice($State, [string]$Key, [string]$Query) {
             $counts["$($row.$property)"]++
         }
     }
-    # No value (null or '') is the column's Empty label, with the rows that have that label as their value.
     if ($counts.ContainsKey('')) {
         $none = $counts['']
         $counts.Remove('')
@@ -362,8 +332,6 @@ function Get-ColumnFilterChoice($State, [string]$Key, [string]$Query) {
 }
 
 function Update-ColumnFilterHeader($State) {
-    # Each header's funnel, by its Tag: Active when its column is filtered, Filter while the Filtres button is on, none
-    # otherwise. A style per column and state, based on the header's own, made once.
     foreach ($column in $State.Grid.Columns) {
         $key = $column.SortMemberPath
         $tag = if ($State.Active.Contains($key)) { 'Active' } elseif ($State.Shown) { 'Filter' }
@@ -377,13 +345,12 @@ function Update-ColumnFilterHeader($State) {
         }
         $column.HeaderStyle = $State.Styles[$styleKey]
     }
-    # The Filtres button says how many columns are filtered.
     $text = $State.Toggle.FindName("$($State.Prefix)column_filters_text")
     $text.Text = if ($State.Active.Count) { (Tr 'Filtres ({0})') -f $State.Active.Count } else { Tr 'Filtres' }
 }
 
 function Clear-ColumnFilter($State, [string]$Key) {
-    # One column's filter, or all of them. The caller shows the rows again (OnChange), unless new ones replace them.
+    # $Key: that column's filter, or every column's without it. The caller shows the rows again (OnChange).
     if ($Key) { $State.Active.Remove($Key) } else { $State.Active.Clear() }
     $State.List = @($State.Active.Values)
     Update-ColumnFilterHeader $State
@@ -408,7 +375,7 @@ function Open-PendingColumnFilter {
 }
 
 function Get-ColumnFilterPopup($State) {
-    # The list's popup, made the first time: in the grid's panel, so it takes the window's font and text size.
+    # In the grid's panel, so it takes the window's font and text size.
     if ($State.Popup) { return $State.Popup }
     $xaml = (Expand-Icon $script:ColumnFilterXaml).Replace('colfilter_', "$($State.Prefix)colfilter_")
     $content = [System.Windows.Markup.XamlReader]::Parse($xaml)
@@ -424,7 +391,6 @@ function Get-ColumnFilterPopup($State) {
         Title = & $part 'title'; SearchField = & $part 'search_field'; Search = & $part 'search'; Hint = & $part 'hint'
         All = & $part 'all'; ListArea = & $part 'list_area'; List = & $part 'values'; None = & $part 'none'
         Age = & $part 'age'; AtLeast = & $part 'age_atleast'; Less = & $part 'age_less'; Number = & $part 'age_number'; Never = & $part 'age_never'
-        # Get-ColumnFilterCutoff's Unit is its button's place: jours, semaines, mois, ans.
         Units = @(0..3 | ForEach-Object { & $part "age_unit$_" })
         Ok = & $part 'ok'; Cancel = & $part 'cancel'; Clear = & $part 'clear'
     }
@@ -439,7 +405,7 @@ function Get-ColumnFilterPopup($State) {
         Update-ColumnFilterAll $state
     })
     $State.Parts.Number.Add_TextChanged({ param($box) Update-ColumnFilterAll $script:ColumnFilters[$box.Name] })
-    # « Jamais » goes with « plus de » (never logged on is as inactive as can be), not with « moins de ».
+    # « Jamais » goes with « plus de »: never logged on is as inactive as can be.
     $directionChosen = {
         param($button)
         $state = $script:ColumnFilters[$button.Name]
@@ -447,21 +413,18 @@ function Get-ColumnFilterPopup($State) {
     }
     $State.Parts.AtLeast.Add_Checked($directionChosen)
     $State.Parts.Less.Add_Checked($directionChosen)
-    # Tout sélectionner ticked or unticked, by a click or a screen reader (not by Update-ColumnFilterAll): every value
-    # shown follows.
+    # By a click or a screen reader, not by Update-ColumnFilterAll.
     $allChanged = {
         param($box)
         $state = $script:ColumnFilters[$box.Name]
         if ($state.Updating) { return }
         foreach ($item in $state.ItemView) { $item.Checked = [bool]$box.IsChecked }
-        # The items don't tell the list they changed: it draws them again.
         $state.ItemView.Refresh()
         Update-ColumnFilterAll $state
     }
     $State.Parts.All.Add_Checked($allChanged)
     $State.Parts.All.Add_Unchecked($allChanged)
-    # A value ticked or unticked, or drawn again as the list scrolls: Tout sélectionner and OK follow, once for all the
-    # values that changed together, and once their bindings have updated the items.
+    # Once for all the values that changed together, and once their bindings have updated the items.
     $valueChanged = [System.Windows.RoutedEventHandler]{ param($list, $e) Request-ColumnFilterAll $script:ColumnFilters[$list.Name] }
     $State.Parts.List.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::CheckedEvent, $valueChanged)
     $State.Parts.List.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::UncheckedEvent, $valueChanged)
@@ -475,7 +438,7 @@ function Get-ColumnFilterPopup($State) {
         Clear-ColumnFilter $state $state.Key
         & $state.OnChange $state
     })
-    # Entrée applies (but on a button, which does its own), Échap closes.
+    # But on a button, which does its own.
     $content.Add_PreviewKeyDown({
         param($content, $e)
         $state = $script:ColumnFilters[$content.Name]
@@ -498,7 +461,6 @@ function Get-ColumnFilterPopup($State) {
 }
 
 function Open-ColumnFilter($State, $Header) {
-    # A column's filter, under its header, as its Mode has it: what it's filtered by now, or everything.
     if (-not $State -or -not $Header -or -not $Header.Column) { return }
     $column = $Header.Column
     $popup = Get-ColumnFilterPopup $State
@@ -519,12 +481,10 @@ function Open-ColumnFilter($State, $Header) {
     if ($mode -eq 'Values') {
         $query = Get-ColumnFilterQuery $State
         $State.Items = [System.Collections.Generic.List[object]]::new()
-        # Tens of thousands of rows (Tout afficher) take a second or two.
         [System.Windows.Input.Mouse]::OverrideCursor = [System.Windows.Input.Cursors]::Wait
         try { foreach ($item in @(Get-ColumnFilterChoice $State $State.Key $query)) { $State.Items.Add($item) } }
         finally { [System.Windows.Input.Mouse]::OverrideCursor = $null }
         $State.ItemView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($State.Items)
-        # The search in the list, anywhere in a value, as a Contains rule finds it.
         $State.ItemView.Filter = [Predicate[object]]{
             param($item)
             -not $State.Search -or $item.Label.IndexOf($State.Search, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
@@ -532,7 +492,6 @@ function Open-ColumnFilter($State, $Header) {
         $parts.List.ItemsSource = $State.Items
     }
     if ($mode -eq 'Age') {
-        # As filtered now, else 90 days or more, with « Jamais » (Inactifs depuis' first duration).
         $rule = if ($active) { $active } else { New-ColumnFilterRule $State.Specs[$State.Key] 'Age' }
         $State.Updating = $true
         try {
@@ -544,7 +503,6 @@ function Open-ColumnFilter($State, $Header) {
         finally { $State.Updating = $false }
         $parts.Number.Text = if ($active) { [string]$rule.Number } else { '90' }
     }
-    # A Contains rule shows its text, and the values it finds.
     $parts.Search.Text = if ($active -and $active.Kind -eq 'Contains') { $active.Text } else { '' }
     $parts.Title.Text = (Tr 'Filtrer : {0}') -f $State.Title
     $parts.Clear.IsEnabled = $State.Active.Contains($State.Key)
@@ -554,21 +512,17 @@ function Open-ColumnFilter($State, $Header) {
 }
 
 function Get-ColumnFilterNumber($State) {
-    # An Age filter's number, from 1 to 999, or 0 when it isn't one.
+    # 0 when it isn't from 1 to 999.
     $number = 0
     if (-not [int]::TryParse("$($State.Parts.Number.Text)".Trim(), [ref]$number) -or $number -lt 1 -or $number -gt 999) { return 0 }
     $number
 }
 
 function Get-ColumnFilterQuery($State) {
-    # The filter box's text, as the page keeps it (lowercase).
     [string]$State.Holder[$State.QueryKey]
 }
 
 function Update-ColumnFilterAll($State) {
-    # OK and the hint follow what's typed or ticked. Values: Tout sélectionner follows the values shown (ticked when all
-    # are, empty when none is, in between otherwise), and OK needs one ticked. Text: an empty text clears the filter.
-    # Age: OK needs a number.
     $mode = $State.Specs[$State.Key].Mode
     $hint = ''
     if ($mode -eq 'Age') {
@@ -588,7 +542,6 @@ function Update-ColumnFilterAll($State) {
         $State.Parts.All.IsEnabled = $shown.Count -gt 0
         $State.Parts.None.Visibility = ConvertTo-Visibility (-not $shown.Count)
         $ok = $checked -gt 0
-        # Every value found still ticked: OK keeps what contains the text, not only these values.
         if ($State.Search -and $checked -eq $shown.Count -and $ok) { $hint = (Tr 'OK : {0} contient « {1} »') -f $State.Title, $State.Search }
     }
     $State.Parts.Ok.IsEnabled = $ok
@@ -597,7 +550,6 @@ function Update-ColumnFilterAll($State) {
 }
 
 function Request-ColumnFilterAll($State) {
-    # Update-ColumnFilterAll, once the values ticked together are all ticked.
     if ($State.AllPending) { return }
     $State.AllPending = $true
     $script:PendingColumnFilterAll = $State
@@ -609,9 +561,7 @@ function Request-ColumnFilterAll($State) {
 }
 
 function Save-ColumnFilter($State) {
-    # OK. Values: the values ticked among those shown (a search in the list keeps only what it found, as Excel does),
-    # or what contains the search when all it found are ticked; all of a column's values ticked, without a search: no
-    # filter. Text: what contains it, or no filter without text. Age: that long ago, from today.
+    # No rule means no filter: every value ticked without a search, or an empty text.
     $spec = $State.Specs[$State.Key]
     $rule = $null
     if ($spec.Mode -eq 'Age') {

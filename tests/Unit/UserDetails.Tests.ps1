@@ -192,7 +192,6 @@ Describe 'Read-UserDetail with the fake AD' {
     It "Counts Hugo Tremblay's bad passwords against the fine-grained policy that applies to him, and names it" {
         $detail = Read-TestUser 'Hugo Tremblay'
         $detail.Pso.Dn | Should -BeExactly 'CN=PSO-Admins,CN=Password Settings Container,CN=System,DC=demo,DC=local'
-        # Read where the account was, the PDC.
         @(Read-FakeADLog | Where-Object Command -eq 'Get-ADFineGrainedPasswordPolicy' | ForEach-Object Server) | Should -Be @('dc1.demo.local')
         $policy = Get-SectionRow $detail 'Verrouillage' 'policy'
         $policy[0] | Should -BeExactly 'Stratégie affinée'
@@ -829,7 +828,6 @@ Describe 'Modifier…: Enregistrer compares with the values the edit started fro
             $message = $state.Body.Content.FindName('user_edit_error_organisation')
             $message.Visibility | Should -Be 'Visible'
             $message.Text | Should -BeLike "Poste : changé dans l'AD pendant la modification, maintenant « Responsable de l'accueil ».*"
-            # What was typed stays in its box.
             $state.Body.Content.FindName('user_field_title').Text | Should -BeExactly "Chef d'équipe"
             Save-UserCard $state 'Organisation'
             $script:Sent | Should -HaveCount 1

@@ -371,7 +371,6 @@ Describe 'Get-ObjectGroup' {
         @(Read-FakeADLog | Where-Object Server -eq 'nord.demo.local') | Should -BeNullOrEmpty
         $rows.Count | Should -Be 1
         $rows[0].Description | Should -BeLike 'groupes de ce domaine non lus : Le serveur ne répond pas* (nouvel essai après *:*)'
-        # Once that time has passed, asked again.
         $script:DomainDown['nord.demo.local'].Until = [datetime]::UtcNow.AddSeconds(-1)
         $env:REPERE_FAKEAD_UNREACHABLE = $null
         Clear-FakeADLog
@@ -497,7 +496,6 @@ Describe 'Get-DomainOfSid' {
         Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1201' 'demo.local' | Should -BeExactly 'demo.local'
         $null = Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1202' 'demo.local'
         @(Get-LoggedQuery 'Get-ADDomain' | Where-Object Server -eq 'nord.demo.local').Count | Should -Be 1
-        # Back, and the time passed: found.
         $env:REPERE_FAKEAD_UNREACHABLE = $null
         $script:DomainSidMap['domain:nord.demo.local'] = [datetime]::UtcNow.AddSeconds(-1)
         $script:DomainDown.Clear()
