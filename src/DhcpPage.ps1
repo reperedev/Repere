@@ -102,6 +102,8 @@ $script:DhcpReservationPage = @{
 #   ReadVersion, Model, RailKey      what changed since the rows were worked out (Get-DhcpViewRow keeps them while it
 #                          hasn't), and the rail's structure as last built, so a read that changes none of it builds
 #                          nothing again.
+#   Merged                 the groups as last made from the reads, by Id, with what each was made from: one whose reads are
+#                          the same is kept (Merge-DhcpServerScope).
 #   RailBlocks, RailOrder  each group's block of the rail by its Id (Key: its structure, Block, Scopes: their keys), and the
 #                          groups' order: a group whose structure didn't change keeps its block (Update-DhcpRail).
 #   RailItems, RailState   the rail's scope buttons by key, and what each shows (a search, a change of the scope chosen or of
@@ -141,7 +143,7 @@ $script:DhcpReservationPage = @{
 $script:DhcpPage = @{
     Root = $null; Shown = $false; Started = $false; Mode = 'Leases'
     ModuleProblem = ''; ListProblem = ''; ListReading = $false; Servers = @(); NoFqdn = @(); Saved = @(); Added = @(); ChoiceRead = $false
-    Groups = @(); ScopeIndex = $null; Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
+    Groups = @(); Merged = @{}; ScopeIndex = $null; Selected = $null; Query = ''; SearchFolded = @(); FoundFor = ''; LeaseOf = ''; LeaseAt = ''
     Answer = ''; AnswerScope = ''; AnswerSince = [datetime]::MinValue; Find = $null; SelectAddress = ''; SelectTried = @(); AnswerKept = $null; AnswerSaid = ''
     Queue = $null; Epoch = 0; Plan = @{}; Refreshing = @{}; InQueue = $false; QueueAgain = $false; ViewAgain = $false; RowScope = @{}
     ReadVersion = 0; Model = $null; ModelKey = ''; RailKey = ''; RailBlocks = @{}; RailOrder = @(); RailItems = @{}; RailState = @{}; RailFocus = $null; RailPinned = $null; RailDrawn = $null; ScopeWords = $null; ScopeTemplate = $null
@@ -1485,7 +1487,7 @@ function Update-DhcpGroup {
     # everything is read that could have it, or a second after another could be shown) the first scope of the first group added.
     $page = $script:DhcpPage
     $reads = @(foreach ($server in $page.Servers) { $read = Get-DhcpServerCache $server.Name; if ($read) { $read } })
-    $groups = @(Merge-DhcpServerScope $reads $page.Servers)
+    $groups = @(Merge-DhcpServerScope $reads $page.Servers $page.Merged)
     $added = @(Resolve-DhcpAdded $page.Servers $page.Saved)
     # A server not added is never read, so Merge-DhcpServerScope makes no group for it: it gets one of its own, for Ajouter
     # des serveurs… (a pair of failover that isn't known to be one is two entries until one of them is read).

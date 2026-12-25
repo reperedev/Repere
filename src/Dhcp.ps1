@@ -1029,6 +1029,31 @@ function Get-DhcpSubnet([object[]]$Scopes) {
     @{ Net = $nets; Mask = $all }
 }
 
+function Get-DhcpSortedScope([object[]]$Scopes) {
+    # Scopes in address order, those of one address in the order given. By a number, not by a text made for each: each server's
+    # read brings hundreds. With an id that isn't an IPv4 address among them, by the texts (ConvertTo-DhcpAddressKey).
+    $order = [long[]]::new($Scopes.Count)
+    $ip = $null
+    for ($i = 0; $i -lt $order.Length; $i++) {
+        if (-not [System.Net.IPAddress]::TryParse("$($Scopes[$i].ScopeId)", [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+            return $Scopes | Sort-Object { ConvertTo-DhcpAddressKey $_.ScopeId }
+        }
+        $b = $ip.GetAddressBytes()
+        $number = ([long]$b[0] -shl 24) -bor ([long]$b[1] -shl 16) -bor ([long]$b[2] -shl 8) -bor [long]$b[3]
+        # Its place in the list last: it breaks the ties, and says which scope the number is.
+        $order[$i] = ($number -shl 24) -bor [long]$i
+    }
+    [Array]::Sort($order)
+    foreach ($each in $order) { $Scopes[$each -band 0xFFFFFF] }
+}
+
+function Test-DhcpSameSource([object[]]$Now, [object[]]$Before) {
+    # Whether two lists are of the very same objects, in the same order (Merge-DhcpServerScope's: what a group was made from).
+    if ($Now.Count -ne $Before.Count) { return $false }
+    for ($i = 0; $i -lt $Now.Count; $i++) { if (-not [object]::ReferenceEquals($Now[$i], $Before[$i])) { return $false } }
+    $true
+}
+
 function Merge-DhcpServerScope {
     # What the page lists, from the servers read ($Read: Read-DhcpServer's) and the servers authorized in AD ($Server:
     # Get-DhcpServerList's, to know a failover partner given by its address or its short name): one group for a server, or
@@ -1041,7 +1066,9 @@ function Merge-DhcpServerScope {
     # (unchecked, or not in AD) is still in the group's Servers and Label: the relationship is there. Sub is what the
     # group's line says under its Label: « basculement » for a pair, the server's domain otherwise, the problem for a group
     # that couldn't be read. Groups are in the order of their first server's name, scopes in address order.
-    param([object[]]$Read = @(), [object[]]$Server = @())
+    # $Kept: the groups of the last call, by Id, for a caller that keeps them. A group whose servers' reads are the very ones it
+    # was made from is given again, the same object, so that what was worked out from it still holds.
+    param([object[]]$Read = @(), [object[]]$Server = @(), [hashtable]$Kept)
     $names = [System.Collections.Generic.List[string]]::new()
     $reads = @{}
     foreach ($each in $Read) { $key = "$($each.Server)".ToLowerInvariant(); if ($key -and -not $reads.ContainsKey($key)) { $reads[$key] = $each; $names.Add($key) } }
@@ -1086,6 +1113,18 @@ function Merge-DhcpServerScope {
     foreach ($key in $parent.Keys) { $top = & $root $key; if (-not $members.ContainsKey($top)) { $members[$top] = [System.Collections.Generic.List[string]]::new() }; $members[$top].Add($key) }
     $groups = foreach ($top in $members.Keys) {
         $servers = @($members[$top] | Sort-Object)
+        if ($Kept) {
+            # Its scopes too: F5 gives a read others (Set-DhcpScopeFigure).
+            $from = [System.Collections.Generic.List[object]]::new()
+            $from.Add($Server)
+            foreach ($key in $servers) {
+                $each = $reads[$key]
+                $from.Add($each)
+                if ($each) { $from.Add($each.Scopes) }
+            }
+            $last = $Kept[$servers -join '+']
+            if ($last -and (Test-DhcpSameSource $from.ToArray() $last.From)) { $last.Group; continue }
+        }
         $answered = @($servers | Where-Object { $reads.ContainsKey($_) -and -not $reads[$_].Problem })
         $failed = @($servers | Where-Object { $reads.ContainsKey($_) -and $reads[$_].Problem })
         # The scopes a server says it shares, as its partner has them: a partner read before the failover was set up has the
@@ -1129,15 +1168,21 @@ function Merge-DhcpServerScope {
             $problem = if ($reasons.Count -eq 1) { $reasons[0] } else { (@($failed | ForEach-Object { (Tr '{0} : {1}') -f (Get-DhcpDistinctName $_ $Server), $reads[$_].Problem }) -join (Tr ' ; ')) }
         }
         $sub = if ($problem) { $problem } elseif ($servers.Count -gt 1) { Tr 'basculement' } elseif ($servers[0].Contains('.')) { ($servers[0] -split '\.', 2)[1] } else { '' }
-        [pscustomobject]@{
+        $group = [pscustomobject]@{
             Id      = $servers -join '+'
             Servers = $servers
             Label   = @($servers | ForEach-Object { Get-DhcpDistinctName $_ $Server }) -join ' ⇄ '
             Sub     = $sub
             Problem = $problem
             Failed  = @(if ($answered.Count) { $failed | ForEach-Object { (Tr '{0} : {1}') -f (Get-DhcpDistinctName $_ $Server), $reads[$_].Problem } })
-            Scopes  = @($scopes | Sort-Object { ConvertTo-DhcpAddressKey $_.ScopeId })
+            Scopes  = @(Get-DhcpSortedScope @($scopes))
         }
+        if ($Kept) { $Kept[$group.Id] = @{ From = $from.ToArray(); Group = $group } }
+        $group
+    }
+    if ($Kept) {
+        $ids = @($groups | ForEach-Object { $_.Id })
+        foreach ($id in @($Kept.Keys)) { if ($id -notin $ids) { $Kept.Remove($id) } }
     }
     @($groups | Sort-Object { $_.Servers[0] })
 }

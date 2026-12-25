@@ -771,6 +771,46 @@ Describe 'A failover pair is one group' {
             '10.0.1.0 a.demo.local b.demo.local', '10.0.1.0 c.demo.local d.demo.local', '10.0.2.0 b.demo.local c.demo.local')
     }
 
+    It 'Scopes are in address order, those of one address as given, with or without an id that isn''t an address' {
+        $row = { param($id, $name) [pscustomobject]@{ ScopeId = $id; Name = $name } }
+        $scopes = @((& $row '10.0.12.0' 'a'), (& $row '10.0.4.0' 'b'), (& $row '192.168.0.0' 'c'), (& $row '10.0.4.0' 'd'), (& $row '9.0.0.0' 'e'), (& $row '255.255.255.255' 'f'), (& $row '10.0.4.0' 'g'))
+        @(Get-DhcpSortedScope $scopes | ForEach-Object Name) -join '' | Should -BeExactly 'ebdgacf'
+        @(Get-DhcpSortedScope @($scopes[0], $scopes[1])).Name | Should -Be 'b', 'a'
+        @(Get-DhcpSortedScope @($scopes[0])).Name | Should -Be 'a'
+        @(Get-DhcpSortedScope @()).Count | Should -Be 0
+        $mixed = $scopes + (& $row 'pas une adresse' 'h')
+        @(Get-DhcpSortedScope $mixed | ForEach-Object Name) -join '' | Should -BeExactly (@($mixed | Sort-Object { ConvertTo-DhcpAddressKey $_.ScopeId } | ForEach-Object Name) -join '')
+    }
+
+    It 'Gives a group again, the same one, while the reads it''s made from are the same' {
+        $servers = @(foreach ($n in 1..3) { [pscustomobject]@{ Name = "dhcp-0$n.demo.local"; Address = "10.0.0.2$n" } })
+        $one = New-TestServerRead 'dhcp-01.demo.local' '10.0.4.0', '10.0.1.0' 'dhcp-02.demo.local'
+        $two = New-TestServerRead 'dhcp-02.demo.local' '10.0.1.0', '10.0.4.0' 'dhcp-01.demo.local'
+        $three = New-TestServerRead 'dhcp-03.demo.local' '10.0.9.0'
+        $kept = @{}
+        $same = { param($a, $b) [object]::ReferenceEquals($a, $b) }
+        $pair = @(Merge-DhcpServerScope @($one) $servers $kept)[0]
+        $first = @(Merge-DhcpServerScope @($one, $three) $servers $kept)
+        & $same $first[0] $pair | Should -BeTrue -Because 'another server came in'
+        # The partner's answer makes the pair again.
+        $second = @(Merge-DhcpServerScope @($one, $two, $three) $servers $kept)
+        & $same $second[0] $first[0] | Should -BeFalse
+        & $same $second[1] $first[1] | Should -BeTrue
+        # A percent (F5): the read is the same, its scopes aren't.
+        $three.Scopes = @($three.Scopes[0].PSObject.Copy())
+        $third = @(Merge-DhcpServerScope @($one, $two, $three) $servers $kept)
+        & $same $third[0] $second[0] | Should -BeTrue
+        & $same $third[1] $second[1] | Should -BeFalse
+        & $same $third[1].Scopes[0] $three.Scopes[0] | Should -BeTrue
+        # Another list of servers, which names them: all again. One that's gone isn't kept.
+        $fourth = @(Merge-DhcpServerScope @($one, $two) @($servers) $kept)
+        & $same $fourth[0] $third[0] | Should -BeFalse
+        @($kept.Keys) | Should -Be $fourth[0].Id
+        # Without a place to keep them, or with it, they are the same groups.
+        ConvertTo-Json -Depth 5 $fourth | Should -BeExactly (ConvertTo-Json -Depth 5 @(Merge-DhcpServerScope @($one, $two) $servers))
+        & $same @(Merge-DhcpServerScope @($one) $servers)[0] @(Merge-DhcpServerScope @($one) $servers)[0] | Should -BeFalse
+    }
+
     It 'Nothing read is no group' {
         @(Merge-DhcpServerScope @()).Count | Should -Be 0
     }
