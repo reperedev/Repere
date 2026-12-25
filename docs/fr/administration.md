@@ -137,8 +137,10 @@ Dans `%APPDATA%\Repere`, un fichier par sujet :
 | `motdepasse.json` | les choix de **Mots de passe**, dont le mot de passe par défaut, chiffré pour le compte Windows |
 | `prochainnom.json` | les modèles récents, les domaines et les options de **Prochain nom** |
 | `accesrapide.json` | les actions épinglées dans **Accès rapide** |
-| `fenetre.json` | la taille et la place de la fenêtre, et la page affichée |
+| `fenetre.json` | la taille de la fenêtre, agrandie ou non, et la page affichée |
 | `domaines.json` | les domaines de la forêt, pour démarrer sans attendre le contrôleur de domaine |
+| `version.json` | la dernière réponse de GitHub sur les nouvelles versions, redemandée après un jour |
+| `pwsh.txt` | le PowerShell 7 trouvé par `Repère.cmd` : son chemin, sa date et sa taille |
 
 - **Pour remettre une partie par défaut**, fermez Repère et supprimez son fichier.
 - Un fichier illisible n'est pas perdu : Repère le met de côté sous `.illisible` au prochain enregistrement.
