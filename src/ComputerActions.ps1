@@ -296,10 +296,11 @@ function Get-ComputerGuard($Computers) {
 
 function Read-ComputerGuard($Computers, [bool]$WithContents) {
     # On a search runspace. The computers are copies, so those allowed come back by their index in the selection.
-    # $WithContents: what goes with them (Supprimer de l'AD), in the same read.
+    # $WithContents: what goes with them, and whether AD can give them back (Supprimer de l'AD), in the same read.
     for ($i = 0; $i -lt $Computers.Count; $i++) { $Computers[$i].Index = $i }
     $guard = Get-ComputerGuard $Computers
     $contents = if ($WithContents -and $guard.Allowed.Count) { Read-ComputerContent $guard.Allowed }
+    if ($contents) { $contents.Recoveries = @(Get-DomainRecovery @($guard.Allowed | ForEach-Object { $_.Domain })) }
     @{ Allowed = @($guard.Allowed | ForEach-Object { $_.Index }); Skipped = @($guard.Skipped); Contents = $contents }
 }
 
@@ -309,7 +310,7 @@ function Start-ComputerGuard([string]$Title, [string]$Icon, $Computers, [scriptb
     $Computers = @($Computers)
     if (-not $Computers.Count) { return }
     Start-WindowRead -Kind 'ComputerGuard' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
-        -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey' `
+        -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey', 'Get-DomainRecovery', 'Get-UserRecovery', 'Get-ADEntryValue' `
         -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout $Computers.Count) -Context @{ Computers = $Computers; Title = $Title; Icon = $Icon; OnAllowed = $OnAllowed; Owner = $Owner; Context = $Context } -OnDone {
         param($context, $guard, $problem)
         if ($problem -or -not $guard) {
@@ -1873,7 +1874,7 @@ $actions.Remove = {
         }
         $names = @($selected | ForEach-Object { $_.ComputerName })
         $heading = if ($names.Count -eq 1) { (Tr "Supprimer {0} de l'AD ?") -f $names[0] } else { (Tr "Supprimer {0} ordinateurs de l'AD ?") -f $names.Count }
-        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur. Cette action est définitive.") + (Get-ComputerGuardNote $skipped)
+        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur.") + "`n`n" + (Get-UserRecoveryText $contents.Recoveries -Computer) + (Get-ComputerGuardNote $skipped)
         $label = if ($contents.Others) { Tr 'Supprimé avec eux : clés BitLocker (à copier avant au besoin) et autres objets' } else { Tr 'Clés BitLocker supprimées avec lui (à copier avant au besoin)' }
         $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
         $copyRow = if ($contents.Keys) {

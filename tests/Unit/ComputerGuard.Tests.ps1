@@ -235,6 +235,9 @@ Describe 'Start-ComputerGuard: the guard read in the background, the window usab
         $script:Allowed[0].Contents.Text | Should -BeLike 'ORD-06 : aucune clé BitLocker*Aussi supprimé : Windows Virtual Machine (serviceConnectionPoint)*'
         $script:Allowed[0].Contents.Others | Should -Be 1
         $script:Allowed[0].Contents.Keys | Should -Be 0
+        # Whether AD could give them back.
+        @($script:Allowed[0].Contents.Recoveries) | Should -HaveCount 1
+        Get-UserRecoveryText $script:Allowed[0].Contents.Recoveries -Computer | Should -BeLike 'Corbeille AD activée : *'
     }
 
     It "Lists the keys Supprimer de l'AD deletes by their date and ID, how many, never their recovery passwords" {

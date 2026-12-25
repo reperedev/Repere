@@ -169,12 +169,24 @@ function Get-UserRecovery([string]$Server) {
     catch { @{ Forest = "?$Server"; RecycleBin = $null; Days = $null; Problem = ConvertTo-FrenchError $_.Exception.Message; Domains = @() } }
 }
 
-function Get-UserRecoveryText($Recoveries) {
-    # A sentence per forest, its domains first when the accounts are in several forests.
+function Get-DomainRecovery([string[]]$Domains) {
+    # Get-UserRecovery's of each forest, with its domains.
+    $forests = [ordered]@{}
+    foreach ($domain in @($Domains | Select-Object -Unique)) {
+        $recovery = Get-UserRecovery $domain
+        if (-not $forests.Contains($recovery.Forest)) { $forests[$recovery.Forest] = $recovery }
+        $forests[$recovery.Forest].Domains = @($forests[$recovery.Forest].Domains) + $domain
+    }
+    @($forests.Values)
+}
+
+function Get-UserRecoveryText($Recoveries, [switch]$Computer) {
+    # A sentence per forest, its domains first when the accounts are in several forests. $Computer: of computers.
     $all = @($Recoveries)
     $lines = foreach ($recovery in $all) {
         $text = if ($recovery['Problem']) { (Tr "Repère n'a pas pu lire si la corbeille AD est activée ({0}) : comptez qu'un compte supprimé revient sans ses groupes.") -f $recovery.Problem }
                 elseif ($recovery.RecycleBin) { (Tr 'Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant {0} jours, avec ses groupes et ses attributs.') -f $recovery.Days }
+                elseif ($Computer) { Tr 'Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes ni la plupart de ses attributs.' }
                 else { Tr 'Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes, son responsable ni la plupart de ses attributs (nom affiché, courriel…).' }
         if ($all.Count -gt 1) { '{0} : {1}' -f (@($recovery['Domains']) -join ', '), $text } else { $text }
     }

@@ -295,6 +295,20 @@ Describe 'Get-UserRecovery and Get-UserRecoveryText: whether a deleted account c
     }
 }
 
+Describe 'Get-DomainRecovery: the forest of the computers to delete' {
+    AfterEach { $env:REPERE_FAKEAD_RECYCLE_BIN = $null; Import-RepereFakeAD }
+
+    It 'Says it once for the domains of a forest, and what a computer loses without the Recycle Bin' {
+        $env:REPERE_FAKEAD_RECYCLE_BIN = 'off'
+        Import-RepereFakeAD
+        $recoveries = @(Get-DomainRecovery @('demo.local', 'nord.demo.local', 'demo.local'))
+        $recoveries | Should -HaveCount 1
+        $recoveries[0].Domains | Should -Be @('demo.local', 'nord.demo.local')
+        Get-UserRecoveryText $recoveries -Computer | Should -BeExactly 'Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes ni la plupart de ses attributs.'
+        Get-UserRecoveryText $recoveries | Should -BeLike '*nom affiché, courriel*'
+    }
+}
+
 Describe 'Read-UserRemoval: the confirmation''s read, on the DC each account is deleted on' {
     BeforeAll { Set-SelfUser }
     BeforeEach {
