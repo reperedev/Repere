@@ -1166,11 +1166,18 @@ function New-ManagerPickerContent([string]$Domain, [string]$Self) {
     # Searched once the typing pauses, so each letter doesn't query AD.
     $content.FindName('manager_query').Add_TextChanged({ param($box) $timer = $box.Parent.Parent.Parent.Tag.Timer; $timer.Stop(); $timer.Start() })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('manager_query').Focus() })
+    Register-PickerClose $content
     $content
 }
 
+function Register-PickerClose($Content) {
+    # A picker's search, waiting or under way, ends with its dialog.
+    $Content.Add_Unloaded({ param($panel) $panel.Tag.Timer.Stop(); Stop-BackgroundRead $panel })
+}
+
 function Find-UserManagerChoice($Content) {
-    # A result for a text since changed is left.
+    # A result for a text since changed is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('manager_query').Text)".Trim()
     $list = $Content.FindName('manager_results')
     $hint = $Content.FindName('manager_hint')
@@ -1182,8 +1189,9 @@ function Find-UserManagerChoice($Content) {
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-UserManagerChoice' -Arguments @($Content.Tag.Domains, $text, $Content.Tag.Self) -Functions 'Get-LdapText' `
-        -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('manager_query').Text)".Trim() -ne $context.Text) { return }
         $list = $content.FindName('manager_results')
@@ -1716,12 +1724,14 @@ function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-UserGroupChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('group_query').Focus() })
+    Register-PickerClose $content
     $content
 }
 
 function Find-UserGroupChoice($Content) {
     # In the user's domain, and in the others when it has none or their box is ticked. A result for a text or a box
-    # since changed is left.
+    # since changed is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('group_query').Text)".Trim()
     $others = [bool]$Content.FindName('group_other_domains').IsChecked
     $list = $Content.FindName('group_results')
@@ -1735,8 +1745,9 @@ function Find-UserGroupChoice($Content) {
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Get-AdminGroupName', 'Test-PrivilegedGroup' `
-        -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text; Others = $others } -OnDone {
+        -Variables (Get-DetailReadVariable) -Context @{ State = $Content; Content = $Content; Text = $text; Others = $others } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('group_query').Text)".Trim() -ne $context.Text -or [bool]$content.FindName('group_other_domains').IsChecked -ne $context.Others) { return }
         $list = $content.FindName('group_results')

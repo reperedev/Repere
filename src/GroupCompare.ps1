@@ -405,6 +405,7 @@ function Show-UserCompareDialog($State) {
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-CompareUserChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('compare_user_query').Focus() })
+    Register-PickerClose $content
 
     Show-Dialog -Title (Tr 'Comparer les groupes') -Heading ((Tr 'Comparer les groupes de {0} avec…') -f $row.Name) -Icon 'columns' -Owner $State.Window `
         -Message (Tr "Choisissez l'autre utilisateur : ses groupes et ceux-ci, côte à côte.") -Content $content -OkText (Tr 'Comparer') `
@@ -418,8 +419,9 @@ function Show-UserCompareDialog($State) {
 }
 
 function Find-CompareUserChoice($Content) {
-    # A result for a text since changed is left. The note names each domain that couldn't be searched, so a user of it
-    # isn't taken for missing from AD.
+    # A result for a text since changed is left, and its read stopped. The note names each domain that couldn't be
+    # searched, so a user of it isn't taken for missing from AD.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('compare_user_query').Text)".Trim()
     $list = $Content.FindName('compare_user_results')
     $hint = $Content.FindName('compare_user_hint')
@@ -432,8 +434,9 @@ function Find-CompareUserChoice($Content) {
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-CompareUserChoice' -Arguments @(@($script:domainList | Where-Object { $_ }), $text, $Content.Tag.Except) -Functions 'Get-LdapText' `
-        -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('compare_user_query').Text)".Trim() -ne $context.Text) { return }
         $list = $content.FindName('compare_user_results')

@@ -456,6 +456,7 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-GroupMemberChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('member_query').Focus() })
+    Register-PickerClose $content
 
     Show-Dialog -Title (Tr 'Ajouter des membres') -Heading ((Tr 'Ajouter des membres à {0}') -f $Row.Name) -Icon 'users' -Owner $Owner `
         -Message ((Tr 'Cochez un ou plusieurs comptes de {0}.') -f $Row.Domain) -Content $content -PickFrom $content.FindName('member_results') -OkText (Tr 'Ajouter') `
@@ -544,7 +545,8 @@ function Complete-GroupMemberWrite($Write, $Outcome) {
 
 function Find-GroupMemberChoice($Content) {
     # Those ticked stay, at the top, so a user and a computer can be added at once. An answer for a text since changed
-    # is left.
+    # is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('member_query').Text)".Trim()
     $hint = $Content.FindName('member_hint')
     if (-not $text) {
@@ -555,8 +557,9 @@ function Find-GroupMemberChoice($Content) {
     }
     if (-not $Content.FindName('member_results').Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $Content.Tag.Group) -Functions 'Get-LdapText' `
-        -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Variables (Get-DetailReadVariable) -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('member_query').Text)".Trim() -ne $context.Text) { return }
         $hint = $content.FindName('member_hint')

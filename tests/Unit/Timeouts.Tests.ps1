@@ -761,6 +761,54 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
     }
 }
 
+Describe 'The pickers stop a search that a newer one or their closing makes useless' {
+    BeforeAll { Start-TestPool }
+
+    AfterAll {
+        Clear-Stopped
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    AfterEach {
+        $env:REPERE_FAKEAD_SLOW = $null
+        Clear-Stopped
+    }
+
+    It '<Find>' -ForEach @(
+        @{ Find = 'Find-UserManagerChoice'; Prefix = 'manager'; Tag = @{ Domains = @('demo.local'); Self = '' } }
+        @{ Find = 'Find-UserGroupChoice'; Prefix = 'group'; Tag = @{ Domain = 'demo.local'; Already = @() } }
+        @{ Find = 'Find-GroupMemberChoice'; Prefix = 'member'; Tag = @{ Domain = 'demo.local'; Already = @(); Group = '' } }
+        @{ Find = 'Find-CompareUserChoice'; Prefix = 'compare_user'; Tag = @{ Except = '' } }
+    ) {
+        $content = [System.Windows.Markup.XamlReader]::Parse(@"
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <TextBox x:Name="${Prefix}_query"/><ListBox x:Name="${Prefix}_results" SelectionMode="Multiple"/><TextBlock x:Name="${Prefix}_hint"/><TextBlock x:Name="${Prefix}_note"/><CheckBox x:Name="group_other_domains"/>
+</StackPanel>
+"@)
+        $content.Tag = $Tag + @{ Timer = [System.Windows.Threading.DispatcherTimer]::new() }
+        Register-PickerClose $content
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=5000;nord.demo.local=5000'
+        $content.FindName("${Prefix}_query").Text = 'ber'
+        # The same text twice (Entrée, then the pause): the first is stopped, and doesn't say it failed.
+        & $Find $content
+        $first = Get-LastRead
+        Wait-ReadStarted
+        & $Find $content
+        $second = Get-LastRead
+        $first.Handle.AsyncWaitHandle.WaitOne(4000) | Should -BeTrue -Because 'it is stopped, not waited for'
+        Complete-BackgroundRead
+        $content.FindName("${Prefix}_hint").Text | Should -BeExactly 'Recherche…'
+        $script:BackgroundReadList.Contains($second) | Should -BeTrue
+
+        Wait-ReadStarted
+        $content.Tag.Timer.Start()
+        $content.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.FrameworkElement]::UnloadedEvent, $content))
+        $content.Tag.Timer.IsEnabled | Should -BeFalse
+        $second.Handle.AsyncWaitHandle.WaitOne(4000) | Should -BeTrue
+    }
+}
+
 Describe 'Whether a group is privileged, read in the background before the confirmation' {
     BeforeAll {
         Start-TestPool
