@@ -8,7 +8,7 @@
 
 ### Ordinateurs
 - **Utilisateurs connectés… montre un tableau qui se remplit au fil des réponses** : une ligne par utilisateur, pour tous les ordinateurs sélectionnés. Un ordinateur éteint ne retarde plus les autres.
-- **Propriétés et Caractéristiques s'affichent plus vite**.
+- **Propriétés et Caractéristiques s'affichent plus vite**. Actualiser les Propriétés garde vos groupes cochés, votre filtre et votre place quand rien n'a changé.
 - **Exporter est environ deux fois plus rapide** avec des milliers d'ordinateurs.
 - **Prochain nom… répond plus vite** quand des milliers de noms sont pris.
 - **La liste des logiciels est plus grande** : elle suit la hauteur de la fenêtre Caractéristiques.
@@ -30,13 +30,14 @@
 - **Le compte rendu d'une modification montre toutes les lignes**, avec un bouton **Copier** : il s'arrêtait à 15.
 - **Les changements de groupe ne figent plus la fenêtre**. Si Repère ne peut pas vérifier qu'un groupe est privilégié, il demande quand même confirmation.
 - **Groupes… montre tout de suite un groupe que vous venez d'ajouter**.
-- **Supprimer un membre de DnsAdmins vous avertit** que le compte est privilégié.
+- **Supprimer un membre de DnsAdmins ou des groupes de contrôleurs de domaine vous avertit** que le compte est privilégié.
 - **La date d'expiration est la bonne après une réinitialisation du mot de passe**, dans le tri comme dans Exporter.
 - **Une nouvelle recherche garde votre tri** dans Utilisateurs et Groupes.
 - **Adresse IP s'arrête après 60 secondes** quand le DNS est lent, et dit si la liste est incomplète.
 - **Réactiver WinRM le garde activé plus longtemps** : un terminal ouvert vers la fin n'est plus coupé.
 - **Prendre la main… dit « Active » ou « Déconnectée »** au lieu de l'abréviation de Windows.
 - **Les copies et les exports sont mieux protégés** contre les valeurs qu'Excel prendrait pour une formule.
+- **Repère ne lance que les programmes de Windows** pour Bureau à distance, Redémarrer… ou Utilisateurs connectés… : un programme du même nom dans le dossier courant pouvait passer avant.
 - **Annuler une lecture ne ferme plus Repère** : c'était très rare.
 
 ### Documentation

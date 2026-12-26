@@ -10,7 +10,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Computers
 - **Signed-in users… shows a table that fills in as the computers answer**: one row per user, for every selected computer. A computer that's switched off no longer delays the others.
-- **Properties and Specifications show faster**.
+- **Properties and Specifications show faster**. Refreshing Properties keeps your ticked groups, your filter and your place when nothing has changed.
 - **Export is about twice as fast** with thousands of computers.
 - **Next name… answers faster** when thousands of names are taken.
 - **The list of programs is bigger**: it follows the height of the Specifications window.
@@ -32,13 +32,14 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The report of a change shows every line**, with a **Copy** button: it stopped at 15.
 - **Group changes no longer freeze the window**. If Repère can't check whether a group is privileged, it asks for confirmation all the same.
 - **Groups… shows a group you just added right away**.
-- **Deleting a member of DnsAdmins warns you** that the account is privileged.
+- **Deleting a member of DnsAdmins or of the domain controllers' groups warns you** that the account is privileged.
 - **The expiry date is right after a password reset**, when sorting and in Export.
 - **A new search keeps your sort** in Users and Groups.
 - **IP address stops after 60 seconds** when DNS is slow, and says if the list is incomplete.
 - **Turning WinRM on again keeps it on longer**: a terminal opened near the end is no longer cut off.
 - **Take control… says "Active" or "Disconnected"** instead of Windows' abbreviation.
 - **Copies and exports are better protected** against values Excel would take for a formula.
+- **Repère only starts Windows' own programs** for Remote Desktop, Restart… or Signed-in users…: a program of the same name in the current folder could come first.
 - **Cancelling a read no longer closes Repère**: it was very rare.
 
 ### Documentation
