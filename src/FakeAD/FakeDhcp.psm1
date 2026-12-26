@@ -26,12 +26,18 @@ $script:Servers = @(
     [pscustomobject]@{ Name = 'dhcp-nord.nord.demo.local'; Address = '10.0.0.31' }
 )
 $script:Pair = 'dhcp-01.demo.local', 'dhcp-02.demo.local'
+# The options set on the servers, by their number, which a scope without its own takes: the DNS servers (6) and the domain (15).
+$script:ServerOptions = @{
+    'dhcp-01.demo.local' = @{ 6 = '10.0.0.10', '10.0.0.11'; 15 = , 'demo.local' }
+    'dhcp-02.demo.local' = @{ 6 = '10.0.0.10', '10.0.0.11'; 15 = , 'demo.local' }
+    'dhcp-nord.nord.demo.local' = @{ 6 = , '10.0.0.30'; 15 = , 'nord.demo.local' }
+}
 $script:Scopes = @(
-    @{ Id = '10.0.1.0'; Mask = '255.255.255.0'; Name = 'Postes'; Start = '10.0.1.10'; End = '10.0.1.209'; Hours = 192; Active = $true; Description = 'Ordinateurs du siège'; Servers = $script:Pair; Exclusions = , @{ Start = '10.0.1.100'; End = '10.0.1.109' } }
-    @{ Id = '10.0.4.0'; Mask = '255.255.252.0'; Name = 'Wi-Fi invités'; Start = '10.0.4.10'; End = '10.0.7.241'; Hours = 4; Active = $true; Description = 'Visiteurs, accès à Internet seulement'; Servers = $script:Pair }
-    @{ Id = '10.0.8.0'; Mask = '255.255.255.0'; Name = 'Imprimantes'; Start = '10.0.8.10'; End = '10.0.8.200'; Hours = 720; Active = $true; Description = ''; Servers = $script:Pair }
-    @{ Id = '10.0.12.0'; Mask = '255.255.255.0'; Name = 'Téléphonie IP'; Start = '10.0.12.10'; End = '10.0.12.250'; Hours = 72; Active = $true; Description = 'Téléphones SIP'; Servers = $script:Pair }
-    @{ Id = '10.0.2.0'; Mask = '255.255.255.0'; Name = 'Nord – Postes'; Start = '10.0.2.10'; End = '10.0.2.200'; Hours = 192; Active = $true; Description = 'Ordinateurs de Nord'; Servers = , 'dhcp-nord.nord.demo.local' }
+    @{ Id = '10.0.1.0'; Options = @{ 3 = , '10.0.1.1' }; Mask = '255.255.255.0'; Name = 'Postes'; Start = '10.0.1.10'; End = '10.0.1.209'; Hours = 192; Active = $true; Description = 'Ordinateurs du siège'; Servers = $script:Pair; Exclusions = , @{ Start = '10.0.1.100'; End = '10.0.1.109' } }
+    @{ Id = '10.0.4.0'; Options = @{ 3 = , '10.0.4.1'; 6 = '9.9.9.9', '149.112.112.112' }; Mask = '255.255.252.0'; Name = 'Wi-Fi invités'; Start = '10.0.4.10'; End = '10.0.7.241'; Hours = 4; Active = $true; Description = 'Visiteurs, accès à Internet seulement'; Servers = $script:Pair }
+    @{ Id = '10.0.8.0'; Options = @{ 3 = , '10.0.8.1' }; Mask = '255.255.255.0'; Name = 'Imprimantes'; Start = '10.0.8.10'; End = '10.0.8.200'; Hours = 720; Active = $true; Description = ''; Servers = $script:Pair }
+    @{ Id = '10.0.12.0'; Options = @{ 3 = , '10.0.12.1' }; Mask = '255.255.255.0'; Name = 'Téléphonie IP'; Start = '10.0.12.10'; End = '10.0.12.250'; Hours = 72; Active = $true; Description = 'Téléphones SIP'; Servers = $script:Pair }
+    @{ Id = '10.0.2.0'; Options = @{ 3 = , '10.0.2.1' }; Mask = '255.255.255.0'; Name = 'Nord – Postes'; Start = '10.0.2.10'; End = '10.0.2.200'; Hours = 192; Active = $true; Description = 'Ordinateurs de Nord'; Servers = , 'dhcp-nord.nord.demo.local' }
     @{ Id = '10.0.22.0'; Mask = '255.255.255.0'; Name = 'Nord – Wi-Fi'; Start = '10.0.22.10'; End = '10.0.22.250'; Hours = 4; Active = $false; Description = 'Pas encore ouvert'; Servers = , 'dhcp-nord.nord.demo.local' }
 )
 
@@ -348,6 +354,31 @@ function Get-DhcpServerv4ExclusionRange {
     }
 }
 
+function Get-DhcpServerv4OptionValue {
+    # The options set on a scope (-ScopeId), or on the server without it: a scope's don't have the server's, which it takes all
+    # the same. One asked by its number (-OptionId) that isn't set is the error DHCP 20010, as Microsoft documents it.
+    [CmdletBinding()]
+    param([string]$ComputerName, [System.Net.IPAddress]$ScopeId, [uint32[]]$OptionId)
+    $server = Enter-FakeCall 'Get-DhcpServerv4OptionValue' $PSBoundParameters $PSCmdlet
+    if ($server -is [bool]) { return }
+    $names = @{ 3 = 'Router'; 6 = 'DNS Servers'; 15 = 'DNS Domain Name' }
+    $set = if ($ScopeId) {
+        $scope = Get-FakeScopeOf $server $ScopeId $PSCmdlet
+        if (-not $scope) { return }
+        $scope['Options']
+    }
+    else { $script:ServerOptions[$server.Name] }
+    if (-not $set) { $set = @{} }
+    foreach ($id in $OptionId) { if (-not $set.ContainsKey([int]$id)) { Write-FakeError $PSCmdlet 'DHCP' 20010 "Failed to get the option $id on the DHCP server $($server.Name)." ObjectNotFound $id } }
+    foreach ($id in $set.Keys | Sort-Object) {
+        if ($OptionId -and $id -notin $OptionId) { continue }
+        [pscustomobject]@{
+            OptionId = [uint32]$id; Name = $names[$id]; Type = $(if ($id -eq 15) { 'String' } else { 'IPv4Address' }); Value = [string[]]$set[$id]
+            VendorClass = ''; UserClass = ''; PolicyName = ''
+        }
+    }
+}
+
 function Get-DhcpServerv4Failover {
     # The server's failover relationships: a server that has none answers with nothing and no error (read on a Windows Server
     # 2022; an older one may say so with an error, which Dhcp.ps1 reads as none too: Test-DhcpNotFound -For Failover).
@@ -415,4 +446,4 @@ function Get-DhcpServerv4Reservation {
     foreach ($scope in Get-FakeScopeOf $server $ScopeId $PSCmdlet) { Get-FakeReservationList $scope.Id }
 }
 
-Export-ModuleMember -Function Get-DhcpServerInDC, Get-DhcpServerv4Scope, Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4ExclusionRange, Get-DhcpServerv4Failover, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation
+Export-ModuleMember -Function Get-DhcpServerInDC, Get-DhcpServerv4Scope, Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4ExclusionRange, Get-DhcpServerv4OptionValue, Get-DhcpServerv4Failover, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation

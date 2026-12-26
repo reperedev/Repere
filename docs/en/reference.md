@@ -114,10 +114,11 @@ Repère only asks SCCM about the names it's about to offer. A name that SCCM has
 | You open the page | AD's list of servers, then the servers added and their scopes |
 | You choose a scope | its leases and reservations |
 | You look at a scope in **Addresses** | its exclusions (`Get-DhcpServerv4ExclusionRange`), once; F5 and **Refresh all** have them read again |
+| You select a lease, a reservation or an address of a scope | its gateway and DNS, then the server's if one is missing (`Get-DhcpServerv4OptionValue`), once; F5 and **Refresh all** have them read again |
 | You search for a whole IP address | that address first, if its scope hasn't been read or was read more than a minute ago, then the scope if needed |
 | **Refresh** (F5) | the leases, reservations and addresses in use of the scope shown; with no scope shown, everything |
 | **Refresh all** (Ctrl+F5) | the list of servers, the servers added and the scopes already read |
-| You open a computer's **Properties**, or read them again | its address in DNS, then its lease |
+| You click **Read the lease** in a computer's **Properties**, or press F5 there after that | its address in DNS, then its lease; AD's list of servers first, if it hasn't been read |
 
 Nothing else is read, in the background or at intervals. **Expires** and "read 5 min ago" move with the clock, without reading again; so does a filter on **Expires**.
 
@@ -127,12 +128,11 @@ A folded server is still read: to stop that, remove it.
 
 - One reading at a time per server, and eight servers at most at once. The **Network (DHCP)** card reads separately.
 - Each server of a failover pair gives its scopes, in three small calls each. Only one of the two is asked for leases: the first by name, the other only if it fails.
-- The names on the leases are looked up in AD, 50 per query and per domain.
 - A list of servers that can't be read is read again after 5 minutes. A server that failed for the card isn't asked again for 5 minutes, except with F5 or **Refresh all**.
 
 | Reading | Given up after |
 |---|---|
-| The list of servers, an address or exclusions | 30 seconds |
+| The list of servers, an address, exclusions, or the gateway and DNS | 30 seconds |
 | A server | 60 seconds |
 | A scope | 120 seconds |
 | The **Network (DHCP)** card | 10 seconds for DNS, plus 30 per server added |

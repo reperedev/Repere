@@ -114,10 +114,11 @@ Repère ne demande à SCCM que les noms qu'il va proposer. Un nom que SCCM a est
 | Vous ouvrez la page | la liste des serveurs de l'AD, puis les serveurs ajoutés et leurs étendues |
 | Vous choisissez une étendue | ses baux et ses réservations |
 | Vous regardez une étendue dans **Adresses** | ses exclusions (`Get-DhcpServerv4ExclusionRange`), une fois ; F5 et **Tout actualiser** les font relire |
+| Vous sélectionnez un bail, une réservation ou une adresse d'une étendue | sa passerelle et son DNS, puis ceux du serveur s'il en manque un (`Get-DhcpServerv4OptionValue`), une fois ; F5 et **Tout actualiser** les font relire |
 | Vous cherchez une adresse IP complète | cette adresse d'abord, si son étendue n'est pas lue ou l'est depuis plus d'une minute, puis l'étendue au besoin |
 | **Actualiser** (F5) | les baux, les réservations et les adresses utilisées de l'étendue affichée ; sans étendue affichée, tout |
 | **Tout actualiser** (Ctrl+F5) | la liste des serveurs, les serveurs ajoutés et les étendues déjà lues |
-| Vous ouvrez ou relisez les **Propriétés** d'un ordinateur | son adresse dans le DNS, puis son bail |
+| Vous cliquez **Lire le bail** dans les **Propriétés** d'un ordinateur, ou y faites F5 ensuite | son adresse dans le DNS, puis son bail ; d'abord la liste des serveurs de l'AD, si elle n'est pas lue |
 
 Rien d'autre n'est lu, ni en arrière-plan ni à intervalles réguliers. **Expire** et « lu il y a 5 min » avancent avec l'heure, sans relire ; un filtre sur **Expire** suit aussi.
 
@@ -127,12 +128,11 @@ Un serveur replié est lu quand même : pour qu'il ne le soit plus, retirez-le.
 
 - Une seule lecture à la fois par serveur, et huit serveurs au plus en même temps. La carte **Réseau (DHCP)** lit à part.
 - Chaque serveur d'une paire en basculement donne ses étendues, en trois petits appels chacun. Les baux ne sont demandés qu'à l'un des deux : le premier par son nom, l'autre seulement s'il échoue.
-- Les noms des baux sont cherchés dans l'AD, 50 par requête et par domaine.
 - Une liste de serveurs illisible est relue après 5 minutes. Un serveur qui a échoué pour la carte n'est pas redemandé avant 5 minutes, sauf par F5 ou **Tout actualiser**.
 
 | Lecture | Abandonnée après |
 |---|---|
-| La liste des serveurs, une adresse ou des exclusions | 30 secondes |
+| La liste des serveurs, une adresse, des exclusions, ou la passerelle et le DNS | 30 secondes |
 | Un serveur | 60 secondes |
 | Une étendue | 120 secondes |
 | La carte **Réseau (DHCP)** | 10 secondes pour le DNS, plus 30 par serveur ajouté |

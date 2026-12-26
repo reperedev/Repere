@@ -105,7 +105,7 @@ Double-cliquez un ordinateur (ou Alt+Entrée). Ses **Propriétés** montrent ce 
 - **Copier une valeur** : clic droit dessus, puis **Copier**.
 - **Replier une carte** : cliquez son titre. **Tout réduire** et **Tout développer** agissent sur toutes.
 - **Relire** : F5.
-- **Voir son bail DHCP** : la carte [Réseau (DHCP)](dhcp.md#depuis-les-propriétés-dun-ordinateur).
+- **Voir son bail DHCP** : **Lire le bail**, dans la carte [Réseau (DHCP)](dhcp.md#depuis-les-propriétés-dun-ordinateur).
 
 ## Dépanner à distance
 
