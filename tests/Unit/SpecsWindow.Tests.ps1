@@ -201,21 +201,22 @@ Describe 'Logiciels' {
         Wait-Reading $state
         Invoke-Click $state.Controls['toggle_Software']
         $grid, $card, $page = 'software_grid', 'card_Software', 'spec_scroll' | ForEach-Object { $state.Controls[$_] }
-        $state.Window.Height = 700
+        # No higher than the screen of GitHub's machines (768).
+        $state.Window.Height = 620
         $null = Wait-Window -Milliseconds 100
         $small = $grid.ActualHeight
         $small | Should -BeGreaterThan 320
         $card.ActualHeight | Should -BeLessOrEqual $page.ActualHeight
-        $state.Window.Height = 800
+        $state.Window.Height = 700
         $null = Wait-Window -Milliseconds 100
-        $grid.ActualHeight | Should -Be ($small + 100)
+        $grid.ActualHeight | Should -Be ($small + 80)
         $card.ActualHeight | Should -BeLessOrEqual $page.ActualHeight
         # A small window: as high as it always was, and the page scrolls.
         $state.Window.Height = 420
         $null = Wait-Window -Milliseconds 100
         $grid.ActualHeight | Should -Be 320
         # Filtered, it doesn't move.
-        $state.Window.Height = 700
+        $state.Window.Height = 620
         $state.Controls['software_filter'].Text = 'Programme 55'
         (Wait-Window { $state.Controls['software_count'].Text -eq '1 sur 100' }) | Should -BeTrue
         $grid.ActualHeight | Should -Be $small
