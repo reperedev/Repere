@@ -1306,15 +1306,14 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
 }
 
 function Start-ComputerWrite([string]$Action, $Computers, $Value, [string]$Title, [scriptblock]$Done, [string[]]$Lines, [string[]]$Outcome, [hashtable]$Detail) {
-    # A computer already being changed so is left out. A search that ends waits before replacing the rows being changed.
+    # A computer already being changed so is left out, and said (Get-WriteBusyLine). A search that ends waits before replacing the rows being changed.
     # & $Done $computer $result $Value updates each row that went well and gives its line of the report. $Detail: the
     # Propriétés it was made from.
-    $write = @{ Computers = @($Computers | Where-Object { -not (Test-ADWriteBusy (Get-UserWriteKey $Action $_)) }); Value = $Value; Title = $Title; Done = $Done; Lines = $Lines; Outcome = $Outcome; Detail = $Detail }
-    if (-not $write.Computers.Count) {
-        # None to change from the start: only $Lines to report.
-        if (-not @($Computers).Count) { Complete-ComputerWrite $write $null }
-        return
-    }
+    $busy = @($Computers | Where-Object { Test-ADWriteBusy (Get-UserWriteKey $Action $_) })
+    $said = @($Lines | Where-Object { $_ }) + @($busy | ForEach-Object { Get-WriteBusyLine $_.ComputerName })
+    $write = @{ Computers = @($Computers | Where-Object { $busy -notcontains $_ }); Value = $Value; Title = $Title; Done = $Done; Lines = $said; Outcome = $Outcome; Detail = $Detail }
+    # None to change: only $Lines to report.
+    if (-not $write.Computers.Count) { Complete-ComputerWrite $write $null; return }
     $command = 'Invoke-ComputerWrite'
     $arguments = @($Action, @(ConvertTo-ReadComputer $write.Computers), $Value, $null)
     $functions = @($command, 'Remove-ComputerFromAD', 'Test-GroupRefusal', 'Test-SelfAccount', 'Get-DomainOfDN')
@@ -1880,7 +1879,9 @@ $actions.Remove = {
         }
         $names = @($selected | ForEach-Object { $_.ComputerName })
         $heading = if ($names.Count -eq 1) { (Tr "Supprimer {0} de l'AD ?") -f $names[0] } else { (Tr "Supprimer {0} ordinateurs de l'AD ?") -f $names.Count }
-        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur.") + "`n`n" + (Get-UserRecoveryText $contents.Recoveries -Computer) + (Get-ComputerGuardNote $skipped)
+        # Deleted one by one before it, its keys aren't restored with it.
+        $keysNote = if ($contents.Keys) { ' ' + (Tr "Les clés BitLocker ne reviennent pas avec l'ordinateur.") }
+        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur.") + "`n`n" + (Get-UserRecoveryText $contents.Recoveries -Computer) + $keysNote + (Get-ComputerGuardNote $skipped)
         $label = if ($contents.Others) { Tr 'Supprimé avec eux : clés BitLocker (à copier avant au besoin) et autres objets' } else { Tr 'Clés BitLocker supprimées avec lui (à copier avant au besoin)' }
         $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
         $copyRow = if ($contents.Keys) {

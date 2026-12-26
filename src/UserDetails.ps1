@@ -2177,6 +2177,11 @@ function Get-WriteLine([string]$Name, $Answer, [int]$Timeout) {
     "✔ $Name"
 }
 
+function Get-WriteBusyLine([string]$Name) {
+    # An object left out of a change, as another is changing the same thing.
+    (Tr '✖ {0} : {1}') -f $Name, (Tr "une modification est déjà en cours, celle-ci n'est pas faite")
+}
+
 function Get-UserWriteKey([string]$Action, $Row) {
     # Activer and Désactiver change the same thing, as do the expiration's two choices: one can't run while the other
     # does.

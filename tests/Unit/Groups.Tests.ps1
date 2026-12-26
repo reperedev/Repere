@@ -591,7 +591,11 @@ Describe 'The add dialogs, searched at each pause in the typing' {
             $read.Cache['demo.local'].Pdc | Should -BeExactly 'dc1.demo.local'
 
             $env:REPERE_FAKEAD_UNREACHABLE = 'dc1.demo.local'
-            @((Read-ComputerGroup $computer).Groups).Count | Should -Be @($read.Groups).Count
+            $read2 = Read-ComputerGroup $computer
+            @($read2.Groups).Count | Should -Be @($read.Groups).Count
+            # Kept as down: the next opening doesn't wait for it.
+            $read2.Cache['demo.local'].Fallback | Should -BeExactly 'dc2.demo.local'
+            Get-UserServer 'demo.local' | Should -BeExactly 'dc2.demo.local'
         }
         finally {
             $env:REPERE_FAKEAD_LOG = $null

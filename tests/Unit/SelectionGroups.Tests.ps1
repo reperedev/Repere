@@ -244,7 +244,7 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         $script:ADWrites.Clear()
     }
 
-    It 'Holds a key per member and group while it runs, ignores the same change, then reports and frees them' {
+    It 'Holds a key per member and group while it runs, says no to the same change, then reports and frees them' {
         $members = Get-TestUserMember 'lperrin', 'jbertrand'
         $group = Get-TestGroupItem 'GG-Ventes'
         $env:REPERE_FAKEAD_SLOW = 'demo.local=500'
@@ -256,7 +256,8 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         Start-SelectionGroupChange @($group) $members 'Ajouter à un groupe'
         $script:BackgroundReadList.Count | Should -Be $reads
         Wait-GroupChange
-        $script:Reports | Should -Be @('Ajouter à un groupe | ✔ lperrin : ajouté à GG-Ventes | ✔ jbertrand : ajouté à GG-Ventes')
+        $no = "une modification est déjà en cours, celle-ci n'est pas faite"
+        $script:Reports | Should -Be @("Ajouter à un groupe | ✖ lperrin (GG-Ventes) : $no | ✖ jbertrand (GG-Ventes) : $no", 'Ajouter à un groupe | ✔ lperrin : ajouté à GG-Ventes | ✔ jbertrand : ajouté à GG-Ventes')
         $script:ADWrites.Count | Should -Be 0
         $script:win.Cursor | Should -BeNullOrEmpty
 
@@ -295,11 +296,17 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         $members = Get-TestUserMember 'mdurand', 'jbertrand'
         $sales, $desk = (Get-TestGroupItem 'GG-Ventes'), (Get-TestGroupItem 'GG-Accueil')
         $null = $script:ADWrites.Add("Group|demo.local|$($members[0].DistinguishedName)|$($sales.DistinguishedName)")
-        Mock Start-ADWrite { $script:Asked = @{ Keys = $Keys; Groups = $Context.Groups } }
+        Mock Start-ADWrite { $script:Asked = @{ Keys = $Keys; Groups = $Context.Groups; Lines = $Context.Lines } }
         Start-SelectionGroupChange @($sales, $desk) $members 'Ajouter à un groupe'
         $script:Asked.Keys | Should -HaveCount 3
         $script:Asked.Groups[0].Members.Label | Should -Be @('jbertrand')
         $script:Asked.Groups[1].Members.Label | Should -Be @('mdurand', 'jbertrand')
+        $script:Asked.Lines | Should -Be @("✖ mdurand (GG-Ventes) : une modification est déjà en cours, celle-ci n'est pas faite")
+
+        # Nothing left to change: said at once.
+        Start-SelectionGroupChange @($sales) @($members[0]) 'Ajouter à un groupe'
+        Should -Invoke Start-ADWrite -Times 1 -Exactly
+        $script:Reports | Should -Be @("Ajouter à un groupe | ✖ mdurand (GG-Ventes) : une modification est déjà en cours, celle-ci n'est pas faite")
     }
 
     It 'Says ⚠ only for the members whose change is not known when the DC stops answering' {

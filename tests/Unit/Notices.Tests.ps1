@@ -274,5 +274,7 @@ Describe 'New-ReportList: the report of a change to many objects' {
         $row.Child.Children[1].Text | Should -BeExactly $Name
         $row.Child.Children[2].Text | Should -BeExactly $Detail
         $row.Child.Children[2].TextWrapping | Should -Be 'Wrap'
+        # What a screen reader says, rather than the row's type.
+        [System.Windows.Automation.AutomationProperties]::GetName($row) | Should -BeExactly $Line
     }
 }

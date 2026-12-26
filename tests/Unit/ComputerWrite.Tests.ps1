@@ -247,7 +247,7 @@ Describe 'Start-ComputerWrite, in the background: tracked as the other changes a
         $script:ADWrites.Clear()
     }
 
-    It 'Holds a key per computer while it runs, ignores the same change and Activer against Désactiver, then reports' {
+    It 'Holds a key per computer while it runs, says no to the same change and to Activer against Désactiver, then reports' {
         $computers = (Get-TestComputer 'ORD-02'), (Get-TestComputer 'ORD-07')
         $env:REPERE_FAKEAD_SLOW = 'demo.local=500'
         Start-ComputerWrite 'Disable' $computers $false 'Désactiver' $script:Line
@@ -258,10 +258,21 @@ Describe 'Start-ComputerWrite, in the background: tracked as the other changes a
         Start-ComputerWrite 'Enable' $computers $true 'Activer' $script:Line
         $script:BackgroundReadList.Count | Should -Be $reads
         Wait-ComputerChange
-        $script:Reports | Should -Be @('Désactiver | ✔ ORD-02 False | ✔ ORD-07 False')
+        $no = "une modification est déjà en cours, celle-ci n'est pas faite"
+        $script:Reports | Should -Be @(
+            "Désactiver | ✖ ORD-02 : $no | ✖ ORD-07 : $no", "Activer | ✖ ORD-02 : $no | ✖ ORD-07 : $no", 'Désactiver | ✔ ORD-02 False | ✔ ORD-07 False'
+        )
         $script:ADWrites.Count | Should -Be 0
         $script:search.Dialogs | Should -Be 0
         $script:win.Cursor | Should -BeNullOrEmpty
+    }
+
+    It 'Changes the free computers of a selection, and says which one was left out, with its other lines' {
+        $busy, $free = (Get-TestComputer 'ORD-02'), (Get-TestComputer 'ORD-07')
+        $null = $script:ADWrites.Add((Get-UserWriteKey 'Disable' $busy))
+        Start-ComputerWrite 'Disable' @($busy, $free) $false 'Désactiver' $script:Line @('✔ ORD-05 (déjà fait)')
+        Wait-ComputerChange
+        $script:Reports | Should -Be @("Désactiver | ✔ ORD-05 (déjà fait) | ✖ ORD-02 : une modification est déjà en cours, celle-ci n'est pas faite | ✔ ORD-07 False")
     }
 
     It 'Says why for one AD refuses, and gives a deletion the objects it held' {
@@ -272,9 +283,9 @@ Describe 'Start-ComputerWrite, in the background: tracked as the other changes a
 
     It 'Writes on the DC a Propriétés reads from, looked up in the background, and keeps it' {
         $computer = Get-TestComputer 'ORD-02'
+        Clear-FakeADLog
         Start-ComputerWrite 'Description' @($computer) 'Accueil' 'Modifier' $script:Line -Detail @{ Name = 'Propriétés' }
         $script:DomainCache.Count | Should -Be 0
-        Clear-FakeADLog
         Wait-ComputerChange
         $script:Reports | Should -Be @('Propriétés | ✔ ORD-02 Accueil')
         @(Get-Logged 'Set-ADComputer').Server | Should -Be @('dc1.demo.local')

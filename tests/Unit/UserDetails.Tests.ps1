@@ -1062,3 +1062,14 @@ Describe 'Complete-UserGroupWrite: groups refused, in a report that scrolls' {
         $script:Reported | Should -Be @('✖ jdupont : non retiré de GG-B (refusé)', '✔ GG-A')
     }
 }
+
+Describe 'Confirm-GroupMemberAdd: a group that could not be read' {
+    It 'Asks as for a privileged group, even without a reason' {
+        $script:Asked = $null
+        Mock Confirm-PrivilegedGroup { $script:Asked = $Groups }
+        $dialog = @{ Row = [pscustomobject]@{ Name = 'GG-A' }; Owner = $null; Members = @([pscustomobject]@{ Name = 'Julie' }) }
+        Confirm-GroupMemberAdd $dialog @{ Names = @(); Unread = @('CN=GG-A'); Problem = '' }
+        $script:Asked[0].Privileged | Should -BeTrue
+        $script:Asked[0].Unread | Should -Not -BeNullOrEmpty
+    }
+}

@@ -317,14 +317,20 @@ function Complete-SelectionGroupChange($Members, [string[]]$Lines, [string]$Titl
 }
 
 function Start-SelectionGroupChange($Groups, $Members, [string]$Title, [switch]$Remove) {
-    # A member already being added to a group, or taken out of it, is left out for that group. $Groups with -Remove: each
+    # A member already being added to a group, or taken out of it, is left out for that group, and said. $Groups with -Remove: each
     # with its own Members.
+    $said = [System.Collections.Generic.List[string]]::new()
     $pending = @(foreach ($group in @($Groups)) {
         $dn = [string]$group.DistinguishedName
-        $free = @($(if ($Remove) { $group.Members } else { $Members }) | Where-Object { -not (Test-ADWriteBusy (Get-GroupWriteKey $_ $dn)) })
+        $free = @(foreach ($member in $(if ($Remove) { $group.Members } else { $Members })) {
+            if (Test-ADWriteBusy (Get-GroupWriteKey $member $dn)) { $said.Add((Get-WriteBusyLine "$($member.Label) ($($group.Name))")) } else { $member }
+        })
         if ($free.Count) { [pscustomobject]@{ Name = [string]$group.Name; DistinguishedName = $dn; Members = $free } }
     })
-    if (-not $pending.Count) { return }
+    if (-not $pending.Count) {
+        if ($said.Count) { Show-ActionReport @($said) $Title }
+        return
+    }
     $keys = @(foreach ($group in $pending) { foreach ($member in $group.Members) { Get-GroupWriteKey $member $group.DistinguishedName } })
     $free = [System.Collections.Generic.HashSet[string]]::new([string[]]@($pending | ForEach-Object { $_.Members } | ForEach-Object { $_.DistinguishedName }), [System.StringComparer]::OrdinalIgnoreCase)
     $changed = @($Members | Where-Object { $free.Contains($_.DistinguishedName) })
@@ -335,11 +341,11 @@ function Start-SelectionGroupChange($Groups, $Members, [string]$Title, [switch]$
     $null = Start-ADWrite -Keys $keys -Command 'Invoke-OnGroupDomain' -Arguments @($domains, $command, $arguments) -Count $keys.Count `
         -Functions $command, 'Get-GroupMemberObject', 'Read-SelectionMemberOf', 'Read-SelectionAccount', 'Get-SelectionDnFilter', 'Invoke-GroupMemberBatch', 'Add-GroupMemberLine', 'Get-GroupWriteKey', 'Test-GroupRefusal', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Get-GroupServerMap' `
         -Variables @{ GroupDenied = $script:GroupDenied; GroupAlreadyIn = $script:GroupAlreadyIn; GroupNotIn = $script:GroupNotIn } `
-        -Context @{ Groups = $pending; Members = $changed; Title = $Title; Remove = [bool]$Remove } -OnDone {
+        -Context @{ Groups = $pending; Members = $changed; Title = $Title; Remove = [bool]$Remove; Lines = @($said) } -OnDone {
         param($write, $outcome)
         if ($outcome.Result) { Register-GroupServerDown $outcome.Result.Down }
         $lines = if ($outcome.Result) { $outcome.Result.Result } else { Get-GroupChangeLine $write.Groups $outcome }
-        Complete-SelectionGroupChange $write.Members @($lines) $write.Title @($write.Groups | ForEach-Object { $_.Name }) -Remove:$write.Remove
+        Complete-SelectionGroupChange $write.Members (@($write.Lines) + @($lines)) $write.Title @($write.Groups | ForEach-Object { $_.Name }) -Remove:$write.Remove
     }
 }
 

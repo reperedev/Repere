@@ -480,7 +480,7 @@ function Confirm-GroupMemberAdd($Dialog, $Read) {
     # $Read: Get-PrivilegedGroupName's.
     # Closed meanwhile (a Propriétés): over the main window.
     if ($Dialog.Owner -and -not $Dialog.Owner.IsVisible) { $Dialog.Owner = $null }
-    $unread = if (@($Read.Unread).Count) { [string]$Read.Problem }
+    $unread = if (@($Read.Unread).Count) { if ($Read.Problem) { [string]$Read.Problem } else { Tr 'AD n''a rien renvoyé' } }
     $target = [pscustomobject]@{ Name = $Dialog.Row.Name; Privileged = [bool](@($Read.Names).Count -or $unread); Unread = $unread }
     $who = if ($Dialog.Members.Count -eq 1) { [string]$Dialog.Members[0].Name } else { (Tr '{0} comptes') -f $Dialog.Members.Count }
     Confirm-PrivilegedGroup @($target) $who $Dialog.Owner $Dialog {
