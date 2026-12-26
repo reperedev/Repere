@@ -5,71 +5,45 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ## 0.17.0 — coming soon
 
 ### DHCP
-- **A DHCP page (Ctrl+4) says which computer has an IP address, and how full a scope is**: the DHCP servers authorized in AD, their scopes with how much of each is used, and the leases and reservations of the chosen scope.
-  - You add the servers to read (**Add or remove servers…**): a site with many isn't read all at once, and a server not added is never asked. When AD authorizes only one or two, they're all read. Two servers in failover are one entry. The choice is kept in `parametres.json`.
-  - A scope says how many of its addresses are in use and free, with a bar that turns red from 90%, the state of its failover when it isn't normal, and its description.
-  - Selecting a lease or a reservation shows the gateway and DNS servers its scope gives devices.
-  - Drag the right edge of the server list to widen it; it keeps its width from one session to the next.
-  - The servers AD authorizes under an IP address or a short name are counted under the list of servers and under the one in **Add or remove servers…** (**Show all** names them): Repère never asks them. Troubleshooting says how to authorize them under their FQDN.
-  - Click a server to collapse its scopes; Repère remembers it.
-  - As the server list scrolls, the server whose scopes you're going through stays at the top.
-  - **Open computer**, or a double-click, looks up the computer of that name in AD and opens its **Properties**. **Copy**, **Export**, **Columns**, **Filters** and **Filter results** work as on the other pages.
-- **A full IP address says which device has it**: the answer shows above the scope (the device, its MAC address, when the lease ends), and its row is selected among the others.
-  - Without a lease, it says whether the address is reserved, declined by a device, or outside the scope's range. "No lease" doesn't mean "free": a device set up with a static address isn't in DHCP.
-  - The answer doesn't wait for a large scope to be read, and a reading over a minute old is checked with the server again.
-- **A search finds a scope by its name or its server**: in the scope, **Filter results** finds a lease by its name, its IP address or its MAC address (with or without separators).
-  - When the search finds nothing, a button looks for the text in the scope shown.
-  - The time a scope took to read follows the count of leases, as a search's does on the other pages; its tooltip says when the server answered.
-- **The Addresses view helps find a free address**: every address of the scope as a square, by what it is (lease, reservation, excluded, free…), with **First free address** then **Next free address**.
-  - **Free** means no lease and no reservation: a device with a static address may be using it. Check with a ping, then the ARP table, before you use it.
-  - An address you search for is chosen there too; the arrows go from square to square and Ctrl+C copies the address.
-  - A scope larger than a /22 first shows a tile per /24.
-- **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. It's read only when you click **Read the lease**: opening **Properties** asks the DHCP servers nothing. **Show in DHCP** searches for that address on the page; if the lease is under another name, the card says so: the DNS record is probably old.
-- **Repère only reads, and only when you ask**: nothing in the background or at regular intervals, and what was read is kept until you read it again, with **Refresh** (F5) for the scope shown or **Refresh all** (Ctrl+F5) for every server added. **Expires** and "read 5 min ago" move with the time without reading anything.
-  - Up to eight servers are read at the same time, one reading at a time for each: a server that doesn't answer doesn't block the others.
-- **You need the RSAT DHCP Server tools on the computer Repère runs on, and to be a member of the DHCP Users group on each server to read.** Without the tools, the page says so and the card doesn't show. `tools\Test-DhcpRead.ps1` checks the read on site without printing anything about the servers, and the guide, the administration page and the troubleshooting page say the rest.
-
-### Computers, Users and Groups
-- **Cancelling a read can no longer close Repère**: very rarely, a read stopped just as it was ending closed it without a message.
-- **A new search keeps the sort you chose in Users and Groups**: the click on a column header was forgotten as soon as the list changed.
-- **Copy rows is about five times faster** on a large selection, and exporting a long list is faster too.
-- **Closing Properties no longer reads the window it was opened from again for nothing**: only when a change was started there.
-- **Enable asks for confirmation for several accounts**: above 25, Enable, Disable and removing members from a group ask you to type how many.
-- **Closing Repère during a change in AD asks first**: it could stop partway, with no report.
-- **The same change can't be started twice at once**: if the domain controller stops answering, only the uncertain lines are left to check.
-- **The report of a change shows every line, with Copy**: it stopped at 15, and a login with a space hid the reason. A long list of failures scrolls.
-- **Copy says "Couldn't copy" when another program is using the clipboard**: Repère said "Copied" with nothing copied.
-- **A setting that couldn't be saved is reported**: some were announced as saved.
-- **Add members and the other group changes no longer freeze the window**: and the confirmation for a privileged group is asked even when Repère couldn't check it.
-- **A deletion that fails partway says what is already gone**: the number of child objects, BitLocker keys included. The user's record is then kept.
-- **Screen readers name the rows, the cells and the buttons**: the tabs change the page there too.
-- **A value that starts with a line break is protected in copies and exports**: like those Excel would take for a formula.
+- **A new DHCP page (Ctrl+4)**: see which device has an IP address and whether a scope is nearly full, and find a free address. A computer's **Properties** can show its lease too.
+  - You need the RSAT DHCP Server tools, and to be a member of the DHCP Users group on each server. Repère changes nothing in DHCP.
 
 ### Computers
-- **Signed-in users… shows the sessions as a table**: one row per user, with their state, session, idle time and logon time, easier to read when there are many. Every selected computer is there, instead of the first 15.
-- **Signed-in users… no longer waits for the slowest computer**: the window opens within two seconds and fills in as the answers come. A computer that's switched off no longer delays the others.
-- **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").
-- **Specifications shows faster**: Repère only asks Windows for the values it shows, reads the slow parts at the same time as the others, and keeps its check's connection instead of connecting again.
-  - The programs' filter waits for a pause in the typing.
-- **Specifications' list of programs is bigger**: it follows the window's height, instead of always showing nine. At the list's end, the mouse wheel scrolls the page.
-- **A computer's Properties show faster and ask less of AD**: Repère groups its queries, and doesn't read the groups again after another field changes.
-  - When nothing has changed, Refresh leaves the ticked groups, the filter and the scroll where they were.
-- **A computer's Properties count its BitLocker keys again after a deletion**: they kept the old count until the next reading.
-- **A change with no answer in time is no longer announced as done**: Properties said "Disabled." when the domain controller hadn't answered.
-- **Delete from AD… says whether the AD Recycle Bin is on**: as for a user.
-- **IP address no longer takes a slow DNS for a domain controller that doesn't answer**: the search stops after 60 seconds and says when the list is incomplete.
-- **Next name… answers faster when thousands of names are taken**: the names read are no longer gone through at each change of the format.
+- **Signed-in users… shows a table that fills in as the computers answer**: one row per user, for every selected computer. A computer that's switched off no longer delays the others.
+- **Properties and Specifications show faster**. Refreshing Properties keeps your ticked groups, your filter and your place when nothing has changed.
 - **Export is about twice as fast** with thousands of computers.
-- **Groups… shows a group just added right away**: it's read where the change is made.
-- **Turning WinRM on again pushes back the time it's put back as it was**: a terminal opened near the end could lose it.
+- **Next name… answers faster** when thousands of names are taken.
+- **The list of programs is bigger**: it follows the height of the Specifications window.
+- **Delete from AD… says whether the AD Recycle Bin is on**, before you confirm.
 
 ### Users
-- **The records of the users deleted from AD are no longer kept without limit**: they hold personal data, and Repère deletes those over a year old each time it deletes users.
-- **Deleting a member of DnsAdmins flags it as privileged**: like the other administration groups.
-- **A password that was reset no longer keeps the old expiry date**: neither when sorting nor in Export.
+- **The records of deleted users are erased after a year**: they hold personal data. Repère does this cleanup each time you delete users.
+
+### Computers, Users and Groups
+- **Repère asks before closing during a change in AD**.
+- **Enabling several accounts asks for confirmation**. Above 25, enabling, disabling or removing members from a group asks you to type how many.
+- **A deletion that is interrupted says what is already gone**.
+- **Copy rows is about five times faster** on a large selection.
+- **Screen readers name the rows, the cells and the buttons**.
+
+### Fixes
+- **Repère no longer says "done" without being sure**: it warns you when the domain controller didn't answer, when a setting wasn't saved or when the copy failed.
+- **The same change can't be started twice at once**.
+- **The report of a change shows every line**, with a **Copy** button: it stopped at 15.
+- **Group changes no longer freeze the window**. If Repère can't check whether a group is privileged, it asks for confirmation all the same.
+- **Groups… shows a group you just added right away**.
+- **Deleting a member of DnsAdmins or of the domain controllers' groups warns you** that the account is privileged.
+- **The expiry date is right after a password reset**, when sorting and in Export.
+- **A new search keeps your sort** in Users and Groups.
+- **IP address stops after 60 seconds** when DNS is slow, and says if the list is incomplete.
+- **Turning WinRM on again keeps it on longer**: a terminal opened near the end is no longer cut off.
+- **Take control… says "Active" or "Disconnected"** instead of Windows' abbreviation.
+- **Copies and exports are better protected** against values Excel would take for a formula.
+- **Repère only starts Windows' own programs** for Remote Desktop, Restart… or Signed-in users…: a program of the same name in the current folder could come first.
+- **Cancelling a read no longer closes Repère**: it was very rare.
 
 ### Documentation
-- **The guide is rewritten around what you want to do**: a page per subject, numbered pictures, a list of tips, and troubleshooting by exact message. The administration page and a reference page keep the details.
+- **The guide is rewritten around what you want to do**: a page per subject, numbered pictures, tips, and troubleshooting by message.
 
 ## 0.16.1 — 2026-12-07
 
