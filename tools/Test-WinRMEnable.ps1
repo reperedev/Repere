@@ -83,6 +83,7 @@ $callLog = {
     }
     function Get-ScheduledTask { [CmdletBinding()] param($CimSession, $TaskName, $TaskPath) Invoke-Logged Get-ScheduledTask $PSBoundParameters }
     function Get-ScheduledTaskInfo { [CmdletBinding()] param($CimSession, $TaskName, $TaskPath) Invoke-Logged Get-ScheduledTaskInfo $PSBoundParameters }
+    function Set-ScheduledTask { [CmdletBinding()] param($CimSession, $TaskName, $TaskPath, $Trigger) Invoke-Logged Set-ScheduledTask $PSBoundParameters }
     function Start-ScheduledTask { [CmdletBinding()] param($CimSession, $TaskName, $TaskPath) Invoke-Logged Start-ScheduledTask $PSBoundParameters }
     function Unregister-ScheduledTask { [CmdletBinding(SupportsShouldProcess)] param($CimSession, $TaskName, $TaskPath) Invoke-Logged Unregister-ScheduledTask $PSBoundParameters }
     function Register-ScheduledTask {

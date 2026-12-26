@@ -45,6 +45,7 @@ Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
 - Names ignore case: assigning `$rows` in a function with a `$Rows` parameter overwrites it.
 - A button's `Tag` is its corner radius, not a place for data.
 - Use a radio button's `Checked` event. `Click` doesn't fire from the arrow keys or a screen reader.
+- Stop what runs in the background with `Stop-Shell`, never `BeginStop`, which can close Repère without a message.
 - Give the Dispatcher its priority as an enum value, never as a string.
 - A collapsed control isn't in UI Automation. A control's `x:Name` is its automation ID: renaming it breaks UI tests and screenshots.
 - `@(...)[0]` on an empty array throws in strict mode. Use `| Select-Object -First 1`.

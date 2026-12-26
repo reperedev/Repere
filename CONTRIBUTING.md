@@ -42,7 +42,7 @@ Repère is PowerShell 7 and WPF. The main script, `src\Repere - Recherche PC AD 
 | `ComputerActions`, `RemoteAccess`, `RestartDialog`, `ShadowSession` | What you do to a computer. |
 | `ComputerDetails`, `UserDetails`, `GroupDetails` | The Properties windows. `UserDetails` has the window they share. |
 | `PCSpecs`, `SpecsWindow` | Specifications: the reading, then the window. |
-| `Background` | Reads that would freeze the window: `Start-BackgroundRead`. |
+| `Background`, `StopShell` | Reads that would freeze the window: `Start-BackgroundRead`. How they're stopped: `Stop-Shell`. |
 | `Dhcp`, `Sccm` | The only files that talk to DHCP and SCCM. Both only read. |
 | `Theme`, `Settings`, `Language` | Look, saved settings, French and English. |
 | `FakeAD\*.psm1` | The sample AD, DHCP and SCCM. |

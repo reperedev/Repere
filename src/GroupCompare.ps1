@@ -120,10 +120,10 @@ $script:GroupCompareXaml = @'
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock x:Name="compare_status" Style="{StaticResource Txt.Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
-        <Button x:Name="compare_export" MinWidth="90" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)">
+        <Button x:Name="compare_export" AutomationProperties.Name="Exporter" MinWidth="90" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)">
           <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="compare_copy" MinWidth="90" Margin="8,0,0,0" ToolTip="Les trois listes, en texte">
+        <Button x:Name="compare_copy" AutomationProperties.Name="Copier" MinWidth="90" Margin="8,0,0,0" ToolTip="Les trois listes, en texte">
           <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsCancel="True" Content="Fermer"/>
@@ -154,12 +154,12 @@ $script:GroupCompareXaml = @'
 </Border>
 '@
 
-# By pair of users (their DNs, whatever their case): the window, or $true while they're read.
+# By pair of users (their DNs, whatever their case and which comes first): the window, or $true while they're read.
 $script:GroupCompareWindows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
 
 function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
     if (-not $Owner) { $Owner = $script:win }
-    $key = "$($RowA.Domain)|$($RowA.DistinguishedName)|$($RowB.Domain)|$($RowB.DistinguishedName)"
+    $key = @("$($RowA.Domain)|$($RowA.DistinguishedName)", "$($RowB.Domain)|$($RowB.DistinguishedName)" | Sort-Object) -join '|'
     $open = $null
     if ($script:GroupCompareWindows.TryGetValue($key, [ref]$open)) {
         # Being read: nothing to bring forward yet.
@@ -405,6 +405,7 @@ function Show-UserCompareDialog($State) {
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-CompareUserChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('compare_user_query').Focus() })
+    Register-PickerClose $content
 
     Show-Dialog -Title (Tr 'Comparer les groupes') -Heading ((Tr 'Comparer les groupes de {0} avec…') -f $row.Name) -Icon 'columns' -Owner $State.Window `
         -Message (Tr "Choisissez l'autre utilisateur : ses groupes et ceux-ci, côte à côte.") -Content $content -OkText (Tr 'Comparer') `
@@ -418,8 +419,9 @@ function Show-UserCompareDialog($State) {
 }
 
 function Find-CompareUserChoice($Content) {
-    # A result for a text since changed is left. The note names each domain that couldn't be searched, so a user of it
-    # isn't taken for missing from AD.
+    # A result for a text since changed is left, and its read stopped. The note names each domain that couldn't be
+    # searched, so a user of it isn't taken for missing from AD.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('compare_user_query').Text)".Trim()
     $list = $Content.FindName('compare_user_results')
     $hint = $Content.FindName('compare_user_hint')
@@ -432,8 +434,9 @@ function Find-CompareUserChoice($Content) {
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-CompareUserChoice' -Arguments @(@($script:domainList | Where-Object { $_ }), $text, $Content.Tag.Except) -Functions 'Get-LdapText' `
-        -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('compare_user_query').Text)".Trim() -ne $context.Text) { return }
         $list = $content.FindName('compare_user_results')

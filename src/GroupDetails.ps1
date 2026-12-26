@@ -218,10 +218,10 @@ function Get-GroupMemberXaml($Detail) {
     $footer = if ([string]$Detail.Group.GroupCategory -eq 'Security') { Tr 'Prend effet à la prochaine ouverture de session (au redémarrage pour un ordinateur).' }
     $action = @'
 <StackPanel Grid.Column="2" Orientation="Horizontal">
-  <Button x:Name="group_member_remove" IsEnabled="False" ToolTip="Retirer les membres directs cochés">
+  <Button x:Name="group_member_remove" AutomationProperties.Name="{Binding Text, ElementName=group_member_remove_label}" IsEnabled="False" ToolTip="Retirer les membres directs cochés">
     <StackPanel Orientation="Horizontal">{{icon:trash:14}}<TextBlock x:Name="group_member_remove_label" Text="Retirer…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="group_member_add" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des membres…" Margin="8,0,0,0"/></StackPanel></Button>
+  <Button x:Name="group_member_add" AutomationProperties.Name="Ajouter des membres…" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des membres…" Margin="8,0,0,0"/></StackPanel></Button>
 </StackPanel>
 '@
     Get-DetailCardXaml 'Membres' $body $action -Footer $footer
@@ -382,8 +382,14 @@ function Show-GroupMemberAddDialog($State) {
         if ($open) { Update-GroupDetail $state }
         $text = Get-GroupMemberAddText $state.Row $result
         if ($text -and $open) { Show-DetailNotice $state $text }
-        if ($result.Failed) { Show-Dialog -Title (Tr 'Ajouter des membres') -Message ($result.Failed -join "`n") -Owner (Get-DetailOwner $state) }
+        if ($result.Failed) { Show-ActionReport (Get-GroupMemberReport $result) (Tr 'Ajouter des membres') -Owner (Get-DetailOwner $state) }
     }
+}
+
+function Get-GroupMemberReport($Result) {
+    # Those that failed, then those added or removed, for Show-ActionReport to count.
+    $done = if ($Result.ContainsKey('Added')) { $Result.Added } else { $Result.Removed }
+    @($Result.Failed) + @($done | ForEach-Object { "✔ $_" })
 }
 
 function Get-GroupListedMember($State) {
@@ -456,6 +462,7 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-GroupMemberChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('member_query').Focus() })
+    Register-PickerClose $content
 
     Show-Dialog -Title (Tr 'Ajouter des membres') -Heading ((Tr 'Ajouter des membres à {0}') -f $Row.Name) -Icon 'users' -Owner $Owner `
         -Message ((Tr 'Cochez un ou plusieurs comptes de {0}.') -f $Row.Domain) -Content $content -PickFrom $content.FindName('member_results') -OkText (Tr 'Ajouter') `
@@ -463,15 +470,22 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
         param($dialog)
         $dialog.Members = @($dialog.Content.FindName('member_results').SelectedItems)
         if (-not $dialog.Members.Count) { return }
-        # For its adminCount and SID, which a row doesn't carry. One that can't be read is added to as any other: AD
-        # says what it refuses.
-        $group = try { Get-ADGroup -Server $dialog.Row.Domain -Identity $dialog.Row.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
-        $target = [pscustomobject]@{ Name = $dialog.Row.Name; Privileged = [bool]($group -and (Test-PrivilegedGroup $group)) }
-        $who = if ($dialog.Members.Count -eq 1) { [string]$dialog.Members[0].Name } else { (Tr '{0} comptes') -f $dialog.Members.Count }
-        Confirm-PrivilegedGroup @($target) $who $dialog.Owner $dialog {
-            param($dialog)
-            Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
-        }
+        # For its adminCount and SID, which a row doesn't carry.
+        $dn = [string]$dialog.Row.DistinguishedName
+        Start-PrivilegedGroupRead @($dn) "$dn;$(Get-WindowReadTarget $dialog.Members)" $dialog.Owner $dialog { param($dialog, $read) Confirm-GroupMemberAdd $dialog $read }
+    }
+}
+
+function Confirm-GroupMemberAdd($Dialog, $Read) {
+    # $Read: Get-PrivilegedGroupName's.
+    # Closed meanwhile (a Propriétés): over the main window.
+    if ($Dialog.Owner -and -not $Dialog.Owner.IsVisible) { $Dialog.Owner = $null }
+    $unread = if (@($Read.Unread).Count) { if ($Read.Problem) { [string]$Read.Problem } else { Tr 'AD n''a rien renvoyé' } }
+    $target = [pscustomobject]@{ Name = $Dialog.Row.Name; Privileged = [bool](@($Read.Names).Count -or $unread); Unread = $unread }
+    $who = if ($Dialog.Members.Count -eq 1) { [string]$Dialog.Members[0].Name } else { (Tr '{0} comptes') -f $Dialog.Members.Count }
+    Confirm-PrivilegedGroup @($target) $who $Dialog.Owner $Dialog {
+        param($dialog)
+        Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
     }
 }
 
@@ -537,7 +551,8 @@ function Complete-GroupMemberWrite($Write, $Outcome) {
 
 function Find-GroupMemberChoice($Content) {
     # Those ticked stay, at the top, so a user and a computer can be added at once. An answer for a text since changed
-    # is left.
+    # is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('member_query').Text)".Trim()
     $hint = $Content.FindName('member_hint')
     if (-not $text) {
@@ -548,8 +563,9 @@ function Find-GroupMemberChoice($Content) {
     }
     if (-not $Content.FindName('member_results').Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $Content.Tag.Group) -Functions 'Get-LdapText' `
-        -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Variables (Get-DetailReadVariable) -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('member_query').Text)".Trim() -ne $context.Text) { return }
         $hint = $content.FindName('member_hint')
@@ -611,8 +627,9 @@ function Remove-GroupMember($State) {
         $privileged = if (Test-PrivilegedGroup $State.Detail.Group) { [string]$row.Name }
         $message += "`n`n" + (Get-GroupRemovalNote $own[0].Login $privileged)
     }
+    $typed = if ($members.Count -gt $script:TypeToConfirmAbove) { [string]$members.Count }
     Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($members.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
-        -Message $message -OkText (Tr 'Retirer') -CancelIsDefault -State @{ Detail = $State; Members = $members } -OnOk {
+        -Message $message -OkText (Tr 'Retirer') -CancelIsDefault -TypeToConfirm $typed -State @{ Detail = $State; Members = $members } -OnOk {
         param($dialog)
         $state = $dialog.Detail
         Start-GroupMemberWrite $false $state.Row $dialog.Members $state.Window $state {
@@ -624,7 +641,7 @@ function Remove-GroupMember($State) {
                 $text = if ($removed.Count -eq 1) { Tr '{0} retiré de {1}.' } else { Tr '{0} retirés de {1}.' }
                 Show-DetailNotice $state ($text -f (Join-FrenchList $removed), $state.Row.Name)
             }
-            if ($result.Failed.Count) { Show-Dialog -Title (Tr 'Retirer du groupe') -Message ($result.Failed -join "`n") -Owner (Get-DetailOwner $state) }
+            if ($result.Failed.Count) { Show-ActionReport (Get-GroupMemberReport $result) (Tr 'Retirer du groupe') -Owner (Get-DetailOwner $state) }
         }
     }
 }

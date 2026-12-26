@@ -130,6 +130,22 @@ Describe 'Read-UserGroupCompare, with the fake AD' {
     }
 }
 
+Describe 'Show-UserGroupCompare: one window for two users' {
+    It 'Finds the window of A with B when asked for B with A' {
+        $a = [pscustomobject]@{ Name = 'A'; Domain = 'demo.local'; DistinguishedName = 'CN=A,DC=demo,DC=local' }
+        $b = [pscustomobject]@{ Name = 'B'; Domain = 'nord.demo.local'; DistinguishedName = 'CN=B,DC=nord,DC=demo,DC=local' }
+        function Enter-BusyWindow {}
+        $script:win = $null
+        Mock Start-BackgroundRead {}
+        try {
+            Show-UserGroupCompare $a $b
+            Show-UserGroupCompare $b $a
+            Should -Invoke Start-BackgroundRead -Times 1 -Exactly
+        }
+        finally { $script:GroupCompareWindows.Clear() }
+    }
+}
+
 Describe 'Get-CompareUserChoice, with the fake AD' {
     It 'Finds the users the text names in every domain, the window user left out, by name' {
         $julie = Get-TestRow 'jbertrand'

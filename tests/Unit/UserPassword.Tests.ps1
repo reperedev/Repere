@@ -180,7 +180,7 @@ Describe 'Complete-UserPassword: what it shows, and the row' {
         $row.State | Should -BeExactly 'Expiré'
     }
 
-    It 'Says « Réinitialisé » without « must change it », and when it expires next' -TestCases @(
+    It 'Says « Réinitialisé » without « must change it », without the old expiry date' -TestCases @(
         @{ NeverExpires = $false; State = 'Expire dans plus de 14 jours' }
         @{ NeverExpires = $true; State = "N'expire jamais" }
     ) {
@@ -189,13 +189,16 @@ Describe 'Complete-UserPassword: what it shows, and the row' {
         Complete-UserPassword (New-Write $row $false $false) (New-Outcome @{ Password = @{ Problem = $null } })
         $row.Password | Should -BeExactly 'Réinitialisé'
         $row.PasswordState | Should -BeExactly $State
+        # No date: sorted last, and none in Exporter.
+        $row.PasswordSort | Should -Be ([int64]::MaxValue)
     }
 
     It 'Shows the password with what of the rest failed, the row saying only what was done' {
         $row = New-UserRow 'mdurand'
         Complete-UserPassword (New-Write $row $true $true) (New-Outcome @{ Password = @{ Problem = $null }; MustChange = @{ Problem = 'refusé' }; Unlock = @{ Problem = 'Accès refusé' } })
         $script:Shown | Should -Be @('Password: Tigre-Bleu-42 | Unsure=False | « doit le changer » non appliqué (refusé) ; compte non déverrouillé (Accès refusé)')
-        $row.Password | Should -BeExactly 'Expire dans 40 jours'
+        $row.Password | Should -BeExactly 'Réinitialisé'
+        $row.PasswordSort | Should -Be ([int64]::MaxValue)
         $row.IsLocked | Should -BeTrue
     }
 
@@ -203,6 +206,7 @@ Describe 'Complete-UserPassword: what it shows, and the row' {
         $row = New-UserRow 'mdurand'
         Complete-UserPassword (New-Write $row $true $true) (New-Outcome @{ Password = @{ Problem = $null } } $true 'délai dépassé')
         $script:Shown | Should -Be @('Password: Tigre-Bleu-42 | Unsure=False | « doit le changer » peut-être non appliqué (délai dépassé) ; compte peut-être non déverrouillé (délai dépassé)')
+        $row.PasswordSort | Should -Be ([int64]::MaxValue)
         $row.IsLocked | Should -BeTrue
     }
 }

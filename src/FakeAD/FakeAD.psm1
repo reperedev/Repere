@@ -21,6 +21,8 @@
 #   on throws, as Unregister-ScheduledTask -Confirm:$false did over DCOM (#316), for any other such failure.
 # - $env:REPERE_FAKEAD_RECYCLE_BIN: 'off' for a forest without AD's Recycle Bin: a deleted user becomes a tombstone,
 #   which keeps its SID and login but loses its groups and most attributes ([MS-ADTS] 3.1.1.5.5.6.1). On by default.
+# - $env:REPERE_FAKEAD_NO_GC: when set, no global catalog is found.
+# - $env:REPERE_FAKEAD_NO_REMOTING: when set, WinRM answers and PowerShell's remoting is refused.
 # - $env:REPERE_FAKEAD_HOSTILE_USER: when set, demo.local also has « piege », a disabled account whose display name is
 #   markup, a binding and format placeholders, for what a window shows of a name: as text, never read.
 #
@@ -1916,8 +1918,9 @@ function Remove-CimSession {
 }
 
 function Get-CimInstance {
-    # Filter: one Property = value or Property LIKE 'text%' clause. -Property is accepted, and every property given all
-    # the same. A class given as text fails with that text. Without a fake session, the real cmdlet.
+    # Filter: one Property = value or Property LIKE 'text%' clause. -Property: the others are $null, but for DeviceID, a
+    # key Windows always gives, and what the fake methods read. A class given as text fails with that text. Without a
+    # fake session, the real cmdlet.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [CmdletBinding()]
     param(
@@ -1949,7 +1952,14 @@ function Get-CimInstance {
             elseif ($Matches.value -eq 'TRUE') { if ($value -ne 'True') { continue } }
             elseif ($value -ne $Matches.value) { continue }
         }
-        $instance
+        if (-not $Property) { $instance; continue }
+        # A copy: the store's own keeps its values.
+        $asked = [ordered]@{}
+        foreach ($member in $instance.PSObject.Properties) {
+            $asked[$member.Name] = if ($member.Name -in $Property -or $member.Name -in 'DeviceID', 'DriverVersion', 'DriverProvider', 'Owner') { $member.Value }
+        }
+        foreach ($name in $Property) { if (-not $asked.Contains($name)) { $asked[$name] = $null } }
+        [pscustomobject]$asked
     }
 }
 
@@ -2076,6 +2086,17 @@ function Register-ScheduledTask {
         Principal = $Principal; Description = $Description; LastTaskResult = [uint32]0x41303; LastRunTime = $null
     }
     $script:Store.Tasks[$key] = $task
+    $task
+}
+
+function Set-ScheduledTask {
+    # As the real one by a task's name: what isn't given stays as it is.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Same parameters as the real one.')]
+    [CmdletBinding()]
+    param($CimSession, [string]$TaskName, [string]$TaskPath = '\', $Trigger)
+    $task = Get-ScheduledTask -CimSession $CimSession -TaskName $TaskName -TaskPath $TaskPath -ErrorAction Stop
+    Write-FakeADLog @{ Command = 'Set-ScheduledTask'; Server = $CimSession.FakeHost; TaskName = $TaskName; Triggers = @($Trigger | ForEach-Object { $_.Kind }) }
+    $task.Triggers = @($Trigger)
     $task
 }
 
@@ -2375,4 +2396,4 @@ function Clear-ADAccountExpiration {
     $user.AccountExpirationDate = $null
 }
 
-Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Stop-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance
+Export-ModuleMember -Function Get-ADRootDSE, Get-ADOptionalFeature, Remove-ADUser, Restore-ADObject, New-ADUser, Set-ADObject, Add-ADGroupMember, Remove-ADGroupMember, Get-ADDomainController, Get-ADDefaultDomainPasswordPolicy, Get-ADFineGrainedPasswordPolicy, Set-ADAccountExpiration, Clear-ADAccountExpiration, Get-ADUser, Unlock-ADAccount, Set-ADAccountPassword, Set-ADUser, Get-ADGroup, Get-ADForest, Get-ADDomain, Move-ADObject, Get-ADComputer, Get-LapsADPassword, Get-ADOrganizationalUnit, Get-ADObject, Set-ADComputer, Enable-ADAccount, Disable-ADAccount, Remove-ADComputer, Remove-ADObject, Test-Connection, Resolve-DnsName, New-CimSessionOption, New-CimSession, Invoke-Command, Remove-CimSession, Get-CimInstance, Invoke-CimMethod, Test-WSMan, quser, Test-ComputerPort, New-ScheduledTaskAction, New-ScheduledTaskTrigger, New-ScheduledTaskSettingsSet, New-ScheduledTaskPrincipal, Register-ScheduledTask, Set-ScheduledTask, Get-ScheduledTask, Get-ScheduledTaskInfo, Start-ScheduledTask, Stop-ScheduledTask, Unregister-ScheduledTask, Remove-CimInstance

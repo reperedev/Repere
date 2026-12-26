@@ -111,6 +111,17 @@ Describe 'Get-UserRemovalFact and Format-UserRemovalFact: what the confirmation 
         Format-UserRemovalFact $fact | Should -Match '⚠ Membre de Admins du domaine, Opérateurs de sauvegarde'
     }
 
+    It 'Names DnsAdmins, by the SID it has in the domain, and the domain controllers'' groups' {
+        $dns = 'S-1-5-21-1111-2222-3333-1101'
+        $fact = Get-UserRemovalFact (New-TestUser) @('S-1-5-21-1111-2222-3333-513', $dns, 'S-1-5-21-1111-2222-3333-516') @() $script:Now $dns
+        $fact.Privileged | Should -Be @('DnsAdmins', 'Contrôleurs de domaine')
+        $fact.Flags | Should -Contain 'Privileged'
+        # AD doesn't protect DnsAdmins: adminCount = 1 then comes from another group, once.
+        $text = Format-UserRemovalFact (Get-UserRemovalFact (New-TestUser -More @{ adminCount = 1 }) @($dns) @() $script:Now $dns)
+        $text | Should -Match '⚠ Membre de DnsAdmins'
+        $text | Should -Match '⚠ A été dans un groupe protégé'
+    }
+
     It 'Says an account with adminCount = 1 and no protected group once was in one, which AD doesn''t clear' {
         $fact = Get-UserRemovalFact (New-TestUser -More @{ adminCount = 1 }) @('S-1-5-21-1111-2222-3333-513') @() $script:Now
         $fact.WasPrivileged | Should -BeTrue
@@ -284,6 +295,20 @@ Describe 'Get-UserRecovery and Get-UserRecoveryText: whether a deleted account c
     }
 }
 
+Describe 'Get-DomainRecovery: the forest of the computers to delete' {
+    AfterEach { $env:REPERE_FAKEAD_RECYCLE_BIN = $null; Import-RepereFakeAD }
+
+    It 'Says it once for the domains of a forest, and what a computer loses without the Recycle Bin' {
+        $env:REPERE_FAKEAD_RECYCLE_BIN = 'off'
+        Import-RepereFakeAD
+        $recoveries = @(Get-DomainRecovery @('demo.local', 'nord.demo.local', 'demo.local'))
+        $recoveries | Should -HaveCount 1
+        $recoveries[0].Domains | Should -Be @('demo.local', 'nord.demo.local')
+        Get-UserRecoveryText $recoveries -Computer | Should -BeExactly 'Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes ni la plupart de ses attributs.'
+        Get-UserRecoveryText $recoveries | Should -BeLike '*nom affiché, courriel*'
+    }
+}
+
 Describe 'Read-UserRemoval: the confirmation''s read, on the DC each account is deleted on' {
     BeforeAll { Set-SelfUser }
     BeforeEach {
@@ -303,6 +328,26 @@ Describe 'Read-UserRemoval: the confirmation''s read, on the DC each account is 
         @($read.Recoveries) | Should -HaveCount 1
         @($read.Recoveries[0].Domains | Sort-Object) | Should -Be @('demo.local', 'nord.demo.local')
         Get-Logged 'Get-ADOptionalFeature' | Should -HaveCount 1
+    }
+
+    It 'Names DnsAdmins for its members, its SID read once per domain, and goes on without it' {
+        $rows = @((Get-TestRow 'lperrin'), (Get-TestRow 'jbertrand'), (Get-TestRow 'nmoreau' 'nord.demo.local'))
+        # The fake AD has no such group: added for this test.
+        $store = [System.AppDomain]::CurrentDomain.GetData('Repere.FakeAD')
+        $group = ($store.Groups | Where-Object Name -eq 'DL-Partage-Accueil').PSObject.Copy()
+        $group.Name = $group.SamAccountName = 'DnsAdmins'
+        $group.DistinguishedName = 'CN=DnsAdmins,CN=Users,DC=demo,DC=local'
+        $group.SID = 'S-1-5-21-1111-2222-3333-1101'
+        $group.Members = @($rows[0].DistinguishedName)
+        $store.Groups = @($store.Groups) + $group
+        $read = Read-UserRemoval $rows
+        @($read.Users | ForEach-Object { $_.Fact.Privileged -join ',' }) | Should -Be @('DnsAdmins', '', '')
+        @(Get-Logged 'Get-ADGroup' | ForEach-Object Server) | Should -Be @('dc1.demo.local', 'dc1.nord.demo.local')
+
+        Mock Get-ADGroup { throw [System.Exception]::new('Access is denied') }
+        $read = Read-UserRemoval $rows
+        @($read.Users | Where-Object Fact) | Should -HaveCount 3
+        Should -Invoke Get-ADGroup -Times 2 -Exactly
     }
 
     It 'Skips an account it can''t read, saying why: no informed decision without its facts' {
@@ -377,15 +422,15 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
         Should -Invoke Remove-ADUser -Times 2 -Exactly
     }
 
-    It 'Says how many of the objects it holds were removed before one that couldn''t be: they stay removed' {
+    It 'Keeps the record when objects it holds were removed before one that couldn''t be: they stay removed' {
         Mock Get-ADObject {
             'A', 'B', 'C' | ForEach-Object { [pscustomobject]@{ Name = $_; DistinguishedName = "CN=$_,CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local" } }
         } -ParameterFilter { $SearchBase }
         Mock Remove-ADObject { if ($Identity -like 'CN=C,*') { throw [System.Exception]::new('Access is denied') } }
         { Remove-UserFromAD 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local' 'dc1.demo.local' $script:Folder } |
-            Should -Throw "impossible de supprimer l'objet C qu'il contient, non supprimé (2 objets enfants déjà supprimés) : Access is denied"
+            Should -Throw "impossible de supprimer l'objet C qu'il contient, non supprimé : Access is denied"
         Should -Invoke Remove-ADObject -Times 3 -Exactly
-        @(Get-ChildItem -LiteralPath $script:Folder -ErrorAction Ignore) | Should -BeNullOrEmpty
+        @(Get-ChildItem -LiteralPath $script:Folder) | Should -HaveCount 1
     }
 
     It 'Refuses again, on that DC, what Read-UserRemoval would have skipped, and removes nothing: <Login>' -TestCases @(
@@ -457,6 +502,36 @@ Describe 'Invoke-UserRemoval: each account in its domain, one failure not stoppi
         $script:WriteProgress[1].Record | Should -Exist
         $script:WriteProgress[2].Problem | Should -BeNullOrEmpty
         @(Get-Logged 'Remove-ADUser' | ForEach-Object Server) | Should -Be @('dc1.demo.local', 'dc1.demo.local', 'dc1.nord.demo.local')
+    }
+
+    It 'Says how many objects are gone, and that the record is kept, when the account itself then can''t be deleted' {
+        $folder = Join-Path $TestDrive 'fiches-partielles'
+        $script:Tried = 0
+        Mock Remove-ADUser {
+            if (++$script:Tried -eq 1) { throw [System.Exception]::new('The directory service can perform the requested operation only on a leaf object') }
+            throw [System.Exception]::new('Access is denied')
+        }
+        Invoke-UserRemoval @((Get-TestRow 'jbertrand'), (Get-TestRow 'lperrin')) $folder
+        $script:WriteProgress[0].Problem | Should -BeExactly 'Access is denied (1 objet enfant déjà supprimé, fiche conservée)'
+        # Counted for each account: nothing of this one is gone, its record neither kept nor said to be.
+        $script:WriteProgress[1].Problem | Should -BeExactly 'Access is denied'
+        @(Get-ChildItem -LiteralPath $folder).Name | Should -BeLike '*_jbertrand_demo.local.json'
+    }
+
+    It 'Still tries another DC when the first stops answering before the last delete, and says what the first removed if that fails too' {
+        $folder = Join-Path $TestDrive 'fiches-dc'
+        $script:Tried = 0
+        Mock Remove-ADUser {
+            if (++$script:Tried -eq 1) { throw [System.Exception]::new('The directory service can perform the requested operation only on a leaf object') }
+            if ($Server -eq 'dc1.demo.local') { throw [System.Exception]::new('Unable to contact the server.') }
+            throw [System.Exception]::new('Access is denied')
+        }
+        Invoke-UserRemoval @(Get-TestRow 'jbertrand') $folder
+        Should -Invoke Remove-ADUser -Times 1 -Exactly -ParameterFilter { $Server -ne 'dc1.demo.local' }
+        $script:WriteProgress[0].Problem | Should -BeExactly 'Access is denied (1 objet enfant déjà supprimé, fiche conservée)'
+        # Why the PDC isn't used, as Propriétés' lockout card says it: the DC's own error alone.
+        $script:DomainCache['demo.local'].PdcProblem | Should -BeExactly 'Unable to contact the server.'
+        @(Get-ChildItem -LiteralPath $folder) | Should -Not -BeNullOrEmpty
     }
 
     It 'Then removes the records over a year old, and keeps the new one' {

@@ -426,6 +426,16 @@ Describe 'A color''s box and the color picker (theme editor)' {
     }
 }
 
+Describe 'Set-ClipboardText' {
+    It 'Copies the text as it is, and says whether it could: <_>' -ForEach $true, $false {
+        $script:Answer = $_
+        Mock Set-ClipboardData { $script:Data = $Data; $script:Answer }
+        Set-ClipboardText "a`tb`r`n é" | Should -Be $_
+        $script:Data.GetText() | Should -BeExactly "a`tb`r`n é"
+        $script:Data.GetDataPresent('ExcludeClipboardContentFromMonitorProcessing') | Should -BeFalse
+    }
+}
+
 Describe 'A box of secrets to copy (Register-SecretCopy: the keys a deletion takes with it)' {
     BeforeEach {
         # Set-SecretClipboard as it is; only the clipboard itself is left out.
@@ -728,5 +738,20 @@ Describe 'The Windows calls behind the taskbar button (Get-RepereNativeType)' {
         $native.Shell.GetMethod('SetCurrentProcessExplicitAppUserModelID') | Should -Not -BeNullOrEmpty
         $native.PropertyStore.IsInterface | Should -BeTrue
         [object]::ReferenceEquals((Get-RepereNativeType), $native) | Should -BeTrue
+    }
+}
+
+Describe 'Get-WindowsProgram: Windows'' own programs, by their full path' {
+    It 'Finds <_>' -ForEach 'shutdown.exe', 'quser.exe', 'mstsc.exe', 'eventvwr.exe', 'compmgmt.msc', 'services.msc', 'explorer.exe' {
+        $path = Get-WindowsProgram $_
+        [System.IO.Path]::IsPathFullyQualified($path) | Should -BeTrue
+        # Not on every edition of Windows.
+        if ($_ -ne 'quser.exe') { $path | Should -Exist }
+    }
+
+    It 'Is how src starts them: none by its name alone' {
+        $bare = "ProcessStartInfo\]::new\(\s*['`"][^\\'`"]+['`"]|Start-Process (-FilePath )?['`"]?[\w.]+\.(exe|msc)\b"
+        Get-ChildItem -LiteralPath $script:RepereSource -Filter '*.ps1' | Select-String -Pattern $bare | Should -BeNullOrEmpty
+        (Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')).Extent.Text | Should -Match 'Start-Process -FilePath \(Get-WindowsProgram \$FilePath\)'
     }
 }

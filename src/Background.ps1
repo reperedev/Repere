@@ -55,7 +55,7 @@ function Get-SccmReadPool {
     # Without the AD module, which takes time to load, except the fake one.
     $pool = $script:SccmReadPool
     if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
-    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de SCCM : $_" } }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "SCCM runspaces: $_" } }
     $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     if (Get-Variable useFakeAD -Scope Script -ValueOnly -ErrorAction Ignore) { $state.ImportPSModule($script:searchModule) }
     $script:SccmReadPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
@@ -182,7 +182,7 @@ function Complete-BackgroundTurn([int]$Most) {
     # Reads out of time: stopped without waiting for them, and their OnDone told at once.
     foreach ($read in @($script:BackgroundReadList | Where-Object { Test-ReadTimedOut $_ })) {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
-        $null = $read.Shell.BeginStop($null, $null)
+        Stop-Shell $read.Shell
         $script:BackgroundStopping.Add($read)
         try { & $read.OnDone $read.Context $null (Get-ReadTimeoutProblem $read.Timeout) $true }
         catch { Show-BackgroundError $_ }
@@ -233,7 +233,11 @@ function Complete-BackgroundTurn([int]$Most) {
                 $problem = $why.Message
                 if ($why -is [System.Management.Automation.PipelineStoppedException]) { Set-ReadStopped $read }
             }
-            finally { $read.Shell.Dispose() }
+            finally {
+                # Errors that didn't stop it: in the console only, its result says nothing of them.
+                foreach ($record in @($read.Shell.Streams.Error)) { Write-Host ((Tr 'Lecture en arrière-plan : {0}') -f $record) }
+                $read.Shell.Dispose()
+            }
             try { & $read.OnDone $read.Context $result $problem $false }
             catch { Show-BackgroundError $_ }
         }
@@ -249,7 +253,7 @@ function Stop-BackgroundRead($Context) {
         [object]::ReferenceEquals($read.Context, $Context) -or ($read.Context -is [hashtable] -and [object]::ReferenceEquals($read.Context['State'], $Context))
     }
     foreach ($read in @($script:BackgroundReadList | Where-Object { -not ($_.Handle -and $_.Handle.IsCompleted) -and (& $mine $_) })) {
-        if ($read.Handle) { $null = $read.Shell.BeginStop($null, $null) } else { $read.Stopped = $true }
+        if ($read.Handle) { Stop-Shell $read.Shell } else { $read.Stopped = $true }
     }
 }
 
@@ -270,7 +274,7 @@ function Set-ClipboardData([System.Windows.DataObject]$Data) {
         $true
     }
     catch {
-        Write-Verbose "Presse-papiers occupé : $_"
+        Write-Verbose "Clipboard busy: $_"
         $false
     }
 }
@@ -351,7 +355,7 @@ function Clear-SecretClipboard([switch]$Closing) {
             $secret.Timer.Interval = $secret.Delay
             return
         }
-        catch { Write-Verbose "Presse-papiers non effacé : $_" }
+        catch { Write-Verbose "Clipboard not cleared: $_" }
     }
     if ($Closing) { return }
     $secret.Failed++

@@ -187,7 +187,7 @@ function Show-RepereSplash([string]$LogoPath) {
         $null = $shell.AddArgument((Get-SettingPath 'apparence.json')).AddArgument($LogoPath)
         $script:Splash = @{ State = $state; Shell = $shell; Run = $shell.BeginInvoke() }
     }
-    catch { Write-Verbose "Écran de démarrage non affiché : $_" }
+    catch { Write-Verbose "Startup screen not shown: $_" }
 }
 
 function Get-RepereLaunchCursor {
@@ -207,5 +207,5 @@ function Close-RepereSplash([System.Windows.Window]$Window) {
     }
     $splash.State.Closing = $true
     if ($splash.State.Dispatcher) { $null = $splash.State.Dispatcher.BeginInvokeShutdown('Normal') }
-    if ($splash.State.Error) { Write-Verbose "Écran de démarrage : $($splash.State.Error)" }
+    if ($splash.State.Error) { Write-Verbose "Startup screen: $($splash.State.Error)" }
 }

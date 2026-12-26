@@ -287,7 +287,7 @@ $secondSessionScenarios = @(
        Filter = "Name -like '*ORD*'"; Count = 0; SearchBases = @() }
     @{ Name = 'An unreachable domain shows its error'
        Prefix = 'ORD'; Term = ''; Type = 'Description contient'; Domain = 'nord.demo.local'
-       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur: Le serveur ne répond pas*' }
+       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur : Le serveur ne répond pas*' }
     @{ Name = 'Tous les domaines shows what the others found and names the unreachable one'
        Prefix = 'ORD-01'; Term = ''; Type = 'Description contient'; Domain = 'Tous les domaines'
        Filter = "Name -like '*ORD-01*'"; Rows = 'ORD-01'; ShownDomains = 'demo.local'; Label = '1 ordinateur (erreur : nord.demo.local)' }
@@ -484,7 +484,7 @@ function Stop-App {
             $handle = [IntPtr]$script:window.Current.NativeWindowHandle
             $script:window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
         }
-        catch { Write-Verbose "Fenêtre déjà fermée : $_" }
+        catch { Write-Verbose "Window already closed: $_" }
         $script:window = $null
     }
     if ($script:app) {
@@ -690,7 +690,7 @@ function Stop-RunningSearch {
     # After a failed check: Annuler if a search still runs, so the next check doesn't start during it.
     $cancelButton = Find-ShownControl 'cancel_search'
     if ($cancelButton) {
-        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler déjà parti : $_" }
+        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler already gone: $_" }
     }
     Wait-SearchEnd
 }
@@ -712,14 +712,16 @@ function Get-ResultName {
 
 function Get-ResultItemName {
     # The names of the grid's rows from its items (its ItemContainerPattern), drawn or not: what its view holds, the rows
-    # the filters keep, as the page's count counts them. Each item's name is its row as text: « @{ComputerName=ORD-06; … ».
+    # the filters keep, as the page's count counts them. An item's name is the computer's when its row is
+    # drawn, else its row as text: « @{ComputerName=ORD-06; … ».
     $grid = Find-Control 'data_grid'
     $items = $null
     if (-not $grid -or -not $grid.TryGetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern, [ref]$items)) { return @() }
     $names = [System.Collections.Generic.List[string]]::new()
     $item = $items.FindItemByProperty($null, $null, $null)
     for ($i = 0; $item -and $i -lt 500; $i++) {
-        if ($item.Current.Name -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) }
+        $said = $item.Current.Name
+        if ($said -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) } elseif ($said -and $said -notmatch '[{=]') { $names.Add($said) }
         $item = $items.FindItemByProperty($item, $null, $null)
     }
     @($names | Sort-Object)
@@ -1604,7 +1606,7 @@ function Test-ResultMenu {
     }
 
     # ORD-06 and ORD-10 ("Salle ..."), both enabled. With ORD-10 disabled, Activer is greyed out for ORD-06, so if
-    # the wrong row gets selected, Activer (which has no confirmation) can't run on it.
+    # the wrong row gets selected, Activer (which has no confirmation for one computer) can't run on it.
     $ord10DN = 'CN=ORD-10,OU=Postes,DC=demo,DC=local'
     Invoke-PrefixSearch '' 'salle'
 
@@ -1640,7 +1642,7 @@ function Test-ResultMenu {
         if (-not $states[$menuItems[4]] -or $states[$menuItems[5]]) { $problems.Add("for a disabled computer, Activer is $($states[$menuItems[4]]) and Désactiver is $($states[$menuItems[5]])") }
     }
 
-    Invoke-Check 'Activer enables the computer, without confirmation' {
+    Invoke-Check 'Activer enables one computer, without confirmation' {
         param($problems)
         $queriesBefore = @(Get-LoggedQuery).Count
         Select-ResultRow 'ORD-10'
@@ -2320,7 +2322,8 @@ function Test-SpecsWindow {
         if ($rows -notcontains 'Adobe Acrobat Reader | 25.001.20756 | Adobe | 2026-09-30 | Ordinateur') { $problems.Add("Adobe's date, in its installer's locale, isn't read: $($rows -join ' // ')") }
         if (@($rows | Where-Object { $_ -like 'Dell Command | Update | *' -and $_ -match '\d{4}-\d{2}-\d{2}' }).Count) { $problems.Add("Dell's date, a digit short, is shown as one: $($rows -join ' // ')") }
         (Get-DialogPart $specsWindow 'software_filter').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('GOOGLE')
-        Start-Sleep -Milliseconds 300
+        # The filter waits for a pause in the typing.
+        Start-Sleep -Milliseconds 600
         $filtered = @(Get-DialogRow $specsWindow)
         if ($filtered.Count -ne 1 -or $filtered[0] -notlike 'Google Chrome | 141.0.7390.66 | Google LLC | *') { $problems.Add("filtered on 'GOOGLE': $($filtered -join ' // ')") }
         $count = (Get-DialogPart $specsWindow 'software_count').Current.Name
@@ -3897,13 +3900,14 @@ function Test-ComputerDetail {
         finally { Close-UserDetail $details }
     }
 
-    Invoke-Check 'Propriétés of ORD-01 has the Réseau (DHCP) card: its lease, read apart from AD, and Voir dans DHCP once it has an address' {
+    Invoke-Check 'Propriétés of ORD-01 has the Réseau (DHCP) card: its lease, read only by Lire le bail, and Voir dans DHCP once it has an address' {
         param($problems)
         $details = Open-ComputerDetail 'ORD-01'
         try {
-            # The AD cards are there (Wait-DetailRead) whether or not the DHCP read ended: it has its own job.
-            # Its button, there with the card: the card itself is a panel, which WPF leaves out of UI Automation.
+            # Its link, there with the card: the card itself is a panel, which WPF leaves out of UI Automation.
             if (-not (Get-DialogPart $details 'computer_detail_dhcp_open')) { throw 'Propriétés has no Réseau (DHCP) card.' }
+            if ((Get-DialogPart $details 'computer_detail_dhcp_open').Current.IsEnabled) { $problems.Add('Voir dans DHCP is on before the lease is read') }
+            Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_read')
             $said = @{ Text = '' }
             $null = Wait-Until { $said.Text = [string](Get-DialogPart $details 'computer_detail_dhcp_ip').Current.Name; $said.Text } 10 150
             if ($said.Text -ne '10.0.1.11 · bail actif') { $problems.Add("the address reads '$($said.Text)'") }
@@ -4551,7 +4555,7 @@ function Test-Safeguard {
     # What Repère never does, run with ORD-10 as the computer it runs on (named SALLE-REU2: its CN isn't its name),
     # jebertrand as its user, and Supprimer asking for the count above 2 computers: DC1 (a domain controller) and
     # ORD-10 are never disabled, deleted or moved, the deletion shows every object it removes, and jebertrand can't
-    # disable their own account. Nothing is changed but two other Bertrands, disabled last.
+    # disable their own account. Nothing is changed but two other Bertrands, disabled then enabled last.
     $changes = 'Disable-ADAccount', 'Remove-ADComputer', 'Remove-ADUser', 'Remove-ADObject', 'Move-ADObject'
     Select-Domain 'demo.local'
 
@@ -4663,6 +4667,25 @@ function Test-Safeguard {
         if ($notice -ne 'Désactivés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
         $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Disable-ADAccount' | ForEach-Object Identity | Sort-Object)
         if (($sent -join ' | ') -ne 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local | CN=Paul Bertrand,OU=Utilisateurs,DC=nord,DC=demo,DC=local') { $problems.Add("disabled: $($sent -join ' | ')") }
+    }
+
+    Invoke-Check 'Activer asks first for several users: Annuler enables no one, OK enables them' {
+        param($problems)
+        Select-UserRow 'Julie Bertrand'
+        Select-UserRow 'Paul Bertrand' -Add
+        $queriesBefore = @(Get-LoggedQuery).Count
+        foreach ($answer in 'dialog_cancel', 'dialog_ok') {
+            Invoke-Element (Find-Control 'user_toggle')
+            $dialog = Wait-Dialog 'Activer'
+            $text = Get-DialogText $dialog
+            if ($text -notlike 'Activer 2 utilisateurs ?*Julie Bertrand*') { $problems.Add("Activer asked '$text'") }
+            Close-Dialog $dialog $answer
+            if ($answer -eq 'dialog_cancel' -and @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count) { $problems.Add('Annuler enabled an account') }
+        }
+        $notice = Wait-ActionNotice 'Activés : ✔ 2 utilisateurs'
+        if ($notice -ne 'Activés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count
+        if ($sent -ne 2) { $problems.Add("accounts enabled: $sent") }
         Invoke-Element (Find-Control 'tab_computers')
     }
 
@@ -5020,7 +5043,12 @@ function Select-UserRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'user_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 
@@ -6699,7 +6727,12 @@ function Select-GroupRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'group_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 
@@ -7051,7 +7084,7 @@ function Test-GroupPage {
         Close-UserDetail $details
     }
 
-    Invoke-Check 'Groupes: a group in Membre de opens in its own window, one already open comes to the front, the window it was opened from reads itself again when it closes, and a user among the members opens too' {
+    Invoke-Check 'Groupes: a group in Membre de opens in its own window, one already open comes to the front, the window it was opened from is not read again when it closes with nothing changed, and a user among the members opens too' {
         param($problems)
         $details = Open-GroupDetail 'Nom contient' 'accueil' 'GG-Accueil'
         $queriesBefore = @(Get-LoggedQuery).Count
@@ -7067,12 +7100,13 @@ function Test-GroupPage {
         $count = @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Propriétés de GG-Accueil' }).Count
         if ($count -ne 1) { $problems.Add("GG-Accueil opened again: $count windows") }
         Close-OwnedWindow $parent
-        # Whose members were read, and where, in order: the window opening, then the one it was opened from once it
-        # closed. Each in its own domain, on its PDC, where its changes go (#256; a domain local group's members of other
-        # domains come from its member list).
+        Start-Sleep -Milliseconds 600
+        # Whose members were read, and where: only the window opening, as nothing was changed in it (UserDetails.ps1,
+        # Set-DetailChanged). In its own domain, on its PDC, where its changes go (#256; a domain local group's members of
+        # other domains come from its member list).
         $read = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -eq 'Get-ADObject' -and $_.LDAPFilter -match '^\(&\(memberOf=CN=([^,]+),' } |
             ForEach-Object { "$($Matches[1]) on $($_.Server)" }) -join ', '
-        if ($read -ne 'DL-Partage-Accueil on dc1.demo.local, GG-Accueil on dc1.demo.local') { $problems.Add("members read for: $read") }
+        if ($read -ne 'DL-Partage-Accueil on dc1.demo.local') { $problems.Add("members read for: $read") }
         if (@(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -eq 'Get-ADGroup' -and $_.Properties -match 'tokenGroups' }).Count) { $problems.Add("a group's tokenGroups was read") }
 
         # A user among the members opens in the user's Propriétés, though the Utilisateurs page was never shown.
@@ -7393,7 +7427,7 @@ function Test-DhcpPage {
         $title = (Find-Control 'dhcp_title').Current.Name
         if ($title -ne 'Postes') { $problems.Add("the first scope isn't chosen: the title says '$title'") }
         $subtitle = (Find-Control 'dhcp_subtitle').Current.Name
-        if ($subtitle -notlike '10.0.1.0/24 · *DHCP-01 ⇄ DHCP-02') { $problems.Add("the subtitle says '$subtitle'") }
+        if ($subtitle -notlike '10.0.1.0/24 · *DHCP-01 ⇄ DHCP-02 · Ordinateurs du siège') { $problems.Add("the subtitle says '$subtitle'") }
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp' }
     }
 
@@ -7586,13 +7620,17 @@ function Test-DhcpPage {
         Select-DhcpRow 'ORD-01'
         $said = (Find-Control 'dhcp_selection').Current.Name
         if ($said -ne 'ORD-01 sélectionné') { $problems.Add("before F5, the selection says '$said'") }
-        # Each call to the fake DhcpServer module is a line of its log: three new ones, all for Postes.
+        # The gateway and DNS servers the selection asks for are read before F5: its calls are then all that's new.
+        if (-not (Wait-Until { (Find-Control 'dhcp_options').Current.Name -like 'Passerelle : *' } 10 150)) { $problems.Add('the gateway and DNS were not read') }
+        # Each call to the fake DhcpServer module is a line of its log: five new ones, all for Postes but the last, the
+        # server's own options, for the DNS servers Postes takes from it.
         $before = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count
         Send-Key 0x74
-        $null = Wait-Until { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count -ge $before + 3 -and (Find-Control 'dhcp_refresh_scope').Current.IsEnabled } 10 200
+        $null = Wait-Until { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count -ge $before + 5 -and (Find-Control 'dhcp_refresh_scope').Current.IsEnabled } 10 200
         $calls = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8 | Select-Object -Skip $before)
         $commands = @($calls | ForEach-Object { ($_ -split ' ')[0] }) -join ', '
-        if ($commands -ne 'Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation' -or @($calls | Where-Object { $_ -notmatch ' -ScopeId 10\.0\.1\.0$' }).Count) {
+        $expected = 'Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation, Get-DhcpServerv4OptionValue, Get-DhcpServerv4OptionValue'
+        if ($commands -ne $expected -or @($calls | Select-Object -First 4 | Where-Object { $_ -notmatch ' -ScopeId 10\.0\.1\.0$' }).Count) {
             $problems.Add("F5 calls: $($calls -join ' // ')")
         }
         $title = (Find-Control 'dhcp_title').Current.Name
@@ -7707,6 +7745,7 @@ function Test-DhcpAnswer {
         Invoke-PrefixSearch 'ORD-0'
         $details = Open-ComputerDetail 'ORD-01'
         try {
+            Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_read')
             $null = Wait-Until { (Get-DialogPart $details 'computer_detail_dhcp_open').Current.IsEnabled } 15 150
             Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_open')
             $null = Wait-Until { Find-ShownControl 'dhcp_query' } 5 150
@@ -7719,6 +7758,9 @@ function Test-DhcpAnswer {
             $null = Wait-Until { (Find-Control 'dhcp_selection').Current.Name -eq 'ORD-01 sélectionné' } 10 150
             $selected = (Find-Control 'dhcp_selection').Current.Name
             if ($selected -ne 'ORD-01 sélectionné') { $problems.Add("the selection says '$selected'") }
+            $null = Wait-Until { (Find-Control 'dhcp_options').Current.Name -like 'Passerelle : *' } 10 150
+            $options = (Find-Control 'dhcp_options').Current.Name
+            if ($options -ne 'Passerelle : 10.0.1.1 · DNS : 10.0.0.10, 10.0.0.11') { $problems.Add("the gateway and DNS say '$options'") }
         }
         finally { Close-UserDetail $details }
         (Find-Control 'dhcp_query').SetFocus()

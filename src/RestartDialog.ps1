@@ -31,8 +31,8 @@ function Read-RestartSetting {
     $settings
 }
 
-function Save-RestartSetting([int]$Amount, [string]$Unit, [string]$Message) {
-    Save-JsonSetting $script:RestartSettingsPath ([ordered]@{ Amount = $Amount; Unit = $Unit; Message = $Message })
+function Save-RestartSetting([int]$Amount, [string]$Unit, [string]$Message, [switch]$PassThru) {
+    Save-JsonSetting $script:RestartSettingsPath ([ordered]@{ Amount = $Amount; Unit = $Unit; Message = $Message }) -PassThru:$PassThru
 }
 
 function Get-RestartUnit($ComboBox) {
@@ -113,7 +113,7 @@ $script:RestartDialogXaml = @'
     <CheckBox x:Name="restart_save" Margin="0,14,0,0" Content="Enregistrer comme valeurs par défaut"/>
 
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-      <Button x:Name="restart_ok" Style="{StaticResource Btn.Danger}" MinWidth="110">
+      <Button x:Name="restart_ok" AutomationProperties.Name="Redémarrer" Style="{StaticResource Btn.Danger}" MinWidth="110">
         <StackPanel Orientation="Horizontal">{{icon:power}}<TextBlock Text="Redémarrer" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="restart_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Annuler"/>
@@ -251,7 +251,7 @@ function Start-Shutdown([string]$Title, [string]$Kind, $Computer, [string[]]$Arg
         return
     }
     try {
-        $start = [System.Diagnostics.ProcessStartInfo]::new('shutdown.exe')
+        $start = [System.Diagnostics.ProcessStartInfo]::new((Get-WindowsProgram 'shutdown.exe'))
         foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
@@ -278,7 +278,7 @@ function Update-ShutdownJob {
         $code = $null
         if ($job.Process.HasExited) { $code = $job.Process.ExitCode }
         elseif ($job.Watch.Elapsed.TotalSeconds -ge 60) {
-            try { $job.Process.Kill() } catch { Write-Verbose "shutdown.exe déjà terminé : $_" }
+            try { $job.Process.Kill() } catch { Write-Verbose "shutdown.exe already ended: $_" }
             $code = -1
         }
         if ($null -eq $code) { continue }

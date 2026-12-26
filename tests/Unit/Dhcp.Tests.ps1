@@ -688,6 +688,85 @@ Describe 'A scope''s exclusions' {
     }
 }
 
+Describe 'A scope''s gateway and DNS servers' {
+    BeforeEach { Reset-Dhcp; $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log" }
+    AfterEach { Reset-Dhcp }
+    BeforeAll {
+        function New-TestOption([int]$Id, $Value, [string]$Policy = '', [string]$Class = '') { [pscustomobject]@{ OptionId = [uint32]$Id; Value = $Value; PolicyName = $Policy; UserClass = $Class; VendorClass = '' } }
+    }
+
+    It 'Postes: its own gateway, and the server''s DNS servers, which it has none of' {
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Gateway', 'Dns', 'Problem', 'ReadAt'
+        $read.Problem | Should -BeExactly ''
+        $read.Gateway | Should -Be '10.0.1.1'
+        $read.Dns | Should -Be '10.0.0.10', '10.0.0.11'
+        @(Get-Content $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be 'Get-DhcpServerv4OptionValue -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0', 'Get-DhcpServerv4OptionValue -ComputerName dhcp-01.demo.local'
+    }
+
+    It 'Wi-Fi invités has both: its own win, and the server''s aren''t asked for' {
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.4.0'
+        $read.Gateway | Should -Be '10.0.4.1'
+        $read.Dns | Should -Be '9.9.9.9', '149.112.112.112'
+        @(Get-Content $env:REPERE_FAKEAD_DHCP_LOG).Count | Should -Be 1
+    }
+
+    It 'One set nowhere is an empty list, not a problem' {
+        $read = Read-DhcpOption 'dhcp-nord.nord.demo.local' '10.0.22.0'
+        $read.Problem | Should -BeExactly ''
+        $read.Gateway -is [array] | Should -BeTrue
+        $read.Gateway.Count | Should -Be 0
+        $read.Dns | Should -Be '10.0.0.30'
+    }
+
+    It 'An error that only says no option is set (<Code>) counts as none' -ForEach @(@{ Code = 20010 }, @{ Code = 1168 }, @{ Code = 259 }) {
+        Mock Get-DhcpServerv4OptionValue { throw [System.ComponentModel.Win32Exception]::new($Code) }
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Problem | Should -BeExactly ''
+        @($read.Gateway).Count + @($read.Dns).Count | Should -Be 0
+    }
+
+    It 'What a policy or a class gives isn''t everyone''s: left out, and a value set to nothing is the server''s' {
+        Mock Get-DhcpServerv4OptionValue {
+            if ($ScopeId) { New-TestOption 3 @('10.0.1.9') 'Invités'; New-TestOption 3 @('10.0.1.8') '' 'Classe'; New-TestOption 3 @('10.0.1.1'); New-TestOption 6 @() }
+            else { New-TestOption 3 @('10.9.9.9'); New-TestOption 6 @('10.0.0.10') }
+        }
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Gateway | Should -Be '10.0.1.1'
+        $read.Dns | Should -Be '10.0.0.10'
+    }
+
+    It 'A value that isn''t an address fails the whole read' {
+        Mock Get-DhcpServerv4OptionValue { New-TestOption 3 @('pas une adresse') }
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Problem | Should -BeExactly 'réponse illisible du serveur'
+        $read.Gateway.Count | Should -Be 0
+    }
+
+    It 'A read that fails says why and throws nothing: <Case>' -ForEach @(
+        @{ Case = 'denied'; Server = 'dhcp-03.demo.local'; Setup = {}; Reason = 'accès refusé (Utilisateurs DHCP)' }
+        @{ Case = 'unreachable'; Server = 'dhcp-01.demo.local'; Setup = { $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01' }; Reason = 'le serveur ne répond pas' }
+    ) {
+        & $Setup
+        (Read-DhcpOption $Server '10.0.1.0').Problem | Should -BeExactly $Reason
+    }
+
+    It 'A scope the server hasn''t is a failure, not a scope without options' {
+        (Read-DhcpOption 'dhcp-nord.nord.demo.local' '10.0.1.0').Problem | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Is kept apart from the scope''s read, failed or not, and forgotten alone' {
+        Set-DhcpOptionCache (Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0')
+        Set-DhcpOptionCache (Read-DhcpOption 'dhcp-01.demo.local' '10.0.4.0')
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        Clear-DhcpOptionCache 'DHCP-01.demo.local' '10.0.1.0'
+        Get-DhcpOptionCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        (Get-DhcpOptionCache 'dhcp-01.demo.local' '10.0.4.0').Gateway | Should -Be '10.0.4.1'
+        Clear-DhcpCache
+        Get-DhcpOptionCache 'dhcp-01.demo.local' '10.0.4.0' | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'A failover pair is one group' {
     BeforeEach { Reset-Dhcp }
     AfterEach { Reset-Dhcp }
@@ -1184,7 +1263,10 @@ Describe 'Why a server can''t be read' {
         $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
         Get-DhcpModuleProblem | Should -BeExactly ''
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        Get-DhcpModuleProblem | Should -BeExactly '' -Because 'the fake AD isn''t in use'
+        $script:useFakeAD = $true
         Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+        $script:useFakeAD = $false
         $env:REPERE_FAKEAD_DHCP_NOMODULE = $null
         $script:fakeADModule = Join-Path $TestDrive 'FakeAD\FakeAD.psm1'
         Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
@@ -1287,7 +1369,9 @@ Describe 'Why a server can''t be read' {
         $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
         Get-DhcpModuleProblem | Should -BeExactly ''
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        $script:useFakeAD = $true
         Get-DhcpModuleProblem | Should -Not -BeNullOrEmpty
+        $script:useFakeAD = $false
         $script:Scans | Should -Be 0
     }
 }
@@ -1297,7 +1381,7 @@ Describe 'The fake DhcpServer module' {
     AfterEach { Reset-Dhcp }
     It 'Has the real cmdlets'' names and parameters' {
         $commands = Get-Command -Module FakeDhcp
-        @($commands.Name | Sort-Object) | Should -Be 'Get-DhcpServerInDC', 'Get-DhcpServerv4ExclusionRange', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4Reservation', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics'
+        @($commands.Name | Sort-Object) | Should -Be 'Get-DhcpServerInDC', 'Get-DhcpServerv4ExclusionRange', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4OptionValue', 'Get-DhcpServerv4Reservation', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics'
         $lease = (Get-Command Get-DhcpServerv4Lease).Parameters
         $lease.Keys | Should -Contain 'ComputerName'
         $lease.Keys | Should -Contain 'ScopeId'
@@ -1566,9 +1650,9 @@ Describe 'The fake DhcpServer module' {
         $null = Get-DhcpServerInDC
         $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0 -AllLeases
         $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11
-        try { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } catch { Write-Verbose "refusé : $_" }
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } catch { Write-Verbose "refused: $_" }
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
-        try { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop } catch { Write-Verbose "absent : $_" }
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop } catch { Write-Verbose "absent: $_" }
         @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be @(
             'Get-DhcpServerInDC'
             'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -AllLeases -ScopeId 10.0.8.0'
@@ -2165,13 +2249,18 @@ Describe 'Which servers are read: the choice kept in parametres.json' {
     It 'Is none when what''s there isn''t a list of names: <Text>' -ForEach @(
         @{ Text = 'a name alone'; Json = '{ "DhcpAdded": "dhcp-01.demo.local" }' }
         @{ Text = 'numbers'; Json = '{ "DhcpAdded": [1, 2] }' }
-        @{ Text = 'a name and a number'; Json = '{ "DhcpAdded": ["dhcp-01.demo.local", 2] }' }
         @{ Text = 'an object'; Json = '{ "DhcpAdded": { "a": 1 } }' }
         @{ Text = 'null'; Json = '{ "DhcpAdded": null }' }
     ) {
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
         Set-Content -LiteralPath $script:SettingsPath -Value $Json -Encoding utf8
         @(Get-DhcpServerChoice).Count | Should -Be 0
+    }
+
+    It 'Leaves out only what isn''t a name' {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
+        Set-Content -LiteralPath $script:SettingsPath -Value '{ "DhcpAdded": ["dhcp-01.demo.local", 2, null, { "a": 1 }, "dhcp-03.demo.local"] }' -Encoding utf8
+        @(Get-DhcpServerChoice) | Should -Be 'dhcp-01.demo.local', 'dhcp-03.demo.local'
     }
 
     It 'Keeps the file''s other settings, as the language and the OUs are' {

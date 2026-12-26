@@ -81,9 +81,10 @@ function ConvertTo-ReadComputer($Computers) {
 # By its error code, since its text is in Windows' language (Test-GroupRefusal).
 $script:ComputerNotLeaf = @{ Pattern = 'leaf object|objet feuille'; Code = 8213 }
 
-function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
+function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server, $Gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)) {
     # The computer first: one that AD refuses for any other reason than the objects it holds keeps everything. Those are
-    # then removed one at a time, then the computer. Returns how many it held.
+    # then removed one at a time, then the computer. Returns how many it held. $Gone: the DNs of those removed, for the
+    # caller to say when the rest fails.
 
     # Checked before anything is removed: the objects under a protected computer or a domain controller would go first,
     # even if AD then refused to delete it. This computer is known by its account's name, since its CN may differ, or
@@ -111,22 +112,17 @@ function Remove-ComputerFromAD([string]$DistinguishedName, [string]$Server) {
     # BitLocker's keys last: a child that can't be deleted then leaves them where they are.
     $children = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop |
         Sort-Object { @($_.ObjectClass)[-1] -eq 'msFVE-RecoveryInformation' })
-    $gone = 0
     foreach ($child in $children) {
         try {
             Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Confirm:$false -ErrorAction Stop
         }
         catch {
-            # The objects removed before it stay removed: the report must not read as if nothing changed.
-            $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé (1 objet enfant déjà supprimé) : {1}" }
-                    elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé ({2} objets enfants déjà supprimés) : {1}" }
-                    else { Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}" }
-            throw ($text -f $child.Name, $_.Exception.Message, $gone)
+            throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, ordinateur non supprimé : {1}") -f $child.Name, $_.Exception.Message)
         }
-        $gone++
+        $null = $Gone.Add([string]$child.DistinguishedName)
     }
     Remove-ADComputer -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
-    $children.Count
+    $Gone.Count
 }
 
 function Get-BitLockerKey([string]$DistinguishedName, [string]$Server, [switch]$NoPassword) {
@@ -244,7 +240,7 @@ function Complete-ComputerKeyCopy([System.Windows.Controls.Button]$Button, $Dial
     }
     Copy-BitLockerKeyText $Button $Read.Text $Read.Keys $Read.NoPassword $Read.Unread
 }
-# Above this many, the number has to be typed: one OK can't delete a whole search.
+# Above this many, the number has to be typed: one OK can't delete, disable or enable a whole search.
 $script:TypeToConfirmAbove = [int]((Get-TestHook TYPE_TO_CONFIRM_ABOVE) ?? 25)
 
 function Get-DomainControllerDN([string]$Domain) {
@@ -300,10 +296,11 @@ function Get-ComputerGuard($Computers) {
 
 function Read-ComputerGuard($Computers, [bool]$WithContents) {
     # On a search runspace. The computers are copies, so those allowed come back by their index in the selection.
-    # $WithContents: what goes with them (Supprimer de l'AD), in the same read.
+    # $WithContents: what goes with them, and whether AD can give them back (Supprimer de l'AD), in the same read.
     for ($i = 0; $i -lt $Computers.Count; $i++) { $Computers[$i].Index = $i }
     $guard = Get-ComputerGuard $Computers
     $contents = if ($WithContents -and $guard.Allowed.Count) { Read-ComputerContent $guard.Allowed }
+    if ($contents) { $contents.Recoveries = @(Get-DomainRecovery @($guard.Allowed | ForEach-Object { $_.Domain })) }
     @{ Allowed = @($guard.Allowed | ForEach-Object { $_.Index }); Skipped = @($guard.Skipped); Contents = $contents }
 }
 
@@ -313,7 +310,7 @@ function Start-ComputerGuard([string]$Title, [string]$Icon, $Computers, [scriptb
     $Computers = @($Computers)
     if (-not $Computers.Count) { return }
     Start-WindowRead -Kind 'ComputerGuard' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-ComputerGuard' -Arguments @(@(ConvertTo-ReadComputer $Computers), [bool]$WithContents) `
-        -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey' `
+        -Functions 'Get-ComputerGuard', 'Get-DomainControllerDN', 'Get-SelfComputerDN', 'Test-SelfAccount', 'Get-DomainOfDN', 'Get-LdapText', 'Read-ComputerContent', 'Format-BitLockerKey', 'Get-BitLockerKey', 'Get-DomainRecovery', 'Get-UserRecovery', 'Get-ADEntryValue' `
         -Variables @{ Self = $script:Self } -Timeout (Get-ReadTimeout $Computers.Count) -Context @{ Computers = $Computers; Title = $Title; Icon = $Icon; OnAllowed = $OnAllowed; Owner = $Owner; Context = $Context } -OnDone {
         param($context, $guard, $problem)
         if ($problem -or -not $guard) {
@@ -367,10 +364,8 @@ function Get-LapsPassword([string]$DistinguishedName, [string]$Server) {
         }
     }
 
-    # Every attribute rather than the LAPS ones by name: a name the schema doesn't have (legacy LAPS never installed)
-    # would fail the whole query.
-    $computer = Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop |
-        Select-Object 'ms-Mcs-AdmPwd', 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'
+    $names = 'ms-Mcs-AdmPwd', 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'
+    $computer = Read-LapsComputer $DistinguishedName $Server $Server $names | Select-Object $names
     if ($computer.'ms-Mcs-AdmPwd') {
         # The built-in account unless a GPO names another.
         return [pscustomobject]@{ Kind = (Tr 'LAPS hérité'); Account = (Tr 'administrateur intégré (ou celui de la GPO LAPS)'); Password = $computer.'ms-Mcs-AdmPwd'; Expires = Format-LapsDate $computer.'ms-Mcs-AdmPwdExpirationTime'; Problem = $null }
@@ -486,7 +481,7 @@ $onlineCheckScript = {
                 try {
                     $watch = [System.Diagnostics.Stopwatch]::StartNew()
                     while ($true) {
-                        $port = @($attempts | Where-Object { $_.Task.Status -eq 'RanToCompletion' } | ForEach-Object { $_.Port })[0]
+                        $port = $attempts | Where-Object { $_.Task.Status -eq 'RanToCompletion' } | ForEach-Object { $_.Port } | Select-Object -First 1
                         $pending = @($attempts | Where-Object { -not $_.Task.IsCompleted })
                         $left = 1000 - $watch.ElapsedMilliseconds
                         if ($port -or -not $pending.Count -or $left -le 0) { break }
@@ -598,7 +593,7 @@ function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments,
         return
     }
     try {
-        Start-Process -FilePath $FilePath -ArgumentList $Arguments -ErrorAction Stop
+        Start-Process -FilePath (Get-WindowsProgram $FilePath) -ArgumentList $Arguments -ErrorAction Stop
     }
     catch {
         Show-Dialog -Title $Title -Icon 'xcircle' -Tone 'danger' -Message ((Tr 'Impossible de lancer {0} : {1}') -f $FilePath, $_.Exception.Message)
@@ -608,7 +603,7 @@ function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments,
 # Each action has its own runspace; a timer gives its output or error to OnDone, or stops it at its time limit.
 $backgroundActions = [System.Collections.Generic.List[object]]::new()
 $backgroundTimer = [System.Windows.Threading.DispatcherTimer]::new()
-$backgroundTimer.Interval = [timespan]::FromMilliseconds(250)
+$backgroundTimer.Interval = [timespan]::FromMilliseconds(50)
 
 function Start-BackgroundAction([string]$Script, [hashtable]$Parameters, [int]$TimeoutSeconds, [scriptblock]$OnDone, $State) {
     # It follows the process's execution policy.
@@ -630,7 +625,7 @@ function Update-BackgroundAction {
         $failure = $null
         if ($timedOut) {
             # Not waited for: Remove-StoppedJob disposes it once it has ended on its own.
-            $null = $action.Shell.BeginStop($null, $null)
+            Stop-Shell $action.Shell
             $script:search.Stopping.Add($action)
             $failure = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f $action.Timeout
         }
@@ -891,13 +886,22 @@ function Open-WinRMClient($Computer, [string]$OpenWith, [switch]$Dcom) {
 }
 
 # Whether the computer can be read, in a few seconds when it can't. State: Ready, NoWinRM (DCOM reads: Repère can turn
-# WinRM on), Failed (WinRMError is $null when its port is closed), Offline or NoDns.
+# WinRM on), Failed (WinRMError is $null when its port is closed), Offline or NoDns. Ready gives its session, still open,
+# as Connection (Session, Protocol, System): whoever takes it closes it.
 $specsCheckScript = {
     param([string]$HostName, [string]$FakeModule)
     if ($FakeModule) { Import-Module $FakeModule }
     if ($HostName -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
-        try { $null = Resolve-DnsName -Name $HostName -QuickTimeout -ErrorAction Stop }
-        catch { return [pscustomobject]@{ State = 'NoDns' } }
+        try {
+            # The fake AD's. Windows' own takes up to a second to load, and its whole name, not a pattern, would load it.
+            if (Get-Command 'Resolve-DnsNam[e]' -ListImported -ErrorAction Ignore) { $null = Resolve-DnsName -Name $HostName -QuickTimeout -ErrorAction Stop }
+            elseif (-not [System.Net.Dns]::GetHostAddressesAsync($HostName).Wait(5000)) { return [pscustomobject]@{ State = 'NoDns' } }
+        }
+        catch {
+            # NoData: the name is in the DNS, without an address.
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [System.Net.Sockets.SocketException] -or $cause.SocketErrorCode -ne 'NoData') { return [pscustomobject]@{ State = 'NoDns' } }
+        }
     }
     $open = @()
     if (Get-Command Test-ComputerPort -ErrorAction SilentlyContinue) { $open = @(foreach ($port in 5985, 135) { if (Test-ComputerPort $HostName @($port) 2000) { $port } }) }
@@ -925,22 +929,29 @@ $specsCheckScript = {
     }
 
     $read = {
-        param([switch]$Dcom)
+        param([switch]$Dcom, [switch]$Keep)
         $parameters = @{ ComputerName = $HostName; OperationTimeoutSec = 10; ErrorAction = 'Stop' }
         if ($Dcom) { $parameters.SessionOption = New-CimSessionOption -Protocol Dcom }
         $session = New-CimSession @parameters
-        try { $null = Get-CimInstance -CimSession $session -ClassName Win32_OperatingSystem -OperationTimeoutSec 10 -ErrorAction Stop }
-        finally { Remove-CimSession $session -ErrorAction SilentlyContinue }
+        $kept = $false
+        try {
+            $system = Get-CimInstance -CimSession $session -ClassName Win32_OperatingSystem -OperationTimeoutSec 10 -ErrorAction Stop
+            if ($Keep) {
+                @{ Session = $session; Protocol = $(if ($Dcom) { 'DCOM' } else { 'WinRM' }); System = $system }
+                $kept = $true
+            }
+        }
+        finally { if (-not $kept) { Remove-CimSession $session -ErrorAction SilentlyContinue } }
     }
     $winrmError = $winrmCause = $null
     if ($open -contains 5985) {
-        try { & $read; return [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM' } }
+        try { return [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM'; Connection = & $read -Keep } }
         catch { $winrmError = $_.Exception.Message.Trim(); $winrmCause = $_ }
     }
     # DCOM, as the window would, whether 135 answered in time or not.
-    try { & $read -Dcom }
+    try { $connection = & $read -Dcom -Keep:([bool]$winrmError) }
     catch { return [pscustomobject]@{ State = 'Failed'; WinRMError = $winrmError; DcomError = $_.Exception.Message.Trim(); Causes = @($winrmCause, $_) } }
-    if ($winrmError) { return [pscustomobject]@{ State = 'Ready'; Protocol = 'DCOM' } }
+    if ($winrmError) { return [pscustomobject]@{ State = 'Ready'; Protocol = 'DCOM'; Connection = $connection } }
     [pscustomobject]@{ State = 'NoWinRM' }
 }.ToString()
 
@@ -948,6 +959,17 @@ $specsCheckScript = {
 $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $script:SpecsCheckNotices = @{}
 $script:SpecsCheckNoticeShown = @{ HostName = ''; Text = '' }
+
+function Close-SpecsCheckSession($Output) {
+    # Not Remove-CimSession: it doesn't find another runspace's session. On another thread: closing may wait for the
+    # computer. By the interface: a CimSession has two Dispose methods, and no cast to Action works. The fake AD's has
+    # nothing to close.
+    foreach ($answer in @($Output)) {
+        $connection = if ($answer) { $answer.PSObject.Properties['Connection'] }
+        $session = if ($connection -and $connection.Value) { $connection.Value.Session }
+        if ($session -is [System.IDisposable]) { $null = [System.Threading.Tasks.Task]::Run([System.IDisposable].GetMethod('Dispose').CreateDelegate([System.Action], $session)) }
+    }
+}
 
 function Start-SpecsCheck($Computer) {
     # The window opens once the computer answers and can be read. With a site in Paramètres › SCCM, a computer that's
@@ -963,6 +985,8 @@ function Start-SpecsCheck($Computer) {
     Show-SpecsCheckNotice $Computer.HostName ((Tr 'Connexion à {0}…') -f $Computer.ComputerName)
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
+        # No window opens on this answer.
+        if ($failure -or $script:WinRMRestoring.ContainsKey($computer.HostName)) { Close-SpecsCheckSession $output }
         Exit-SpecsCheck $computer.HostName
         # WinRM began being put back while the check ran: what it found may be gone, and a window opened now would hold
         # no lease.
@@ -1001,7 +1025,7 @@ function Start-SpecsCheck($Computer) {
         }
         if ($answer.State -eq 'Ready') {
             # WinRM that refused isn't tried again first.
-            Open-SpecsWindow $computer -Protocol $answer.Protocol
+            Open-SpecsWindow $computer -Protocol $answer.Protocol -Connection $answer.Connection
             return
         }
         $hours = 4
@@ -1161,9 +1185,9 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
     $null
 }
 
-function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol) {
-    # The window keeps WinRM on while it's open, when Repère turned it on there.
-    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm -Protocol $Protocol
+function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol, [hashtable]$Connection) {
+    # The window keeps WinRM on while it's open, when Repère turned it on there. It closes $Connection's session.
+    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm -Protocol $Protocol -Connection $Connection
     $lease = $script:WinRMLeases[$Computer.HostName]
     $window = $script:SpecsWindows["$($Computer.Domain)|$($Computer.DistinguishedName)"]
     if (-not $lease -or -not $window) { return }
@@ -1259,6 +1283,8 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
     # the DC stops answering before the end.
     $index = 0
     @{ Results = @(foreach ($computer in $Computers) {
+        # Kept from the first DC to the one tried after it.
+        $gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $change = {
             param([string]$At)
             switch ($Action) {
@@ -1276,7 +1302,7 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
                     $null = Move-ADObject -Server $At -Identity $computer.DistinguishedName -TargetPath $Value -ErrorAction Stop
                     0
                 }
-                'Remove' { Remove-ComputerFromAD $computer.DistinguishedName $At }
+                'Remove' { Remove-ComputerFromAD $computer.DistinguishedName $At $gone }
             }
         }
         $result = try {
@@ -1288,7 +1314,11 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
                         }
             @{ Problem = $null; Children = [int]$children }
         }
-        catch { @{ Problem = $_.Exception.Message; Children = 0 } }
+        catch {
+            # The objects removed stay removed: the report must not read as if nothing changed.
+            $format = if ($gone.Count -eq 1) { Tr '{0} (1 objet enfant déjà supprimé)' } elseif ($gone.Count) { Tr '{0} ({1} objets enfants déjà supprimés)' } else { '{0}' }
+            @{ Problem = $format -f $_.Exception.Message, $gone.Count; Children = 0 }
+        }
         Add-WriteProgress $index $result
         $index++
         $result
@@ -1296,53 +1326,48 @@ function Invoke-ComputerWrite([string]$Action, $Computers, $Value, [string]$Serv
 }
 
 function Start-ComputerWrite([string]$Action, $Computers, $Value, [string]$Title, [scriptblock]$Done, [string[]]$Lines, [string[]]$Outcome, [hashtable]$Detail) {
-    # A search that ends waits before replacing the rows being changed. & $Done $computer $result $Value updates each
-    # row that went well and gives its line of the report. $Detail: the Propriétés it was made from. Past the time
-    # limit, the computers the DC said nothing about may have been changed: their line says so.
-    $domain = @($Computers)[0].Domain
-    $server = if ($Detail) { Get-KnownUserServer $domain }
-    $timeout = Get-WriteTimeout @($Computers).Count
-    $progress = [hashtable]::Synchronized(@{})
+    # A computer already being changed so is left out, and said (Get-WriteBusyLine). A search that ends waits before replacing the rows being changed.
+    # & $Done $computer $result $Value updates each row that went well and gives its line of the report. $Detail: the
+    # Propriétés it was made from.
+    $busy = @($Computers | Where-Object { Test-ADWriteBusy (Get-UserWriteKey $Action $_) })
+    $said = @($Lines | Where-Object { $_ }) + @($busy | ForEach-Object { Get-WriteBusyLine $_.ComputerName })
+    $write = @{ Computers = @($Computers | Where-Object { $busy -notcontains $_ }); Value = $Value; Title = $Title; Done = $Done; Lines = $said; Outcome = $Outcome; Detail = $Detail }
+    # None to change: only $Lines to report.
+    if (-not $write.Computers.Count) { Complete-ComputerWrite $write $null; return }
     $command = 'Invoke-ComputerWrite'
-    $arguments = @($Action, @(ConvertTo-ReadComputer $Computers), $Value, $server)
-    $functions = @('Remove-ComputerFromAD', 'Test-GroupRefusal', 'Test-SelfAccount', 'Get-DomainOfDN', 'Test-ServerDown', 'Add-WriteProgress')
-    $variables = @{ ComputerNotLeaf = $script:ComputerNotLeaf; Self = $script:Self; WriteProgress = $progress }
-    $sent = $null
-    if ($Detail -and -not $server) {
-        $sent = $script:DomainCache.Clone()
-        $arguments = @($domain, 3, $command, $arguments)
+    $arguments = @($Action, @(ConvertTo-ReadComputer $write.Computers), $Value, $null)
+    $functions = @($command, 'Remove-ComputerFromAD', 'Test-GroupRefusal', 'Test-SelfAccount', 'Get-DomainOfDN')
+    if ($Detail) {
+        # On the DC its Propriétés reads from. The pointer that waits stays the main window's.
+        Set-DetailChanged $Detail['Window']
+        $arguments = @($write.Computers[0].Domain, 3, $command, $arguments)
         $command = 'Invoke-OnUserServer'
-        $functions += 'Invoke-ComputerWrite', 'Get-UserServer', 'Get-PdcFallback'
-        $variables.DomainCache = $sent.Clone()
     }
     $script:search.Dialogs++
     try {
-        Start-WindowRead -Kind "$Action $([guid]::NewGuid())" -Command $command -Arguments $arguments -Functions $functions -Timeout $timeout -Variables $variables `
-            -Context @{ Computers = @($Computers); Value = $Value; Title = $Title; Done = $Done; Lines = $Lines; Outcome = $Outcome; Detail = $Detail; Progress = $progress; Timeout = $timeout; Sent = $sent } -OnDone {
-            param($write, $read, $problem, $timedOut)
+        $null = Start-ADWrite -Keys @($write.Computers | ForEach-Object { Get-UserWriteKey $Action $_ }) -Command $command -Arguments $arguments -Functions $functions `
+            -Count $write.Computers.Count -Variables @{ ComputerNotLeaf = $script:ComputerNotLeaf; Self = $script:Self } -Context $write -OnDone {
+            param($write, $outcome)
             $script:search.Dialogs--
-            if ($write.Sent -and $read) {
-                Merge-DomainCache $write.Sent $read.Cache
-                $read = $read.Result
-            }
-            $answers = @(if ($read) { $read.Results })
-            $report = @(if ($write.Lines) { $write.Lines }) + @(for ($i = 0; $i -lt $write.Computers.Count; $i++) {
-                $computer = $write.Computers[$i]
-                $answer = if ($timedOut) { $write.Progress[$i] } elseif ($i -lt $answers.Count) { $answers[$i] }
-                if ($timedOut -and -not $answer) { (Tr '⚠ {0} : {1}') -f $computer.ComputerName, (Get-WriteUnsureText $write.Timeout); continue }
-                $why = if ($answer) { $answer.Problem } elseif ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
-                if ($why) { (Tr '✖ {0} : {1}') -f $computer.ComputerName, $why }
-                else { & $write.Done $computer $answer $write.Value }
-            })
-            Update-ChangedRow
-            if ($write.Detail) { Complete-ComputerDetailChange $write.Detail $report $write.Title $write.Outcome }
-            else { Show-ActionReport $report $write.Title -Outcome $write.Outcome }
+            Complete-ComputerWrite $write $outcome
         }
     }
     catch {
         $script:search.Dialogs--
         throw
     }
+}
+
+function Complete-ComputerWrite($Write, $Outcome) {
+    $report = @(if ($Write.Lines) { $Write.Lines }) + @(for ($i = 0; $i -lt $Write.Computers.Count; $i++) {
+        $computer = $Write.Computers[$i]
+        $answer = Get-WriteAnswer $Outcome $i
+        if ($answer.Problem -or $answer.Unsure) { Get-WriteLine $computer.ComputerName $answer $Outcome.Timeout }
+        else { & $Write.Done $computer $answer.Value $Write.Value }
+    })
+    Update-ChangedRow
+    if ($Write.Detail) { Complete-ComputerDetailChange $Write.Detail $report $Write.Title $Write.Outcome }
+    else { Show-ActionReport $report $Write.Title -Outcome $Write.Outcome }
 }
 
 function Set-ComputerEnabled($Computers, [bool]$Enabled, [hashtable]$Detail) {
@@ -1353,6 +1378,19 @@ function Set-ComputerEnabled($Computers, [bool]$Enabled, [hashtable]$Detail) {
     } -Outcome $(if ($Enabled) { (Tr 'Activé'), (Tr 'Activés') } else { (Tr 'Désactivé'), (Tr 'Désactivés') }) -Detail $Detail
 }
 
+function Request-ComputerEnable($Computers) {
+    # One computer at once; several after a confirmation, since some may be disabled on purpose.
+    $selected = @($Computers | Where-Object { -not $_.IsOn })
+    if (-not $selected.Count) { return }
+    if ($selected.Count -eq 1) { Set-ComputerEnabled $selected $true; return }
+    $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
+    Show-Dialog -Title (Tr 'Activer') -Heading ((Tr 'Activer {0} ordinateurs ?') -f $selected.Count) -Names @($selected | ForEach-Object { $_.ComputerName }) -Icon 'checkcircle' `
+        -OkText (Tr 'Activer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
+        param($state)
+        Set-ComputerEnabled $state.Selected $true
+    }
+}
+
 function Request-ComputerDisable($Computers, [hashtable]$Detail) {
     # Annuler is the default: reversible, but it cuts the computer off the domain.
     $owner = if ($Detail) { $Detail.Window }
@@ -1361,7 +1399,8 @@ function Request-ComputerDisable($Computers, [hashtable]$Detail) {
         $names = @($selected | ForEach-Object { $_.ComputerName })
         $heading = if ($names.Count -eq 1) { (Tr 'Désactiver {0} ?') -f $names[0] } else { (Tr 'Désactiver {0} ordinateurs ?') -f $names.Count }
         $message = (Tr "Un ordinateur désactivé ne peut plus s'authentifier au domaine : les utilisateurs du domaine ne peuvent plus s'y connecter. On peut le réactiver ensuite (Activer).") + (Get-ComputerGuardNote $skipped)
-        Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault `
+        $typed = if ($names.Count -gt $script:TypeToConfirmAbove) { [string]$names.Count }
+        Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault -TypeToConfirm $typed `
             -Owner $(if ($detail) { $detail.Window }) -State @{ Selected = $selected; Detail = $detail } -OnOk {
             param($state)
             Set-ComputerEnabled $state.Selected $false $state.Detail
@@ -1816,11 +1855,8 @@ $actions.CShare = {
 }
 
 $actions.Enable = {
-    # Enabling is harmless, so there's no confirmation.
-    $all = Get-SelectedComputer
-    $selected = @($all | Where-Object { -not $_.IsOn })
-    if (-not $selected.Count) { return }
-    Set-ComputerEnabled $selected $true
+    $selected = Get-SelectedComputer
+    Request-ComputerEnable $selected
 }
 
 $actions.Disable = {
@@ -1864,7 +1900,9 @@ $actions.Remove = {
         }
         $names = @($selected | ForEach-Object { $_.ComputerName })
         $heading = if ($names.Count -eq 1) { (Tr "Supprimer {0} de l'AD ?") -f $names[0] } else { (Tr "Supprimer {0} ordinateurs de l'AD ?") -f $names.Count }
-        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur. Cette action est définitive.") + (Get-ComputerGuardNote $skipped)
+        # Deleted one by one before it, its keys aren't restored with it.
+        $keysNote = if ($contents.Keys) { ' ' + (Tr "Les clés BitLocker ne reviennent pas avec l'ordinateur.") }
+        $message = (Tr "Les objets qu'un ordinateur contient (ex. : informations de récupération BitLocker) sont supprimés d'abord, puis l'ordinateur.") + "`n`n" + (Get-UserRecoveryText $contents.Recoveries -Computer) + $keysNote + (Get-ComputerGuardNote $skipped)
         $label = if ($contents.Others) { Tr 'Supprimé avec eux : clés BitLocker (à copier avant au besoin) et autres objets' } else { Tr 'Clés BitLocker supprimées avec lui (à copier avant au besoin)' }
         $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
         $copyRow = if ($contents.Keys) {
@@ -1917,7 +1955,7 @@ $actions.NextName = {
 $actions.Copy = {
     $names = @(Get-SelectedComputer | ForEach-Object { $_.ComputerName })
     if (-not $names.Count) { return }
-    Set-Clipboard -Value ($names -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText ($names -join [Environment]::NewLine))) { $selectionText.Text = Tr 'Copie impossible'; return }
     $selectionText.Text = if ($names.Count -eq 1) { (Tr '{0} copié') -f $names[0] } else { (Tr '{0} noms copiés') -f $names.Count }
 }
 
@@ -1925,7 +1963,7 @@ $actions.CopyOneLine = {
     # For a one-line field, where line breaks vanish and the names would run together.
     $names = @(Get-SelectedComputer | ForEach-Object { $_.ComputerName })
     if (-not $names.Count) { return }
-    Set-Clipboard -Value ($names -join ', ')
+    if (-not (Set-ClipboardText ($names -join ', '))) { $selectionText.Text = Tr 'Copie impossible'; return }
     $selectionText.Text = if ($names.Count -eq 1) { (Tr '{0} copié') -f $names[0] } else { (Tr '{0} noms copiés') -f $names.Count }
 }
 
@@ -1933,7 +1971,7 @@ $actions.CopyRows = {
     # As Exporter writes them, to paste into Excel or a ticket.
     $selected = Get-SelectedComputer
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (Get-RowClipboardText $selected (Get-ComputerExportField $dataGrid.Columns))
+    if (-not (Set-ClipboardText (Get-RowClipboardText $selected (Get-ComputerExportField $dataGrid.Columns)))) { $selectionText.Text = Tr 'Copie impossible'; return }
     $selectionText.Text = if ($selected.Count -eq 1) { Tr '1 ligne copiée' } else { (Tr '{0} lignes copiées') -f $selected.Count }
 }
 

@@ -105,7 +105,11 @@ Aux lancements suivants, Repère se sert de la dernière liste lue et ne pose pl
 
 ### Rien ne s'ouvre après le double-clic
 
-Attendez une quinzaine de secondes : le premier lancement après le démarrage de Windows est plus long. Si l'écran de démarrage n'apparaît pas, lancez Repère.cmd depuis une invite de commandes pour lire le message.
+Attendez une quinzaine de secondes : le premier lancement après le démarrage de Windows est plus long. Si l'écran de démarrage n'apparaît pas, ouvrez une invite de commandes dans le dossier de Repère et lancez cette commande pour lire le message :
+
+```
+pwsh -ExecutionPolicy Bypass -File "src\Repere - Recherche PC AD par description.ps1"
+```
 
 ### La barre de l'écran de démarrage ne bouge pas
 
@@ -297,8 +301,10 @@ La lecture a échoué. La raison suit : c'est l'une de celles de cette page.
 Ouvrez la page **DHCP** (Ctrl+4) : elle dit pourquoi. La carte se cache quand :
 
 - les outils RSAT du serveur DHCP manquent ;
-- aucun serveur n'est ajouté ;
-- l'AD n'autorise aucun serveur, ou n'en donne pas la liste.
+- Repère a déjà lu la liste des serveurs de l'AD, et aucun serveur n'est ajouté ;
+- l'AD n'autorise aucun serveur, ou n'en a pas donné la liste.
+
+Si la liste n'est pas encore lue, la carte est là, et **Lire le bail** donne la raison.
 
 ## Paramètres
 

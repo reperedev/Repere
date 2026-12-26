@@ -137,8 +137,10 @@ In `%APPDATA%\Repere`, one file per topic:
 | `motdepasse.json` | the choices in **Passwords**, including the default password, encrypted for the Windows account |
 | `prochainnom.json` | the recent patterns, the domains and the options of **Next name** |
 | `accesrapide.json` | the actions pinned in **Quick access** |
-| `fenetre.json` | the window's size and place, and the page shown |
+| `fenetre.json` | the window's size, maximized or not, and the page shown |
 | `domaines.json` | the forest's domains, to start without waiting for the domain controller |
+| `version.json` | GitHub's last answer about new versions, asked again after a day |
+| `pwsh.txt` | the PowerShell 7 that `Repère.cmd` found: its path, date and size |
 
 - **To put one part back to the defaults**, close Repère and delete its file.
 - A file that can't be read isn't lost: Repère sets it aside as `.illisible` at the next save.

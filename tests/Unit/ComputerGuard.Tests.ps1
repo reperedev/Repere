@@ -235,6 +235,9 @@ Describe 'Start-ComputerGuard: the guard read in the background, the window usab
         $script:Allowed[0].Contents.Text | Should -BeLike 'ORD-06 : aucune clé BitLocker*Aussi supprimé : Windows Virtual Machine (serviceConnectionPoint)*'
         $script:Allowed[0].Contents.Others | Should -Be 1
         $script:Allowed[0].Contents.Keys | Should -Be 0
+        # Whether AD could give them back.
+        @($script:Allowed[0].Contents.Recoveries) | Should -HaveCount 1
+        Get-UserRecoveryText $script:Allowed[0].Contents.Recoveries -Computer | Should -BeLike 'Corbeille AD activée : *'
     }
 
     It "Lists the keys Supprimer de l'AD deletes by their date and ID, how many, never their recovery passwords" {
@@ -369,5 +372,25 @@ Describe 'The selection the actions read' {
                 ForEach-Object { "$($path.Name):$($_.Extent.StartLineNumber)" }
         }
         $wrapped | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Copies of Ordinateurs when another program holds the clipboard' {
+    It '<_> says « Copie impossible » under the grid' -ForEach 'Copy', 'CopyOneLine', 'CopyRows' {
+        $wanted = "`$actions.$_"
+        $assignment = (Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')).Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq $wanted
+        }, $true)
+        function Get-SelectedComputer { , @([pscustomobject]@{ ComputerName = 'ORD-01' }) }
+        function Get-ComputerExportField { }
+        Mock Get-RowClipboardText { 'ORD-01' }
+        Mock Set-ClipboardText { $false }
+        $actions = @{}
+        $dataGrid = @{ Columns = @() }
+        $selectionText = [pscustomobject]@{ Text = '' }
+        . ([scriptblock]::Create($assignment.Extent.Text))
+        & $actions.$_
+        $selectionText.Text | Should -BeExactly 'Copie impossible'
+        Should -Invoke Set-ClipboardText -Times 1 -Exactly
     }
 }

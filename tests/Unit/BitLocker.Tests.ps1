@@ -266,3 +266,19 @@ Describe 'Copier les clés: what the copy says it holds (Copy-BitLockerKeyText)'
         Test-Amber | Should -BeTrue
     }
 }
+
+Describe 'A deletion that can''t start (Start-BitLockerRemoval)' {
+    It 'Says so in a dialog, and the keys can be deleted again: <Case>' -ForEach @(
+        @{ Case = 'an error'; Start = { throw 'plus de mémoire' }; Reason = 'plus de mémoire' }
+        @{ Case = 'the same key being deleted'; Start = { $false }; Reason = 'suppression déjà en cours' }
+    ) {
+        function Show-Dialog { param($Title, $Icon, $Tone, $Message, $Owner) $script:Said = $Message }
+        $script:Said = $null
+        Mock Start-ADWrite $Start
+        Mock Update-BitLockerFooter { }
+        $state = @{ Removing = $false; Window = $null }
+        Start-BitLockerRemoval $state @([pscustomobject]@{ Domain = 'demo.local'; DistinguishedName = 'CN=1,CN=ORD-50,DC=demo,DC=local' })
+        $script:Said | Should -BeExactly "Clés BitLocker non supprimées : $Reason"
+        $state.Removing | Should -BeFalse
+    }
+}

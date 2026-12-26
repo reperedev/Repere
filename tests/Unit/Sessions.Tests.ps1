@@ -106,6 +106,14 @@ Describe 'ConvertFrom-QuserOutput' {
     }
 }
 
+Describe 'Select-ShadowSession' {
+    It 'Selects none when no session is active' {
+        Set-StrictMode -Version Latest
+        Select-ShadowSession @([pscustomobject]@{ UserName = 'lea'; Active = $false }) | Should -BeNullOrEmpty
+        Select-ShadowSession @() | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Format-SessionAbout: a session in a report line' {
     It 'Says an active session, its name, how long it has been idle and when it opened' {
         Format-SessionAbout @(ConvertFrom-QuserOutput $script:French)[0] |
@@ -199,6 +207,7 @@ Describe 'Utilisateurs connectés…: the window''s list' {
         [object]::ReferenceEquals($view.List.Rows.Children[0], $first) | Should -BeTrue
         $view.Message | Should -BeExactly 'Sessions ouvertes sur 2 des 4 ordinateurs.'
         $view.MessageName | Should -BeLike "Qui ?`nSessions ouvertes sur 2*`n✔ C : accueil (*`n✔ A : kiosque (*`nD : Personne*`n✖ B : pas de réponse après *"
+        $view.List.Copy.CommandParameter | Should -BeLike "✔ C : accueil (*`r`n✔ A : *`r`nD : *`r`n✖ B : *"
     }
 
     It 'Opens before a computer that doesn''t answer, shows its answer when it comes, and stops the query once closed' {

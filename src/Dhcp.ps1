@@ -107,7 +107,7 @@ function Test-DhcpModuleFile([string]$ModulePath = $env:PSModulePath) {
         $module = [System.IO.Path]::Combine($folder, 'DhcpServer')
         if ([System.IO.File]::Exists([System.IO.Path]::Combine($module, 'DhcpServer.psd1'))) { return $true }
         if (-not [System.IO.Directory]::Exists($module)) { continue }
-        $versions = try { [System.IO.Directory]::GetDirectories($module) } catch { Write-Verbose "Dossier de module illisible : $_" }
+        $versions = try { [System.IO.Directory]::GetDirectories($module) } catch { Write-Verbose "Module folder unreadable: $_" }
         foreach ($version in $versions) {
             if (([System.IO.Path]::GetFileName($version) -as [version]) -and [System.IO.File]::Exists([System.IO.Path]::Combine($version, 'DhcpServer.psd1'))) { return $true }
         }
@@ -122,7 +122,7 @@ function Get-DhcpModuleProblem {
     $text = Tr 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
     $fake = Get-DhcpFakeModule
     if ($fake) {
-        if ($env:REPERE_FAKEAD_DHCP_NOMODULE -or -not (Test-Path -LiteralPath $fake)) { return $text }
+        if ((Get-TestHook FAKEAD_DHCP_NOMODULE) -or -not (Test-Path -LiteralPath $fake)) { return $text }
         return ''
     }
     if (-not $script:DhcpModuleFound -and ($Now - $script:DhcpModuleCheckedAt).TotalSeconds -ge $script:DhcpModuleRecheckSeconds) {
@@ -145,7 +145,7 @@ function Get-DhcpReadPool {
     # is disposed of for a new one.
     $pool = $script:DhcpReadPool
     if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
-    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de DHCP : $_" } }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "DHCP runspaces: $_" } }
     $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     $script:DhcpReadPool = [runspacefactory]::CreateRunspacePool(1, $script:DhcpReadRunspaces, $state, $Host)
     $null = $script:DhcpReadPool.BeginOpen($null, $null)
@@ -162,7 +162,7 @@ function Stop-DhcpBackgroundRead([switch]$Tab) {
         if (-not @($pools | Where-Object { $_ -and [object]::ReferenceEquals($_, $read.Pool) }).Count) { continue }
         if (-not $read.Handle) { $read.Stopped = $true; continue }
         if ($read.Handle.IsCompleted) { continue }
-        try { $null = $read.Shell.BeginStop($null, $null) } catch { Write-Verbose "Lecture DHCP non arrêtée : $_" }
+        try { Stop-Shell $read.Shell } catch { Write-Verbose "DHCP read not stopped: $_" }
     }
 }
 
@@ -200,7 +200,7 @@ function Import-DhcpModule {
 function Get-DhcpReadFunction {
     # With what they call, for Start-BackgroundRead's -Functions.
     'Get-DhcpServerList', 'Import-DhcpModule', 'ConvertTo-DhcpServer', 'Test-DhcpDnsName', 'ConvertTo-DhcpNoFqdnEntry', 'Read-DhcpServer', 'Read-DhcpScope', 'Find-DhcpLease', 'New-DhcpServerRead', 'New-DhcpScopeRead',
-    'Read-DhcpExclusion', 'ConvertTo-DhcpAddressNumber',
+    'Read-DhcpExclusion', 'Read-DhcpOption', 'ConvertTo-DhcpAddressNumber',
     'ConvertTo-DhcpScopeRow', 'ConvertTo-DhcpScopeFigure', 'Get-DhcpStatisticValue', 'ConvertTo-DhcpLeaseRow', 'ConvertTo-DhcpReservationRow', 'Format-DhcpDuration', 'Format-DhcpExpiry', 'Format-DhcpMac',
     'ConvertTo-DhcpMacKey', 'ConvertTo-DhcpAddressKey', 'Get-DhcpStateText', 'Get-DhcpShortName', 'Get-DhcpLookupName', 'ConvertTo-DhcpShownName', 'Get-DhcpFailureReason',
     'Get-DhcpFirstSentence', 'Get-DhcpModuleFailure', 'Test-DhcpNotFound', 'Get-DhcpErrorCode', 'Get-ErrorKind', 'Get-DhcpRowText', 'Join-DhcpRowText', 'Limit-DhcpText',
@@ -325,14 +325,17 @@ function Test-DhcpNotFound {
     # - Exclusion: a Windows Server 2022 gives nothing for none; an older one may say 1168 or 259, not seen yet. Not
     #   20005 (no such scope) nor 20013: a database that fails, read as « excludes nothing », would have excluded
     #   addresses pass for free ones.
+    # - Option: a Windows Server 2022 gives nothing for none, and 20010 (ERROR_DHCP_OPTION_NOT_PRESENT) for one asked by
+    #   its number that isn't set; an older one may say 1168 or 259, not seen yet.
     # Anything else is a failure, said as one: the card would otherwise say « no lease » for a server that failed.
-    param($Failure, [ValidateSet('Lease', 'Failover', 'Exclusion')] [string]$For = 'Lease')
+    param($Failure, [ValidateSet('Lease', 'Failover', 'Exclusion', 'Option')] [string]$For = 'Lease')
     $exception = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure.Exception } else { $Failure }
     if ($exception -is [System.Management.Automation.PipelineStoppedException] -or (Get-DhcpModuleFailure $Failure)) { return $false }
     if (@(Get-ErrorKind $Failure).Count) { return $false }
     $nothing = switch ($For) {
         'Failover' { 1168, 259, 20114, 20115, 1717, 1745 }
         'Exclusion' { 1168, 259 }
+        'Option' { 1168, 259, 20010 }
         default { 1168, 20013, 20016 }
     }
     foreach ($code in @(Get-DhcpErrorCode $Failure)) { if ($code -in $nothing) { return $true } }
@@ -1203,6 +1206,49 @@ function Read-DhcpExclusion {
     $read
 }
 
+function Read-DhcpOption {
+    # What a scope gives its devices as gateway (option 3) and DNS servers (option 6): Gateway and Dns, addresses as texts in
+    # the server's order, none for one that isn't set, and Problem ('' or why). The scope's own options first; the server's are
+    # asked only for the one the scope hasn't, which it then takes from there. Every option is asked and the two kept, rather
+    # than -OptionId 3, 6: asked by its number, one that isn't set is an error. A policy's or a class's values aren't
+    # everyone's: left out. A value that isn't an IPv4 address fails the whole read (« réponse illisible du serveur »). On a
+    # DHCP runspace, with $Server its DNS name.
+    param([Parameter(Mandatory)] [string]$Server, [Parameter(Mandatory)] [string]$ScopeId)
+    $read = [pscustomobject]@{ Server = $Server; ScopeId = $ScopeId; Gateway = @(); Dns = @(); Problem = ''; ReadAt = [datetime]::Now }
+    $found = @{}
+    $stage = ''
+    try {
+        Import-DhcpModule
+        foreach ($from in 'Scope', 'Server') {
+            if ($found.ContainsKey(3) -and $found.ContainsKey(6)) { break }
+            $where = if ($from -eq 'Scope') { @{ ScopeId = $ScopeId } } else { @{} }
+            $stage = ''
+            $options = try { @(Get-DhcpServerv4OptionValue -ComputerName $Server @where -ErrorAction Stop) }
+            catch { if (Test-DhcpNotFound $_ -For Option) { @() } else { throw } }
+            $stage = 'rows'
+            foreach ($option in $options) {
+                $id = [int]$option.OptionId
+                if ($id -notin 3, 6 -or $found.ContainsKey($id)) { continue }
+                if (@('PolicyName', 'UserClass', 'VendorClass' | Where-Object { $option.PSObject.Properties[$_] -and "$($option.$_)" }).Count) { continue }
+                $addresses = @($option.Value | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+                foreach ($address in $addresses) { if ($null -eq (ConvertTo-DhcpAddressNumber $address)) { throw 'Unreadable option value' } }
+                # Set to nothing: as if it weren't, so that the server's is used.
+                if ($addresses.Count) { $found[$id] = $addresses }
+            }
+        }
+    }
+    catch {
+        if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) { throw }
+        $read.Problem = if ($stage -eq 'rows') { Tr 'réponse illisible du serveur' } else { Get-DhcpFailureReason $_ }
+        $read.ReadAt = [datetime]::Now
+        return $read
+    }
+    if ($found.ContainsKey(3)) { $read.Gateway = @($found[3]) }
+    if ($found.ContainsKey(6)) { $read.Dns = @($found[6]) }
+    $read.ReadAt = [datetime]::Now
+    $read
+}
+
 function Find-DhcpLease {
     # On a DHCP runspace. Lease: its row, or $null when the server has none; Problem: why it couldn't be asked. A
     # reservation without a lease isn't a lease: the server's entry for it (InactiveReservation) is Reservation, whose
@@ -1238,7 +1284,7 @@ function Get-DhcpCacheEntry([string]$Server, [switch]$Create) {
     $key = $Server.ToLowerInvariant()
     if (-not $script:DhcpCache.ContainsKey($key)) {
         if (-not $Create) { return $null }
-        $script:DhcpCache[$key] = @{ Server = $null; Scopes = @{}; Exclusions = @{} }
+        $script:DhcpCache[$key] = @{ Server = $null; Scopes = @{}; Exclusions = @{}; Options = @{} }
     }
     $script:DhcpCache[$key]
 }
@@ -1293,6 +1339,23 @@ function Clear-DhcpExclusionCache([string]$Server, [string]$ScopeId) {
     if ($entry) { $entry.Exclusions.Remove($ScopeId) }
 }
 
+function Set-DhcpOptionCache($Read) {
+    # Keeps a scope's gateway and DNS servers (Read-DhcpOption's, failed or not), apart from the scope's own read.
+    (Get-DhcpCacheEntry $Read.Server -Create).Options[[string]$Read.ScopeId] = $Read
+}
+
+function Get-DhcpOptionCache([string]$Server, [string]$ScopeId) {
+    # A scope's gateway and DNS servers as they were kept, or $null when they weren't read.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry -and $entry.Options.ContainsKey($ScopeId)) { $entry.Options[$ScopeId] }
+}
+
+function Clear-DhcpOptionCache([string]$Server, [string]$ScopeId) {
+    # Forgets one scope's gateway and DNS servers, so that they're asked for again.
+    $entry = Get-DhcpCacheEntry $Server
+    if ($entry) { $entry.Options.Remove($ScopeId) }
+}
+
 function Get-DhcpCachedScopeId([string]$Server, [switch]$Unsorted) {
     # In address order: what Tout actualiser reads again after the scopes. -Unsorted: for a caller that makes a set of
     # them.
@@ -1345,15 +1408,16 @@ function Get-DhcpServerListCache {
 function Get-DhcpServerChoice {
     # As parametres.json keeps them (DhcpAdded: DNS names, lower case). A server AD authorizes later isn't read until
     # it's added: a site with many servers isn't asked all at once. Empty when the file has none, can't be read or has
-    # something else than a list of names.
+    # something else than a list; what isn't a name in the list is left out.
     $saved = Read-JsonSetting $script:SettingsPath DhcpAdded
     if (-not $saved) { return @() }
     $value = $saved.DhcpAdded
-    if ($value -isnot [array] -or @($value | Where-Object { $_ -isnot [string] }).Count) { return @() }
+    if ($value -isnot [array]) { return @() }
     # A set, not Select-Object -Unique, which grows with the square of the names (13 s for 20,000, on the window's
     # thread).
     $seen = [System.Collections.Generic.HashSet[string]]::new()
     $names = foreach ($each in $value) {
+        if ($each -isnot [string]) { continue }
         $name = $each.Trim().TrimEnd('.').ToLowerInvariant()
         if ($name -and $seen.Add($name)) { $name }
     }

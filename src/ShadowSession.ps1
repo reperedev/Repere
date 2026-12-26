@@ -11,7 +11,8 @@ $script:SessionQueryScript = {
         Import-Module $FakeModule
         return [pscustomobject]@{ Text = (quser "/server:$HostName" 2>&1 | Out-String); TimedOut = $false }
     }
-    $start = [System.Diagnostics.ProcessStartInfo]::new('quser.exe')
+    # By its full path, as Get-WindowsProgram gives it.
+    $start = [System.Diagnostics.ProcessStartInfo]::new([System.IO.Path]::Combine([Environment]::SystemDirectory, 'quser.exe'))
     $start.ArgumentList.Add("/server:$HostName")
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -25,7 +26,7 @@ $script:SessionQueryScript = {
         $errors = $process.StandardError.ReadToEndAsync()
         $output = $process.StandardOutput.ReadToEndAsync()
         if ($TimeoutSeconds -gt 0 -and -not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $process.Kill() } catch { Write-Verbose "quser déjà terminé : $_" }
+            try { $process.Kill() } catch { Write-Verbose "quser already ended: $_" }
             return [pscustomobject]@{ Text = ''; TimedOut = $true }
         }
         $process.WaitForExit()
@@ -78,7 +79,7 @@ function Get-SessionQueryProblem([string]$Text) {
 
 function Select-ShadowSession($Sessions) {
     # $null selects none.
-    @($Sessions | Where-Object Active)[0]
+    $Sessions | Where-Object Active | Select-Object -First 1
 }
 
 $script:ShadowDialogXaml = @'
@@ -107,7 +108,7 @@ $script:ShadowDialogXaml = @'
     <TextBlock x:Name="shadow_problem" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}" Visibility="Collapsed"/>
     <CheckBox x:Name="shadow_control" Margin="0,14,0,0" IsChecked="True" Content="Contrôler la souris et le clavier (sinon, voir seulement)"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-      <Button x:Name="shadow_ok" Style="{StaticResource Btn.Primary}" MinWidth="110" IsDefault="True">
+      <Button x:Name="shadow_ok" AutomationProperties.Name="Prendre la main" Style="{StaticResource Btn.Primary}" MinWidth="110" IsDefault="True">
         <StackPanel Orientation="Horizontal">{{icon:screenshare}}<TextBlock Text="Prendre la main" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="dialog_cancel" MinWidth="90" Margin="8,0,0,0" IsCancel="True" Content="Annuler"/>
@@ -199,7 +200,8 @@ function Start-ShadowSession($Computer, [string]$FakeModule) {
 # computer's Id, so one that is switched off holds up nobody. Each has $Timeout seconds of its own. One script watches
 # them all: a runspace per computer cost 2 s for 16. $Control.Stop: the window was closed.
 $script:ConnectedUserScript = {
-    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout, $Answers, $Control, [string]$Program = 'quser.exe')
+    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout, $Answers, $Control, [string]$StopShell,
+          [string]$Program = [System.IO.Path]::Combine([Environment]::SystemDirectory, 'quser.exe'))
     $encoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
     $waiting = [System.Collections.Generic.Queue[object]]::new([object[]]@($Computers))
     $running = [System.Collections.Generic.List[object]]::new()
@@ -208,10 +210,10 @@ $script:ConnectedUserScript = {
         param($Job)
         if ($Job.Shell) {
             # The fake AD's quser isn't a process to stop: left to end on its own.
-            $null = $Job.Shell.BeginStop($null, $null)
+            & ([scriptblock]::Create($StopShell)) $Job.Shell
             return
         }
-        try { $Job.Process.Kill() } catch { Write-Verbose "quser déjà terminé : $_" }
+        try { $Job.Process.Kill() } catch { Write-Verbose "quser already ended: $_" }
         $Job.Process.Dispose()
     }
     try {
@@ -311,7 +313,7 @@ $script:SessionColumnsXaml = '<Grid.ColumnDefinitions><ColumnDefinition Width="A
     '<ColumnDefinition Width="Auto" SharedSizeGroup="SessionName"/><ColumnDefinition Width="Auto" SharedSizeGroup="SessionIdle"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>'
 
 function New-SessionList {
-    # The header stays in place above the computers, which scroll. Its parts: Card, Header and Rows.
+    # The header stays in place above the computers, which scroll. Its parts: Content, Header, Rows and Copy.
     $x = { param($value) ConvertTo-XamlValue $value }
     $column = 0
     $headers = foreach ($name in (Tr 'Utilisateur'), (Tr 'État'), (Tr 'Session'), (Tr 'Inactivité'), (Tr 'Ouverte le')) {
@@ -320,8 +322,9 @@ function New-SessionList {
     }
     # The dialog's own text and buttons need about 260: on a small screen, the list is what gets shorter.
     $height = [Math]::Max(160, [Math]::Min(460, [System.Windows.SystemParameters]::WorkArea.Height / $script:UiScale.ScaleY - 300))
-    $card = [System.Windows.Markup.XamlReader]::Parse(@"
-<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource Card}" ClipToBounds="True" Grid.IsSharedSizeScope="True">
+    $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<Border Style="{StaticResource Card}" ClipToBounds="True" Grid.IsSharedSizeScope="True">
   <DockPanel>
     <Border x:Name="session_header" DockPanel.Dock="Top" BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="38,8,12,8">
       <Grid>$script:SessionColumnsXaml$($headers -join '')</Grid>
@@ -329,8 +332,15 @@ function New-SessionList {
     <ScrollViewer MaxHeight="$($height.ToString([cultureinfo]::InvariantCulture))" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="session_rows" Margin="0,-1,0,0"/></ScrollViewer>
   </DockPanel>
 </Border>
-"@)
-    @{ Card = $card; Header = $card.FindName('session_header'); Rows = $card.FindName('session_rows') }
+<Button x:Name="report_copy" Style="{StaticResource Btn.Ghost}" Padding="8,2" MinHeight="0" FontSize="12" Margin="0,8,0,0" HorizontalAlignment="Left"
+        ToolTip="Copier toutes les lignes" AutomationProperties.Name="Copier toutes les lignes">
+  <StackPanel Orientation="Horizontal">{{icon:copy:14}}<TextBlock Text="Copier" Margin="6,0,0,0"/></StackPanel>
+</Button>
+</StackPanel>
+"@))
+    $copy = $content.FindName('report_copy')
+    $copy.Add_Click({ param($button) Show-CopyFeedback $button (Set-ClipboardText $button.CommandParameter) })
+    @{ Content = $content; Header = $content.FindName('session_header'); Rows = $content.FindName('session_rows'); Copy = $copy }
 }
 
 function New-SessionRow($Entry, [int]$Index) {
@@ -377,6 +387,8 @@ function New-SessionRow($Entry, [int]$Index) {
   </StackPanel>
 </Border>
 "@))
+    # A screen reader would say the row's type.
+    [System.Windows.Automation.AutomationProperties]::SetName($element, $Entry.Line)
     for ($i = 0; $i -lt $sessions.Count; $i++) {
         $link = $element.FindName("user$i")
         $link.Tag = @{ Login = $sessions[$i].UserName; Domain = $Entry.Computer.Domain }
@@ -486,8 +498,9 @@ function Update-ConnectedUserList($View) {
                     elseif ($waiting) { (Tr 'Réponses reçues : {0} sur {1}…') -f ($count - $waiting), $count }
                     else { (Tr 'Sessions ouvertes sur {0} des {1} ordinateurs.') -f $withSessions, $count }
     $lines = @($order | ForEach-Object { $View.Entries[$_].Line })
+    $View.List.Copy.CommandParameter = $lines -join "`r`n"
     $View.MessageName = @(@($View.Heading, $View.Message, (Format-ComputerList $lines)) -ne '') -join "`n"
-    $window = [System.Windows.Window]::GetWindow($View.List.Card)
+    $window = [System.Windows.Window]::GetWindow($View.List.Content)
     if (-not $window) { return }
     $block = [System.Windows.LogicalTreeHelper]::FindLogicalNode($window, 'dialog_message')
     if ($View.Message) { $block.Text = $View.Message }
@@ -526,7 +539,7 @@ function Open-ConnectedUserView($View) {
     $View.List = New-SessionList
     Update-ConnectedUserList $View
     try {
-        Show-Dialog -Title (Tr 'Utilisateurs connectés') -Heading $View.Heading -Message $View.Message -Icon 'user' -Content $View.List.Card -Width 740 -MessageName $View.MessageName
+        Show-Dialog -Title (Tr 'Utilisateurs connectés') -Heading $View.Heading -Message $View.Message -Icon 'user' -Content $View.List.Content -Width 740 -MessageName $View.MessageName
     }
     finally {
         # The computers still waited for are given up.
@@ -553,7 +566,8 @@ function Show-ConnectedUser($Computers, [string]$FakeModule) {
     $view.Timer.Add_Tick({ param($timer) Update-ConnectedUserView $timer.Tag })
     # Each computer has its own time: the whole lasts at most that, per 32, and a little more.
     $timeout = ((Get-SessionQueryTimeout) + 10) * [math]::Ceiling($Computers.Count / 32)
-    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout); Answers = $view.Answers; Control = $view.Control }
+    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout); Answers = $view.Answers; Control = $view.Control
+                     StopShell = ${function:Stop-Shell}.ToString() }
     Start-BackgroundAction $script:ConnectedUserScript $parameters $timeout {
         param($output, $failure, $view)
         if ($view.Closed) { return }

@@ -144,6 +144,7 @@ Describe 'a task by the technician''s name, planted by anyone, stands in for the
         try {
             $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
             Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeTrue
+            @(Read-FakeADLog | Where-Object Command -eq 'Set-ScheduledTask') | Should -BeNullOrEmpty -Because 'the user''s task is replaced, never given a new time'
             $restore = @(Read-FakeADLog | Where-Object { $_.Command -eq 'Register-ScheduledTask' -and $_.TaskName -eq 'Repere-WinRM-technicien' })
             $restore | Should -HaveCount 1 -Because 'WinRM was turned on, and only a SYSTEM task of Repère''s puts it back'
             "$($restore[0].UserId) $($restore[0].Arguments)" | Should -BeLike 'S-1-5-18 /c netsh.exe advfirewall firewall delete rule name=Repere-WinRM-technicien *'

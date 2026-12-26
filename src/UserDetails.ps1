@@ -33,13 +33,13 @@ $script:UserDetailXaml = @'
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,0,0,0">
           <TextBlock x:Name="user_detail_reading" Text="Lecture…" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"/>
-          <Button x:Name="user_detail_computers" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Les ordinateurs dont la description contient son nom">
+          <Button x:Name="user_detail_computers" AutomationProperties.Name="Ordinateurs" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Les ordinateurs dont la description contient son nom">
             <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ordinateurs" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="user_detail_refresh" ToolTip="Lire de nouveau (F5)">
+          <Button x:Name="user_detail_refresh" AutomationProperties.Name="Actualiser" ToolTip="Lire de nouveau (F5)">
             <StackPanel Orientation="Horizontal">{{icon:refresh}}<TextBlock Text="Actualiser" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="user_detail_copy" Margin="8,0,0,0" ToolTip="Tout, en texte">
+          <Button x:Name="user_detail_copy" AutomationProperties.Name="Copier" Margin="8,0,0,0" ToolTip="Tout, en texte">
             <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
           </Button>
         </StackPanel>
@@ -280,25 +280,25 @@ function Get-UserDetailXaml($Detail) {
     $parts.Add($script:DetailPanelXaml)
     $locked = [bool]$Detail.User.LockedOut
     $toggle = if ($Detail.User.Enabled) {
-        '<Button x:Name="user_detail_toggle" ToolTip="Désactiver le compte"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
+        '<Button x:Name="user_detail_toggle" AutomationProperties.Name="Désactiver…" ToolTip="Désactiver le compte"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
     }
-    else { '<Button x:Name="user_detail_toggle" ToolTip="Activer le compte"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
+    else { '<Button x:Name="user_detail_toggle" AutomationProperties.Name="Activer" ToolTip="Activer le compte"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
     foreach ($title in $sections.Keys) {
         $action = switch ($title) {
             'Compte' {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">$toggle" +
-                '<Button x:Name="user_detail_expiry_edit" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button>' +
-                '<Button x:Name="user_detail_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l''AD…">{{icon:trash:14}}</Button></StackPanel>'
+                '<Button x:Name="user_detail_expiry_edit" AutomationProperties.Name="Modifier l''expiration…" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button>' +
+                '<Button x:Name="user_detail_remove" AutomationProperties.Name="Supprimer de l''AD…" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l''AD…">{{icon:trash:14}}</Button></StackPanel>'
             }
-            'Mot de passe' { '<Button x:Name="user_detail_reset" Grid.Column="2" ToolTip="Un mot de passe généré, celui par défaut ou un autre"><StackPanel Orientation="Horizontal">{{icon:password:14}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel></Button>' }
+            'Mot de passe' { '<Button x:Name="user_detail_reset" AutomationProperties.Name="Nouveau mot de passe…" Grid.Column="2" ToolTip="Un mot de passe généré, celui par défaut ou un autre"><StackPanel Orientation="Horizontal">{{icon:password:14}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel></Button>' }
             # Déverrouiller is the one accent button, while there's something to unlock.
-            'Verrouillage' { "<Button x:Name=`"user_detail_unlock`" Grid.Column=`"2`" IsEnabled=`"$locked`"$(if ($locked) { ' Style="{StaticResource Btn.Primary}"' })><StackPanel Orientation=`"Horizontal`">{{icon:unlock:14}}<TextBlock Text=`"Déverrouiller`" Margin=`"8,0,0,0`"/></StackPanel></Button>" }
+            'Verrouillage' { "<Button x:Name=`"user_detail_unlock`" AutomationProperties.Name=`"Déverrouiller`" Grid.Column=`"2`" IsEnabled=`"$locked`"$(if ($locked) { ' Style="{StaticResource Btn.Primary}"' })><StackPanel Orientation=`"Horizontal`">{{icon:unlock:14}}<TextBlock Text=`"Déverrouiller`" Margin=`"8,0,0,0`"/></StackPanel></Button>" }
             { $script:UserEditFields.Contains($_) } {
                 $key = $script:DetailSectionKeys[$title]
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">" +
-                "<Button x:Name=`"user_edit_$key`" ToolTip=`"Modifier ces valeurs dans l'AD`"><StackPanel Orientation=`"Horizontal`">{{icon:pencil:14}}<TextBlock Text=`"Modifier…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
+                "<Button x:Name=`"user_edit_$key`" AutomationProperties.Name=`"Modifier…`" ToolTip=`"Modifier ces valeurs dans l'AD`"><StackPanel Orientation=`"Horizontal`">{{icon:pencil:14}}<TextBlock Text=`"Modifier…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
                 "<Button x:Name=`"user_cancel_$key`" Visibility=`"Collapsed`" Content=`"Annuler`" ToolTip=`"Annuler les modifications (Échap)`"/>" +
-                "<Button x:Name=`"user_save_$key`" Visibility=`"Collapsed`" Margin=`"8,0,0,0`" Style=`"{StaticResource Btn.Primary}`" ToolTip=`"Enregistrer dans l'AD (Entrée)`">" +
+                "<Button x:Name=`"user_save_$key`" AutomationProperties.Name=`"Enregistrer`" Visibility=`"Collapsed`" Margin=`"8,0,0,0`" Style=`"{StaticResource Btn.Primary}`" ToolTip=`"Enregistrer dans l'AD (Entrée)`">" +
                 "<StackPanel Orientation=`"Horizontal`">{{icon:check:14}}<TextBlock Text=`"Enregistrer`" Margin=`"8,0,0,0`"/></StackPanel></Button></StackPanel>"
             }
         }
@@ -422,62 +422,70 @@ function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$C
     # The value is named $Prefix_<id>. The ids in $Copy have a small Copier button after it ($Prefix_copy_<id>; wired by
     # Register-DetailCopy). Each row: its label, value, id, then optionally its tone, its tooltip (which the window sets
     # once the XAML is parsed, ComputerDetails.ps1) and its target.
-    $x = { param($value) ConvertTo-XamlValue $value }
     $lines = for ($i = 0; $i -lt $Rows.Count; $i++) {
         $entry = $Rows[$i]
         $missing = $null -eq $entry[1] -or "$($entry[1])" -eq ''
         $value = if ($missing) { '—' } else { [string]$entry[1] }
+        $valueXaml = ConvertTo-XamlValue $value
         $tone = if ($entry.Count -gt 3) { $entry[3] }
         $color = if ($missing) { ' Style="{StaticResource Txt.Faint}"' }
                  elseif ($tone -eq 'warn') { ' Foreground="{DynamicResource R.WarnText}"' }
                  elseif ($tone -eq 'danger') { ' Foreground="{DynamicResource R.DangerText}"' }
-        $label = "<TextBlock Grid.Row=`"$i`" Style=`"{StaticResource Txt.Muted}`" Text=`"$(& $x $entry[0])`" Margin=`"0,0,12,4`"/>"
+        $label = "<TextBlock Grid.Row=`"$i`" Style=`"{StaticResource Txt.Muted}`" Text=`"$(ConvertTo-XamlValue $entry[0])`" Margin=`"0,0,12,4`"/>"
         # A row with a target (a user's Responsable): its value is a link to that object's Propriétés.
         if (-not $missing -and $entry.Count -gt 5 -and $entry[5]) {
             $open = (Tr 'Propriétés de {0}') -f $value
             $label + "<Button x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Style=`"{StaticResource Btn.Ghost}`" HorizontalAlignment=`"Left`" MinHeight=`"0`" Padding=`"3,0`" Margin=`"-3,0,0,4`"" +
-            " Foreground=`"{DynamicResource R.AccentText}`" ToolTip=`"$(& $x $open)`" AutomationProperties.Name=`"$(& $x $value)`"><TextBlock Text=`"$(& $x $value)`" TextDecorations=`"Underline`" TextWrapping=`"Wrap`"/></Button>"
+            " Foreground=`"{DynamicResource R.AccentText}`" ToolTip=`"$(ConvertTo-XamlValue $open)`" AutomationProperties.Name=`"$valueXaml`"><TextBlock Text=`"$valueXaml`" TextDecorations=`"Underline`" TextWrapping=`"Wrap`"/></Button>"
             continue
         }
         if ($missing -or $Copy -notcontains $entry[2]) {
-            $label + "<TextBlock x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Text=`"$(& $x $value)`" TextWrapping=`"Wrap`" Margin=`"0,0,0,4`"$color/>"
+            $label + "<TextBlock x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Text=`"$valueXaml`" TextWrapping=`"Wrap`" Margin=`"0,0,0,4`"$color/>"
             continue
         }
         # The button's margins keep the row as high as the others.
         $copyName = (Tr 'Copier {0}') -f $entry[0]
         $label + "<StackPanel Grid.Row=`"$i`" Grid.Column=`"1`" Orientation=`"Horizontal`" Margin=`"0,0,0,4`">" +
-        "<TextBlock x:Name=`"$($Prefix)_$($entry[2])`" Text=`"$(& $x $value)`" VerticalAlignment=`"Center`"$color/>" +
+        "<TextBlock x:Name=`"$($Prefix)_$($entry[2])`" Text=`"$valueXaml`" VerticalAlignment=`"Center`"$color/>" +
         "<Button x:Name=`"$($Prefix)_copy_$($entry[2])`" Style=`"{StaticResource Btn.Mini}`" Margin=`"6,-4,0,-4`" VerticalAlignment=`"Center`" ToolTip=`"Copier`"" +
-        " AutomationProperties.Name=`"$(& $x $copyName)`">{{icon:copy:14}}</Button></StackPanel>"
+        " AutomationProperties.Name=`"$(ConvertTo-XamlValue $copyName)`">{{icon:copy:14}}</Button></StackPanel>"
     }
     $definitions = '<RowDefinition Height="Auto"/>' * $Rows.Count
     "      <Grid Margin=`"14,0,14,2`"><Grid.ColumnDefinitions><ColumnDefinition Width=`"210`"/><ColumnDefinition Width=`"*`"/></Grid.ColumnDefinitions><Grid.RowDefinitions>$definitions</Grid.RowDefinitions>$($lines -join '')</Grid>"
 }
 
-function Get-UserGroupXaml($Detail) {
-    # Each group, how the user belongs to it (Directe, Principale, Héritée through another group), its type and
-    # description. Only a group that was read has a box (#249): a row that says why groups couldn't be has no type, and
-    # Retirer… would fail on it; « groupes de ce domaine non lus » has a domain's name for its DN.
-    $items = foreach ($group in $Detail.Groups) {
-        $kind = @($group.Type, $group.Scope, $(if ($group.Domain -ne $Detail.Row.Domain) { $group.Domain })) | Where-Object { $_ }
+function Get-DetailGroupItem($Groups, [string]$Domain) {
+    # The groups of a user or a computer of $Domain, for Get-DetailListXaml: how it belongs to each (Directe,
+    # Principale, Héritée through another group), its type and description. Only a direct group that was read has a box
+    # (#249): a row that says why groups couldn't be has no type, and Retirer… would fail on it; « groupes de ce domaine
+    # non lus » has a domain's name for its DN. No pipeline: a list can have a hundred groups.
+    foreach ($group in $Groups) {
+        $detail = [string]$group.Type
+        foreach ($part in $group.Scope, $(if ($group.Domain -ne $Domain) { $group.Domain })) {
+            if ($part) { $detail = if ($detail) { "$detail, $part" } else { [string]$part } }
+        }
+        if ($group.Description) { $detail += " · $($group.Description)" }
         $membership = Tr $group.Membership
         @{
-            Name = $group.Name; Badge = $membership; CanPick = $group.Membership -eq 'Directe' -and [bool]$group.Type; Automation = "$($group.Name) | $membership"
-            Target = if ($group.Type) { $group }
-            Detail = (@($kind -join ', ') + @($group.Description | Where-Object { $_ })) -join ' · '
+            Name = $group.Name; Badge = $membership; Automation = "$($group.Name) | $membership"; Detail = $detail
+            CanPick = $group.Membership -eq 'Directe' -and [bool]$group.Type; Target = if ($group.Type) { $group }
             Tone = switch ($group.Membership) { 'Directe' { 'accent' } 'Principale' { 'neutral' } default { 'outline' } }
         }
     }
+}
+
+function Get-UserGroupXaml($Detail) {
+    $items = Get-DetailGroupItem $Detail.Groups $Detail.Row.Domain
     $rows = Get-DetailListXaml @($items) 'user_group' (Tr 'À retirer') -FilterTip (Tr 'Filtrer les groupes') -NoMatch (Tr 'Aucun groupe.')
     $action = @'
 <StackPanel Grid.Column="2" Orientation="Horizontal">
-  <Button x:Name="user_group_remove" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
+  <Button x:Name="user_group_remove" AutomationProperties.Name="{Binding Text, ElementName=user_group_remove_label}" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
     <StackPanel Orientation="Horizontal">{{icon:trash:14}}<TextBlock x:Name="user_group_remove_label" Text="Retirer…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="user_group_compare" Margin="8,0,0,0" ToolTip="Ses groupes et ceux d'un autre utilisateur, côte à côte">
+  <Button x:Name="user_group_compare" AutomationProperties.Name="Comparer avec…" Margin="8,0,0,0" ToolTip="Ses groupes et ceux d'un autre utilisateur, côte à côte">
     <StackPanel Orientation="Horizontal">{{icon:columns:14}}<TextBlock Text="Comparer avec…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="user_group_add" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
+  <Button x:Name="user_group_add" AutomationProperties.Name="Ajouter à un groupe…" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
 </StackPanel>
 '@
     Get-DetailCardXaml 'Groupes' $rows $action -Count $Detail.Groups.Count `
@@ -491,56 +499,70 @@ function Get-DetailListXaml($Items, [string]$Prefix, [string]$PickTip, [string]$
     # Each item: its Name (read by UI Automation as its Automation text), its Detail, a Badge in its Tone (accent,
     # neutral or outline); CanPick: with a box; Target: with a button to open its Propriétés. Given a $FilterTip, a list
     # of $DetailFilterMin items or more starts with a box to filter it, and ends with $NoMatch, hidden until the box
-    # matches no row. Each row's Tag holds its name and detail, what the box matches.
-    $x = { param($value) ConvertTo-XamlValue $value }
+    # matches no row. Each row's Tag holds its name and detail, what the box matches. What's the same on every row is
+    # made once, and the ticked row's color and the button's icon are the list's resources: WPF's reading of this XAML
+    # is most of the time a long list takes to show.
     $filter = $FilterTip -and $Items.Count -ge $script:DetailFilterMin
+    $pickTipXaml = ConvertTo-XamlValue $PickTip
+    $pickFormat = Tr 'Choisir {0}'
+    $openTipFormat = Tr 'Propriétés de {0} (ou double-clic)'
+    $openFormat = Tr 'Propriétés de {0}'
+    $badges = @{}
     $rows = for ($i = 0; $i -lt $Items.Count; $i++) {
         $item = $Items[$i]
+        $name = [string]$item.Name
+        $nameXaml = ConvertTo-XamlValue $name
+        $detail = ConvertTo-XamlValue $item.Detail
         # A label rather than a button (#199). Its word says which, not its color.
         $badge = if ($item.Tone -in 'accent', 'neutral') { 'Badge' } else { 'Badge.Quiet' }
-        # By key: a read-only list's items (Membre de) have no CanPick.
-        $pick, $style = if ($item['CanPick']) {
-            "<CheckBox x:Name=`"$($Prefix)_pick_$i`" VerticalAlignment=`"Center`" ToolTip=`"$(& $x $PickTip)`" AutomationProperties.Name=`"$(& $x ((Tr 'Choisir {0}') -f $item.Name))`"/>"
-            "<Border.Style><Style TargetType=`"Border`"><Setter Property=`"Background`" Value=`"Transparent`"/><Style.Triggers>" +
-            "<DataTrigger Binding=`"{Binding IsChecked, ElementName=$($Prefix)_pick_$i}`" Value=`"True`"><Setter Property=`"Background`" Value=`"{DynamicResource R.Selection}`"/></DataTrigger>" +
-            "</Style.Triggers></Style></Border.Style>"
+        $word = [string]$item.Badge
+        if ($null -eq $badges[$word]) { $badges[$word] = ConvertTo-XamlValue $word }
+        # By key: a read-only list's items (Membre de) have no CanPick. The row's DataContext is its box, for
+        # Detail.PickRow.
+        $pick, $picked = if ($item['CanPick']) {
+            "<CheckBox x:Name=`"$($Prefix)_pick_$i`" VerticalAlignment=`"Center`" ToolTip=`"$pickTipXaml`" AutomationProperties.Name=`"$(ConvertTo-XamlValue ($pickFormat -f $name))`"/>"
+            " Style=`"{StaticResource Detail.PickRow}`" DataContext=`"{Binding ElementName=$($Prefix)_pick_$i}`""
         }
         $open = if ($item.Target) {
-            $openTip = (Tr 'Propriétés de {0} (ou double-clic)') -f $item.Name
-            $openName = (Tr 'Propriétés de {0}') -f $item.Name
-            "<Button x:Name=`"$($Prefix)_open_$i`" Grid.Column=`"4`" Style=`"{StaticResource Btn.Mini}`" Margin=`"6,0,0,0`" VerticalAlignment=`"Center`"" +
-            " ToolTip=`"$(& $x $openTip)`" AutomationProperties.Name=`"$(& $x $openName)`">{{icon:open:14}}</Button>"
+            "<Button x:Name=`"$($Prefix)_open_$i`" Grid.Column=`"4`" Style=`"{StaticResource Btn.Mini}`" Margin=`"6,0,0,0`" VerticalAlignment=`"Center`" ContentTemplate=`"{StaticResource Detail.OpenIcon}`"" +
+            " ToolTip=`"$(ConvertTo-XamlValue ($openTipFormat -f $name))`" AutomationProperties.Name=`"$(ConvertTo-XamlValue ($openFormat -f $name))`"/>"
         }
+        # The badge is sized to its word, in a column as wide on every row, so the buttons after it line up.
         @"
-      <Border x:Name="$($Prefix)_row_$i" Tag="$(& $x "$($item.Name) $($item.Detail)")" BorderBrush="{DynamicResource R.Border}" BorderThickness="$(if ($i) { '0,1,0,0' } else { '0' })" CornerRadius="6" Margin="4,0" Padding="10,0" MinHeight="36">
-        $style
+      <Border x:Name="$($Prefix)_row_$i" Tag="$(ConvertTo-XamlValue "$name $($item.Detail)")"$picked BorderBrush="{DynamicResource R.Border}" BorderThickness="$(if ($i) { '0,1,0,0' } else { '0' })" CornerRadius="6" Margin="4,0" Padding="10,0" MinHeight="36">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           $pick
-          <TextBlock x:Name="$($Prefix)_$i" Grid.Column="1" Text="$(& $x $item.Name)" VerticalAlignment="Center" AutomationProperties.Name="$(& $x $item.Automation)"/>
-          <TextBlock Grid.Column="2" Style="{StaticResource Txt.Muted}" FontSize="12" Margin="16,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                     Text="$(& $x $item.Detail)"/>
-          <!-- Sized to its word, in a column as wide on every row, so the buttons after it line up. -->
-          <Border Grid.Column="3" Width="84">
-            <Border Style="{StaticResource $badge}" HorizontalAlignment="Right"><TextBlock Text="$(& $x $item.Badge)"/></Border>
-          </Border>
+          <TextBlock x:Name="$($Prefix)_$i" Grid.Column="1" Text="$nameXaml" VerticalAlignment="Center" AutomationProperties.Name="$(ConvertTo-XamlValue $item.Automation)"/>
+          <TextBlock Grid.Column="2" Style="{StaticResource Txt.Muted}" FontSize="12" Margin="16,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="$detail"/>
+          <Border Grid.Column="3" Width="84"><Border Style="{StaticResource $badge}" HorizontalAlignment="Right"><TextBlock Text="$($badges[$word])"/></Border></Border>
           $open
         </Grid>
       </Border>
 "@
     }
-    $list = "<StackPanel Margin=`"0,-4,0,0`">$($rows -join "`n")</StackPanel>"
+    # In a template it would take the snapping to pixels of the button's, and be drawn otherwise than the other icons.
+    $openIcon = (Get-IconXaml 'open' 14).Replace('<Viewbox ', '<Viewbox SnapsToDevicePixels="False" ')
+    $list = @"
+<StackPanel Margin="0,-4,0,0">
+  <StackPanel.Resources>
+    <Style x:Key="Detail.PickRow" TargetType="Border"><Setter Property="Background" Value="Transparent"/><Style.Triggers><DataTrigger Binding="{Binding IsChecked}" Value="True"><Setter Property="Background" Value="{DynamicResource R.Selection}"/></DataTrigger></Style.Triggers></Style>
+    <DataTemplate x:Key="Detail.OpenIcon">$openIcon</DataTemplate>
+  </StackPanel.Resources>
+$($rows -join "`n")</StackPanel>
+"@
     if (-not $filter) { return $list }
+    $filterTipXaml = ConvertTo-XamlValue $FilterTip
     @"
       <Border Style="{StaticResource Field}" Height="34" Margin="12,0,12,8">
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <Border Margin="11,0,2,0" TextElement.Foreground="{DynamicResource R.Muted}">{{icon:filter:14}}</Border>
-          <TextBox x:Name="$($Prefix)_filter" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="$(& $x $FilterTip)" AutomationProperties.Name="$(& $x $FilterTip)"/>
+          <TextBox x:Name="$($Prefix)_filter" Grid.Column="1" Style="{StaticResource Text.Bare}" Tag="$filterTipXaml" AutomationProperties.Name="$filterTipXaml"/>
         </Grid>
       </Border>
 $list
-      <TextBlock x:Name="$($Prefix)_filter_none" Visibility="Collapsed" Style="{StaticResource Txt.Muted}" Margin="14,0,14,8" Text="$(& $x $NoMatch)"/>
+      <TextBlock x:Name="$($Prefix)_filter_none" Visibility="Collapsed" Style="{StaticResource Txt.Muted}" Margin="14,0,14,8" Text="$(ConvertTo-XamlValue $NoMatch)"/>
 "@
 }
 
@@ -585,28 +607,43 @@ function Update-DetailFilter($Box) {
     $Box.FindName("$($prefix)_filter_none").Visibility = if ($shown) { 'Collapsed' } else { 'Visible' }
 }
 
+# One handler each for every row of every list: a delegate made from a script block for each row took most of the time
+# Register-DetailOpen did.
+$script:DetailOpenHandler = [System.Windows.RoutedEventHandler]{ param($control) Open-DetailTarget $control }
+$script:DetailRowHandler = [System.Windows.Input.MouseButtonEventHandler]{
+    # A double-click on a box ticks it twice, and stays there.
+    param($control, $e)
+    if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget (Get-DetailOpenButton $control) }
+}
+
+function Get-DetailOpenButton($Row) {
+    # The button of a list's row, which holds what the row opens.
+    $Row.FindName(($Row.Name -replace '_row_', '_open_'))
+}
+
 function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
     # $Targets, in the list's order: each with a Name, DistinguishedName and Domain, and Kind « Utilisateur » for a
-    # user; $null for an item that doesn't open.
-    for ($i = 0; $i -lt @($Targets).Count; $i++) {
-        $target = @($Targets)[$i]
+    # user; $null for an item that doesn't open. One menu for the whole list: WPF gives it the row it opens on
+    # (PlacementTarget).
+    $menu = $null
+    $i = -1
+    foreach ($target in @($Targets)) {
+        $i++
+        if (-not $target) { continue }
         $button = $Root.FindName("$($Prefix)_open_$i")
-        if (-not $target -or -not $button) { continue }
+        if (-not $button) { continue }
+        if (-not $menu) {
+            $menu = [System.Windows.Controls.ContextMenu]::new()
+            $item = [System.Windows.Controls.MenuItem]::new()
+            $item.Header = Tr 'Propriétés…'
+            $item.Add_Click($script:DetailOpenHandler)
+            $null = $menu.Items.Add($item)
+        }
         $button.CommandParameter = $target
-        $button.Add_Click({ param($control) Open-DetailTarget $control })
+        $button.Add_Click($script:DetailOpenHandler)
         $row = $Root.FindName("$($Prefix)_row_$i")
-        $menu = [System.Windows.Controls.ContextMenu]::new()
-        $item = [System.Windows.Controls.MenuItem]::new()
-        $item.Header = Tr 'Propriétés…'
-        $item.Tag = $target
-        $item.Add_Click({ param($control) Open-DetailTarget $control })
-        $null = $menu.Items.Add($item)
         $row.ContextMenu = $menu
-        # A double-click on a box ticks it twice, and stays there.
-        $row.Add_MouseLeftButtonDown({
-            param($control, $e)
-            if ($e.ClickCount -eq 2) { $e.Handled = $true; Open-DetailTarget $control.FindName(($control.Name -replace '_row_', '_open_')) }
-        })
+        $row.Add_MouseLeftButtonDown($script:DetailRowHandler)
     }
 }
 
@@ -614,11 +651,11 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
 $script:DetailTargetReads = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
 
 function Open-DetailTarget($Control) {
-    # The window it was opened from reads itself again once that one closes. A menu item finds its window through the
-    # row it opened on.
-    $anchor = if ($Control -is [System.Windows.Controls.MenuItem]) { $Control.Parent.PlacementTarget } else { $Control }
-    $window = [System.Windows.Window]::GetWindow($anchor)
-    $target = if ($Control -is [System.Windows.Controls.Button]) { $Control.CommandParameter } else { $Control.Tag }
+    # $Control: a button, or the menu item of a list, which opens what the row its menu opened on does. The window it was
+    # opened from reads itself again once that one closes, if something was changed there.
+    $button = if ($Control -is [System.Windows.Controls.MenuItem]) { Get-DetailOpenButton $Control.Parent.PlacementTarget } else { $Control }
+    $window = [System.Windows.Window]::GetWindow($button)
+    $target = $button.CommandParameter
     # A member has a Kind (an id, in French); a group of Membre de or of a user's Groupes (Get-ObjectGroup) has none.
     $kind = $target.PSObject.Properties['Kind']
     # While a user is read, the window waits: another click, on a user or a group, is ignored.
@@ -1166,11 +1203,18 @@ function New-ManagerPickerContent([string]$Domain, [string]$Self) {
     # Searched once the typing pauses, so each letter doesn't query AD.
     $content.FindName('manager_query').Add_TextChanged({ param($box) $timer = $box.Parent.Parent.Parent.Tag.Timer; $timer.Stop(); $timer.Start() })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('manager_query').Focus() })
+    Register-PickerClose $content
     $content
 }
 
+function Register-PickerClose($Content) {
+    # A picker's search, waiting or under way, ends with its dialog.
+    $Content.Add_Unloaded({ param($panel) $panel.Tag.Timer.Stop(); Stop-BackgroundRead $panel })
+}
+
 function Find-UserManagerChoice($Content) {
-    # A result for a text since changed is left.
+    # A result for a text since changed is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('manager_query').Text)".Trim()
     $list = $Content.FindName('manager_results')
     $hint = $Content.FindName('manager_hint')
@@ -1182,8 +1226,9 @@ function Find-UserManagerChoice($Content) {
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-UserManagerChoice' -Arguments @($Content.Tag.Domains, $text, $Content.Tag.Self) -Functions 'Get-LdapText' `
-        -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('manager_query').Text)".Trim() -ne $context.Text) { return }
         $list = $content.FindName('manager_results')
@@ -1473,21 +1518,24 @@ function Complete-UserGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
     }
     if ($lines) {
         $title = if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }
-        Show-Dialog -Title $title -Message (@($lines) -join "`n") -Owner (Get-DetailOwner $State)
+        Show-ActionReport (@($lines) + @($done | ForEach-Object { "✔ $_" })) $title -Owner (Get-DetailOwner $State)
     }
 }
 
 function Confirm-PrivilegedGroup($Groups, [string]$Who, $Owner, [hashtable]$State, [scriptblock]$OnOk) {
     # When the groups ticked include a privileged one, & $OnOk only after a second confirmation, Annuler the default:
-    # one tick there can give $Who rights over the whole domain, and Enter, pressed out of habit, mustn't.
+    # one tick there can give $Who rights over the whole domain, and Enter, pressed out of habit, mustn't. Unread, on a
+    # group alone: why Repère couldn't tell whether it's privileged; asked too, saying so.
     $privileged = @($Groups | Where-Object Privileged)
     if (-not $privileged.Count) { & $OnOk $State; return }
     $names = @($privileged | ForEach-Object { [string]$_.Name })
     # The plain groups ticked with them are added too, Annuler adds none: said, since only the privileged are named.
     $plain = @($Groups | Where-Object { -not $_.Privileged } | ForEach-Object { [string]$_.Name })
     $heading, $message = if ($names.Count -eq 1) {
+        $unread = $privileged[0].PSObject.Properties['Unread']
         ((Tr 'Ajouter {0} à {1} ?') -f $Who, $names[0]),
-        ((Tr "{0} est un groupe privilégié de l'AD : ses membres peuvent avoir des droits sur tout le domaine.") -f $names[0])
+        $(if ($unread -and $unread.Value) { (Tr "Repère n'a pas pu vérifier si {0} est un groupe privilégié de l'AD ({1}).") -f $names[0], $unread.Value }
+          else { (Tr "{0} est un groupe privilégié de l'AD : ses membres peuvent avoir des droits sur tout le domaine.") -f $names[0] })
     }
     else {
         ((Tr 'Ajouter {0} à {1} groupes privilégiés ?') -f $Who, $names.Count),
@@ -1508,12 +1556,35 @@ function Test-PrivilegedGroup($Group) {
     [bool]($protected -and $protected.Value -ge 1) -or (Test-AdminGroupSid "$($Group.SID)") -or [string]$Group.SamAccountName -eq 'DnsAdmins'
 }
 
+function Get-AdminGroupName([string]$Sid) {
+    # The name of the administration group with that SID, nothing for any other. By its RID: Windows gives one under 1000
+    # the same meaning in every domain. Their adminCount says it too, but not before SDProp has run, and dsHeuristics
+    # can leave the Opérateurs groups out.
+    if ($Sid -match '^S-1-5-21-.+-(\d+)$') {
+        switch ($Matches[1]) {
+            '512' { Tr 'Admins du domaine' }
+            '516' { Tr 'Contrôleurs de domaine' }
+            '518' { Tr 'Administrateurs du schéma' }
+            '519' { Tr "Administrateurs de l'entreprise" }
+            '521' { Tr 'Contrôleurs de domaine en lecture seule' }
+            '526' { Tr 'Administrateurs clés' }
+            '527' { Tr 'Administrateurs clés Enterprise' }
+        }
+    }
+    elseif ($Sid -match '^S-1-5-32-(\d+)$') {
+        switch ($Matches[1]) {
+            '544' { Tr 'Administrateurs' }
+            '548' { Tr 'Opérateurs de compte' }
+            '549' { Tr 'Opérateurs de serveur' }
+            '550' { Tr "Opérateurs d'impression" }
+            '551' { Tr 'Opérateurs de sauvegarde' }
+            '552' { Tr 'Duplicateurs' }
+        }
+    }
+}
+
 function Test-AdminGroupSid([string]$Sid) {
-    # By its RID: Admins du domaine (512), Contrôleurs de domaine (516, and 521 read-only), Administrateurs du schéma
-    # (518) and de l'entreprise (519), Administrateurs clés (526, 527), and the built-in Administrateurs (544),
-    # Opérateurs (548 to 551) and Duplicateurs (552). Windows gives a RID under 1000 the same meaning in every domain.
-    # Their adminCount says it too, but not before SDProp has run, and dsHeuristics can leave the Opérateurs groups out.
-    [bool]($Sid -match '-(\d+)$' -and [int]$Matches[1] -in 512, 516, 518, 519, 521, 526, 527, 544, 548, 549, 550, 551, 552)
+    [bool](Get-AdminGroupName $Sid)
 }
 
 function Get-SensitiveAccount($Account) {
@@ -1573,26 +1644,49 @@ function Test-OwnAccount($Account) {
     Test-SelfAccount (& $value 'Login') (& $value 'Domain')
 }
 
-function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged) {
+function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged, [string[]]$Unread) {
     # Only for the technician's own account ($OwnLogin): they may no longer have the rights to put it back. $null when
-    # there's nothing to say.
+    # there's nothing to say. $Unread: the groups that couldn't be checked.
     $Privileged = @($Privileged | Where-Object { $_ })
+    $Unread = @($Unread | Where-Object { $_ })
     $lines = @(
         if ($OwnLogin) {
             (Tr 'Vous retirez votre propre compte ({0}).') -f $OwnLogin
             if ($Privileged.Count -eq 1) { (Tr 'Groupe privilégié : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f $Privileged[0] }
             elseif ($Privileged.Count) { (Tr 'Groupes privilégiés : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f ($Privileged -join ', ') }
+            if ($Unread.Count) { (Tr "Repère n'a pas pu vérifier si c'est un groupe privilégié : {0}.") -f ($Unread -join ', ') }
         }
     )
     if ($lines.Count) { $lines -join "`n" }
 }
 
 function Get-PrivilegedGroupName([string[]]$GroupDNs) {
-    # A group that can't be read is left out.
-    @(foreach ($dn in @($GroupDNs)) {
-        $group = try { Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop } catch { $null }
-        if ($group -and (Test-PrivilegedGroup $group)) { [string]$group.Name }
+    # On a search runspace. Names: the privileged ones; Unread: the DNs of those that couldn't be read; Problem: why.
+    $unread = [System.Collections.Generic.List[string]]::new()
+    $problem = $null
+    $names = @(foreach ($dn in @($GroupDNs)) {
+        try {
+            $group = Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop
+            if (Test-PrivilegedGroup $group) { [string]$group.Name }
+        }
+        catch {
+            $unread.Add($dn)
+            $problem = $_.Exception.Message
+        }
     })
+    @{ Names = $names; Unread = @($unread); Problem = $problem }
+}
+
+function Start-PrivilegedGroupRead([string[]]$GroupDNs, [string]$Target, $Owner, [hashtable]$Context, [scriptblock]$OnDone) {
+    # Then & $OnDone $Context $read, as Get-PrivilegedGroupName returns it: with every group in Unread when the read
+    # failed or ran out of time. $Target: what's asked, the same one being ignored meanwhile.
+    Start-WindowRead -Kind 'PrivilegedGroup' -Target $Target -Owner $Owner -Command 'Get-PrivilegedGroupName' -Arguments @(, $GroupDNs) `
+        -Functions 'Get-DomainOfDN', 'Test-PrivilegedGroup', 'Test-AdminGroupSid', 'Get-AdminGroupName' -Timeout (Get-ReadTimeout $GroupDNs.Count) `
+        -Context @{ GroupDNs = $GroupDNs; Context = $Context; OnDone = $OnDone } -OnDone {
+        param($wrap, $read, $problem)
+        if ($problem -or -not $read) { $read = @{ Names = @(); Unread = $wrap.GroupDNs; Problem = $(if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }) } }
+        & $wrap.OnDone $wrap.Context $read
+    }
 }
 
 function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
@@ -1667,12 +1761,14 @@ function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-UserGroupChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('group_query').Focus() })
+    Register-PickerClose $content
     $content
 }
 
 function Find-UserGroupChoice($Content) {
     # In the user's domain, and in the others when it has none or their box is ticked. A result for a text or a box
-    # since changed is left.
+    # since changed is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('group_query').Text)".Trim()
     $others = [bool]$Content.FindName('group_other_domains').IsChecked
     $list = $Content.FindName('group_results')
@@ -1685,9 +1781,10 @@ function Find-UserGroupChoice($Content) {
         return
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
-    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Test-PrivilegedGroup' `
-        -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text; Others = $others } -OnDone {
+    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Get-AdminGroupName', 'Test-PrivilegedGroup' `
+        -Variables (Get-DetailReadVariable) -Context @{ State = $Content; Content = $Content; Text = $text; Others = $others } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('group_query').Text)".Trim() -ne $context.Text -or [bool]$content.FindName('group_other_domains').IsChecked -ne $context.Others) { return }
         $list = $content.FindName('group_results')
@@ -1768,20 +1865,29 @@ function Remove-UserGroup($State) {
     $row = $State.Row
     $groups = @($State.Picks | Where-Object IsChecked | ForEach-Object Tag)
     if (-not $groups.Count) { return }
-    $names = @($groups | ForEach-Object Name)
-    $heading, $message = if ($groups.Count -eq 1) {
+    if (-not (Test-OwnAccount $row)) { Show-UserGroupRemoval $State $groups $null; return }
+    # Only one's own account: the confirmation says what can't be undone.
+    $dns = @($groups | ForEach-Object { [string]$_.DistinguishedName })
+    Start-PrivilegedGroupRead $dns "$($row.DistinguishedName);$(Get-WindowReadTarget $groups)" $State.Window @{ Detail = $State; Groups = $groups } {
+        param($context, $read)
+        if ($context.Detail['Closed']) { return }
+        Show-UserGroupRemoval $context.Detail $context.Groups (Get-GroupRemovalNote $context.Detail.Row.Login $read.Names @($read.Unread | ForEach-Object { Get-DnName $_ }))
+    }
+}
+
+function Show-UserGroupRemoval($State, $Groups, [string]$Note) {
+    $row = $State.Row
+    $names = @($Groups | ForEach-Object Name)
+    $heading, $message = if ($Groups.Count -eq 1) {
         ((Tr 'Retirer {0} de {1} ?') -f $row.Name, $names[0]), (Tr 'Il perd les accès donnés par ce groupe à sa prochaine ouverture de session.')
     }
     else {
-        ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
+        ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $Groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
     }
-    if (Test-OwnAccount $row) {
-        $own = Get-GroupRemovalNote $row.Login (Get-PrivilegedGroupName @($groups | ForEach-Object { $_.DistinguishedName }))
-        $message += "`n`n" + $own
-    }
-    Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
+    if ($Note) { $message += "`n`n" + $Note }
+    Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($Groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
         -Message $message -OkText (Tr 'Retirer') -CancelIsDefault `
-        -State @{ Detail = $State; Groups = $groups } -OnOk {
+        -State @{ Detail = $State; Groups = $Groups } -OnOk {
         param($dialog)
         Start-UserGroupWrite $dialog.Detail $dialog.Groups $false
     }
@@ -2020,6 +2126,24 @@ function Test-ADWriteBusy([string[]]$Keys) {
     [bool]@($Keys | Where-Object { $script:ADWrites.Contains($_) }).Count
 }
 
+function Set-DetailChanged($Window) {
+    # A change starts from $Window, a Propriétés or a dialog over one: the Propriétés it was opened from, and those that
+    # one was, read themselves again as it closes (Show-DetailWindow). Said as it starts, so one refused, or still
+    # running by then, counts. From window to window by the opener as well as the owner: the main window owns every
+    # Propriétés, and Comparer les groupes is between a user's and a group's.
+    $next = [System.Collections.Generic.Queue[object]]::new()
+    $next.Enqueue($Window)
+    $seen = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    while ($next.Count) {
+        $from = $next.Dequeue()
+        if ($from -isnot [System.Windows.Window] -or -not $seen.Add($from)) { continue }
+        $next.Enqueue($from.Owner)
+        if ($from.Tag -isnot [hashtable]) { continue }
+        if ($from.Tag['Update']) { $from.Tag.Changed = $true }
+        $next.Enqueue($from.Tag['ReturnTo'])
+    }
+}
+
 function Start-ADWrite {
     # & $Command @Arguments on a search runspace. $Keys: what it changes; while it runs, a change to one of them is
     # ignored ($false). $Count: how many objects, for its time limit. Then, on the window's thread, & $OnDone $Context
@@ -2037,6 +2161,7 @@ function Start-ADWrite {
         [hashtable]$Variables = @{}
     )
     if (Test-ADWriteBusy $Keys) { return $false }
+    Set-DetailChanged $Window
     if (-not $Window) { $Window = $script:win }
     $progress = [hashtable]::Synchronized(@{})
     $sent = $script:DomainCache.Clone()
@@ -2069,6 +2194,26 @@ function Complete-ADWrite($Write, $Read, [string]$Problem, [bool]$TimedOut) {
     & $Write.OnDone $Write.Context $outcome
 }
 
+$script:ExitAsked = $false
+
+function Confirm-RepereExit {
+    # $true when Repère may close: no change in AD is under way, or the technician quits all the same. While it asks,
+    # another close (the taskbar's still gets through) is refused.
+    if ($script:ExitAsked) { return $false }
+    if (-not $script:ADWrites.Count) { return $true }
+    $script:ExitAsked = $true
+    $answer = @{ Leave = $false }
+    try {
+        # A dialog doesn't show over a reduced window.
+        if ($script:win.WindowState -eq 'Minimized') { $script:win.WindowState = if ($script:windowMaximized) { 'Maximized' } else { 'Normal' } }
+        $null = Show-Dialog -Title (Tr 'Quitter') -Heading (Tr 'Quitter Repère maintenant ?') -Icon 'warning' -Tone 'warn' `
+            -Message (Tr 'Des modifications sont encore en cours dans l''AD. Si vous quittez, elles peuvent s''arrêter en route, sans compte rendu.') `
+            -OkText (Tr 'Quitter quand même') -CancelIsDefault -Owner $script:win -State $answer -OnOk { param($state) $state.Leave = $true }
+    }
+    finally { $script:ExitAsked = $false }
+    $answer.Leave
+}
+
 function Get-WriteAnswer($Outcome, $Key) {
     # Problem: why the step wasn't done, $null when it was. Unsure: the DC stopped answering before it said. Value: what
     # the step gave.
@@ -2086,6 +2231,11 @@ function Get-WriteLine([string]$Name, $Answer, [int]$Timeout) {
     if ($Answer.Unsure) { return (Tr '⚠ {0} : {1}') -f $Name, (Get-WriteUnsureText $Timeout) }
     if ($Answer.Problem) { return (Tr '✖ {0} : {1}') -f $Name, $Answer.Problem }
     "✔ $Name"
+}
+
+function Get-WriteBusyLine([string]$Name) {
+    # An object left out of a change, as another is changing the same thing.
+    (Tr '✖ {0} : {1}') -f $Name, (Tr "une modification est déjà en cours, celle-ci n'est pas faite")
 }
 
 function Get-UserWriteKey([string]$Action, $Row) {
@@ -2165,7 +2315,7 @@ function Get-DetailReadVariable {
     @{
         domainList = $script:domainList; GroupTypes = $script:GroupTypes; GroupScopes = $script:GroupScopes; MemberKinds = $script:MemberKinds
         MemberListMax = $script:MemberListMax; MemberForeignMax = $script:MemberForeignMax; GlobalCatalog = $script:GlobalCatalog
-        DomainSidMap = $script:DomainSidMap; DomainDown = $script:DomainDown
+        DomainSidMap = $script:DomainSidMap; DomainDown = $script:DomainDown; LapsMissing = $script:LapsMissing
     }
 }
 
@@ -2255,16 +2405,17 @@ function Test-DetailWindowRoom([string]$Name, $Opener) {
 }
 
 function Update-OpenUserDetail($Rows) {
+    # Changed from the page: what its Propriétés was opened from may show it too.
     foreach ($row in @($Rows)) {
         $open = $script:DetailWindows[(Get-DetailWindowKey 'user_detail' $row)]
-        if ($open) { & $open.Tag.Update $open.Tag }
+        if ($open) { Set-DetailChanged $open; & $open.Tag.Update $open.Tag }
     }
 }
 
 function Update-OpenGroupDetail($Rows) {
     foreach ($row in @($Rows)) {
         $open = $script:DetailWindows[(Get-DetailWindowKey 'group_detail' $row)]
-        if ($open) { & $open.Tag.Update $open.Tag }
+        if ($open) { Set-DetailChanged $open; & $open.Tag.Update $open.Tag }
     }
 }
 
@@ -2273,7 +2424,7 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
     # cards (a function's name: called with the state alone, it reads in the background, and again with what was read);
     # $State.CopyText gives Copier's text. $Glyph: the icon in the header's circle, for a window without initials. Owned
     # by the main window, which closes them as it closes; $Opener, when it's another Propriétés, reads itself again once
-    # this one closes.
+    # this one closes, if a change was started from it (Set-DetailChanged).
     $key = Get-DetailWindowKey $Prefix $State.Row
     if (Show-OpenDetailWindow $key) { return }
     if (-not (Test-DetailWindowRoom $State.Row.Name $Opener)) { return }
@@ -2359,7 +2510,7 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
         $script:DetailWindows.Remove($state.Key)
         # A membership may have changed here. Not while the main window closes them all.
         $opener = $state.Opener
-        if ($opener -and $opener.IsVisible -and -not $script:Settings.Exiting) { & $opener.Tag.Update $opener.Tag }
+        if ($opener -and $state['Changed'] -and $opener.IsVisible -and -not $script:Settings.Exiting) { & $opener.Tag.Update $opener.Tag }
     })
 
     # Not counted in $search.Dialogs: a search may replace the page's rows meanwhile, since the window has its own.

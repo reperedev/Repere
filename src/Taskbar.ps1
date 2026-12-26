@@ -46,9 +46,9 @@ function Set-RepereAppId {
     # A window opened earlier stays grouped with PowerShell.
     try {
         $result = (Get-RepereNativeType).Shell::SetCurrentProcessExplicitAppUserModelID($script:RepereAppId)
-        if ($result) { Write-Verbose ('AppUserModelID non défini : 0x{0:X8}' -f $result) }
+        if ($result) { Write-Verbose ('AppUserModelID not set: 0x{0:X8}' -f $result) }
     }
-    catch { Write-Verbose "AppUserModelID non défini : $_" }
+    catch { Write-Verbose "AppUserModelID not set: $_" }
 }
 
 function Get-RepereTaskbarIcon([string]$IconPath, [string]$Folder = (Join-Path $env:LOCALAPPDATA 'Repere')) {
@@ -64,7 +64,7 @@ function Get-RepereTaskbarIcon([string]$IconPath, [string]$Folder = (Join-Path $
         $copy
     }
     catch {
-        Write-Verbose "Icône de la barre des tâches non copiée : $_"
+        Write-Verbose "Taskbar icon not copied: $_"
         $IconPath
     }
 }
@@ -94,6 +94,12 @@ function Get-RepereRestartStart([string]$PwshPath, [string]$ScriptPath, [System.
     @{ FilePath = $program; Arguments = $command.Substring("`"$program`" ".Length) }
 }
 
+function Get-WindowsProgram([string]$Name) {
+    # Its full path: started by its name alone, a program of that name in the current folder can come before Windows'.
+    $folder = if ($Name -eq 'explorer.exe') { [Environment]::GetFolderPath('Windows') } else { [Environment]::SystemDirectory }
+    [System.IO.Path]::Combine($folder, $Name)
+}
+
 $script:RestartRequested = $false
 
 function Request-RepereRestart {
@@ -101,7 +107,7 @@ function Request-RepereRestart {
     # a later close is a close.
     $script:RestartRequested = $true
     try { $script:win.Close() }
-    catch { Write-Verbose "Fermeture de Repère impossible : $_" }
+    catch { Write-Verbose "Couldn't close Repère: $_" }
     if ($script:win.IsVisible) { $script:RestartRequested = $false }
 }
 
@@ -153,7 +159,7 @@ function Set-RepereTaskbarWindow([System.Windows.Window]$Window) {
     # So that Propriétés and Caractéristiques don't show PowerShell's icon.
     if (-not $script:RepereRelaunch -or -not $Window.ShowInTaskbar) { return }
     try { Set-RepereRelaunch $Window $script:RepereRelaunch.Command $script:RepereRelaunch.IconPath }
-    catch { Write-Verbose "Épinglage non configuré pour $($Window.Title) : $_" }
+    catch { Write-Verbose "Pinning not set up for $($Window.Title): $_" }
 }
 
 function Register-RepereTaskbarWindows {

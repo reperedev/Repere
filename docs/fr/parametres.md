@@ -23,7 +23,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 - **Thème** : ceux de Repère, puis les vôtres sous **Mes thèmes**.
 - **Police**, **Taille** et **Épaisseur** du texte. **Par défaut** les remet comme au départ.
 - **Densité** : la hauteur des lignes.
-- **Langue** : français ou anglais. **Redémarrer Repère** l'applique tout de suite.
+- **Langue** : français ou anglais. **Redémarrer Repère** l'applique tout de suite. Les dates suivent cette langue, pas les réglages de Windows : `2026-01-15` et `09 h 30` en français, `1/15/2026` et `9:30 AM` en anglais. Les exports CSV gardent `2026-01-15 09:30`.
 
 En contraste élevé de Windows, Repère prend les couleurs de Windows, quel que soit le thème.
 
