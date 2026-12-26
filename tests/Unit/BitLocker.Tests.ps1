@@ -16,6 +16,9 @@ BeforeAll {
     . ([scriptblock]::Create($definition.Extent.Text))
     # AD's command, for the tests to mock: neither the fake AD nor the real one is loaded here.
     function Get-ADObject { param([string]$Server, [string]$Filter, [string]$SearchBase, [string]$SearchScope, [string[]]$Properties) }
+    function Remove-ADObject { [CmdletBinding(SupportsShouldProcess)] param([string]$Server, [string]$Identity) }
+    # Known, so that no test looks for a PDC.
+    $script:DomainCache['demo.local'] = @{ Pdc = 'dc1.demo.local'; Policy = $null; PdcDown = $null; PdcProblem = $null; Fallback = $null }
 
     $script:Computer = 'CN=ORD-50,OU=Postes,DC=demo,DC=local'
     $script:VolumeC = ([guid]'5A0C3E91-2B7D-4F18-9C6A-0E4D8B1F7A23').ToByteArray()
@@ -264,6 +267,56 @@ Describe 'Copier les clés: what the copy says it holds (Copy-BitLockerKeyText)'
         $script:Status = $copy.CommandParameter.Status
         $script:Status.Text | Should -BeExactly '2 clés copiées, dont 1 sans mot de passe (droits insuffisants)'
         Test-Amber | Should -BeTrue
+    }
+}
+
+Describe 'The DC the keys are read and deleted on: the one Propriétés counts them on' {
+    BeforeEach {
+        $script:DomainCache['demo.local'] = @{ Pdc = 'dc1.demo.local'; Policy = $null; PdcDown = $null; PdcProblem = $null; Fallback = $null }
+        $script:WriteProgress = @{}
+        $script:Asked = [System.Collections.Generic.List[string]]::new()
+        $script:Down = @()
+        Mock Get-DomainFallback { 'dc2.demo.local' }
+        Mock Remove-ADObject {
+            $script:Asked.Add("$Server $Identity")
+            if ($Server -in $script:Down) { throw "Unable to contact the server ($Server)" }
+        }
+        Mock Get-ADObject {
+            $script:Asked.Add("$Server $SearchBase")
+            if ($Server -in $script:Down) { throw "Unable to contact the server ($Server)" }
+        }
+        $script:Two = @('CN=1', 'CN=2' | ForEach-Object { [pscustomobject]@{ ComputerName = 'ORD-50'; Domain = 'demo.local'; DistinguishedName = $_ } })
+    }
+    AfterEach { $script:WriteProgress = $null }
+
+    It 'is the PDC, for a deletion' {
+        Remove-BitLockerKeyList $script:Two
+        $script:Asked | Should -Be @('dc1.demo.local CN=1', 'dc1.demo.local CN=2')
+        @($script:WriteProgress[0, 1] | ForEach-Object { $_.Problem }) | Should -Be @($null, $null)
+    }
+
+    It 'is the PDC, for the window' {
+        $read = Read-BitLockerRow $script:Two
+        $script:Asked | Should -Be @('dc1.demo.local CN=1', 'dc1.demo.local CN=2')
+        $read.Failed | Should -BeNullOrEmpty
+        $read.Missing | Should -Be @('ORD-50', 'ORD-50')
+    }
+
+    It 'is the one found in its place when the PDC is down, asked only once: <Case>' -ForEach @(
+        @{ Case = 'a deletion'; Run = { Remove-BitLockerKeyList $script:Two } }
+        @{ Case = 'the window'; Run = { Read-BitLockerRow $script:Two } }
+    ) {
+        $script:Down = @('dc1.demo.local')
+        $null = & $Run
+        $script:Asked | Should -Be @('dc1.demo.local CN=1', 'dc2.demo.local CN=1', 'dc2.demo.local CN=2')
+        $script:DomainCache['demo.local'].Fallback | Should -BeExactly 'dc2.demo.local'
+    }
+
+    It 'says why a key was refused, and goes on to the next' {
+        Mock Remove-ADObject { if ($Identity -eq 'CN=1') { throw 'Access is denied' } }
+        Remove-BitLockerKeyList $script:Two
+        $script:WriteProgress[0].Problem | Should -BeExactly 'Access is denied'
+        $script:WriteProgress[1].Problem | Should -BeNullOrEmpty
     }
 }
 

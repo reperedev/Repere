@@ -385,12 +385,13 @@ function Start-BitLockerRemoval($State, $Keys) {
 }
 
 function Remove-BitLockerKeyList($Keys) {
-    # On a search runspace, one at a time.
+    # On a search runspace, one at a time, on the DC Propriétés reads: it counts them again at once, before any other DC
+    # has the deletion.
     $Keys = @($Keys)
     for ($i = 0; $i -lt $Keys.Count; $i++) {
         $key = $Keys[$i]
         $problem = try {
-            Remove-ADObject -Server $key.Domain -Identity $key.DistinguishedName -Confirm:$false -ErrorAction Stop
+            $null = Invoke-UserChange $key.Domain { param($server) Remove-ADObject -Server $server -Identity $key.DistinguishedName -Confirm:$false -ErrorAction Stop }
             $null
         }
         catch { $_.Exception.Message }
@@ -424,9 +425,11 @@ function Complete-BitLockerRemoval($State, $Keys, $Outcome) {
 function Show-BitLockerDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
     # $Detail: the Propriétés it was asked from. A closed window can't own another, and the keys would be lost: over the
     # main one then.
-    Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-BitLockerRow' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Get-BitLockerKey' -Timeout (Get-ReadTimeout @($Computers).Count) `
-        -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
+    $sent = $script:DomainCache.Clone()
+    Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-BitLockerRow' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions (@('Get-BitLockerKey') + (Get-ADWriteFunction)) -Timeout (Get-ReadTimeout @($Computers).Count) `
+        -Variables @{ DomainCache = $sent.Clone() } -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail; Sent = $sent } -OnDone {
         param($context, $read, $problem)
+        if ($read) { Merge-DomainCache $context.Sent $read.Cache }
         if ($problem -or -not $read) {
             $reason = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
             $failed = @($context.Computers | ForEach-Object { (Tr '{0} : clés BitLocker non lues ({1})') -f $_.ComputerName, $reason })
@@ -438,7 +441,9 @@ function Show-BitLockerDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
 }
 
 function Read-BitLockerRow($Computers) {
-    # On a search runspace. Missing: the computers without a key. Failed: a line for each whose keys couldn't be read.
+    # On a search runspace, on the DC keys are deleted on, so that a deleted one isn't listed again. Missing: the
+    # computers without a key. Failed: a line for each whose keys couldn't be read. Cache: for the window's $DomainCache
+    # (Merge-DomainCache).
     $rows = [System.Collections.Generic.List[object]]::new()
     $failed = [System.Collections.Generic.List[string]]::new()
     $missing = [System.Collections.Generic.List[string]]::new()
@@ -446,7 +451,9 @@ function Read-BitLockerRow($Computers) {
     foreach ($computer in $Computers) {
         $computerOrder++
         try {
-            $keys = @(Get-BitLockerKey $computer.DistinguishedName $computer.Domain)
+            $answer = @{ Keys = @() }
+            $null = Invoke-UserChange $computer.Domain { param($server) $answer.Keys = @(Get-BitLockerKey $computer.DistinguishedName $server) }
+            $keys = $answer.Keys
             if (-not $keys.Count) {
                 $missing.Add($computer.ComputerName)
                 continue
@@ -477,7 +484,7 @@ function Read-BitLockerRow($Computers) {
             $failed.Add(((Tr '{0} : clés BitLocker non lues ({1})') -f $computer.ComputerName, $_.Exception.Message))
         }
     }
-    @{ Rows = $rows; Missing = @($missing); Failed = @($failed) }
+    @{ Rows = $rows; Missing = @($missing); Failed = @($failed); Cache = $script:DomainCache }
 }
 
 function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {

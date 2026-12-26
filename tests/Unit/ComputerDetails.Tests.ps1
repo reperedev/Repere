@@ -457,7 +457,7 @@ Describe 'Mot de passe LAPS… and Clés BitLocker… from Propriétés: their w
         Invoke-ComputerDetailAction $script:State $Action
         if ($Closed) { $script:State.Closed = $true }
         $read = if ($Action -eq 'Laps') { @{ Entries = @([pscustomobject]@{ Name = 'ORD-09'; Laps = [pscustomobject]@{ Password = 'x' }; Error = $null; Text = 'ORD-09' }) } }
-                else { @{ Rows = [System.Collections.Generic.List[object]]@([pscustomobject]@{ ComputerName = 'ORD-09' }); Missing = @(); Failed = @() } }
+                else { @{ Rows = [System.Collections.Generic.List[object]]@([pscustomobject]@{ ComputerName = 'ORD-09' }); Missing = @(); Failed = @(); Cache = $null } }
         & $script:Read.OnDone $script:Read.Context $read $null
         # $null: Show-LapsWindow and Show-BitLockerWindow then open over the main window.
         if ($Closed) { $script:Owner | Should -BeNullOrEmpty }
