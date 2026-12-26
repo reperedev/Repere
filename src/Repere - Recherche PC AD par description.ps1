@@ -1126,7 +1126,7 @@ function Show-Dialog {
     # A small window over the main one, which waits for it. With -OkText, OK closes the dialog, then runs -OnOk with
     # -State (plus State.TextBox with -WithTextBox); without it, there's only Fermer. -AltText / -OnAlt and -OtherText /
     # -OnOther are a second and a third way to go on. -Names: the computers concerned, as chips. -Details: a read-only
-    # box, to select and copy. -Content: any element of the caller's. -TypeToConfirm: OK only once that's typed.
+    # box, to select and copy. -Content: any element of the caller's (-Width: the room it needs). -TypeToConfirm: OK only once that's typed.
     # -PickFrom: a list in -Content whose ticks OK acts on, so OK waits for one. For UI Automation, the message reads as
     # one text: heading, names, then message.
     param(
@@ -1148,6 +1148,7 @@ function Show-Dialog {
         [string]$Details,
         [string]$DetailsLabel,
         [System.Windows.UIElement]$Content,
+        [int]$Width,
         [string]$MessageName,
         [switch]$CancelIsDefault,
         [string]$TypeToConfirm,
@@ -1170,7 +1171,7 @@ function Show-Dialog {
     $dialog.Icon = $windowIcon
     $dialog.Owner = if ($Owner) { $Owner } else { $win }
     # So that a 55-character BitLocker recovery password fits on one line.
-    $dialog.Width = if ($Details -or $Content) { 660 } else { 460 }
+    $dialog.Width = if ($Width) { $Width } elseif ($Details -or $Content) { 660 } else { 460 }
     $dialog.SizeToContent = 'Height'
     $dialog.ResizeMode = 'NoResize'
     $dialog.ShowInTaskbar = $false

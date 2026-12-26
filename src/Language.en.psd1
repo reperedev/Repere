@@ -648,6 +648,10 @@
         @('Qui est connecté à ces {0} ordinateurs ?', 'Who is signed in on these {0} computers?'),
         @('{0} n''est un compte d''aucun domaine de la forêt : sans doute un compte local de l''ordinateur.', '{0} isn''t an account of any domain of the forest: probably a local account of the computer.'),
         @('Sessions ouvertes sur {0} des {1} ordinateurs.', 'Sessions open on {0} of the {1} computers.'),
+        @('1 session', '1 session'),
+        @('{0} sessions', '{0} sessions'),
+        @('en attente de sa réponse…', 'waiting for its answer…'),
+        @('Réponses reçues : {0} sur {1}…', 'Answers received: {0} of {1}…'),
         # SettingsWindow.ps1
         @('Apparence', 'Appearance'),
         @('Déplacer vers', 'Move to'),

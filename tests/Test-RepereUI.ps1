@@ -4185,6 +4185,13 @@ function Wait-ReportDialog {
     throw 'No report dialog opened.'
 }
 
+function Wait-SessionDialog {
+    # Utilisateurs connectés, once every computer has answered: it opens before the slow ones do.
+    $dialog = Wait-Dialog 'Utilisateurs connectés'
+    $null = Wait-Until { (Get-DialogText $dialog) -notlike '*en attente de sa réponse*' } 15 250
+    $dialog
+}
+
 function Test-ShadowSession {
     # quser on the fake computers: ORD-01 has accueil at the desk (active) and Jean Bertrand's disconnected session (jebertrand),
     # ORD-04 its kiosk account over Remote Desktop, nobody is logged on ORD-08, ORD-06 refuses the query, and ORD-10
@@ -4269,7 +4276,7 @@ function Test-ShadowSession {
         param($problems)
         Select-ResultRow 'ORD-04'
         Invoke-ResultMenuItem 'Utilisateurs connectés…'
-        $dialog = Wait-Dialog 'Utilisateurs connectés'
+        $dialog = Wait-SessionDialog
         $text = Get-DialogText $dialog
         if ($text -notlike "Qui est connecté à ORD-04 ?`n✔ ORD-04 : kiosque (active, rdp-tcp#0, ouverte le *)") { $problems.Add("the dialog says '$text'") }
         Close-Dialog $dialog 'dialog_cancel'
@@ -4283,7 +4290,7 @@ function Test-ShadowSession {
         Add-ResultRow 'ORD-08'
         Add-ResultRow 'ORD-04'
         Invoke-ResultMenuItem 'Utilisateurs connectés…'
-        $dialog = Wait-Dialog 'Utilisateurs connectés'
+        $dialog = Wait-SessionDialog
         $text = Get-DialogText $dialog
         $expected = "Qui est connecté à ces 4 ordinateurs ?`nSessions ouvertes sur 2 des 4 ordinateurs.`n" +
             "✔ ORD-01 : accueil (active, console, inactive depuis 12 min, ouverte le *) · jebertrand (déconnectée, inactive depuis 1 h 5 min, ouverte le *)`n" +
@@ -4303,7 +4310,7 @@ function Test-ShadowSession {
         Add-ResultRow 'ORD-12'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Invoke-ResultMenuItem 'Utilisateurs connectés…'
-        $dialog = Wait-Dialog 'Utilisateurs connectés'
+        $dialog = Wait-SessionDialog
         $watch.Stop()
         $text = Get-DialogText $dialog
         if ($text -notlike "*✔ ORD-01 : accueil (*`n✖ ORD-12 : pas de réponse après 3 secondes*") { $problems.Add("the dialog says '$text'") }
@@ -4316,7 +4323,7 @@ function Test-ShadowSession {
         Select-ResultRow 'ORD-12'
         Select-ResultRow 'ORD-01'
         Invoke-ResultMenuItem 'Utilisateurs connectés…'
-        $dialog = Wait-Dialog 'Utilisateurs connectés'
+        $dialog = Wait-SessionDialog
         # jebertrand's session is ORD-01's 3rd: Jean Bertrand, of demo.local.
         $link = Get-DialogPart $dialog 'session_user_0_3'
         if (-not $link) { throw "jebertrand isn't a link." }

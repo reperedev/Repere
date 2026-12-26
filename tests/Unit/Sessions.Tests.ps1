@@ -128,3 +128,149 @@ Describe 'Format-SessionAbout: a session in a report line' {
             Should -BeExactly 'Listen, rdp-tcp, ouverte le -'
     }
 }
+
+Describe 'Utilisateurs connectés…: the window''s list' {
+    BeforeAll {
+        # The styles the list's XAML names (StaticResource), as Initialize-Theme gives them to the application.
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        $script:SavedResources = $app.Resources
+        $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources)
+        # The main script's, loaded only with the window.
+        function ConvertTo-Visibility([bool]$Shown) { if ($Shown) { 'Visible' } else { 'Collapsed' } }
+        function Format-ComputerList([string[]]$Lines) { $Lines -join "`n" }
+
+        function New-TestAnswer([int]$Id, [string]$Text, [bool]$TimedOut, [string]$Failure) {
+            [pscustomobject]@{ Id = $Id; Text = $Text; TimedOut = $TimedOut; Failure = $Failure }
+        }
+        function New-TestView([string[]]$Names) {
+            @{
+                Entries = @($Names | ForEach-Object { Get-ConnectedUserEntry ([pscustomobject]@{ ComputerName = $_; Domain = 'demo.local' }) $null })
+                Heading = 'Qui ?'; Message = ''; MessageName = ''; List = New-SessionList; Round = 0; Opened = $true; Closed = $false
+                Answers = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+                Timer   = [System.Windows.Threading.DispatcherTimer]::new()
+            }
+        }
+        function Get-TestText($Element) {
+            foreach ($child in [System.Windows.LogicalTreeHelper]::GetChildren($Element)) {
+                if ($child -is [System.Windows.Controls.TextBlock]) { [System.Windows.Documents.TextRange]::new($child.ContentStart, $child.ContentEnd).Text }
+                elseif ($child -is [System.Windows.DependencyObject]) { Get-TestText $child }
+            }
+        }
+        function Get-TestShown($View) { @($View.List.Rows.Children | ForEach-Object { $row = $_; ($View.Entries | Where-Object { [object]::ReferenceEquals($_.Row, $row) }).Computer.ComputerName }) -join ' ' }
+    }
+    AfterAll { [System.Windows.Application]::Current.Resources = $script:SavedResources }
+
+    It 'Puts each session on its row, under the computer''s name and their count' {
+        $entry = Get-ConnectedUserEntry ([pscustomobject]@{ ComputerName = 'ORD-01'; Domain = 'demo.local' }) (New-TestAnswer 0 ($script:French -join "`n"))
+        (Get-TestText (New-SessionRow $entry 0)) -join ' | ' | Should -BeExactly ('Prendre la main… | ORD-01 | 2 sessions | accueil | Active | console | 12 min | 17/11/2026 07:58 | ' +
+            'jebertrand | Déconnectée |  | 1 h 5 min | 16/11/2026 16:20')
+    }
+
+    It 'Links each user to their Propriétés, from the computer''s domain, and never reads a name as markup' {
+        $entry = Get-ConnectedUserEntry ([pscustomobject]@{ ComputerName = 'PC{{icon:key}}'; Domain = 'demo.local' }) (New-TestAnswer 0 ' {x:Null}<b>  console  3  Actif  12  17/11/2026 07:58')
+        $row = New-SessionRow $entry 2
+        $link = $row.FindName('user0')
+        $link.Tag.Login | Should -BeExactly '{x:Null}<b>'
+        $link.Tag.Domain | Should -BeExactly 'demo.local'
+        $link.Inlines.FirstInline.Text | Should -BeExactly '{x:Null}<b>'
+        [System.Windows.Automation.AutomationProperties]::GetAutomationId($link) | Should -BeExactly 'session_user_2_3'
+        Get-TestText $row | Should -Contain 'PC{{icon:key}}'
+    }
+
+    It 'Offers Prendre la main… only where a session is active' {
+        $entry = Get-ConnectedUserEntry ([pscustomobject]@{ ComputerName = 'ORD-01'; Domain = 'demo.local' }) (New-TestAnswer 0 $script:French[2])
+        (New-SessionRow $entry 0).FindName('shadow') | Should -BeNullOrEmpty
+    }
+
+    It 'Adds the answers as they come: the computers with sessions first, the later ones after those already shown' {
+        $view = New-TestView 'A', 'B', 'C', 'D'
+        $view.Answers.Enqueue((New-TestAnswer 2 ($script:French -join "`n")))
+        Update-ConnectedUserView $view
+        Get-TestShown $view | Should -BeExactly 'C A B D'
+        $view.Message | Should -BeExactly 'Réponses reçues : 1 sur 4…'
+        $first = $view.List.Rows.Children[0]
+
+        $view.Answers.Enqueue((New-TestAnswer 0 ($script:English -join "`n")))
+        $view.Answers.Enqueue((New-TestAnswer 1 '' $true))
+        $view.Answers.Enqueue((New-TestAnswer 3 'Aucun utilisateur pour *'))
+        Update-ConnectedUserView $view
+        Get-TestShown $view | Should -BeExactly 'C A D B'
+        [object]::ReferenceEquals($view.List.Rows.Children[0], $first) | Should -BeTrue
+        $view.Message | Should -BeExactly 'Sessions ouvertes sur 2 des 4 ordinateurs.'
+        $view.MessageName | Should -BeLike "Qui ?`nSessions ouvertes sur 2*`n✔ C : accueil (*`n✔ A : kiosque (*`nD : Personne*`n✖ B : pas de réponse après *"
+    }
+
+    It 'Opens before a computer that doesn''t answer, shows its answer when it comes, and stops the query once closed' {
+        # The query and the window stand in; the dispatcher runs the timer.
+        $script:Query = $null
+        $script:Seen = [System.Collections.Generic.List[string]]::new()
+        function Start-BackgroundAction($Script, $Parameters, $TimeoutSeconds, $OnDone, $State) { $script:Query = @{ Parameters = $Parameters; State = $State } }
+        function Wait-TestDispatcher([scriptblock]$Until) {
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not (& $Until) -and $watch.Elapsed.TotalSeconds -lt 10) {
+                [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
+                Start-Sleep -Milliseconds 20
+            }
+        }
+        function Show-Dialog($Title, $Heading, $Message, $Icon, $Content, $Width, $MessageName) {
+            $script:Seen.Add($Message)
+            $script:Query.Parameters.Answers.Enqueue((New-TestAnswer 1 'Aucun utilisateur pour *'))
+            Wait-TestDispatcher { $script:Query.State.Message -notlike 'Réponses*' }
+            $script:Seen.Add($script:Query.State.Message)
+        }
+        Show-ConnectedUser @('A', 'B' | ForEach-Object { [pscustomobject]@{ ComputerName = $_; HostName = $_; Domain = 'd' } }) ''
+        $script:Query.Parameters.Answers.Enqueue((New-TestAnswer 0 ($script:French -join "`n")))
+        Wait-TestDispatcher { $script:Query.State.Closed }
+        $script:Seen | Should -Be 'Réponses reçues : 1 sur 2…', 'Sessions ouvertes sur 1 des 2 ordinateurs.'
+        $script:Query.Parameters.Control.Stop | Should -BeTrue
+        $script:Query.State.Timer.IsEnabled | Should -BeFalse
+    }
+
+    It 'Gives the failure of a query that couldn''t start' {
+        $entry = Get-ConnectedUserEntry ([pscustomobject]@{ ComputerName = 'A'; Domain = 'd' }) (New-TestAnswer 0 '' $false 'quser introuvable')
+        $entry.Kind | Should -BeExactly 'Failed'
+        $entry.Line | Should -BeExactly '✖ A : quser introuvable'
+    }
+}
+
+Describe 'ConnectedUserScript: quser on several computers' {
+    BeforeAll {
+        # Stands for quser.exe: answers its argument, except for /server:slow, which takes about 5 s.
+        $script:Program = Join-Path $TestDrive 'quser.cmd'
+        Set-Content $script:Program "@echo off`r`nif `"%1`"==`"/server:slow`" ping -n 6 127.0.0.1 >nul`r`necho answer %1"
+        function Start-TestQuery([string[]]$Names, [string]$Program = $script:Program) {
+            $run = @{ Answers = [System.Collections.Concurrent.ConcurrentQueue[object]]::new(); Control = [hashtable]::Synchronized(@{ Stop = $false }); Shell = [powershell]::Create() }
+            $computers = @(for ($i = 0; $i -lt $Names.Count; $i++) { [pscustomobject]@{ Id = $i; HostName = $Names[$i] } })
+            $null = $run.Shell.AddScript($script:ConnectedUserScript).AddParameters(@{ Computers = $computers; Query = ''; FakeModule = ''; Timeout = 2; Answers = $run.Answers; Control = $run.Control; Program = $Program })
+            $run.Handle = $run.Shell.BeginInvoke()
+            $run
+        }
+    }
+
+    It 'Queues each computer''s answer, and gives up only the one that doesn''t answer in time' {
+        $run = Start-TestQuery 'slow', 'pc1', 'pc2'
+        $run.Shell.EndInvoke($run.Handle)
+        $answers = @($run.Answers)
+        $answers | Should -HaveCount 3
+        $answers[-1].Id | Should -Be 0
+        $answers[-1].TimedOut | Should -BeTrue
+        ($answers | Where-Object Id -eq 2).Text | Should -BeExactly 'answer /server:pc2'
+        $run.Shell.Dispose()
+    }
+
+    It 'Stops once the window is closed' {
+        $run = Start-TestQuery 'slow'
+        $run.Control.Stop = $true
+        $run.Handle.AsyncWaitHandle.WaitOne(1900) | Should -BeTrue
+        $run.Answers.Count | Should -Be 0
+        $run.Shell.Dispose()
+    }
+
+    It 'Says why a program couldn''t start' {
+        $run = Start-TestQuery 'pc1' -Program (Join-Path $TestDrive 'absent.exe')
+        $run.Shell.EndInvoke($run.Handle)
+        @($run.Answers)[0].Failure | Should -Not -BeNullOrEmpty
+        $run.Shell.Dispose()
+    }
+}

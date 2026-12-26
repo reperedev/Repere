@@ -33,6 +33,8 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Copy rows is about five times faster** on a large selection.
 
 ### Computers
+- **Signed-in users… shows the sessions as a table**: one row per user, with their state, session, idle time and logon time, easier to read when there are many. Every selected computer is there, instead of the first 15.
+- **Signed-in users… no longer waits for the slowest computer**: the window opens within two seconds and fills in as the answers come. A computer that's switched off no longer delays the others.
 - **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").
 
 ### Users

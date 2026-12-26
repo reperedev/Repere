@@ -31,6 +31,8 @@
 - **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection.
 
 ### Ordinateurs
+- **Utilisateurs connectés… montre les sessions en tableau** : une ligne par utilisateur, avec son état, sa session, son inactivité et sa date d'ouverture, plus facile à lire quand ils sont nombreux. Tous les ordinateurs sélectionnés y sont, au lieu des 15 premiers.
+- **Utilisateurs connectés… n'attend plus l'ordinateur le plus lent** : la fenêtre s'ouvre en deux secondes au plus et se remplit au fil des réponses. Un ordinateur éteint ne retarde plus les autres.
 - **Prendre la main… dit l'état d'une session dans la langue de Repère** : « Active » ou « Déconnectée », au lieu de l'abréviation de Windows (« Déco », « Disc »).
 
 ### Utilisateurs
