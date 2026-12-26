@@ -20,11 +20,11 @@ $script:ComputerDhcpReadPool = $null
 $script:DetailSectionKeys[(Tr 'Réseau (DHCP)')] = 'reseau'
 $script:DetailSectionIcons[(Tr 'Réseau (DHCP)')] = 'server'
 
-function Read-ComputerDetail($Row, [string]$Server) {
+function Read-ComputerDetail($Row, [string]$Server, $Keep) {
     # On a search runspace, on $Server (the PDC, where the window's changes go) or another DC when it doesn't answer
     # (Down says which). Never the LAPS password: -Properties * would return it to whoever may read it, and a domain
-    # that audits those reads would log one nobody asked for. A LAPS attribute the schema doesn't have fails a query
-    # that names it (an ArgumentException): it's asked again without it.
+    # that audits those reads would log one nobody asked for. $Keep: what the window shows, for a change that touches
+    # neither the groups nor the keys: both are kept when the computer, read again, is in the same groups.
     $domain = $Row.Domain
     if (-not $Server) { $Server = $domain }
     $down = $null
@@ -32,14 +32,15 @@ function Read-ComputerDetail($Row, [string]$Server) {
     $properties = 'Description', 'OperatingSystem', 'OperatingSystemVersion', 'whenCreated', 'whenChanged', 'Location', 'ManagedBy', 'LastLogonDate',
         'PasswordLastSet', 'MemberOf', 'PrimaryGroup', 'PrimaryGroupID', 'ProtectedFromAccidentalDeletion'
     $expiries = 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
+    # tokenGroups comes with the rest. A hardened domain can refuse it to whoever reads, which fails the whole query: read
+    # again without it, only the inherited groups are left out, and the refusal is said in their place.
     $readOn = {
         param([string]$From)
-        try { Get-ADComputer -Server $From -Identity $dn -Properties ($properties + $expiries) -ErrorAction Stop }
-        catch [System.ArgumentException] {
-            $known = @(foreach ($expiry in $expiries) {
-                    try { $null = Get-ADComputer -Server $From -Identity $dn -Properties $expiry -ErrorAction Stop; $expiry } catch [System.ArgumentException] { }
-                })
-            Get-ADComputer -Server $From -Identity $dn -Properties ($properties + $known) -ErrorAction Stop
+        try { @{ Computer = Read-LapsComputer $dn $From $domain $expiries ($properties + 'tokenGroups'); Problem = $null } }
+        catch {
+            if ($_.Exception -is [System.ArgumentException] -or (Test-ServerDown $_) -or (Test-UserNotFound $_.Exception)) { throw }
+            $refusal = $_.Exception.Message
+            @{ Computer = Read-LapsComputer $dn $From $domain $expiries $properties; Problem = $refusal }
         }
     }
     $read = try { & $readOn $Server }
@@ -50,22 +51,29 @@ function Read-ComputerDetail($Row, [string]$Server) {
                 $Server = $other
                 & $readOn $Server
             }
-    $computer = $read | Select-Object Name, SamAccountName, DNSHostName, Description, Enabled, OperatingSystem, OperatingSystemVersion, whenCreated,
+    $computer = $read.Computer | Select-Object Name, SamAccountName, DNSHostName, Description, Enabled, OperatingSystem, OperatingSystemVersion, whenCreated,
         whenChanged, Location, ManagedBy, LastLogonDate, PasswordLastSet, MemberOf, PrimaryGroup, PrimaryGroupID, ProtectedFromAccidentalDeletion, DistinguishedName
     # Only the attributes that have a value come back: the others read as none, strict mode or not.
-    $expiry = $read | Select-Object 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
+    $expiry = $read.Computer | Select-Object 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
     $laps = if ($expiry.'msLAPS-PasswordExpirationTime') { @{ Kind = 'Windows LAPS'; Expires = $expiry.'msLAPS-PasswordExpirationTime' } }
             elseif ($expiry.'ms-Mcs-AdmPwdExpirationTime') { @{ Kind = Tr 'LAPS hérité'; Expires = $expiry.'ms-Mcs-AdmPwdExpirationTime' } }
             else { @{ Kind = $null; Expires = $null } }
+    $texts = { param($Values) @($Values | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    $inherited = @{ Sids = @(& $texts ($read.Computer | Select-Object tokenGroups).tokenGroups); Problem = $read.Problem }
+    $detail = @{ Row = $Row; Computer = $computer; Laps = $laps; Server = $Server; Down = $down; Sids = $inherited.Sids }
+    # Not when something shown couldn't be read (a group without a type, the keys): it's tried again.
+    if ($Keep -and -not $inherited.Problem -and -not $Keep.BitLocker.Problem -and -not @($Keep.Groups | Where-Object { -not $_.Type }).Count) {
+        $memberships = { param($Of, $Sids) (@(& $texts $Of.MemberOf | Sort-Object) + "primary:$($Of.PrimaryGroup)" + @(& $texts $Sids | Sort-Object)) -join "`n" }
+        if ((& $memberships $computer $inherited.Sids) -eq (& $memberships $Keep.Computer $Keep.Sids)) {
+            return $detail + @{ BitLocker = $Keep.BitLocker; Groups = @($Keep.Groups) }
+        }
+    }
     $keys = try {
         @{ Count = @(Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $dn -SearchScope OneLevel -ErrorAction Stop).Count; Problem = $null }
     }
     catch { @{ Count = 0; Problem = $_.Exception.Message } }
-    $inherited = Read-TokenGroup { Get-ADComputer -Server $Server -Identity $dn -Properties tokenGroups -ErrorAction Stop }
-    @{
-        Row = $Row; Computer = $computer; Laps = $laps; BitLocker = $keys; Server = $Server; Down = $down
-        Groups = @(Get-ObjectGroup $computer $domain $inherited)
-    }
+    # As read, with its SID, which $computer leaves out.
+    $detail + @{ BitLocker = $keys; Groups = @(Get-ObjectGroup $read.Computer $domain $inherited) }
 }
 
 function Get-ComputerDetailAge($Date, [int]$StaleDays) {
@@ -227,11 +235,12 @@ function Get-ComputerGroupXaml($Detail) {
     Get-DetailCardXaml 'Groupes' $body $action -Count $Detail.Groups.Count -Footer (Tr "Prend effet au prochain redémarrage de l'ordinateur.")
 }
 
-function Update-ComputerDetail($State, $Detail) {
+function Update-ComputerDetail($State, $Detail, [switch]$Short) {
     # Reads the computer again unless $Detail was just read, then rebuilds the cards. The DHCP card has its own read,
     # when the window opens and on Actualiser or F5 (they set Refresh), not for each change made from the window, which
-    # says nothing new of the lease.
+    # says nothing new of the lease. -Short: after a change of one field (Get-ComputerDetailRead).
     if (-not $Detail) {
+        if (-not $Short) { $State.FullRead = $true }
         Start-DetailRead $State
         if (-not $State['DhcpStarted'] -or $State['Refresh']) { Start-ComputerDhcpRead $State }
         $State.Refresh = $false
@@ -342,7 +351,8 @@ function Complete-ComputerDetailChange($State, [string[]]$Lines, [string]$Title,
     $row = $State.Row
     $row.DistinguishedName = [string]$row.Computer.DistinguishedName
     $key = Get-DetailWindowKey 'computer_detail' $row
-    if ($key -ne $State.Key) {
+    $moved = $key -ne $State.Key
+    if ($moved) {
         $script:DetailWindows.Remove($State.Key)
         $State.Key = $key
         $script:DetailWindows[$key] = $State.Window
@@ -350,7 +360,7 @@ function Complete-ComputerDetailChange($State, [string[]]$Lines, [string]$Title,
     # ⚠: perhaps done, its DC didn't answer in time.
     if (@($Lines | Where-Object { $_ -match '^[✖⚠]' }).Count) { Show-ActionReport $Lines $Title -Owner $State.Window -Outcome $Outcome }
     elseif ($Outcome) { $State.NoticeAfterRead = "$($Outcome[0])." }
-    Update-ComputerDetail $State
+    Update-ComputerDetail $State -Short:(-not $moved)
 }
 
 function Invoke-ComputerDetailChange($State, [string]$Title, [string]$Command, [hashtable]$Parameters, [string]$Done) {
@@ -382,7 +392,7 @@ function Complete-ComputerDetailWrite($State, [string]$Title, [string]$Done, $An
     if ($Answer.Unsure) { Show-Dialog -Title $Title -Icon 'warning' -Tone 'warn' -Message ((Tr '⚠ {0} : {1}') -f $name, (Get-WriteUnsureText $Timeout)) -Owner $owner }
     elseif ($Answer.Problem) { Show-Dialog -Title $Title -Message ((Tr '✖ {0} : {1}') -f $name, $Answer.Problem) -Owner $owner }
     elseif (-not $State['Closed']) { $State.NoticeAfterRead = $Done }
-    if (-not $State['Closed']) { Update-ComputerDetail $State }
+    if (-not $State['Closed']) { Update-ComputerDetail $State -Short }
 }
 
 function Show-ComputerLocationDialog($State) {
@@ -915,9 +925,15 @@ function Get-ComputerDetailText($State) {
 }
 
 function Get-ComputerDetailRead($State) {
-    # Argument 1 is the server, looked up on the read's runspace when it isn't known yet.
-    @{ Command = 'Read-ComputerDetail'; Arguments = @($State.Row, $null); Domain = $State.Row.Domain; At = 1
-       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Test-ServerDown', 'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown' }
+    # Argument 1 is the server, looked up on the read's runspace when it isn't known yet. A full reading asked for
+    # (FullRead), even while another one ran, is never replaced by a short one: what's shown is marked as old, so it isn't
+    # kept until a full reading has replaced it, should this one fail.
+    $shown = $State.Detail
+    if ($shown -and $State['FullRead']) { $shown.Old = $true }
+    $State.FullRead = $false
+    $keep = if ($shown -and -not $shown['Old']) { $shown }
+    @{ Command = 'Read-ComputerDetail'; Arguments = @($State.Row, $null, $keep); Domain = $State.Row.Domain; At = 1
+       Functions = 'Read-LapsComputer', 'Test-UserNotFound', 'Get-ObjectGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Test-ServerDown', 'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown' }
 }
 
 function Show-ComputerDetail($Computer, $Owner, $Icon) {

@@ -2259,7 +2259,7 @@ function Get-DetailReadVariable {
     @{
         domainList = $script:domainList; GroupTypes = $script:GroupTypes; GroupScopes = $script:GroupScopes; MemberKinds = $script:MemberKinds
         MemberListMax = $script:MemberListMax; MemberForeignMax = $script:MemberForeignMax; GlobalCatalog = $script:GlobalCatalog
-        DomainSidMap = $script:DomainSidMap; DomainDown = $script:DomainDown
+        DomainSidMap = $script:DomainSidMap; DomainDown = $script:DomainDown; LapsMissing = $script:LapsMissing
     }
 }
 
