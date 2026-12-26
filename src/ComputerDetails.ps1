@@ -20,11 +20,12 @@ $script:ComputerDhcpReadPool = $null
 $script:DetailSectionKeys[(Tr 'Réseau (DHCP)')] = 'reseau'
 $script:DetailSectionIcons[(Tr 'Réseau (DHCP)')] = 'server'
 
-function Read-ComputerDetail($Row, [string]$Server) {
+function Read-ComputerDetail($Row, [string]$Server, $Keep) {
     # On a search runspace, on $Server (the PDC, where the window's changes go) or another DC when it doesn't answer
     # (Down says which). Never the LAPS password: -Properties * would return it to whoever may read it, and a domain
-    # that audits those reads would log one nobody asked for. A LAPS attribute the schema doesn't have fails a query
-    # that names it (an ArgumentException): it's asked again without it.
+    # that audits those reads would log one nobody asked for. $Keep: what the window shows, for a change that doesn't
+    # touch the groups: they're kept when the computer, read again, has the same MemberOf, primary group and tokenGroups.
+    # None of those has another domain's domain local groups: one it was added to elsewhere waits for a full reading (F5).
     $domain = $Row.Domain
     if (-not $Server) { $Server = $domain }
     $down = $null
@@ -32,14 +33,16 @@ function Read-ComputerDetail($Row, [string]$Server) {
     $properties = 'Description', 'OperatingSystem', 'OperatingSystemVersion', 'whenCreated', 'whenChanged', 'Location', 'ManagedBy', 'LastLogonDate',
         'PasswordLastSet', 'MemberOf', 'PrimaryGroup', 'PrimaryGroupID', 'ProtectedFromAccidentalDeletion'
     $expiries = 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
+    # tokenGroups comes with the rest. A hardened domain can refuse it to whoever reads, which fails the whole query: read
+    # again without it, only the inherited groups are left out, and the refusal is said in their place. Not after a
+    # timeout: a slow DC isn't asked twice.
     $readOn = {
         param([string]$From)
-        try { Get-ADComputer -Server $From -Identity $dn -Properties ($properties + $expiries) -ErrorAction Stop }
-        catch [System.ArgumentException] {
-            $known = @(foreach ($expiry in $expiries) {
-                    try { $null = Get-ADComputer -Server $From -Identity $dn -Properties $expiry -ErrorAction Stop; $expiry } catch [System.ArgumentException] { }
-                })
-            Get-ADComputer -Server $From -Identity $dn -Properties ($properties + $known) -ErrorAction Stop
+        try { @{ Computer = Read-LapsComputer $dn $From $domain $expiries ($properties + 'tokenGroups'); Problem = $null } }
+        catch {
+            if ($_.Exception -is [System.ArgumentException] -or $_.Exception -is [System.TimeoutException] -or (Test-ServerDown $_) -or (Test-UserNotFound $_.Exception)) { throw }
+            $refusal = $_.Exception.Message
+            @{ Computer = Read-LapsComputer $dn $From $domain $expiries $properties; Problem = $refusal }
         }
     }
     $read = try { & $readOn $Server }
@@ -50,22 +53,30 @@ function Read-ComputerDetail($Row, [string]$Server) {
                 $Server = $other
                 & $readOn $Server
             }
-    $computer = $read | Select-Object Name, SamAccountName, DNSHostName, Description, Enabled, OperatingSystem, OperatingSystemVersion, whenCreated,
+    $computer = $read.Computer | Select-Object Name, SamAccountName, DNSHostName, Description, Enabled, OperatingSystem, OperatingSystemVersion, whenCreated,
         whenChanged, Location, ManagedBy, LastLogonDate, PasswordLastSet, MemberOf, PrimaryGroup, PrimaryGroupID, ProtectedFromAccidentalDeletion, DistinguishedName
     # Only the attributes that have a value come back: the others read as none, strict mode or not.
-    $expiry = $read | Select-Object 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
+    $expiry = $read.Computer | Select-Object 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
     $laps = if ($expiry.'msLAPS-PasswordExpirationTime') { @{ Kind = 'Windows LAPS'; Expires = $expiry.'msLAPS-PasswordExpirationTime' } }
             elseif ($expiry.'ms-Mcs-AdmPwdExpirationTime') { @{ Kind = Tr 'LAPS hérité'; Expires = $expiry.'ms-Mcs-AdmPwdExpirationTime' } }
             else { @{ Kind = $null; Expires = $null } }
+    $texts = { param($Values) @($Values | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    $inherited = @{ Sids = @(& $texts ($read.Computer | Select-Object tokenGroups).tokenGroups); Problem = $read.Problem }
+    # Counted at each reading: keys are deleted from the window, and Windows saves new ones, without a change of the computer.
     $keys = try {
         @{ Count = @(Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $dn -SearchScope OneLevel -ErrorAction Stop).Count; Problem = $null }
     }
     catch { @{ Count = 0; Problem = $_.Exception.Message } }
-    $inherited = Read-TokenGroup { Get-ADComputer -Server $Server -Identity $dn -Properties tokenGroups -ErrorAction Stop }
-    @{
-        Row = $Row; Computer = $computer; Laps = $laps; BitLocker = $keys; Server = $Server; Down = $down
-        Groups = @(Get-ObjectGroup $computer $domain $inherited)
+    $detail = @{ Row = $Row; Computer = $computer; Laps = $laps; BitLocker = $keys; Server = $Server; Down = $down; Sids = $inherited.Sids }
+    # Not when a group shown couldn't be read (it has no type): it's tried again.
+    if ($Keep -and -not $inherited.Problem -and -not @($Keep.Groups | Where-Object { -not $_.Type }).Count) {
+        $memberships = { param($Of, $Sids) (@(& $texts $Of.MemberOf | Sort-Object) + "primary:$($Of.PrimaryGroup)" + @(& $texts $Sids | Sort-Object)) -join "`n" }
+        if ((& $memberships $computer $inherited.Sids) -eq (& $memberships $Keep.Computer $Keep.Sids)) {
+            return $detail + @{ Groups = @($Keep.Groups) }
+        }
     }
+    # As read, with its SID, which $computer leaves out.
+    $detail + @{ Groups = @(Get-ObjectGroup $read.Computer $domain $inherited) }
 }
 
 function Get-ComputerDetailAge($Date, [int]$StaleDays) {
@@ -155,8 +166,7 @@ function Get-ComputerDetailChipXaml($Detail) {
     ConvertTo-DetailChipXaml $chips
 }
 
-function Get-ComputerDetailXaml($Detail, $Dhcp = $null) {
-    $sections = Get-ComputerDetailSection $Detail
+function Get-ComputerDetailXaml($Detail, $Dhcp = $null, $Sections = (Get-ComputerDetailSection $Detail)) {
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add($script:DetailPanelXaml.Replace('user_detail_', 'computer_detail_'))
     $toggle = if ($Detail.Computer.Enabled) {
@@ -203,17 +213,7 @@ function Get-ComputerDetailXaml($Detail, $Dhcp = $null) {
 }
 
 function Get-ComputerGroupXaml($Detail) {
-    # Only a direct group that was read has a box to tick: a row that says why groups couldn't be read has no type.
-    $items = foreach ($group in $Detail.Groups) {
-        $kind = @($group.Type, $group.Scope, $(if ($group.Domain -ne $Detail.Row.Domain) { $group.Domain })) | Where-Object { $_ }
-        $membership = Tr $group.Membership
-        @{
-            Name = $group.Name; Badge = $membership; Automation = "$($group.Name) | $membership"; Target = if ($group.Type) { $group }
-            CanPick = $group.Membership -eq 'Directe' -and [bool]$group.Type
-            Detail = (@($kind -join ', ') + @($group.Description | Where-Object { $_ })) -join ' · '
-            Tone = switch ($group.Membership) { 'Directe' { 'accent' } 'Principale' { 'neutral' } default { 'outline' } }
-        }
-    }
+    $items = Get-DetailGroupItem $Detail.Groups $Detail.Row.Domain
     $body = if ($Detail.Groups.Count) { Get-DetailListXaml @($items) 'computer_group' (Tr 'À retirer') -FilterTip (Tr 'Filtrer les groupes') -NoMatch (Tr 'Aucun groupe.') }
             else { '<TextBlock Style="{StaticResource Txt.Muted}" Margin="14,0,14,8" Text="Membre d''aucun groupe."/>' }
     $action = @'
@@ -227,11 +227,57 @@ function Get-ComputerGroupXaml($Detail) {
     Get-DetailCardXaml 'Groupes' $body $action -Count $Detail.Groups.Count -Footer (Tr "Prend effet au prochain redémarrage de l'ordinateur.")
 }
 
-function Update-ComputerDetail($State, $Detail) {
-    # Reads the computer again unless $Detail was just read, then rebuilds the cards. The DHCP card has its own read, which
-    # only its button starts (Lire le bail). Once it was read, Actualiser and F5 (they set Refresh) read it again; a change
-    # made from the window doesn't, as it says nothing new of the lease.
+function Get-ComputerDetailShown($Detail, $Sections, [string]$Chips) {
+    # Everything the chips and the cards are made of but Réseau (DHCP), as a list of texts: the same list, the same
+    # cards. A list, not one text: any separator can be in AD's text. Each row and each group gives as many texts, so
+    # one can't pass for another. The day: « il y a 3 jours » is another text tomorrow.
+    # Written out rather than added to a list: a method call for each would take longer than all the rest.
+    [string[]]$shown = @(
+        [string](Get-Date).ToString('yyyyMMdd')
+        $Chips
+        [string]$Detail.Row.Domain
+        [string][bool]$Detail.Computer.Enabled
+        [string][bool]$Detail.Computer.ProtectedFromAccidentalDeletion
+        [string]$Detail.Laps.Kind
+        [string]$Detail.BitLocker.Count
+        [string]$Detail.BitLocker.Problem
+        foreach ($title in $Sections.Keys) {
+            [string]$title
+            [string]@($Sections[$title]).Count
+            foreach ($entry in $Sections[$title]) { for ($i = 0; $i -lt 5; $i++) { if ($i -lt $entry.Count) { [string]$entry[$i] } else { '' } } }
+        }
+        foreach ($group in $Detail.Groups) {
+            [string]$group.Name
+            [string]$group.Type
+            [string]$group.Scope
+            [string]$group.Membership
+            [string]$group.Domain
+            [string]$group.Description
+            [string]$group.DistinguishedName
+        }
+    )
+    , $shown
+}
+
+function Test-ComputerDetailShown($State, $Shown, [bool]$HasDhcp) {
+    # $true when the window's cards already show $Shown (Get-ComputerDetailShown), and have the Réseau (DHCP) card or
+    # not, as they should. Not when they were replaced by a message (Start-DetailRead).
+    $before = $State['Shown']
+    if (-not $before -or -not [object]::ReferenceEquals($before.Body, $State.Body.Content)) { return $false }
+    if ($HasDhcp -ne ($null -ne $before.Body.FindName('computer_detail_dhcp_card'))) { return $false }
+    [System.Linq.Enumerable]::SequenceEqual([string[]]$before.Values, [string[]]$Shown)
+}
+
+# One for every box (UserDetails.ps1, $DetailOpenHandler).
+$script:ComputerGroupPickHandler = [System.Windows.RoutedEventHandler]{ param($box) Update-ComputerGroupPick ([System.Windows.Window]::GetWindow($box).Tag) }
+
+function Update-ComputerDetail($State, $Detail, [switch]$Short) {
+    # Reads the computer again unless $Detail was just read, then rebuilds the cards, unless what they show is the same:
+    # what's ticked, the focus and the scroll then stay. The DHCP card has its own read, which only its button starts
+    # (Lire le bail). Once it was read, Actualiser and F5 (they set Refresh) read it again; a change made from the window
+    # doesn't, as it says nothing new of the lease. -Short: after a change of one field (Get-ComputerDetailRead).
     if (-not $Detail) {
+        if (-not $Short) { $State.FullRead = $true }
         Start-DetailRead $State
         if (-not $State['DhcpStarted']) { Set-ComputerDhcpIdle $State }
         elseif ($State['Refresh']) { Start-ComputerDhcpRead $State }
@@ -248,10 +294,15 @@ function Update-ComputerDetail($State, $Detail) {
     $State.Subtitle.Text = (@([string]$computer.Description, $row.Domain, (Get-OUPath $row.DistinguishedName)) | Where-Object { $_ }) -join ' · '
     $State.Initials.Visibility = 'Collapsed'
     $State.Glyph.Visibility = 'Visible'
-    $State.Chips.Content = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDetailChipXaml $Detail))
-    # As its read stands: the body is rebuilt for each AD read, the card's own read only fills it in place.
+    $sections = Get-ComputerDetailSection $Detail
+    $chips = Get-ComputerDetailChipXaml $Detail
     $dhcpCard = Get-ComputerDhcpCardOf $State
-    $body = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDetailXaml $Detail $dhcpCard))
+    $shown = Get-ComputerDetailShown $Detail $sections $chips
+    # The boxes and the buttons keep the groups read before, which have the same values.
+    if (Test-ComputerDetailShown $State $shown ([bool]$dhcpCard)) { return }
+    $State.Chips.Content = [System.Windows.Markup.XamlReader]::Parse($chips)
+    # The DHCP card as its read stands: the card's own read only fills it in place.
+    $body = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDetailXaml $Detail $dhcpCard $sections))
     $State.Body.Content = $body
     $body.FindName('computer_detail_toggle').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'Toggle' })
     $body.FindName('computer_detail_edit').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'Description' })
@@ -275,25 +326,38 @@ function Update-ComputerDetail($State, $Detail) {
         if (-not $pick) { continue }
         $pick.Tag = $Detail.Groups[$i]
         $State.Picks.Add($pick)
-        $pick.Add_Checked({ param($box) Update-ComputerGroupPick ([System.Windows.Window]::GetWindow($box).Tag) })
-        $pick.Add_Unchecked({ param($box) Update-ComputerGroupPick ([System.Windows.Window]::GetWindow($box).Tag) })
+        $pick.Add_Checked($script:ComputerGroupPickHandler)
+        $pick.Add_Unchecked($script:ComputerGroupPickHandler)
     }
     Register-DetailOpen $body 'computer_group' $Detail.Groups
     Register-DetailFilter $body 'computer_group' $State
     Register-DetailSection $body
-    $sections = Get-ComputerDetailSection $Detail
     Register-DetailCopy $body $sections @('dns') 'computer_detail'
     foreach ($entry in @($sections.Values | ForEach-Object { $_ })) {
         if ($entry.Count -gt 4 -and $entry[4]) { $body.FindName("computer_detail_$($entry[2])").ToolTip = [string]$entry[4] }
+    }
+    # Last: cards whose making failed halfway are made again by the next read.
+    $State.Shown = @{ Body = $body; Values = $shown }
+}
+
+function Update-OpenComputerDetail([string]$Domain, [string[]]$DistinguishedNames) {
+    # Their Propriétés, when open: BitLocker keys were deleted from a window of their own.
+    foreach ($dn in $DistinguishedNames | Select-Object -Unique) {
+        $open = $script:DetailWindows[(Get-DetailWindowKey 'computer_detail' @{ Domain = $Domain; DistinguishedName = $dn })]
+        if ($open) { Update-ComputerDetail $open.Tag -Short }
     }
 }
 
 function Get-ComputerDetailTarget($State) {
     # The page's own row while its grid lists that computer (so it changes too), else the window's copy.
     $dn = [string]$State.Row.DistinguishedName
-    $rows = if (Test-Path variable:script:results) { @($script:results.Rows) } else { @() }
-    $shown = $rows | Where-Object { [string]::Equals([string]$_.DistinguishedName, $dn, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
-    if ($shown) { $State.Row.Computer = $shown }
+    # The grid can have thousands of rows: no pipeline, and -eq first, as a method call for each row takes ten times as
+    # long.
+    if (Test-Path variable:script:results) {
+        foreach ($shown in $script:results.Rows) {
+            if ($shown.DistinguishedName -eq $dn -and [string]::Equals([string]$shown.DistinguishedName, $dn, [System.StringComparison]::OrdinalIgnoreCase)) { $State.Row.Computer = $shown; break }
+        }
+    }
     $State.Row.Computer
 }
 
@@ -344,7 +408,8 @@ function Complete-ComputerDetailChange($State, [string[]]$Lines, [string]$Title,
     $row = $State.Row
     $row.DistinguishedName = [string]$row.Computer.DistinguishedName
     $key = Get-DetailWindowKey 'computer_detail' $row
-    if ($key -ne $State.Key) {
+    $moved = $key -ne $State.Key
+    if ($moved) {
         $script:DetailWindows.Remove($State.Key)
         $State.Key = $key
         $script:DetailWindows[$key] = $State.Window
@@ -352,7 +417,7 @@ function Complete-ComputerDetailChange($State, [string[]]$Lines, [string]$Title,
     # ⚠: perhaps done, its DC didn't answer in time.
     if (@($Lines | Where-Object { $_ -match '^[✖⚠]' }).Count) { Show-ActionReport $Lines $Title -Owner $State.Window -Outcome $Outcome }
     elseif ($Outcome) { $State.NoticeAfterRead = "$($Outcome[0])." }
-    Update-ComputerDetail $State
+    Update-ComputerDetail $State -Short:(-not $moved)
 }
 
 function Invoke-ComputerDetailChange($State, [string]$Title, [string]$Command, [hashtable]$Parameters, [string]$Done) {
@@ -384,7 +449,7 @@ function Complete-ComputerDetailWrite($State, [string]$Title, [string]$Done, $An
     if ($Answer.Unsure) { Show-Dialog -Title $Title -Icon 'warning' -Tone 'warn' -Message ((Tr '⚠ {0} : {1}') -f $name, (Get-WriteUnsureText $Timeout)) -Owner $owner }
     elseif ($Answer.Problem) { Show-Dialog -Title $Title -Message ((Tr '✖ {0} : {1}') -f $name, $Answer.Problem) -Owner $owner }
     elseif (-not $State['Closed']) { $State.NoticeAfterRead = $Done }
-    if (-not $State['Closed']) { Update-ComputerDetail $State }
+    if (-not $State['Closed']) { Update-ComputerDetail $State -Short }
 }
 
 function Show-ComputerLocationDialog($State) {
@@ -954,9 +1019,15 @@ function Get-ComputerDetailText($State) {
 }
 
 function Get-ComputerDetailRead($State) {
-    # Argument 1 is the server, looked up on the read's runspace when it isn't known yet.
-    @{ Command = 'Read-ComputerDetail'; Arguments = @($State.Row, $null); Domain = $State.Row.Domain; At = 1
-       Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Test-ServerDown', 'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown' }
+    # Argument 1 is the server, looked up on the read's runspace when it isn't known yet. A full reading asked for
+    # (FullRead), even while another one ran, is never replaced by a short one: what's shown is marked as old, so it isn't
+    # kept until a full reading has replaced it, should this one fail.
+    $shown = $State.Detail
+    if ($shown -and $State['FullRead']) { $shown.Old = $true }
+    $State.FullRead = $false
+    $keep = if ($shown -and -not $shown['Old']) { $shown }
+    @{ Command = 'Read-ComputerDetail'; Arguments = @($State.Row, $null, $keep); Domain = $State.Row.Domain; At = 1
+       Functions = 'Read-LapsComputer', 'Test-UserNotFound', 'Get-ObjectGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Test-ServerDown', 'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown' }
 }
 
 function Show-ComputerDetail($Computer, $Owner, $Icon) {

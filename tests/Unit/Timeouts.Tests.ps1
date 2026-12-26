@@ -994,6 +994,8 @@ Describe 'A report line for a change that may have been made' {
     }
 
     It 'Keeps a BitLocker key perhaps deleted listed, and drops those deleted' {
+        $actions = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        . ([scriptblock]::Create($actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-ParentDN' }, $true).Extent.Text))
         function Update-BitLockerBody {}
         $keys = @(
             [pscustomobject]@{ ComputerName = 'ORD-01'; KeyId = 'AAAA-1'; Domain = 'demo.local'; DistinguishedName = 'CN=k1' }

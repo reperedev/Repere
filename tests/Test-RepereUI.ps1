@@ -7077,7 +7077,7 @@ function Test-GroupPage {
         Close-UserDetail $details
     }
 
-    Invoke-Check 'Groupes: a group in Membre de opens in its own window, one already open comes to the front, the window it was opened from reads itself again when it closes, and a user among the members opens too' {
+    Invoke-Check 'Groupes: a group in Membre de opens in its own window, one already open comes to the front, the window it was opened from is not read again when it closes with nothing changed, and a user among the members opens too' {
         param($problems)
         $details = Open-GroupDetail 'Nom contient' 'accueil' 'GG-Accueil'
         $queriesBefore = @(Get-LoggedQuery).Count
@@ -7093,12 +7093,13 @@ function Test-GroupPage {
         $count = @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Propriétés de GG-Accueil' }).Count
         if ($count -ne 1) { $problems.Add("GG-Accueil opened again: $count windows") }
         Close-OwnedWindow $parent
-        # Whose members were read, and where, in order: the window opening, then the one it was opened from once it
-        # closed. Each in its own domain, on its PDC, where its changes go (#256; a domain local group's members of other
-        # domains come from its member list).
+        Start-Sleep -Milliseconds 600
+        # Whose members were read, and where: only the window opening, as nothing was changed in it (UserDetails.ps1,
+        # Set-DetailChanged). In its own domain, on its PDC, where its changes go (#256; a domain local group's members of
+        # other domains come from its member list).
         $read = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -eq 'Get-ADObject' -and $_.LDAPFilter -match '^\(&\(memberOf=CN=([^,]+),' } |
             ForEach-Object { "$($Matches[1]) on $($_.Server)" }) -join ', '
-        if ($read -ne 'DL-Partage-Accueil on dc1.demo.local, GG-Accueil on dc1.demo.local') { $problems.Add("members read for: $read") }
+        if ($read -ne 'DL-Partage-Accueil on dc1.demo.local') { $problems.Add("members read for: $read") }
         if (@(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -eq 'Get-ADGroup' -and $_.Properties -match 'tokenGroups' }).Count) { $problems.Add("a group's tokenGroups was read") }
 
         # A user among the members opens in the user's Propriétés, though the Utilisateurs page was never shown.

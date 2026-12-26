@@ -129,6 +129,7 @@ Describe 'Get-LapsPassword without Get-LapsADPassword (an older Windows)' {
 
 Describe 'Get-LapsPassword asks only for the LAPS attributes' {
     BeforeAll { $script:hasLapsCommand = $false }
+    BeforeEach { $script:LapsMissing.Clear() }
     AfterAll { $script:hasLapsCommand = $true }
 
     It 'Never asks for every attribute' {
@@ -146,6 +147,24 @@ Describe 'Get-LapsPassword asks only for the LAPS attributes' {
         $laps = Get-LapsPassword 'CN=ORD-01,OU=Postes,DC=demo,DC=local' 'demo.local'
         $laps.Kind | Should -BeExactly 'Windows LAPS'
         $laps.Expires | Should -BeLike 'expire le *'
+        # All three, each alone, then the one there is. The next computer of the domain: that one at once.
+        Should -Invoke Get-ADComputer -Times 5 -Exactly
+        (Get-LapsPassword 'CN=ORD-02,OU=Postes,DC=demo,DC=local' 'demo.local').Kind | Should -BeExactly 'Windows LAPS'
+        Should -Invoke Get-ADComputer -Times 6 -Exactly
+        # Another domain's schema isn't known.
+        $null = Get-LapsPassword 'CN=ORD-01,OU=Postes,DC=nord,DC=demo,DC=local' 'nord.demo.local'
+        Should -Invoke Get-ADComputer -Times 11 -Exactly
+    }
+
+    It 'Still reads the password of a domain whose Propriétés found Windows LAPS missing' {
+        Mock Get-ADComputer {
+            if ("$Properties" -like '*msLAPS-*') { throw [System.ArgumentException]::new('One or more properties are invalid.') }
+            [pscustomobject]@{ Name = 'ORD-04'; 'ms-Mcs-AdmPwd' = 'secret'; 'ms-Mcs-AdmPwdExpirationTime' = (Get-Date).AddDays(3).ToFileTime() }
+        }
+        $null = Read-LapsComputer 'CN=ORD-04,DC=demo,DC=local' 'dc1.demo.local' 'demo.local' @('msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime') @('Description')
+        Should -Invoke Get-ADComputer -Times 4 -Exactly
+        (Get-LapsPassword 'CN=ORD-04,DC=demo,DC=local' 'demo.local').Password | Should -BeExactly 'secret'
+        Should -Invoke Get-ADComputer -Times 5 -Exactly
     }
 
     It 'Says no LAPS when the schema has none of them, and still fails on any other error' {
@@ -153,6 +172,16 @@ Describe 'Get-LapsPassword asks only for the LAPS attributes' {
         (Get-LapsPassword 'CN=ORD-01,OU=Postes,DC=demo,DC=local' 'demo.local').Kind | Should -BeNullOrEmpty
         Mock Get-ADComputer { throw 'Access is denied' }
         { Get-LapsPassword 'CN=ORD-01,OU=Postes,DC=demo,DC=local' 'demo.local' } | Should -Throw 'Access is denied'
+    }
+}
+
+Describe 'Mot de passe LAPS… sends its runspace what it calls' {
+    It 'Read-LapsComputer, and what is known of the schemas' {
+        function ConvertTo-ReadComputer($Computers) { $Computers }
+        Mock Start-WindowRead { $script:Sent = @{ Functions = $Functions; Variables = $Variables } }
+        Show-LapsDialog @([pscustomobject]@{ DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }) $null $null
+        $script:Sent.Functions | Should -Contain 'Read-LapsComputer'
+        [object]::ReferenceEquals($script:Sent.Variables.LapsMissing, $script:LapsMissing) | Should -BeTrue
     }
 }
 

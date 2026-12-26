@@ -37,6 +37,38 @@ $script:LapsDialogXaml = @'
 </DockPanel>
 '@
 
+# The LAPS attributes a domain's schema doesn't have, as « domain|attribute »: until when they aren't asked for again
+# (UTC), an hour, in case the schema is extended meanwhile. Synchronized: shared with the reads' runspaces.
+$script:LapsMissing = [hashtable]::Synchronized(@{})
+
+function Read-LapsComputer([string]$Identity, [string]$Server, [string]$Domain, [string[]]$Names, [string[]]$Properties = @()) {
+    # A computer with $Properties and, of the LAPS attributes $Names, those $Domain's schema has. One it doesn't have (that
+    # LAPS never installed) fails the whole query (an ArgumentException): each is then tried alone, the computer is read
+    # again without it, and the next reads don't ask for it. Only what $Names gives is ever asked for: the attribute that
+    # holds the password is for Mot de passe LAPS… alone to name.
+    $readWith = {
+        param([string[]]$Wanted)
+        if (-not $Wanted) { $Wanted = 'Name' }
+        Get-ADComputer -Server $Server -Identity $Identity -Properties $Wanted -ErrorAction Stop
+    }
+    $asked = @($Names | Where-Object { -not ($script:LapsMissing["$Domain|$_"] -gt [datetime]::UtcNow) })
+    try { return & $readWith ($Properties + $asked) }
+    catch [System.ArgumentException] { if (-not $asked.Count) { throw } }
+    # Asked for alone, it's the one.
+    $known = @(if ($asked.Count -gt 1) {
+        foreach ($name in $asked) { try { $null = & $readWith $name; $name } catch [System.ArgumentException] { } }
+    })
+    $missing = @($asked | Where-Object { $known -notcontains $_ })
+    # Kept before the last read: refused for another reason, it's asked again at once by who called.
+    foreach ($name in $missing) { $script:LapsMissing["$Domain|$name"] = [datetime]::UtcNow.AddHours(1) }
+    try { & $readWith ($Properties + $known) }
+    catch [System.ArgumentException] {
+        # It wasn't them.
+        foreach ($name in $missing) { $script:LapsMissing.Remove("$Domain|$name") }
+        throw
+    }
+}
+
 function Format-LapsDate($Date) {
     # $null without one. AD keeps it as a FILETIME, Get-LapsADPassword gives a date.
     if ($null -eq $Date -or "$Date" -eq '' -or "$Date" -eq '0') { return }
@@ -167,7 +199,7 @@ function Show-LapsDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
     # $Detail: the Propriétés it was asked from. A closed window can't own another, and the password would be lost: over
     # the main one then.
     Start-WindowRead -Kind 'Laps' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Get-LapsEntryList' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) `
-        -Functions 'Get-LapsEntry', 'Get-LapsPassword', 'Format-LapsDate' -Variables @{ hasLapsCommand = $hasLapsCommand } -Timeout (Get-ReadTimeout @($Computers).Count) `
+        -Functions 'Get-LapsEntry', 'Get-LapsPassword', 'Read-LapsComputer', 'Format-LapsDate' -Variables @{ hasLapsCommand = $hasLapsCommand; LapsMissing = $script:LapsMissing } -Timeout (Get-ReadTimeout @($Computers).Count) `
         -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
         param($context, $read, $problem)
         $owner = if ($context.Detail) { Get-DetailOwner $context.Detail } else { $context.Owner }

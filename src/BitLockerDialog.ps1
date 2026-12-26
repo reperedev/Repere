@@ -416,6 +416,9 @@ function Complete-BitLockerRemoval($State, $Keys, $Outcome) {
     $open = $State.Window.IsVisible
     if ($open) { Update-BitLockerBody $State }
     Show-ActionReport @($report) (Tr 'Supprimer des clés BitLocker') -Owner $(if ($open) { $State.Window }) -Many (Tr '✔ {0} clés') -Outcome (Tr 'Clé supprimée'), (Tr 'Clés supprimées')
+    # Deleted, or perhaps: their computers' Propriétés count them again.
+    $gone = for ($i = 0; $i -lt $Keys.Count; $i++) { if (-not (Get-WriteAnswer $Outcome $i).Problem) { $Keys[$i] } }
+    foreach ($group in $gone | Group-Object Domain) { Update-OpenComputerDetail $group.Name @($group.Group | ForEach-Object { Get-ParentDN $_.DistinguishedName }) }
 }
 
 function Show-BitLockerDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {

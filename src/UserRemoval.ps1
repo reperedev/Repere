@@ -460,7 +460,7 @@ function Complete-UserRemoval($Write, $Outcome) {
     Remove-UserPageRow $removed
     foreach ($row in $removed) {
         $open = $script:DetailWindows[(Get-DetailWindowKey 'user_detail' $row)]
-        if ($open) { $open.Close() }
+        if ($open) { Set-DetailChanged $open; $open.Close() }
     }
     Hide-ActionNotice -Owner $Write.Notice
     Show-ActionReport @($report) $Write.Title -Owner (Get-UserRemovalOwner $Write.Detail $Write.Owner) -Many (Tr '✔ {0} utilisateurs') -Outcome (Tr 'Supprimé de l''AD'), (Tr 'Supprimés de l''AD')

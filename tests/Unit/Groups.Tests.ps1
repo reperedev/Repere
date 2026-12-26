@@ -298,14 +298,14 @@ Describe 'Get-ObjectGroup' {
         Clear-FakeADLog
         $null = Get-ObjectGroup $computer 'demo.local'
         $queries = Get-LoggedQuery 'Get-ADGroup'
-        # The 3 direct groups at once, the primary one, the groups of nord.demo.local that list it, the 2 inherited
-        # ones, each in its domain, and the groups of nord.demo.local that hold one of its groups (AGDLP).
-        $queries.Count | Should -Be 6
-        @($queries | Where-Object Identity).Identity | Should -BeExactly 'CN=Ordinateurs du domaine,CN=Users,DC=demo,DC=local'
+        # Its groups of demo.local at once, direct, primary and inherited; the groups of nord.demo.local that list it, the
+        # inherited one there, and the groups of nord.demo.local that hold one of its groups (AGDLP).
+        $queries.Count | Should -Be 4
+        @($queries | Where-Object Identity) | Should -HaveCount 0
         @($queries | Where-Object LDAPFilter -like '(|(distinguishedName=*').Server | Should -BeExactly 'demo.local'
         @($queries | Where-Object LDAPFilter -like '(member=*').Server | Should -BeExactly 'nord.demo.local'
         @($queries | Where-Object LDAPFilter -like '(|(member=*').Server | Should -BeExactly 'nord.demo.local'
-        @($queries | Where-Object LDAPFilter -like '(|(objectSid=*').Server | Sort-Object | Should -Be @('demo.local', 'nord.demo.local')
+        @($queries | Where-Object LDAPFilter -like '(|(objectSid=*').Server | Should -BeExactly 'nord.demo.local'
         # Each domain's SID, to know where an inherited group is: read once.
         @(Get-LoggedQuery 'Get-ADDomain').Server | Should -Be @('demo.local', 'nord.demo.local')
     }
@@ -326,6 +326,102 @@ Describe 'Get-ObjectGroup' {
         $missing = $groups | Where-Object Name -eq 'CN=GG-Absent-1,OU=Groupes,DC=demo,DC=local'
         $missing.Description | Should -BeLike 'non lu : Objet « CN=GG-Absent-1,*introuvable*'
         $missing.Membership | Should -BeExactly 'Directe'
+    }
+
+    Context 'how many searches, never more than one per 50 direct groups, one for the primary group and one per 50 inherited' {
+        BeforeAll {
+            function New-TestMembership([int]$Direct, [bool]$Primary, [int]$Nested) {
+                # An object of demo.local in that many groups: the fake AD's own are too few. Each group by its DN and SID.
+                $script:Known = @{}
+                $make = {
+                    param([string]$Name, [int]$Rid)
+                    $group = [pscustomobject]@{ Name = $Name; DistinguishedName = "CN=$Name,DC=demo,DC=local"; SID = "S-1-5-21-1111-2222-3333-$Rid"; GroupCategory = 'Security'; GroupScope = 'Global'; Description = $Name }
+                    $script:Known[$group.DistinguishedName] = $script:Known[$group.SID] = $group
+                    $group
+                }
+                $directs = @(for ($i = 0; $i -lt $Direct; $i++) { & $make ('D{0:000}' -f $i) (2000 + $i) })
+                $main = @(if ($Primary) { & $make 'P' 515 })
+                $nestedGroups = @(for ($i = 0; $i -lt $Nested; $i++) { & $make ('H{0:000}' -f $i) (4000 + $i) })
+                [pscustomobject]@{
+                    DistinguishedName = 'CN=ORD-99,DC=demo,DC=local'; SID = 'S-1-5-21-1111-2222-3333-9999'; MemberOf = @($directs | ForEach-Object DistinguishedName)
+                    PrimaryGroup = $(if ($Primary) { $main[0].DistinguishedName }); tokenGroups = @(@($directs) + $main + $nestedGroups | ForEach-Object SID)
+                }
+            }
+        }
+
+        BeforeEach {
+            $script:domainList = @('demo.local')
+            $script:Clauses = [System.Collections.Generic.List[int]]::new()
+            $script:SearchFails = $false
+            Mock Get-ADDomain { throw 'not needed' }
+            Mock Get-ADGroup {
+                if ($Identity) {
+                    $script:Clauses.Add(1)
+                    if ($script:Known.ContainsKey($Identity)) { return $script:Known[$Identity] }
+                    throw "Cannot find an object with identity: '$Identity' under: 'DC=demo,DC=local'."
+                }
+                $keys = @([regex]::Matches($LDAPFilter, '=([^()]+)\)') | ForEach-Object { $_.Groups[1].Value })
+                $script:Clauses.Add($keys.Count)
+                if ($script:SearchFails) { throw 'refused' }
+                $keys | Where-Object { $script:Known.ContainsKey($_) } | ForEach-Object { $script:Known[$_] } | Sort-Object DistinguishedName -Unique
+            }
+        }
+
+        It '<Direct> direct, primary: <Primary>, <Nested> inherited: <Expected>' -ForEach @(
+            @{ Direct = 0; Primary = $true; Nested = 0; Expected = @(1) }
+            @{ Direct = 0; Primary = $true; Nested = 5; Expected = @(7) }
+            @{ Direct = 0; Primary = $false; Nested = 5; Expected = @(5) }
+            @{ Direct = 3; Primary = $true; Nested = 0; Expected = @(8) }
+            @{ Direct = 3; Primary = $false; Nested = 2; Expected = @(8) }
+            # 24 twice, the primary one twice: 50 clauses, then one more than fits.
+            @{ Direct = 24; Primary = $true; Nested = 0; Expected = @(50) }
+            @{ Direct = 24; Primary = $true; Nested = 1; Expected = @(25, 1) }
+            @{ Direct = 25; Primary = $false; Nested = 0; Expected = @(50) }
+            @{ Direct = 25; Primary = $true; Nested = 0; Expected = @(26) }
+            @{ Direct = 49; Primary = $true; Nested = 50; Expected = @(50, 50) }
+            @{ Direct = 50; Primary = $true; Nested = 51; Expected = @(50, 1, 50, 1) }
+            @{ Direct = 51; Primary = $true; Nested = 3; Expected = @(50, 2, 3) }
+        ) {
+            $groups = @(Get-ObjectGroup (New-TestMembership $Direct $Primary $Nested) 'demo.local')
+            $script:Clauses | Should -Be $Expected
+            $before = [Math]::Ceiling($Direct / 50) + [int]$Primary + [Math]::Ceiling($Nested / 50)
+            $script:Clauses.Count | Should -BeLessOrEqual $before
+            $names = @(for ($i = 0; $i -lt $Direct; $i++) { 'Directe: D{0:000} (demo.local)' -f $i }) + @(if ($Primary) { 'Principale: P (demo.local)' }) +
+                @(for ($i = 0; $i -lt $Nested; $i++) { 'Héritée: H{0:000} (demo.local)' -f $i })
+            Get-GroupText $groups | Should -Be $names
+        }
+
+        It 'Without tokenGroups, the primary group joins the direct ones, or is read by its name when alone' {
+            $object = New-TestMembership 3 $true 0 | Select-Object * -ExcludeProperty tokenGroups
+            @(Get-ObjectGroup $object 'demo.local') | Should -HaveCount 4
+            $object = New-TestMembership 0 $true 0 | Select-Object * -ExcludeProperty tokenGroups
+            @(Get-ObjectGroup $object 'demo.local') | Should -HaveCount 1
+            $script:Clauses | Should -Be @(4, 1)
+        }
+
+        It 'Reads one by one, once, a group the search did not return, and says why' {
+            $object = New-TestMembership 2 $true 2
+            foreach ($key in 'CN=D001,DC=demo,DC=local', 'S-1-5-21-1111-2222-3333-2001', 'CN=H001,DC=demo,DC=local', 'S-1-5-21-1111-2222-3333-4001') { $script:Known.Remove($key) }
+            $groups = @(Get-ObjectGroup $object 'demo.local')
+            # As before: the direct group is said by its DN, then by its SID, which can't be told to be the same one.
+            Get-GroupText $groups | Should -Be @(
+                'Directe: CN=D001,DC=demo,DC=local (demo.local)', 'Directe: D000 (demo.local)', 'Principale: P (demo.local)', 'Héritée: H000 (demo.local)'
+                'Héritée: S-1-5-21-1111-2222-3333-2001 (demo.local)', 'Héritée: S-1-5-21-1111-2222-3333-4001 (demo.local)')
+            $groups[0].Description | Should -BeLike 'non lu : *introuvable*'
+            $script:Clauses | Should -Be @(8, 1, 1, 1)
+        }
+
+        It 'A search refused: <Direct> direct and the primary one by name, then the inherited ones, as before' -ForEach @(
+            @{ Direct = 2; Expected = @(8, 1, 1, 1, 2, 1, 1) }
+            # The search that failed stood for the inherited ones'.
+            @{ Direct = 0; Expected = @(4, 1, 1, 1) }
+        ) {
+            $script:SearchFails = $true
+            $groups = @(Get-ObjectGroup (New-TestMembership $Direct $true 2) 'demo.local')
+            $groups | Should -HaveCount ($Direct + 3)
+            @($groups | Where-Object { -not $_.Type }) | Should -HaveCount 0
+            $script:Clauses | Should -Be $Expected
+        }
     }
 
     It "Lists the groups of another domain that list it, once, as direct" {
