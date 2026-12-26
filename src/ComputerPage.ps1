@@ -1000,7 +1000,7 @@ function Stop-Search {
         if (-not $job.Handle.IsCompleted -and -not $job.TimedOut) {
             $job.Cancelled = $true
             # Not waited for: a query stuck on an unreachable DC may only end on its own.
-            $null = $job.Shell.BeginStop($null, $null)
+            Stop-Shell $job.Shell
             $script:search.Stopping.Add($job)
         }
     }

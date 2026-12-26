@@ -29,6 +29,10 @@ if (-not (Get-Command Get-ErrorKind -CommandType Function -ErrorAction Ignore) -
     . (Join-Path $PSScriptRoot 'Errors.ps1')
 }
 
+if (-not (Get-Command Stop-Shell -CommandType Function -ErrorAction Ignore) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'StopShell.ps1'))) {
+    . (Join-Path $PSScriptRoot 'StopShell.ps1')
+}
+
 function Get-PCErrorKind($Failure) {
     @(if (Get-Command Get-ErrorKind -CommandType Function -ErrorAction Ignore) { Get-ErrorKind $Failure })
 }
@@ -266,7 +270,9 @@ function Receive-PCSpecsLane($Lane) {
 function Stop-PCSpecsLane($Lane) {
     # Never waits: one still reading is told to stop, and left undisposed, as Dispose would wait for its end.
     if (-not $Lane.Shell) { return }
-    if ($Lane.Handle.IsCompleted) { $Lane.Shell.Dispose() } else { $null = $Lane.Shell.BeginStop($null, $null) }
+    if ($Lane.Handle.IsCompleted) { $Lane.Shell.Dispose() }
+    # Without StopShell.ps1, this file was copied alone: the lane ends with its session, or the process.
+    elseif (Get-Command Stop-Shell -CommandType Function -ErrorAction Ignore) { Stop-Shell $Lane.Shell }
 }
 
 # Get-CimInstance, whole when a property asked for doesn't exist in this Windows' class.

@@ -27,6 +27,7 @@
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
 
 ### Ordinateurs, Utilisateurs et Groupes
+- **Annuler une lecture ne peut plus fermer Repère** : très rarement, une lecture arrêtée juste au moment où elle finissait le fermait sans message.
 - **Une nouvelle recherche garde le tri choisi dans Utilisateurs et Groupes** : le clic sur un en-tête de colonne était oublié dès que la liste changeait.
 - **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection.
 

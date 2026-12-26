@@ -182,7 +182,7 @@ function Complete-BackgroundTurn([int]$Most) {
     # Reads out of time: stopped without waiting for them, and their OnDone told at once.
     foreach ($read in @($script:BackgroundReadList | Where-Object { Test-ReadTimedOut $_ })) {
         if (-not $script:BackgroundReadList.Remove($read)) { continue }
-        $null = $read.Shell.BeginStop($null, $null)
+        Stop-Shell $read.Shell
         $script:BackgroundStopping.Add($read)
         try { & $read.OnDone $read.Context $null (Get-ReadTimeoutProblem $read.Timeout) $true }
         catch { Show-BackgroundError $_ }
@@ -249,7 +249,7 @@ function Stop-BackgroundRead($Context) {
         [object]::ReferenceEquals($read.Context, $Context) -or ($read.Context -is [hashtable] -and [object]::ReferenceEquals($read.Context['State'], $Context))
     }
     foreach ($read in @($script:BackgroundReadList | Where-Object { -not ($_.Handle -and $_.Handle.IsCompleted) -and (& $mine $_) })) {
-        if ($read.Handle) { $null = $read.Shell.BeginStop($null, $null) } else { $read.Stopped = $true }
+        if ($read.Handle) { Stop-Shell $read.Shell } else { $read.Stopped = $true }
     }
 }
 

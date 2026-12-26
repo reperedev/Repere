@@ -13,6 +13,7 @@
         # errors' French, the fake AD every test uses.
         'src/Repere - Recherche PC AD par description.ps1' = @{ Unit = '*'; UI = '*' }
         'src/Background.ps1'                               = @{ Unit = '*'; UI = 'Parallel', 'Copy', 'CopyButton', 'Actions' }
+        'src/StopShell.ps1'                                = @{ Unit = 'StopShell', 'PCSpecs', 'Sccm', 'NextName', 'Sessions', 'SearchPage', 'Dhcp', 'DhcpPage', 'SpecsWindow', 'Helpers'; UI = 'Parallel', 'Actions', 'Specs', 'SpecsDelay' }
         'src/Settings.ps1'                                 = @{ Unit = '*'; UI = 'Settings', 'SettingsSave', 'SearchMemory', 'Appearance' }
         'src/Language.ps1'                                 = @{ Unit = '*'; UI = 'Changelog', 'Search' }
         'src/FakeAD/FakeAD.psm1'                           = @{ Unit = '*'; UI = '*' }

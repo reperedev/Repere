@@ -29,6 +29,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **You need the RSAT DHCP Server tools on the computer Repère runs on, and to be a member of the DHCP Users group on each server to read.** Without the tools, the page says so and the card doesn't show. `tools\Test-DhcpRead.ps1` checks the read on site without printing anything about the servers, and the guide, the administration page and the troubleshooting page say the rest.
 
 ### Computers, Users and Groups
+- **Cancelling a read can no longer close Repère**: very rarely, a read stopped just as it was ending closed it without a message.
 - **A new search keeps the sort you chose in Users and Groups**: the click on a column header was forgotten as soon as the list changed.
 - **Copy rows is about five times faster** on a large selection.
 

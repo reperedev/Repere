@@ -791,10 +791,10 @@ Describe 'The runspace the reads share' {
 
     It 'What doesn''t stop or close in time is left to the end of the process, and the timer stops' {
         $shell = [powershell]::Create()
-        $stop = [pscustomobject]@{ IsCompleted = $false }
+        $handle = [pscustomobject]@{ IsCompleted = $false }
         Clear-Sccm
-        $script:SccmStopping.Enqueue(@{ Shell = $shell; Stop = $stop; Runspace = $null; Since = [datetime]::UtcNow.AddMinutes(-11) })
-        $script:SccmStopping.Enqueue(@{ Shell = $shell; Stop = $stop; Runspace = $null; Since = [datetime]::UtcNow })
+        $script:SccmStopping.Enqueue(@{ Shell = $shell; Handle = $handle; Runspace = $null; Since = [datetime]::UtcNow.AddMinutes(-11) })
+        $script:SccmStopping.Enqueue(@{ Shell = $shell; Handle = $handle; Runspace = $null; Since = [datetime]::UtcNow })
         try {
             Clear-SccmStopping
             $script:SccmStopping.Count | Should -Be 1

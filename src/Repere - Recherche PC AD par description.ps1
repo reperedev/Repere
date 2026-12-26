@@ -161,6 +161,7 @@ $domainList = @($Domains -split ',' | ForEach-Object Trim | Where-Object { $_ })
 $script:DomainLookup = if (-not $FakeAD -and -not $domainList.Count) { Start-DomainLookup }
 
 . "$PSScriptRoot\Errors.ps1"
+. "$PSScriptRoot\StopShell.ps1"
 . "$PSScriptRoot\Theme.ps1"
 Initialize-Theme
 . "$PSScriptRoot\SpecsWindow.ps1"

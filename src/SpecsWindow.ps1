@@ -897,7 +897,7 @@ function Stop-SpecsReading($State, [switch]$Closing) {
     $State.SccmRead = $null
     if ($job) {
         $State.Job = $null
-        $null = $job.Shell.BeginStop($null, $null)
+        Stop-Shell $job.Shell
         $script:SpecsStopping.Add($job)
         Close-SpecsConnection $job.Connection
     }

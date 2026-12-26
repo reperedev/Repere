@@ -630,7 +630,7 @@ function Update-BackgroundAction {
         $failure = $null
         if ($timedOut) {
             # Not waited for: Remove-StoppedJob disposes it once it has ended on its own.
-            $null = $action.Shell.BeginStop($null, $null)
+            Stop-Shell $action.Shell
             $script:search.Stopping.Add($action)
             $failure = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f $action.Timeout
         }
