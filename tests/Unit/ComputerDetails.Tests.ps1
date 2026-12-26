@@ -706,6 +706,20 @@ Describe 'Update-ComputerDetail: the cards when the computer is read again' {
         Get-CountShown $script:State | Should -BeExactly 'Retirer…'
     }
 
+    It 'leaves Lire le bail where it is, still working, when nothing else changed' {
+        $script:State.Dhcp = @{ Result = $null; Problem = ''; Idle = $true }
+        Update-ComputerDetail $script:State (New-ReadAgain)
+        $with = $script:State.Body.Content
+        $button = $with.FindName('computer_detail_dhcp_content').Content.FindName('computer_detail_dhcp_read')
+        if (-not $button) { $button = $with.FindName('computer_detail_dhcp_read') }
+        $button | Should -Not -BeNullOrEmpty
+        Update-ComputerDetail $script:State (New-ReadAgain)
+        [object]::ReferenceEquals($script:State.Body.Content, $with) | Should -BeTrue
+        Mock Start-ComputerDhcpRead { }
+        $button.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+        Should -Invoke Start-ComputerDhcpRead -Times 1 -Exactly
+    }
+
     It 'a short reading: the groups and the cards both kept, then the cards made again for keys deleted since' {
         $row = [pscustomobject]@{ Name = 'ORD-09'; Domain = 'demo.local'; DistinguishedName = [string](Read-TestComputer 'ORD-09').Row.DistinguishedName; Computer = $script:State.Row.Computer }
         $script:State.Row = $row

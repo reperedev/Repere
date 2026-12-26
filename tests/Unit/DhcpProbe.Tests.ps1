@@ -305,6 +305,14 @@ Describe 'The DHCP probe' {
         $none.Text | Should -Not -Match 'Get-DhcpServerv4ExclusionRange +\d+ ms +0 range\(s\)\s+property names'
     }
 
+    It 'Says which options the scope and the server set, by their numbers, never their values' {
+        $run = Invoke-ProbeRun -Arguments '-ScopeId', '10.0.1.0'
+        $run.Text | Should -Match 'Get-DhcpServerv4OptionValue, the scope +\d+ ms +1 option\(s\): 3\s+property names: .*OptionId'
+        $run.Text | Should -Match 'Get-DhcpServerv4OptionValue, the server +\d+ ms +2 option\(s\): 6, 15\s'
+        $run.Text | Should -Not -Match $script:Leak
+        $run.File | Should -Not -Match $script:Leak
+    }
+
     It 'Says an error on the exclusions, by its codes, and goes on with the scope' {
         $modules = New-ProbeModule 'refused' @'
 $null = Enter-FakeCall 'Get-DhcpServerv4ExclusionRange' $PSBoundParameters $PSCmdlet

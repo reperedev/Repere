@@ -688,6 +688,85 @@ Describe 'A scope''s exclusions' {
     }
 }
 
+Describe 'A scope''s gateway and DNS servers' {
+    BeforeEach { Reset-Dhcp; $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log" }
+    AfterEach { Reset-Dhcp }
+    BeforeAll {
+        function New-TestOption([int]$Id, $Value, [string]$Policy = '', [string]$Class = '') { [pscustomobject]@{ OptionId = [uint32]$Id; Value = $Value; PolicyName = $Policy; UserClass = $Class; VendorClass = '' } }
+    }
+
+    It 'Postes: its own gateway, and the server''s DNS servers, which it has none of' {
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.PSObject.Properties.Name | Should -Be 'Server', 'ScopeId', 'Gateway', 'Dns', 'Problem', 'ReadAt'
+        $read.Problem | Should -BeExactly ''
+        $read.Gateway | Should -Be '10.0.1.1'
+        $read.Dns | Should -Be '10.0.0.10', '10.0.0.11'
+        @(Get-Content $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be 'Get-DhcpServerv4OptionValue -ComputerName dhcp-01.demo.local -ScopeId 10.0.1.0', 'Get-DhcpServerv4OptionValue -ComputerName dhcp-01.demo.local'
+    }
+
+    It 'Wi-Fi invités has both: its own win, and the server''s aren''t asked for' {
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.4.0'
+        $read.Gateway | Should -Be '10.0.4.1'
+        $read.Dns | Should -Be '9.9.9.9', '149.112.112.112'
+        @(Get-Content $env:REPERE_FAKEAD_DHCP_LOG).Count | Should -Be 1
+    }
+
+    It 'One set nowhere is an empty list, not a problem' {
+        $read = Read-DhcpOption 'dhcp-nord.nord.demo.local' '10.0.22.0'
+        $read.Problem | Should -BeExactly ''
+        $read.Gateway -is [array] | Should -BeTrue
+        $read.Gateway.Count | Should -Be 0
+        $read.Dns | Should -Be '10.0.0.30'
+    }
+
+    It 'An error that only says no option is set (<Code>) counts as none' -ForEach @(@{ Code = 20010 }, @{ Code = 1168 }, @{ Code = 259 }) {
+        Mock Get-DhcpServerv4OptionValue { throw [System.ComponentModel.Win32Exception]::new($Code) }
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Problem | Should -BeExactly ''
+        @($read.Gateway).Count + @($read.Dns).Count | Should -Be 0
+    }
+
+    It 'What a policy or a class gives isn''t everyone''s: left out, and a value set to nothing is the server''s' {
+        Mock Get-DhcpServerv4OptionValue {
+            if ($ScopeId) { New-TestOption 3 @('10.0.1.9') 'Invités'; New-TestOption 3 @('10.0.1.8') '' 'Classe'; New-TestOption 3 @('10.0.1.1'); New-TestOption 6 @() }
+            else { New-TestOption 3 @('10.9.9.9'); New-TestOption 6 @('10.0.0.10') }
+        }
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Gateway | Should -Be '10.0.1.1'
+        $read.Dns | Should -Be '10.0.0.10'
+    }
+
+    It 'A value that isn''t an address fails the whole read' {
+        Mock Get-DhcpServerv4OptionValue { New-TestOption 3 @('pas une adresse') }
+        $read = Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0'
+        $read.Problem | Should -BeExactly 'réponse illisible du serveur'
+        $read.Gateway.Count | Should -Be 0
+    }
+
+    It 'A read that fails says why and throws nothing: <Case>' -ForEach @(
+        @{ Case = 'denied'; Server = 'dhcp-03.demo.local'; Setup = {}; Reason = 'accès refusé (Utilisateurs DHCP)' }
+        @{ Case = 'unreachable'; Server = 'dhcp-01.demo.local'; Setup = { $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01' }; Reason = 'le serveur ne répond pas' }
+    ) {
+        & $Setup
+        (Read-DhcpOption $Server '10.0.1.0').Problem | Should -BeExactly $Reason
+    }
+
+    It 'A scope the server hasn''t is a failure, not a scope without options' {
+        (Read-DhcpOption 'dhcp-nord.nord.demo.local' '10.0.1.0').Problem | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Is kept apart from the scope''s read, failed or not, and forgotten alone' {
+        Set-DhcpOptionCache (Read-DhcpOption 'dhcp-01.demo.local' '10.0.1.0')
+        Set-DhcpOptionCache (Read-DhcpOption 'dhcp-01.demo.local' '10.0.4.0')
+        Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        Clear-DhcpOptionCache 'DHCP-01.demo.local' '10.0.1.0'
+        Get-DhcpOptionCache 'dhcp-01.demo.local' '10.0.1.0' | Should -BeNullOrEmpty
+        (Get-DhcpOptionCache 'dhcp-01.demo.local' '10.0.4.0').Gateway | Should -Be '10.0.4.1'
+        Clear-DhcpCache
+        Get-DhcpOptionCache 'dhcp-01.demo.local' '10.0.4.0' | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'A failover pair is one group' {
     BeforeEach { Reset-Dhcp }
     AfterEach { Reset-Dhcp }
@@ -1302,7 +1381,7 @@ Describe 'The fake DhcpServer module' {
     AfterEach { Reset-Dhcp }
     It 'Has the real cmdlets'' names and parameters' {
         $commands = Get-Command -Module FakeDhcp
-        @($commands.Name | Sort-Object) | Should -Be 'Get-DhcpServerInDC', 'Get-DhcpServerv4ExclusionRange', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4Reservation', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics'
+        @($commands.Name | Sort-Object) | Should -Be 'Get-DhcpServerInDC', 'Get-DhcpServerv4ExclusionRange', 'Get-DhcpServerv4Failover', 'Get-DhcpServerv4Lease', 'Get-DhcpServerv4OptionValue', 'Get-DhcpServerv4Reservation', 'Get-DhcpServerv4Scope', 'Get-DhcpServerv4ScopeStatistics'
         $lease = (Get-Command Get-DhcpServerv4Lease).Parameters
         $lease.Keys | Should -Contain 'ComputerName'
         $lease.Keys | Should -Contain 'ScopeId'

@@ -5,7 +5,8 @@
 ### DHCP
 - **Une page DHCP (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point une étendue est pleine** : les serveurs DHCP autorisés dans l'AD, leurs étendues avec leur taux d'utilisation, et les baux et les réservations de l'étendue choisie.
   - Vous ajoutez les serveurs à lire (**Ajouter ou retirer des serveurs…**) : un site qui en a beaucoup n'est pas lu en entier d'un coup, et un serveur non ajouté n'est jamais interrogé. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus. Deux serveurs en basculement ne font qu'une entrée. Le choix est gardé dans `parametres.json`.
-  - Une étendue dit combien de ses adresses sont utilisées et libres, avec une barre rouge à partir de 90 %, et l'état de son basculement quand il n'est pas normal.
+  - Une étendue dit combien de ses adresses sont utilisées et libres, avec une barre rouge à partir de 90 %, l'état de son basculement quand il n'est pas normal, et sa description.
+  - Sélectionner un bail ou une réservation montre la passerelle et les serveurs DNS que son étendue donne aux appareils.
   - La liste des serveurs s'élargit en glissant son bord droit, et garde sa largeur d'une fois à l'autre.
   - Les serveurs que l'AD autorise sous une adresse IP ou un nom court sont comptés sous la liste des serveurs et sous celle d'**Ajouter ou retirer des serveurs…** (**Tout afficher** les nomme) : Repère ne les interroge jamais. Le dépannage dit comment les autoriser sous leur FQDN.
   - Un clic sur un serveur replie ses étendues, et Repère s'en souvient.
@@ -21,7 +22,7 @@
   - **Libre** veut dire ni bail ni réservation : un appareil à adresse fixe peut l'occuper. Vérifiez avec un ping, puis la table ARP, avant de l'utiliser.
   - Une adresse cherchée y est aussi choisie ; les flèches passent d'un carré à l'autre et Ctrl+C copie l'adresse.
   - Une étendue plus grande qu'un /22 montre d'abord une tuile par /24.
-- **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. **Voir dans DHCP** cherche cette adresse sur la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
+- **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. Il n'est lu que si vous cliquez **Lire le bail** : ouvrir les **Propriétés** ne demande rien aux serveurs DHCP. **Voir dans DHCP** cherche cette adresse sur la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
 - **Repère ne fait que lire, et seulement quand vous le demandez** : rien en arrière-plan ni à intervalles réguliers, et ce qui est lu est gardé jusqu'à ce que vous le relisiez, avec **Actualiser** (F5) pour l'étendue affichée ou **Tout actualiser** (Ctrl+F5) pour tous les serveurs ajoutés. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire.
   - Jusqu'à huit serveurs sont lus en même temps, une lecture à la fois pour chacun : un serveur qui ne répond pas ne bloque pas les autres.
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
@@ -29,7 +30,7 @@
 ### Ordinateurs, Utilisateurs et Groupes
 - **Annuler une lecture ne peut plus fermer Repère** : très rarement, une lecture arrêtée juste au moment où elle finissait le fermait sans message.
 - **Une nouvelle recherche garde le tri choisi dans Utilisateurs et Groupes** : le clic sur un en-tête de colonne était oublié dès que la liste changeait.
-- **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection.
+- **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection, et l'export d'une longue liste est plus rapide aussi.
 - **Fermer des Propriétés ne relit plus pour rien la fenêtre d'où elles ont été ouvertes** : elle n'est relue que si une modification y a été lancée.
 - **Activer demande une confirmation pour plusieurs comptes** : au-delà de 25, Activer, Désactiver et le retrait de membres d'un groupe demandent d'en taper le nombre.
 - **Fermer Repère pendant une modification de l'AD demande d'abord confirmation** : elle pouvait s'arrêter en route, sans compte rendu.

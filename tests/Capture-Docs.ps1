@@ -519,6 +519,7 @@ $script:Captures = [ordered]@{
         # so that it shows whole.
         Invoke-Element (Find-Control 'tab_computers')
         $details = Open-ComputerDetail 'ORD-01'
+        Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_read')
         $null = Wait-Until { [string](Get-DialogPart $details 'computer_detail_dhcp_ip').Current.Name } 15 200
         foreach ($section in 'ordinateur', 'gestion', 'systeme') { Invoke-Element (Get-DialogPart $details "user_section_$section") }
         Start-Sleep -Milliseconds 800

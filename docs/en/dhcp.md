@@ -69,14 +69,14 @@ To widen the list of servers, drag its right edge. Double-click that edge to get
 - **Check also** names another scope that holds the address: the lease may be there.
 - **read 3 h ago**: the server no longer answers, and this comes from the last reading.
 
-From a computer's **Properties**, **Show in DHCP** runs the same search for you.
+From a computer's **Properties**, once its lease is read, **Show in DHCP** runs the same search for you.
 
 ## Find a device
 
 | You know | Do this |
 |---|---|
 | its IP address | type it on the left: see [Who has this IP address?](#who-has-this-ip-address) |
-| its name in AD | open its **Properties** from the Computers page: the **Network (DHCP)** card shows its lease |
+| its name in AD | open its **Properties** from the Computers page: click **Read the lease** in the **Network (DHCP)** card |
 | its scope, and its name or MAC address | open the scope, then type it in **Filter results**, on the right |
 
 You can type the MAC address with or without separators. **The box on the left doesn't search the leases**: it finds a scope, a server or a whole IP address. When it finds nothing, a button looks for your text in the scope shown.
@@ -85,7 +85,9 @@ You can type the MAC address with or without separators. **The box on the left d
 
 ## Read a scope
 
-Click the scope, or type its name on the left and press Enter. At the top: its range, how long its leases last, and how many addresses are in use and free. **The bar turns red from 90%.**
+Click the scope, or type its name on the left and press Enter. At the top: its range, how long its leases last, its servers, its description, and how many addresses are in use and free. **The bar turns red from 90%.**
+
+Select a lease or a reservation: the scope's **gateway** and **DNS** servers show under its range. They're the scope's own, or else the server's. A policy or a reservation can give a device others.
 
 | A lease's status | What it means |
 |---|---|
@@ -134,7 +136,7 @@ On the map:
 
 ## From a computer's Properties
 
-The **Network (DHCP)** card shows the computer's lease: its address, scope, server and when it ends.
+In the **Network (DHCP)** card, click **Read the lease**: it shows the computer's address, scope, server and when the lease ends. Repère asks DNS and the DHCP servers nothing until you click. After that, F5 reads the lease again too.
 
 ![The Network (DHCP) card in ORD-01's Properties: its address, server, scope and when the lease ends](images/dhcp-carte.png)
 
