@@ -30,6 +30,7 @@
 - **Le compte rendu d'une modification montre toutes les lignes**, avec un bouton **Copier** : il s'arrêtait à 15.
 - **Les changements de groupe ne figent plus la fenêtre**. Si Repère ne peut pas vérifier qu'un groupe est privilégié, il demande quand même confirmation.
 - **Groupes… montre tout de suite un groupe que vous venez d'ajouter**.
+- **Les Propriétés d'un ordinateur recomptent ses clés BitLocker après une suppression** : l'ancien nombre restait affiché.
 - **Supprimer un membre de DnsAdmins ou des groupes de contrôleurs de domaine vous avertit** que le compte est privilégié.
 - **La date d'expiration est la bonne après une réinitialisation du mot de passe**, dans le tri comme dans Exporter.
 - **Une nouvelle recherche garde votre tri** dans Utilisateurs et Groupes.
