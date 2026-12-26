@@ -32,6 +32,9 @@
 
 ### Ordinateurs
 - **Prendre la main… dit l'état d'une session dans la langue de Repère** : « Active » ou « Déconnectée », au lieu de l'abréviation de Windows (« Déco », « Disc »).
+- **Caractéristiques s'affiche plus vite** : Repère ne demande plus à Windows que les valeurs affichées, lit les parties lentes en même temps que les autres, et garde la connexion de sa vérification au lieu de se reconnecter.
+  - Le filtre des logiciels attend une pause dans la frappe.
+- **La liste des logiciels de Caractéristiques est plus grande** : elle suit la hauteur de la fenêtre, au lieu d'en montrer toujours neuf. Au bout de la liste, la molette fait défiler la page.
 
 ### Utilisateurs
 - **Les fiches des utilisateurs supprimés de l'AD ne sont plus gardées sans limite** : elles contiennent des données personnelles, et Repère efface celles de plus d'un an chaque fois qu'il supprime des utilisateurs.

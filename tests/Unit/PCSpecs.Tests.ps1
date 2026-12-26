@@ -212,6 +212,288 @@ Describe 'Get-PCSpec' {
     }
 }
 
+Describe 'Get-PCSpec: the properties asked' {
+    BeforeAll {
+        $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
+        # Windows' own error, from this computer: one can't be made with its NativeErrorCode.
+        $script:InvalidQuery = try { CimCmdlets\Get-CimInstance Win32_Processor -Property RepereNone -ErrorAction Stop } catch { $_.Exception }
+    }
+
+    It 'Asks Win32_Processor and Win32_PnPEntity only for what the sections show' {
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.Processor.Cores | Should -BeExactly '10 / 12'
+        $specs.Processor.Vendor | Should -BeNullOrEmpty
+        $specs.Dock.Connected | Should -BeTrue
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_Processor' -and $Property -contains 'MaxClockSpeed' -and $Property -notcontains 'LoadPercentage' }
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_PnPEntity' -and $Property -contains 'HardwareID' }
+    }
+
+    It 'Asks for the whole class when Windows does not know a property' {
+        $script:InvalidQuery.NativeErrorCode | Should -Be 'InvalidQuery'
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_PnPEntity' -and $Property } { throw $script:InvalidQuery }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_PnPEntity' -and -not $Property } { & $script:FakeCim @PesterBoundParameters }
+        (Get-PCSpec 'ord-01.demo.local').Dock.Connected | Should -BeTrue
+        Should -Invoke Get-CimInstance -Times 2 -Exactly -ParameterFilter { $ClassName -eq 'Win32_PnPEntity' }
+    }
+
+    It 'Asks once, and says the error, when the query fails for another reason' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Processor' } { throw [System.Exception]::new('Boom') }
+        (Get-PCSpec 'ord-01.demo.local').Errors.Processor | Should -BeExactly 'Boom'
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_Processor' }
+    }
+
+    It 'Gets $null from the fake AD for what it did not ask, the device''s id excepted, and the fake''s data stays whole' {
+        $hostName = 'ord-01.demo.local'
+        $session = New-CimSession -ComputerName $hostName
+        $device = Get-CimInstance -CimSession $session -ClassName Win32_PnPEntity -Property Name, NotInTheFake | Select-Object -First 1
+        $device.Name | Should -BeExactly 'Generic USB Hub'
+        $device.DeviceID | Should -BeLike 'USB\*'
+        $device.PNPClass | Should -BeNullOrEmpty
+        $device.NotInTheFake | Should -BeNullOrEmpty
+        (Get-CimInstance -CimSession $session -ClassName Win32_PnPEntity | Select-Object -First 1).PNPClass | Should -BeExactly 'USB'
+    }
+}
+
+Describe 'Get-PCSpec -Connection' {
+    BeforeEach {
+        $hostName = 'ord-01.demo.local'
+        $script:CheckSession = New-CimSession -ComputerName $hostName
+        $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
+        Mock New-CimSession { throw 'Connected again' }
+        Mock Resolve-DnsName { throw 'Looked up' }
+        Mock Test-PCSpecsPort { throw 'Port asked' }
+        Mock Remove-CimSession { }
+    }
+
+    It 'Reads through the check''s session, its Windows not asked again, and closes it' {
+        $system = [pscustomobject]@{ Caption = 'Microsoft Windows du contrôle'; OSArchitecture = '64 bits'; Version = '10.0.26200'; BuildNumber = '26200'; LastBootUpTime = (Get-Date).AddDays(-1); SystemDrive = 'C:' }
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
+        $queue = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+        $specs = Get-PCSpec 'ord-01.demo.local' -SectionQueue $queue -Connection @{ Session = $script:CheckSession; Protocol = 'WinRM'; System = $system }
+        $specs.Reachable | Should -BeTrue
+        $specs.Protocol | Should -BeExactly 'WinRM'
+        $specs.General.OSName | Should -BeExactly 'Windows du contrôle'
+        $specs.Errors.Count | Should -Be 0
+        @($specs.Timings.Keys)[0] | Should -BeExactly 'Connexion'
+        @($queue)[0].Name | Should -BeExactly 'Connexion'
+        Should -Invoke New-CimSession -Times 0 -Exactly
+        Should -Invoke Resolve-DnsName -Times 0 -Exactly
+        Should -Invoke Get-CimInstance -Times 0 -Exactly -ParameterFilter { $ClassName -eq 'Win32_OperatingSystem' }
+        Should -Invoke Remove-CimSession -Times 1 -Exactly -ParameterFilter { $CimSession -eq $script:CheckSession }
+    }
+
+    It 'Asks for Windows when the check gives none' {
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
+        $specs = Get-PCSpec 'ord-01.demo.local' -Connection @{ Session = $script:CheckSession; Protocol = 'DCOM'; System = $null }
+        $specs.SoftwareVia | Should -BeExactly 'Registry'
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_OperatingSystem' }
+    }
+
+    It 'Closes the session even when nothing can be read' {
+        Mock Get-CimInstance { throw [System.ComponentModel.Win32Exception]::new(1722, 'The RPC server is unavailable.') }
+        $specs = Get-PCSpec 'ord-01.demo.local' -Connection @{ Session = $script:CheckSession; Protocol = 'WinRM'; System = $null }
+        $specs.Errors.Count | Should -Be 9
+        Should -Invoke Remove-CimSession -Times 1 -Exactly
+    }
+
+    It 'Closes for good a session opened in another runspace, which Remove-CimSession leaves open' {
+        Mock Get-CimInstance { }
+        $shell = [powershell]::Create()
+        try {
+            $session = $shell.AddScript('CimCmdlets\New-CimSession').Invoke()[0].PSObject.BaseObject
+            $session.TestConnection() | Should -BeTrue
+            $null = Get-PCSpec 'ord-01.demo.local' -Connection @{ Session = $session; Protocol = 'WinRM'; System = $null }
+            { $session.TestConnection() } | Should -Throw
+        }
+        finally { $shell.Dispose() }
+    }
+
+    It 'Connects as usual with a $null connection' {
+        Mock New-PCSpecsCimSession { @{ Session = $script:CheckSession; Protocol = 'DCOM' } }
+        (Get-PCSpec 'ord-01.demo.local' -Protocol DCOM -Connection $null).Reachable | Should -BeTrue
+        Should -Invoke New-PCSpecsCimSession -Times 1 -Exactly
+    }
+}
+
+Describe 'Get-PCSpec: the DNS' {
+    It 'Is not asked when the check gave the protocol and the connection works' {
+        Mock Resolve-DnsName { throw 'Looked up' }
+        (Get-PCSpec 'ord-04.demo.local' -Protocol DCOM).Reachable | Should -BeTrue
+        Should -Invoke Resolve-DnsName -Times 0 -Exactly
+    }
+
+    It 'Gives the same message for an unknown name, looked up first or once the connection failed: <Protocol>' -ForEach @(
+        @{ Protocol = '' }
+        @{ Protocol = 'WinRM' }
+        @{ Protocol = 'DCOM' }
+    ) {
+        Mock Test-Connection { $false }
+        $specs = Get-PCSpec 'nulle-part.demo.local' -Protocol $Protocol
+        $specs.Errors.Connexion | Should -BeExactly "Impossible de joindre nulle-part.demo.local : nom 'nulle-part.demo.local' introuvable dans le DNS."
+        Should -Invoke Test-Connection -Times 0 -Exactly
+    }
+
+    It 'By .NET, takes a name for unknown only when the DNS says so' {
+        Mock Test-PCSpecsImported { $false }
+        Mock Resolve-DnsName { throw 'Looked up' }
+        Test-PCSpecsNameUnknown 'repere-none.invalid' 20000 | Should -BeTrue
+        Test-PCSpecsNameUnknown 'localhost' | Should -BeFalse
+        Should -Invoke Resolve-DnsName -Times 0 -Exactly
+    }
+
+    It 'Tells whether a command is there without loading its module' {
+        $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+        try {
+            $found = $shell.AddScript("function Test-PCSpecsImported {$((Get-Command Test-PCSpecsImported).Definition)}; Test-PCSpecsImported Resolve-DnsName; [bool](Get-Module DnsClient)").Invoke()
+        }
+        finally { $shell.Dispose() }
+        @($found) | Should -Be @($false, $false)
+    }
+}
+
+Describe 'The lanes, in runspaces of their own' {
+    BeforeAll {
+        # The fake AD's store is the process's: a lane that loads its module reads the same computers.
+        $script:FakeModulePath = (Get-Module FakeAD).Path
+        $script:RealReaders = @{ Cim = $script:CimReader; Remote = $script:RemoteUninstallReader; Registry = $script:RegistryUninstallReader }
+        function Add-FakeModule([scriptblock]$Reader) {
+            [scriptblock]::Create("$($Reader.Ast.ParamBlock.Extent.Text)`nImport-Module '$script:FakeModulePath'`n& {$Reader} @PSBoundParameters")
+        }
+    }
+
+    BeforeEach {
+        Mock Test-PCSpecsFaked { $false }
+        Mock Get-PCRegistryLaneCount { 4 }
+        $script:CimReader = Add-FakeModule $script:RealReaders.Cim
+        $script:RemoteUninstallReader = Add-FakeModule $script:RealReaders.Remote
+        $script:RegistryUninstallReader = Add-FakeModule $script:RealReaders.Registry
+        $script:RegistryShareSize = 2
+    }
+
+    AfterEach {
+        $script:CimReader = $script:RealReaders.Cim
+        $script:RemoteUninstallReader = $script:RealReaders.Remote
+        $script:RegistryUninstallReader = $script:RealReaders.Registry
+        $script:RegistryShareSize = 10
+    }
+
+    It 'Read the same devices and programs as in turn: <HostName> <Protocol>' -ForEach @(
+        @{ HostName = 'ord-01.demo.local'; Protocol = 'WinRM' }
+        @{ HostName = 'ord-01.demo.local'; Protocol = 'DCOM' }
+        @{ HostName = 'ord-04.demo.local'; Protocol = 'DCOM' }
+    ) {
+        $lanes = Get-PCSpec $HostName -Protocol $Protocol
+        Mock Test-PCSpecsFaked { $true }
+        $turn = Get-PCSpec $HostName -Protocol $Protocol
+        $lanes.Errors.Count | Should -Be 0
+        $lanes.SoftwareVia | Should -BeExactly $(if ($Protocol -eq 'WinRM') { 'WinRM' } else { 'Registry' })
+        ($lanes.Dock | ConvertTo-Json) | Should -BeExactly ($turn.Dock | ConvertTo-Json)
+        Get-ProgramLine $lanes | Should -Be (Get-ProgramLine $turn)
+    }
+
+    It 'Fall back on the registry when the programs'' lane is refused' {
+        $env:REPERE_FAKEAD_NO_REMOTING = '1'
+        try { $specs = Get-PCSpec 'ord-01.demo.local' }
+        finally { $env:REPERE_FAKEAD_NO_REMOTING = $null }
+        $specs.SoftwareVia | Should -BeExactly 'Registry'
+        $specs.Software.Count | Should -BeExactly '7 logiciels'
+    }
+
+    It 'Give their error as it was thrown, with its codes, and how long they took' {
+        $lane = Start-PCSpecsLane { param($Code) Start-Sleep -Milliseconds 300; throw [System.ComponentModel.Win32Exception]::new($Code, 'Parti') } @{ Code = 1722 }
+        try { $failure = try { Receive-PCSpecsLane $lane } catch { $_ } }
+        finally { Stop-PCSpecsLane $lane }
+        $failure.Exception | Should -BeOfType System.ComponentModel.Win32Exception
+        $failure.Exception.Message | Should -BeExactly 'Parti'
+        Get-PCErrorKind $failure | Should -Be 'RpcUnavailable'
+        $lane.Elapsed | Should -BeGreaterOrEqual 290
+    }
+
+    It 'Judge a lost connection by the lane''s own time, not by the section''s wait for it' {
+        Mock Start-PCSpecsLane { @{ Shell = $null; Elapsed = 0 } }
+        Mock Receive-PCSpecsLane { $Lane.Elapsed = 16000; throw 'timed out' }
+        Mock Test-PCConnectionLost { $true }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.Errors.Dock | Should -BeExactly 'timed out'
+        $specs.Timings.Dock | Should -Be 16000
+        Should -Invoke Test-PCConnectionLost -Times 1 -Exactly -ParameterFilter { $ElapsedMilliseconds -eq 16000 }
+        $specs.Errors.Software | Should -BeLike '*perdue*'
+        Should -Invoke Receive-PCSpecsLane -Times 1 -Exactly
+    }
+
+    It 'Say a key that can''t be read in French, whichever share it is in' {
+        $script:RegistryUninstallReader = { param($Session, $TimeoutSeconds, $Keys) $null = $Session, $TimeoutSeconds; if ($Keys.Path -like '*VLC*') { [pscustomobject]@{ Method = 'EnumValues'; Code = [uint32]5 } } }
+        $script:RegistryShareSize = 1
+        (Get-PCSpec 'ord-04.demo.local').Errors.Software | Should -BeExactly 'registre illisible (EnumValues, code 5).'
+    }
+
+    It 'Do not keep a stopped reading waiting, and are stopped with it' {
+        $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+        $state = [hashtable]::Synchronized(@{ Started = $false; Stopped = $false })
+        [System.AppDomain]::CurrentDomain.SetData('Repere.LaneTest', $state)
+        try {
+            $null = $shell.AddScript({
+                param($Module, $Source)
+                Import-Module $Module
+                . "$Source\Language.ps1"
+                . "$Source\PCSpecs.ps1"
+                function Test-PCSpecsFaked { $false }
+                $script:CimReader = { param($Query) Get-CimInstance @Query }
+                $script:RemoteUninstallReader = {
+                    param($ComputerName, $Reader, $TimeoutSeconds)
+                    $null = $ComputerName, $Reader, $TimeoutSeconds
+                    $state = [System.AppDomain]::CurrentDomain.GetData('Repere.LaneTest')
+                    try { $state.Started = $true; Start-Sleep 60 } finally { $state.Stopped = $true }
+                }
+                Get-PCSpec 'ord-01.demo.local'
+            }).AddArgument($script:FakeModulePath).AddArgument($script:RepereSource)
+            $null = $shell.BeginInvoke()
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $state.Started -and $watch.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 50 }
+            $state.Started | Should -BeTrue
+            # Time for the sections to reach Logiciels, which waits for the lane.
+            Start-Sleep -Milliseconds 1500
+            $watch.Restart()
+            $shell.Stop()
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
+            while (-not $state.Stopped -and $watch.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 50 }
+            $state.Stopped | Should -BeTrue
+        }
+        finally {
+            [System.AppDomain]::CurrentDomain.SetData('Repere.LaneTest', $null)
+            $shell.Dispose()
+        }
+    }
+}
+
+Describe 'Split-PCRegistryKey' {
+    It 'Shares <Count> keys in <Shares>, in their order' -ForEach @(
+        @{ Count = 0; Shares = 1 }
+        @{ Count = 19; Shares = 1 }
+        @{ Count = 20; Shares = 2 }
+        @{ Count = 143; Shares = 4 }
+    ) {
+        $keys = @(if ($Count) { 1..$Count })
+        $split = @(Split-PCRegistryKey $keys)
+        $split | Should -HaveCount $Shares
+        @($split | ForEach-Object { $_ }) | Should -Be $keys
+        @(Split-PCRegistryKey $keys 1) | Should -HaveCount 1
+    }
+}
+
+Describe 'Get-PCRegistryLaneCount' {
+    It 'Gives <Lanes> for <Keys> keys at <Call> ms a call' -ForEach @(
+        # A fast link, then a slow one, then too few programs for it to matter.
+        @{ Keys = 200; Call = 1; Lanes = 1 }
+        @{ Keys = 200; Call = 15; Lanes = 4 }
+        @{ Keys = 15; Call = 15; Lanes = 1 }
+        @{ Keys = 0; Call = 50; Lanes = 1 }
+    ) {
+        Get-PCRegistryLaneCount $Keys $Call | Should -Be $Lanes
+    }
+}
+
 Describe 'The reading''s runspace (SpecsWindow.ps1''s $SpecsJobScript)' {
     It 'Reads over the protocol the window was given: <Protocol>' -ForEach @(
         @{ Protocol = 'DCOM'; Expected = 'DCOM' }

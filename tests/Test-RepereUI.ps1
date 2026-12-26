@@ -2320,7 +2320,8 @@ function Test-SpecsWindow {
         if ($rows -notcontains 'Adobe Acrobat Reader | 25.001.20756 | Adobe | 2026-09-30 | Ordinateur') { $problems.Add("Adobe's date, in its installer's locale, isn't read: $($rows -join ' // ')") }
         if (@($rows | Where-Object { $_ -like 'Dell Command | Update | *' -and $_ -match '\d{4}-\d{2}-\d{2}' }).Count) { $problems.Add("Dell's date, a digit short, is shown as one: $($rows -join ' // ')") }
         (Get-DialogPart $specsWindow 'software_filter').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('GOOGLE')
-        Start-Sleep -Milliseconds 300
+        # The filter waits for a pause in the typing.
+        Start-Sleep -Milliseconds 600
         $filtered = @(Get-DialogRow $specsWindow)
         if ($filtered.Count -ne 1 -or $filtered[0] -notlike 'Google Chrome | 141.0.7390.66 | Google LLC | *') { $problems.Add("filtered on 'GOOGLE': $($filtered -join ' // ')") }
         $count = (Get-DialogPart $specsWindow 'software_count').Current.Name

@@ -34,6 +34,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Computers
 - **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").
+- **Specifications shows faster**: Repère only asks Windows for the values it shows, reads the slow parts at the same time as the others, and keeps its check's connection instead of connecting again.
+  - The programs' filter waits for a pause in the typing.
+- **Specifications' list of programs is bigger**: it follows the window's height, instead of always showing nine. At the list's end, the mouse wheel scrolls the page.
 
 ### Users
 - **The records of the users deleted from AD are no longer kept without limit**: they hold personal data, and Repère deletes those over a year old each time it deletes users.

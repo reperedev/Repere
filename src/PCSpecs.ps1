@@ -198,6 +198,152 @@ function New-PCSpecsCimSession([string]$Target, [int]$Timeout, [string]$Protocol
     }
 }
 
+function Test-PCSpecsImported([string]$Name, [System.Management.Automation.CommandTypes]$Type = 'All') {
+    # As a pattern: by its whole name, even -ListImported would load the command's module.
+    [bool](Get-Command ($Name -replace '.$', '[$0]') -ListImported -CommandType $Type -ErrorAction Ignore)
+}
+
+function Test-PCSpecsFaked([string]$Name) {
+    # The fake AD's commands are functions, Pester's mocks aliases: a lane's runspace has neither.
+    Test-PCSpecsImported $Name 'Function, Alias'
+}
+
+function Test-PCSpecsNameUnknown([string]$Name, [int]$TimeoutMilliseconds = 5000) {
+    # Whether the DNS says the name has no address. By .NET: Resolve-DnsName's module takes up to a second to load. No
+    # answer in time, or a server in trouble, doesn't say so: the connection then says what's wrong.
+    if (Test-PCSpecsImported 'Resolve-DnsName') {
+        try { $null = Resolve-DnsName -Name $Name -QuickTimeout -ErrorAction Stop; return $false }
+        catch { return $true }
+    }
+    $lookup = [System.Net.Dns]::GetHostAddressesAsync($Name)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    # In slices, for a stopped reading to end.
+    while (-not $lookup.IsCompleted) {
+        if ($watch.ElapsedMilliseconds -ge $TimeoutMilliseconds) { return $false }
+        $null = [System.Threading.Tasks.Task]::WaitAny([System.Threading.Tasks.Task[]]@($lookup), 50)
+    }
+    if (-not $lookup.IsFaulted) { return -not $lookup.Result.Count }
+    $failure = $lookup.Exception.GetBaseException()
+    $failure -is [System.Net.Sockets.SocketException] -and $failure.SocketErrorCode -in 'HostNotFound', 'NoData'
+}
+
+# A lane reads in its own runspace while the sections go on. Its script has nothing of this file's (no Tr, no function)
+# and gives raw objects. Its error comes back as it was caught, with its codes, and how long the read itself took.
+$script:PCSpecsLaneRunner = {
+    param([string]$Script, [hashtable]$Parameters)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $answer = @{ Output = @(); Failure = $null }
+    try { $answer.Output = @(& ([scriptblock]::Create($Script)) @Parameters) }
+    catch { $answer.Failure = $_ }
+    $answer.Elapsed = $watch.ElapsedMilliseconds
+    $answer
+}.ToString()
+
+function Start-PCSpecsLane([scriptblock]$Script, [hashtable]$Parameters, [switch]$Inline) {
+    # -Inline: the same script, run in this runspace once it's received.
+    $lane = @{ Script = $Script; Parameters = $Parameters; Shell = $null; Handle = $null; Elapsed = 0 }
+    if (-not $Inline) {
+        $lane.Shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+        $null = $lane.Shell.AddScript($script:PCSpecsLaneRunner).AddArgument($Script.ToString()).AddArgument($Parameters)
+        $lane.Handle = $lane.Shell.BeginInvoke()
+    }
+    $lane
+}
+
+function Receive-PCSpecsLane($Lane) {
+    if (-not $Lane.Shell) {
+        $parameters = $Lane.Parameters
+        return & $Lane.Script @parameters
+    }
+    # In slices: a stop of this runspace isn't seen during a wait.
+    while (-not $Lane.Handle.AsyncWaitHandle.WaitOne(100)) { }
+    $answer = $Lane.Shell.EndInvoke($Lane.Handle) | Select-Object -First 1
+    $Lane.Elapsed = $answer.Elapsed
+    if ($answer.Failure) { throw $answer.Failure }
+    $answer.Output
+}
+
+function Stop-PCSpecsLane($Lane) {
+    # Never waits: one still reading is told to stop, and left undisposed, as Dispose would wait for its end.
+    if (-not $Lane.Shell) { return }
+    if ($Lane.Handle.IsCompleted) { $Lane.Shell.Dispose() } else { $null = $Lane.Shell.BeginStop($null, $null) }
+}
+
+# Get-CimInstance, whole when a property asked for doesn't exist in this Windows' class.
+$script:CimReader = {
+    param([hashtable]$Query)
+    try { return @(Get-CimInstance @Query) }
+    catch {
+        $code = $_.Exception.PSObject.Properties['NativeErrorCode']
+        if (-not $Query.ContainsKey('Property') -or -not $code -or "$($code.Value)" -ne 'InvalidQuery') { throw }
+    }
+    $whole = $Query.Clone()
+    $whole.Remove('Property')
+    Get-CimInstance @whole
+}
+
+$script:RemoteUninstallReader = {
+    param([string]$ComputerName, [string]$Reader, [int]$TimeoutSeconds)
+    $option = New-PSSessionOption -OpenTimeout ($TimeoutSeconds * 1000) -OperationTimeout 120000
+    Invoke-Command -ComputerName $ComputerName -ScriptBlock ([scriptblock]::Create($Reader)) -SessionOption $option -ErrorAction Stop
+}
+
+# The programs of these Uninstall keys (Hive, Path, Scope), through StdRegProv. A key that can't be read ends the list
+# with its Method and Code: the message is made where Tr is.
+$script:RegistryUninstallReader = {
+    param($Session, [int]$TimeoutSeconds, [object[]]$Keys)
+    $registry = @{ CimSession = $Session; Namespace = 'root\cimv2'; ClassName = 'StdRegProv'; OperationTimeoutSec = $TimeoutSeconds; ErrorAction = 'Stop' }
+    foreach ($key in $Keys) {
+        $refused = $null
+        # One call lists a key's values, then only those it has are read. 2: it doesn't exist, which isn't an error.
+        $values = Invoke-CimMethod @registry -MethodName EnumValues -Arguments @{ hDefKey = $key.Hive; sSubKeyName = $key.Path }
+        if ($values.ReturnValue -notin 0, 2) { return [pscustomobject]@{ Method = 'EnumValues'; Code = $values.ReturnValue } }
+        $types = @{}
+        if ($values.sNames) { for ($i = 0; $i -lt $values.sNames.Count; $i++) { $types[$values.sNames[$i]] = $values.Types[$i] } }
+        if (-not $types.ContainsKey('DisplayName') -or $types.ContainsKey('ParentKeyName')) { continue }
+        $entry = [ordered]@{ Scope = $key.Scope }
+        foreach ($name in 'SystemComponent', 'DisplayName', 'DisplayVersion', 'Publisher', 'InstallDate') {
+            # Each value by the method of its type: some installers write SystemComponent as text, or a date as a number,
+            # and reading it as another type fails (type mismatch, 2147749893).
+            $method, $property = switch ($types[$name]) {
+                1 { 'GetStringValue', 'sValue' }
+                2 { 'GetExpandedStringValue', 'sValue' }
+                4 { 'GetDWORDValue', 'uValue' }
+                11 { 'GetQWORDValue', 'uValue' }
+            }
+            $entry[$name] = $null
+            if (-not $method) { continue }
+            $answer = Invoke-CimMethod @registry -MethodName $method -Arguments @{ hDefKey = $key.Hive; sSubKeyName = $key.Path; sValueName = $name }
+            if ($answer.ReturnValue -notin 0, 2) { $refused = [pscustomobject]@{ Method = $method; Code = $answer.ReturnValue }; break }
+            $entry[$name] = "$($answer.$property)".Trim()
+            if ($name -eq 'SystemComponent' -and $entry[$name] -eq '1') { break }
+        }
+        if ($refused) { return $refused }
+        if ($entry['SystemComponent'] -eq '1') { continue }
+        $entry.ParentKeyName = $null
+        [pscustomobject]$entry
+    }
+}
+
+# Fewer keys than this aren't worth another lane, which takes about 100 ms to start.
+$script:RegistryShareSize = 10
+
+function Get-PCRegistryLaneCount([int]$KeyCount, [double]$CallMilliseconds) {
+    # Lanes only shorten the wait for the network: on a fast link, starting them costs more than they save. About five
+    # calls a key.
+    if ($KeyCount * 5 * $CallMilliseconds -ge 1500) { 4 } else { 1 }
+}
+
+function Split-PCRegistryKey([object[]]$Keys, [int]$Most = 4) {
+    # Shares of keys that follow each other, so that their entries, share after share, keep the keys' order.
+    $count = [Math]::Max(1, [Math]::Min($Most, [Math]::Floor($Keys.Count / $script:RegistryShareSize)))
+    for ($share = 0; $share -lt $count; $share++) {
+        $from = [int][Math]::Floor($Keys.Count * $share / $count)
+        $to = [int][Math]::Floor($Keys.Count * ($share + 1) / $count)
+        , @($Keys | Select-Object -Skip $from -First ($to - $from))
+    }
+}
+
 # The programs' Uninstall entries, read on the computer in one call (Invoke-Command) or here for this one: the
 # computer's and those of the users whose session is open. Windows PowerShell 5.1 runs it too.
 $script:UninstallEntryReader = {
@@ -429,14 +575,17 @@ function Test-PCSpecSectionShown([string]$Key, $Data, $Mobile, [bool]$Read = $tr
 function Get-PCSpec {
     # Each section is $null when it couldn't be read (its error is in Errors). SectionQueue: each is added to it as soon
     # as it's read, so a window can show them one by one. Protocol: how to connect when the check already knows.
-    # ConnectionErrorKind: the connection's failure by its codes, whatever the language of its message.
+    # Connection: the check's open session (Session, Protocol, and System, its Win32_OperatingSystem or $null), used
+    # instead of connecting, and closed here. ConnectionErrorKind: the connection's failure by its codes, whatever the
+    # language of its message.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SectionQueue', Justification = 'Read by the $report script block.')]
     [CmdletBinding()]
     param(
         [string]$ComputerName = '.',
         [int]$TimeoutSeconds = 15,
         [System.Collections.Concurrent.ConcurrentQueue[object]]$SectionQueue,
-        [ValidateSet('', 'WinRM', 'DCOM')] [string]$Protocol = ''
+        [ValidateSet('', 'WinRM', 'DCOM')] [string]$Protocol = '',
+        [hashtable]$Connection
     )
     Set-StrictMode -Version Latest
 
@@ -471,23 +620,29 @@ function Get-PCSpec {
     }
 
     $session = $null
+    # A name to look up in the DNS, not an address.
+    $isName = $ComputerName -notmatch '^\d{1,3}(\.\d{1,3}){3}$'
+    $unknownName = { (Tr "nom '{0}' introuvable dans le DNS.") -f $ComputerName }
     try {
-        if ($isLocal) {
+        if ($Connection -and $Connection['Session']) {
+            $session = $Connection['Session']
+            $result.Protocol = $Connection['Protocol']
+        }
+        elseif ($isLocal) {
             $session = New-CimSession -OperationTimeoutSec $TimeoutSeconds -ErrorAction Stop
             $result.Protocol = 'Local'
         }
         else {
             if (-not (Test-PCNameValid $ComputerName)) { throw (Tr "nom d'ordinateur invalide : '{0}'") -f $ComputerName }
-            if ($ComputerName -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
-                try { $null = Resolve-DnsName -Name $ComputerName -QuickTimeout -ErrorAction Stop }
-                catch { throw (Tr "nom '{0}' introuvable dans le DNS.") -f $ComputerName }
-            }
+            # With $Protocol, the check has just reached the name: it's only looked up if the connection fails.
+            if (-not $Protocol -and $isName -and (Test-PCSpecsNameUnknown $ComputerName)) { throw (& $unknownName) }
             try {
-                $connection = New-PCSpecsCimSession -Target $ComputerName -Timeout $TimeoutSeconds -Protocol $Protocol
-                $session = $connection.Session
-                $result.Protocol = $connection.Protocol
+                $opened = New-PCSpecsCimSession -Target $ComputerName -Timeout $TimeoutSeconds -Protocol $Protocol
+                $session = $opened.Session
+                $result.Protocol = $opened.Protocol
             }
             catch {
+                if ($Protocol -and $isName -and (Test-PCSpecsNameUnknown $ComputerName)) { throw (& $unknownName) }
                 # WrongPrincipal: another computer answered, so neither the firewall nor the rights are at fault. The
                 # ping is only sent now: a computer whose ping is blocked would make every reading wait its 2 seconds.
                 $hint = if ((Get-PCErrorKind $_) -contains 'WrongPrincipal') { Tr "un autre ordinateur a répondu à ce nom : son adresse dans le DNS est sans doute périmée. " }
@@ -509,20 +664,28 @@ function Get-PCSpec {
         return [pscustomobject]$result
     }
 
-    function Invoke-Cim([string]$ClassName, [string]$Namespace = 'root\cimv2', [string]$Filter) {
-        $parameters = @{ CimSession = $session; ClassName = $ClassName; Namespace = $Namespace; OperationTimeoutSec = $TimeoutSeconds; ErrorAction = 'Stop' }
-        if ($Filter) { $parameters.Filter = $Filter }
-        Get-CimInstance @parameters
+    function Get-CimQuery([string]$ClassName, [string]$Namespace = 'root\cimv2', [string]$Filter, [string[]]$Property) {
+        $query = @{ CimSession = $session; ClassName = $ClassName; Namespace = $Namespace; OperationTimeoutSec = $TimeoutSeconds; ErrorAction = 'Stop' }
+        if ($Filter) { $query.Filter = $Filter }
+        if ($Property) { $query.Property = $Property }
+        $query
+    }
+
+    function Invoke-Cim([string]$ClassName, [string]$Namespace = 'root\cimv2', [string]$Filter, [string[]]$Property) {
+        & $script:CimReader (Get-CimQuery @PSBoundParameters)
     }
 
     # The classes more than one section reads. One that failed isn't kept: the next section asks again, and says its own
     # error.
     $readOnce = @{}
+    if ($Connection -and $Connection['System']) { $readOnce['Win32_OperatingSystem'] = $Connection['System'] }
     function Invoke-CimOnce([string]$ClassName) {
         if (-not $readOnce.ContainsKey($ClassName)) { $readOnce[$ClassName] = Invoke-Cim $ClassName | Select-Object -First 1 }
         $readOnce[$ClassName]
     }
 
+    # The slow reads started ahead, by the section that receives them, then the registry's shares.
+    $lanes = @{}
     $link = @{ Lost = $false }
     function Invoke-Section([string]$Name, [scriptblock]$Script) {
         # A section's error doesn't stop the others, unless the connection is lost.
@@ -533,16 +696,30 @@ function Get-PCSpec {
             return
         }
         $sectionWatch = [System.Diagnostics.Stopwatch]::StartNew()
+        # A lane's own time when it's longer than the section's wait for it.
+        $elapsed = { [Math]::Max($sectionWatch.ElapsedMilliseconds, [long]$(if ($lanes.ContainsKey($Name)) { $lanes[$Name].Elapsed } else { 0 })) }
         try { $result[$Name] = & $Script }
         catch {
             $result.Errors[$Name] = $_.Exception.Message.Trim()
-            if (Test-PCConnectionLost $_ $result.Protocol $ComputerName $sectionWatch.ElapsedMilliseconds $TimeoutSeconds) { $link.Lost = $true }
+            if (Test-PCConnectionLost $_ $result.Protocol $ComputerName (& $elapsed) $TimeoutSeconds) { $link.Lost = $true }
         }
-        $result.Timings[$Name] = $sectionWatch.ElapsedMilliseconds
+        $result.Timings[$Name] = & $elapsed
         & $report $Name $result[$Name] $result.Errors[$Name]
     }
 
     try {
+        $startDock = {
+            # Whole before Windows 10, whose class has no Present and no PNPClass: asking for them fails.
+            $usb = if ($build -ge 10240) { @{ Property = 'DeviceID', 'Name', 'Present', 'ConfigManagerErrorCode', 'PNPClass', 'HardwareID' } } else { @{} }
+            $lanes.Dock = Start-PCSpecsLane $script:CimReader @{ Query = Get-CimQuery Win32_PnPEntity -Filter "DeviceID LIKE 'USB%'" @usb } -Inline:(Test-PCSpecsFaked 'Get-CimInstance')
+        }
+        $readBuild = { if ($readOnce.ContainsKey('Win32_OperatingSystem') -and $readOnce['Win32_OperatingSystem']) { [int]$readOnce['Win32_OperatingSystem'].BuildNumber } else { 0 } }
+        $build = if ($result.Protocol -eq 'Local') { [Environment]::OSVersion.Version.Build } else { & $readBuild }
+        if ($build) { & $startDock }
+        if ($result.Protocol -eq 'WinRM') {
+            $lanes.Software = Start-PCSpecsLane $script:RemoteUninstallReader @{ ComputerName = $ComputerName; Reader = $script:UninstallEntryReader.ToString(); TimeoutSeconds = $TimeoutSeconds } -Inline:(Test-PCSpecsFaked 'Invoke-Command')
+        }
+
         Invoke-Section General {
             $cs = Invoke-CimOnce Win32_ComputerSystem
             $os = Invoke-CimOnce Win32_OperatingSystem
@@ -612,6 +789,9 @@ function Get-PCSpec {
                 Mobile       = $mobile
             }
         }
+
+        # Général says which Windows it is, when the check didn't.
+        if (-not $build -and -not $link.Lost) { $build = & $readBuild; & $startDock }
 
         Invoke-Section Network {
             $ipv4 = '^\d{1,3}(\.\d{1,3}){3}$'
@@ -691,7 +871,8 @@ function Get-PCSpec {
         }
 
         Invoke-Section Processor {
-            $cpus = @(Invoke-Cim Win32_Processor)
+            # Whole, Windows would measure LoadPercentage, for a second.
+            $cpus = @(Invoke-Cim Win32_Processor -Property Name, Manufacturer, Architecture, NumberOfCores, NumberOfLogicalProcessors, L3CacheSize, CurrentClockSpeed, MaxClockSpeed)
             if (-not $cpus.Count) { throw (Tr 'aucun processeur retourné.') }
             $first = $cpus[0]
             $cores = ($cpus | Measure-Object NumberOfCores -Sum).Sum
@@ -927,7 +1108,7 @@ function Get-PCSpec {
         Invoke-Section Dock {
             # The driver is asked of the device itself: the class of signed drivers would be listed whole, which takes
             # seconds.
-            $devices = @(Invoke-Cim Win32_PnPEntity -Filter "DeviceID LIKE 'USB%'")
+            $devices = @(Receive-PCSpecsLane $lanes.Dock)
             ConvertTo-PCDock $devices {
                 param($Device)
                 $keys = [string[]]@('DEVPKEY_Device_DriverVersion', 'DEVPKEY_Device_DriverProvider')
@@ -948,8 +1129,7 @@ function Get-PCSpec {
             }
             elseif ($result.Protocol -eq 'WinRM') {
                 try {
-                    $option = New-PSSessionOption -OpenTimeout ($TimeoutSeconds * 1000) -OperationTimeout 120000
-                    $entries = @(Invoke-Command -ComputerName $ComputerName -ScriptBlock $script:UninstallEntryReader -SessionOption $option -ErrorAction Stop)
+                    $entries = @(Receive-PCSpecsLane $lanes.Software)
                     $result.SoftwareVia = 'WinRM'
                 }
                 catch { Write-Verbose "Logiciels lus par le registre à distance ($ComputerName) : $_" }
@@ -959,9 +1139,12 @@ function Get-PCSpec {
                 $hklm = [uint32]2147483650
                 $hku = [uint32]2147483651
                 $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+                $pace = @{ Fastest = [double]::MaxValue }
                 $registry = {
                     param([string]$Method, [hashtable]$Arguments)
+                    $callWatch = [System.Diagnostics.Stopwatch]::StartNew()
                     $answer = Invoke-CimMethod -CimSession $session -Namespace 'root\cimv2' -ClassName StdRegProv -MethodName $Method -Arguments $Arguments -OperationTimeoutSec $TimeoutSeconds -ErrorAction Stop
+                    $pace.Fastest = [Math]::Min($pace.Fastest, $callWatch.Elapsed.TotalMilliseconds)
                     # 2: the key or value doesn't exist, which isn't an error.
                     if ($answer.ReturnValue -notin 0, 2) { throw (Tr 'registre illisible ({0}, code {1}).') -f $Method, $answer.ReturnValue }
                     $answer
@@ -973,33 +1156,22 @@ function Get-PCSpec {
                 foreach ($sid in @((& $registry EnumKey @{ hDefKey = $hku; sSubKeyName = '' }).sNames)) {
                     if ($sid -match '^S-1-5-21-[\d-]+$') { $roots += @{ Hive = $hku; Path = "$sid\$uninstall"; Scope = 'User' } }
                 }
-                $entries = @(foreach ($root in $roots) {
+                $keys = @(foreach ($root in $roots) {
                     foreach ($key in @((& $registry EnumKey @{ hDefKey = $root.Hive; sSubKeyName = $root.Path }).sNames)) {
-                        if (-not $key) { continue }
-                        $path = "$($root.Path)\$key"
-                        # One call lists a key's values, then only those it has are read.
-                        $values = & $registry EnumValues @{ hDefKey = $root.Hive; sSubKeyName = $path }
-                        $types = @{}
-                        if ($values.sNames) { for ($i = 0; $i -lt $values.sNames.Count; $i++) { $types[$values.sNames[$i]] = $values.Types[$i] } }
-                        if (-not $types.ContainsKey('DisplayName') -or $types.ContainsKey('ParentKeyName')) { continue }
-                        # Each value by the method of its type: some installers write SystemComponent as text, or a date
-                        # as a number, and reading it as another type fails (type mismatch, 2147749893).
-                        $read = {
-                            param([string]$Name)
-                            $method, $property = switch ($types[$Name]) {
-                                1 { 'GetStringValue', 'sValue' }
-                                2 { 'GetExpandedStringValue', 'sValue' }
-                                4 { 'GetDWORDValue', 'uValue' }
-                                11 { 'GetQWORDValue', 'uValue' }
-                            }
-                            if ($method) { "$((& $registry $method @{ hDefKey = $root.Hive; sSubKeyName = $path; sValueName = $Name }).$property)".Trim() }
-                        }
-                        $system = & $read SystemComponent
-                        if ($system -eq '1') { continue }
-                        [pscustomobject]@{
-                            Scope = $root.Scope; DisplayName = & $read DisplayName; DisplayVersion = & $read DisplayVersion; Publisher = & $read Publisher
-                            InstallDate = & $read InstallDate; SystemComponent = $system; ParentKeyName = $null
-                        }
+                        if ($key) { @{ Hive = $root.Hive; Path = "$($root.Path)\$key"; Scope = $root.Scope } }
+                    }
+                })
+                # Several lanes on the same session when the link is slow.
+                $most = if (Test-PCSpecsFaked 'Invoke-CimMethod') { 1 } else { Get-PCRegistryLaneCount $keys.Count $pace.Fastest }
+                $shares = @(Split-PCRegistryKey $keys $most)
+                $names = @(for ($i = 0; $i -lt $shares.Count; $i++) {
+                    $lanes["Registry$i"] = Start-PCSpecsLane $script:RegistryUninstallReader @{ Session = $session; TimeoutSeconds = $TimeoutSeconds; Keys = $shares[$i] } -Inline:($shares.Count -eq 1)
+                    "Registry$i"
+                })
+                $entries = @(foreach ($name in $names) {
+                    foreach ($entry in @(Receive-PCSpecsLane $lanes[$name])) {
+                        if ($entry.PSObject.Properties['Code']) { throw (Tr 'registre illisible ({0}, code {1}).') -f $entry.Method, $entry.Code }
+                        $entry
                     }
                 })
             }
@@ -1007,7 +1179,13 @@ function Get-PCSpec {
         }
     }
     finally {
-        if ($session) { Remove-CimSession $session -ErrorAction SilentlyContinue }
+        # The lanes first: closing the session ends what they were still asking.
+        foreach ($lane in $lanes.Values) { Stop-PCSpecsLane $lane }
+        if ($session) {
+            Remove-CimSession $session -ErrorAction SilentlyContinue
+            # The check's comes from another runspace, where Remove-CimSession doesn't close it.
+            if ($session -is [System.IDisposable]) { $session.Dispose() }
+        }
     }
 
     $result.Alerts = @(Get-PCSpecAlert $result)
