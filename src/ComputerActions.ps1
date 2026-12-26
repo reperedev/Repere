@@ -795,13 +795,17 @@ function Start-RemotePowerShell($Computer) {
         Show-ActionNotice (Tr 'PowerShell à distance') ((Tr '{0} : WinRM est en train d''être remis comme avant. PowerShell à distance reprend ensuite.') -f $Computer.ComputerName)
         return
     }
-    if ($script:WinRMLeases.ContainsKey($Computer.HostName)) {
-        Open-RemoteTerminal $Computer
-        return
-    }
+    # Checked even where Repère turned WinRM on: with a terminal left open, the computer may have restarted, or its time
+    # run out, and WinRM is off again.
     Start-BackgroundAction $winrmCheckScript @{ HostName = $Computer.HostName; FakeModule = $fakeADModule; RemoteAccessScript = $script:RemoteAccessScript } 15 {
         param($output, $failure, $computer)
         $title = Tr 'PowerShell à distance'
+        # WinRM began being put back while the check ran: what it found may be gone.
+        if ($script:WinRMRestoring.ContainsKey($computer.HostName)) {
+            $script:WinRMRestoring[$computer.HostName].Terminal = $computer
+            Show-ActionNotice $title ((Tr '{0} : WinRM est en train d''être remis comme avant. PowerShell à distance reprend ensuite.') -f $computer.ComputerName)
+            return
+        }
         $answer = if (-not $failure) { "$(@($output)[-1])" }
         $hours = 4
         if ($answer -eq 'None') { Show-UnreachableNotice $title $computer.ComputerName (Tr 'hors ligne (pas de réponse au ping, ni à WinRM ni à DCOM)') }
@@ -824,6 +828,9 @@ function Request-TemporaryWinRM($Computer, [string]$Title, [string]$Message, [st
     # $OpenWith: Terminal or Specs. $AltText: go on without WinRM, over DCOM. $SccmWhy: also offer Lire depuis SCCM,
     # whose banner says why the computer wasn't read.
     if (-not $Heading) { $Heading = (Tr "WinRM n'est pas activé sur {0}") -f $Computer.ComputerName }
+    # WinRM is off, so a lease left there is over: kept, closing its last terminal would put WinRM back while it's being
+    # turned on again.
+    $script:WinRMLeases.Remove($Computer.HostName)
     $state = @{ Computer = $Computer; Hours = $Hours; Title = $Title; OpenWith = $OpenWith; SccmWhy = $SccmWhy; SccmFailure = $Heading }
     $sccm = @{}
     if ($SccmWhy) {
