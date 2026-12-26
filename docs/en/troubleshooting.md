@@ -297,8 +297,10 @@ The reading failed. The reason follows: it's one of those on this page.
 Open the **DHCP** page (Ctrl+4): it says why. The card hides when:
 
 - the RSAT DHCP Server tools are missing;
-- no server is added;
-- AD authorizes no server, or doesn't give the list.
+- Repère has already read AD's list of servers, and no server is added;
+- AD authorizes no server, or didn't give the list.
+
+If the list hasn't been read yet, the card is there, and **Read the lease** gives the reason.
 
 ## Settings
 

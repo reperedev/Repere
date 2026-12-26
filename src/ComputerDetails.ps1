@@ -8,8 +8,9 @@
 # actions it calls (ComputerActions.ps1) are loaded with the window.
 #
 # Réseau (DHCP), after Connexion, is the one card that isn't read from AD: the computer's lease, found by the address the
-# DNS gives its name. It's read on the DHCP runspaces (Dhcp.ps1) as the window opens, beside the AD read and never in its
-# way, and shown in place when it ends. The card is left out when DHCP can't be read here at all.
+# DNS gives its name. It's read only when asked (its button, Lire le bail), never because the window opened: neither the DNS
+# nor a DHCP server is asked for each Propriétés. The read runs on the card's own runspaces, and is shown in place when it
+# ends. The card is left out when it's already known that DHCP can't be read here at all.
 #
 # Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
 
@@ -262,12 +263,13 @@ function Get-ComputerGroupXaml($Detail) {
 
 function Update-ComputerDetail($State, $Detail) {
     # Reads the computer again in the background (Start-DetailRead), unless $Detail was just read: then rebuilds the
-    # cards, and the page's row follows (Sync-ComputerDetailRow). The Réseau (DHCP) card has its own read, started beside
-    # the AD one and ended on its own time: when the window opens, and when Actualiser or F5 asks (they set Refresh),
-    # not for each change made from the window, which says nothing new of the lease.
+    # cards, and the page's row follows (Sync-ComputerDetailRow). The Réseau (DHCP) card has its own read, which only its
+    # button starts (Lire le bail). Once it was read, Actualiser and F5 (they set Refresh) read it again with the rest; a
+    # change made from the window doesn't, as it says nothing new of the lease.
     if (-not $Detail) {
         Start-DetailRead $State
-        if (-not $State['DhcpStarted'] -or $State['Refresh']) { Start-ComputerDhcpRead $State }
+        if (-not $State['DhcpStarted']) { Set-ComputerDhcpIdle $State }
+        elseif ($State['Refresh']) { Start-ComputerDhcpRead $State }
         $State.Refresh = $false
         return
     }
@@ -300,6 +302,7 @@ function Update-ComputerDetail($State, $Detail) {
     $dhcpOpen = $body.FindName('computer_detail_dhcp_open')
     if ($dhcpOpen) { $dhcpOpen.Add_Click({ param($button) Show-ComputerDhcpSearch ([System.Windows.Window]::GetWindow($button).Tag) }) }
     Set-ComputerDhcpLink $body $dhcpCard
+    Register-ComputerDhcpRead $body
     $body.FindName('computer_group_add').Add_Click({ param($button) Show-ComputerGroupAddDialog ([System.Windows.Window]::GetWindow($button).Tag) })
     $body.FindName('computer_group_remove').Add_Click({ param($button) Remove-ComputerGroup ([System.Windows.Window]::GetWindow($button).Tag) })
     $State.Picks = [System.Collections.Generic.List[object]]::new()
@@ -719,7 +722,7 @@ function Read-ComputerDhcp {
     if ($result.ListProblem -or -not $servers.Count -or -not $DnsName) { return $result }
     $checked = @(Get-DhcpAddedServer $servers $Added)
     $result.CheckedCount = $checked.Count
-    # No server added: the card is left out (Get-ComputerDhcpCard), so the DNS isn't asked either.
+    # No server added: the card says so (Get-ComputerDhcpCard), and the DNS isn't asked either.
     if (-not $checked.Count) { return $result }
     $dns = Resolve-ComputerDhcpAddress $DnsName
     $result.Address = $dns.Address
@@ -769,22 +772,23 @@ function Get-ComputerDhcpCard {
     # What the Réseau card shows, from $Dhcp (the window's State.Dhcp: Result, Read-ComputerDhcp's answer, and Problem, why
     # there is none) and the computer's name; $Server and $Read: the servers AD authorizes and the ones read that the window
     # keeps, to say a lease's scope and failover partner (Étendue, Serveur) as far as they're known. $null when the card
-    # is left out: no card, no line. That's when the servers can't be listed (AD's configuration couldn't be read, which is
-    # not this card's to say, and the DhcpServer module missing, said by Get-DhcpModuleProblem before any read) and when AD
-    # authorizes none, so that someone without DHCP tools, or at a site without a DHCP server, never sees a failure in every
-    # Propriétés; and when no server was added to the DHCP tab (nothing to ask: not a line in every Propriétés to say so).
+    # is left out ($Dhcp is $null: Test-ComputerDhcpHidden): no card, no line. Before the read is asked for ($Dhcp.Idle), it
+    # has only its button (Idle). A read that found no server to ask says so: it was asked for, and gets an answer.
     # Else a hashtable: Rows (label, value, id, tone, as the other cards'), or Line (one sentence, in Tone 'warn' or none) when there's no lease to show, Warn and Note (more lines: a name that doesn't fit the address,
     # the servers that failed when the others had no lease), Address (what Voir dans DHCP searches, '' for none) and Reading.
     param($Dhcp, [string]$ComputerName, [object[]]$Server = @(), [object[]]$Read = @(), [datetime]$Now = [datetime]::Now)
     if ($null -eq $Dhcp) { return $null }
-    $card = @{ Reading = $false; Rows = @(); Line = ''; Tone = ''; Warn = ''; Note = ''; Address = '' }
+    $card = @{ Idle = $false; Reading = $false; Rows = @(); Line = ''; Tone = ''; Warn = ''; Note = ''; Address = '' }
+    if ($Dhcp['Idle']) { $card.Idle = $true; return $card }
     $result = $Dhcp.Result
     if (-not $result) {
         if ($Dhcp.Problem) { $card.Line = (Tr 'Non lu : {0}') -f $Dhcp.Problem; $card.Tone = 'warn' }
         else { $card.Reading = $true; $card.Line = Tr 'Lecture…' }
         return $card
     }
-    if ($result.ListProblem -or -not $result.ServerCount -or -not $result.CheckedCount) { return $null }
+    if ($result.ListProblem) { $card.Line = (Tr 'Non lu : {0}') -f $result.ListProblem; $card.Tone = 'warn'; return $card }
+    if (-not $result.ServerCount) { $card.Line = Tr 'Aucun serveur DHCP n''est autorisé dans l''AD.'; return $card }
+    if (-not $result.CheckedCount) { $card.Line = Tr 'Aucun serveur ajouté sur la page DHCP.'; return $card }
     $card.Address = $result.Address
     if (-not $result.Name) { $card.Line = Tr 'Pas de nom DNS pour cet ordinateur'; return $card }
     if (-not $result.Address) {
@@ -877,6 +881,9 @@ function Get-ComputerDhcpBodyXaml($Card, [switch]$Standalone) {
     # texts are made here (already in this run's language), so they go in as values (ConvertTo-XamlValue).
     $x = { param($value) ConvertTo-XamlValue $value }
     $parts = [System.Collections.Generic.List[string]]::new()
+    if ($Card.Idle) {
+        $parts.Add("<Button x:Name=`"computer_detail_dhcp_read`" HorizontalAlignment=`"Left`" Margin=`"14,2,14,8`" Content=`"$(& $x (Tr 'Lire le bail'))`" ToolTip=`"$(& $x (Tr 'Chercher l''adresse de l''ordinateur dans le DNS, puis son bail sur les serveurs DHCP'))`"/>")
+    }
     if (@($Card.Rows).Count) { $parts.Add((Get-DetailRowsXaml @($Card.Rows) 'computer_detail_dhcp')) }
     if ($Card.Line) {
         $color = if ($Card.Tone -eq 'warn') { ' Foreground="{DynamicResource R.WarnText}"' } else { ' Style="{StaticResource Txt.Muted}"' }
@@ -909,6 +916,21 @@ function Set-ComputerDhcpLink($Body, $Card) {
     if ($button) { $button.IsEnabled = [bool]($Card -and $Card.Address -and (Get-Command Show-DhcpSearch -ErrorAction SilentlyContinue)) }
 }
 
+function Register-ComputerDhcpRead($Content) {
+    # Lire le bail, when the card has it: its click starts the read, and the button gives way to « Lecture… ». The keys it
+    # had go to the card's header, or they'd be nowhere.
+    $button = $Content.FindName('computer_detail_dhcp_read')
+    if (-not $button) { return }
+    $button.Add_Click({
+        param($button)
+        $state = [System.Windows.Window]::GetWindow($button).Tag
+        $keys = $button.IsKeyboardFocused
+        Start-ComputerDhcpRead $state
+        $header = if ($keys) { $state.Body.Content.FindName('user_section_reseau') }
+        if ($header) { $null = $header.Focus() }
+    })
+}
+
 function Update-ComputerDhcpCard($State) {
     # What the DHCP read gave (or that it started again), in the cards already shown: the card's content in place, and the
     # card out of the body when it's left out, or back in. Not the whole body, which AD's read rebuilds (and builds the
@@ -921,17 +943,34 @@ function Update-ComputerDhcpCard($State) {
     if (-not $outer -or -not $content) { return }
     $card = Get-ComputerDhcpCardOf $State
     $outer.Visibility = if ($card) { 'Visible' } else { 'Collapsed' }
-    if ($card) { $content.Content = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDhcpBodyXaml $card -Standalone)) }
+    if ($card) {
+        $content.Content = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDhcpBodyXaml $card -Standalone))
+        Register-ComputerDhcpRead $content.Content
+    }
     Set-ComputerDhcpLink $body $card
 }
 
+function Test-ComputerDhcpHidden($List) {
+    # Whether the card is left out, from what's known without asking the network: the DhcpServer module isn't here, or the
+    # list of servers kept ($List, $null when none is) says none is authorized, couldn't be read, or has none that was added
+    # to the DHCP tab. Someone without the DHCP tools, or at a site without a DHCP server, has no use for it.
+    if (Get-DhcpModuleProblem) { return $true }
+    if (-not $List) { return $false }
+    [bool]($List.Problem -or -not @($List.Servers).Count -or -not @(Get-DhcpAddedServer @($List.Servers) @(Get-ComputerDhcpAdded)).Count)
+}
+
+function Set-ComputerDhcpIdle($State) {
+    # The card before its read is asked for: its button only, or left out. Nothing is asked of AD, the DNS or a server.
+    $list = Get-DhcpServerListCache
+    if (Test-DhcpListRetry $list) { $list = $null }
+    $State.Dhcp = if (Test-ComputerDhcpHidden $list) { $null } else { @{ Result = $null; Problem = ''; Idle = $true } }
+}
+
 function Start-ComputerDhcpRead($State) {
-    # The Réseau card's read, in the background on the card's own runspaces (Get-ComputerDhcpReadPool), when the window
-    # opens and on Actualiser: a job of its own, started beside the AD read and ended in its own time, so that it never
-    # holds the AD cards up. One at a time: another asked meanwhile follows it. The card is left out (State.Dhcp $null,
-    # nothing read) when the DhcpServer module isn't here, and when the list of servers kept says none is authorized or
-    # couldn't be read: no read then, and not a line that says so, as someone without DHCP tools would see it in every
-    # Propriétés. The server list isn't read again on Actualiser (the DHCP tab's does): the job reads it only when
+    # The Réseau card's read, in the background on the card's own runspaces (Get-ComputerDhcpReadPool), when Lire le bail is
+    # clicked, and on Actualiser from then on: a job of its own, which never holds the AD cards up. One at a time: another
+    # asked meanwhile follows it. The card stays, whatever's known: it was asked for, so when there's nothing to ask it says
+    # why (Get-ComputerDhcpCard). The server list isn't read again on Actualiser (the DHCP tab's does): the job reads it only when
     # nothing has, or when the one kept couldn't be read a while ago (Test-DhcpListRetry), and gives it back for the
     # window's thread to keep, as the cache is its script's. The servers that failed a moment ago aren't asked again
     # (Get-DhcpRecentFailure), unless it's Actualiser, which also asks every server added whatever the scopes the DHCP
@@ -943,12 +982,8 @@ function Start-ComputerDhcpRead($State) {
     $State.DhcpFresh = $false
     $list = Get-DhcpServerListCache
     if (Test-DhcpListRetry $list) { $list = $null }
-    if (Get-DhcpModuleProblem) { $State.Dhcp = $null }
-    elseif ($list -and ($list.Problem -or -not @($list.Servers).Count)) { $State.Dhcp = $null }
-    # No server added, which the list kept and the DHCP tab already says: left out at once, not « Lecture… » first.
-    elseif ($list -and -not @(Get-DhcpAddedServer @($list.Servers) @(Get-ComputerDhcpAdded)).Count) { $State.Dhcp = $null }
-    else {
-        $State.Dhcp = @{ Result = $null; Problem = '' }
+    $State.Dhcp = @{ Result = $null; Problem = Get-DhcpModuleProblem }
+    if (-not $State.Dhcp.Problem) {
         try {
             $added = @(Get-ComputerDhcpAdded)
             $State.DhcpMark = Get-ComputerDhcpCacheMark
@@ -1007,10 +1042,10 @@ function Show-ComputerDhcpSearch($State) {
 
 function Get-ComputerDhcpText($State) {
     # Copier's lines for the Réseau card, once it's read: its title, each row or its line, the warning and the note, and a
-    # blank line. None while it reads or when it's left out.
+    # blank line. None before its read was asked for, while it reads or when it's left out.
     $context = Get-ComputerDhcpContext
     $card = Get-ComputerDhcpCard $State['Dhcp'] ([string]$State.Row.Name) $context.Server $context.Read
-    if (-not $card -or $card.Reading) { return @() }
+    if (-not $card -or $card.Idle -or $card.Reading) { return @() }
     $lines = @(Tr 'Réseau (DHCP)')
     foreach ($entry in $card.Rows) { $lines += '  ' + ((Tr '{0} : {1}') -f $entry[0], $(if ("$($entry[1])") { $entry[1] } else { '—' })) }
     foreach ($text in $card.Line, $card.Warn, $card.Note) { if ($text) { $lines += "  $text" } }

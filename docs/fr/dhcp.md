@@ -69,14 +69,14 @@ Pour élargir la liste des serveurs, glissez son bord droit. Un double-clic sur 
 - **À voir aussi** nomme une autre étendue qui contient l'adresse : le bail peut s'y trouver.
 - **lu il y a 3 h** : le serveur ne répond plus, et la réponse date de la dernière lecture.
 
-Depuis les **Propriétés** d'un ordinateur, **Voir dans DHCP** fait la même recherche pour vous.
+Depuis les **Propriétés** d'un ordinateur, une fois son bail lu, **Voir dans DHCP** fait la même recherche pour vous.
 
 ## Trouver un appareil
 
 | Vous connaissez | Faites |
 |---|---|
 | son adresse IP | tapez-la à gauche : voir [Qui a cette adresse IP ?](#qui-a-cette-adresse-ip-) |
-| son nom dans l'AD | ouvrez ses **Propriétés**, sur la page Ordinateurs : la carte **Réseau (DHCP)** montre son bail |
+| son nom dans l'AD | ouvrez ses **Propriétés**, sur la page Ordinateurs : dans la carte **Réseau (DHCP)**, cliquez **Lire le bail** |
 | son étendue, et son nom ou son adresse MAC | ouvrez l'étendue, puis tapez-le dans **Filtrer les résultats**, à droite |
 
 L'adresse MAC s'écrit avec ou sans séparateurs. **Le champ de gauche ne cherche pas dans les baux** : il trouve une étendue, un serveur ou une adresse IP complète. S'il ne trouve rien, un bouton cherche votre texte dans l'étendue affichée.
@@ -85,7 +85,9 @@ L'adresse MAC s'écrit avec ou sans séparateurs. **Le champ de gauche ne cherch
 
 ## Lire une étendue
 
-Cliquez l'étendue, ou tapez son nom à gauche, puis Entrée. En haut : sa plage, la durée de ses baux et ses adresses utilisées et libres. **La barre devient rouge à partir de 90 %.**
+Cliquez l'étendue, ou tapez son nom à gauche, puis Entrée. En haut : sa plage, la durée de ses baux, ses serveurs, sa description et ses adresses utilisées et libres. **La barre devient rouge à partir de 90 %.**
+
+Sélectionnez un bail ou une réservation : la **passerelle** et les serveurs **DNS** de l'étendue s'affichent sous sa plage. Ce sont ceux de l'étendue, ou sinon ceux du serveur. Une stratégie ou une réservation peut en donner d'autres à un appareil.
 
 | État d'un bail | Ce que ça veut dire |
 |---|---|
@@ -134,7 +136,7 @@ Sur la carte :
 
 ## Depuis les Propriétés d'un ordinateur
 
-La carte **Réseau (DHCP)** montre le bail de l'ordinateur : son adresse, son étendue, son serveur et sa fin.
+Dans la carte **Réseau (DHCP)**, cliquez **Lire le bail** : elle montre l'adresse de l'ordinateur, son étendue, son serveur et la fin du bail. Repère ne demande rien au DNS ni aux serveurs DHCP avant ce clic. Ensuite, F5 relit aussi le bail.
 
 ![La carte Réseau (DHCP) des Propriétés de ORD-01 : son adresse, son serveur, son étendue et la fin de son bail](images/dhcp-carte.png)
 

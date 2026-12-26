@@ -3925,13 +3925,14 @@ function Test-ComputerDetail {
         finally { Close-UserDetail $details }
     }
 
-    Invoke-Check 'Propriétés of ORD-01 has the Réseau (DHCP) card: its lease, read apart from AD, and Voir dans DHCP once it has an address' {
+    Invoke-Check 'Propriétés of ORD-01 has the Réseau (DHCP) card: its lease, read only by Lire le bail, and Voir dans DHCP once it has an address' {
         param($problems)
         $details = Open-ComputerDetail 'ORD-01'
         try {
-            # The AD cards are there (Wait-DetailRead) whether or not the DHCP read ended: it has its own job.
-            # Its button, there with the card: the card itself is a panel, which WPF leaves out of UI Automation.
+            # Its link, there with the card: the card itself is a panel, which WPF leaves out of UI Automation.
             if (-not (Get-DialogPart $details 'computer_detail_dhcp_open')) { throw 'Propriétés has no Réseau (DHCP) card.' }
+            if ((Get-DialogPart $details 'computer_detail_dhcp_open').Current.IsEnabled) { $problems.Add('Voir dans DHCP is on before the lease is read') }
+            Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_read')
             $said = @{ Text = '' }
             $null = Wait-Until { $said.Text = [string](Get-DialogPart $details 'computer_detail_dhcp_ip').Current.Name; $said.Text } 10 150
             if ($said.Text -ne '10.0.1.11 · bail actif') { $problems.Add("the address reads '$($said.Text)'") }
@@ -7428,7 +7429,7 @@ function Test-DhcpPage {
         $title = (Find-Control 'dhcp_title').Current.Name
         if ($title -ne 'Postes') { $problems.Add("the first scope isn't chosen: the title says '$title'") }
         $subtitle = (Find-Control 'dhcp_subtitle').Current.Name
-        if ($subtitle -notlike '10.0.1.0/24 · *DHCP-01 ⇄ DHCP-02') { $problems.Add("the subtitle says '$subtitle'") }
+        if ($subtitle -notlike '10.0.1.0/24 · *DHCP-01 ⇄ DHCP-02 · Ordinateurs du siège') { $problems.Add("the subtitle says '$subtitle'") }
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp' }
     }
 
@@ -7744,6 +7745,7 @@ function Test-DhcpAnswer {
         Invoke-PrefixSearch 'ORD-0'
         $details = Open-ComputerDetail 'ORD-01'
         try {
+            Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_read')
             $null = Wait-Until { (Get-DialogPart $details 'computer_detail_dhcp_open').Current.IsEnabled } 15 150
             Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_open')
             $null = Wait-Until { Find-ShownControl 'dhcp_query' } 5 150
@@ -7756,6 +7758,9 @@ function Test-DhcpAnswer {
             $null = Wait-Until { (Find-Control 'dhcp_selection').Current.Name -eq 'ORD-01 sélectionné' } 10 150
             $selected = (Find-Control 'dhcp_selection').Current.Name
             if ($selected -ne 'ORD-01 sélectionné') { $problems.Add("the selection says '$selected'") }
+            $null = Wait-Until { (Find-Control 'dhcp_options').Current.Name -like 'Passerelle : *' } 10 150
+            $options = (Find-Control 'dhcp_options').Current.Name
+            if ($options -ne 'Passerelle : 10.0.1.1 · DNS : 10.0.0.10, 10.0.0.11') { $problems.Add("the gateway and DNS say '$options'") }
         }
         finally { Close-UserDetail $details }
         (Find-Control 'dhcp_query').SetFocus()

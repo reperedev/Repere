@@ -7,7 +7,8 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ### DHCP
 - **A DHCP page (Ctrl+4) says which computer has an IP address, and how full a scope is**: the DHCP servers authorized in AD, their scopes with how much of each is used, and the leases and reservations of the chosen scope.
   - You add the servers to read (**Add or remove servers…**): a site with many isn't read all at once, and a server not added is never asked. When AD authorizes only one or two, they're all read. Two servers in failover are one entry. The choice is kept in `parametres.json`.
-  - A scope says how many of its addresses are in use and free, with a bar that turns red from 90%, and the state of its failover when it isn't normal.
+  - A scope says how many of its addresses are in use and free, with a bar that turns red from 90%, the state of its failover when it isn't normal, and its description.
+  - Selecting a lease or a reservation shows the gateway and DNS servers its scope gives devices.
   - Drag the right edge of the server list to widen it; it keeps its width from one session to the next.
   - The servers AD authorizes under an IP address or a short name are counted under the list of servers and under the one in **Add or remove servers…** (**Show all** names them): Repère never asks them. Troubleshooting says how to authorize them under their FQDN.
   - Click a server to collapse its scopes; Repère remembers it.
@@ -23,14 +24,14 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - **Free** means no lease and no reservation: a device with a static address may be using it. Check with a ping, then the ARP table, before you use it.
   - An address you search for is chosen there too; the arrows go from square to square and Ctrl+C copies the address.
   - A scope larger than a /22 first shows a tile per /24.
-- **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. **Show in DHCP** searches for that address on the page; if the lease is under another name, the card says so: the DNS record is probably old.
+- **A computer's Properties have a Network (DHCP) card**: its lease (server, scope, expiry, reservation), found by the address DNS gives its name. It's read only when you click **Read the lease**: opening **Properties** asks the DHCP servers nothing. **Show in DHCP** searches for that address on the page; if the lease is under another name, the card says so: the DNS record is probably old.
 - **Repère only reads, and only when you ask**: nothing in the background or at regular intervals, and what was read is kept until you read it again, with **Refresh** (F5) for the scope shown or **Refresh all** (Ctrl+F5) for every server added. **Expires** and "read 5 min ago" move with the time without reading anything.
   - Up to eight servers are read at the same time, one reading at a time for each: a server that doesn't answer doesn't block the others.
 - **You need the RSAT DHCP Server tools on the computer Repère runs on, and to be a member of the DHCP Users group on each server to read.** Without the tools, the page says so and the card doesn't show. `tools\Test-DhcpRead.ps1` checks the read on site without printing anything about the servers, and the guide, the administration page and the troubleshooting page say the rest.
 
 ### Computers, Users and Groups
 - **A new search keeps the sort you chose in Users and Groups**: the click on a column header was forgotten as soon as the list changed.
-- **Copy rows is about five times faster** on a large selection.
+- **Copy rows is about five times faster** on a large selection, and exporting a long list is faster too.
 
 ### Computers
 - **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").

@@ -105,7 +105,7 @@ Double-click a computer (or press Alt+Enter). Its **Properties** show what AD kn
 - **Copy a value**: right-click it, then **Copy**.
 - **Fold a card**: click its title. **Collapse all** and **Expand all** work on every card.
 - **Read again**: F5.
-- **See its DHCP lease**: the [Network (DHCP)](dhcp.md#from-a-computers-properties) card.
+- **See its DHCP lease**: **Read the lease**, in the [Network (DHCP)](dhcp.md#from-a-computers-properties) card.
 
 ## Help from a distance
 
