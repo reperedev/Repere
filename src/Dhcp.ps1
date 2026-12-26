@@ -325,8 +325,8 @@ function Test-DhcpNotFound {
     # - Exclusion: a Windows Server 2022 gives nothing for none; an older one may say 1168 or 259, not seen yet. Not
     #   20005 (no such scope) nor 20013: a database that fails, read as « excludes nothing », would have excluded
     #   addresses pass for free ones.
-    # - Option: one set nowhere is expected to give nothing; 20010 (ERROR_DHCP_OPTION_NOT_PRESENT), 1168 and 259 are read
-    #   as none too. From Microsoft's documentation, not seen on a server yet.
+    # - Option: a Windows Server 2022 gives nothing for none, and 20010 (ERROR_DHCP_OPTION_NOT_PRESENT) for one asked by
+    #   its number that isn't set; an older one may say 1168 or 259, not seen yet.
     # Anything else is a failure, said as one: the card would otherwise say « no lease » for a server that failed.
     param($Failure, [ValidateSet('Lease', 'Failover', 'Exclusion', 'Option')] [string]$For = 'Lease')
     $exception = if ($Failure -is [System.Management.Automation.ErrorRecord]) { $Failure.Exception } else { $Failure }
