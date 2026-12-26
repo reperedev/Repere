@@ -481,7 +481,7 @@ function Get-ConnectedUserOrder($Entries) {
 
 function Update-ConnectedUserList($View) {
     # Draws what changed only, so that the scroll position and the focus stay.
-    $order = Get-ConnectedUserOrder $View.Entries
+    $order = @(Get-ConnectedUserOrder $View.Entries)
     $rows = $View.List.Rows.Children
     for ($place = 0; $place -lt $order.Count; $place++) {
         $entry = $View.Entries[$order[$place]]

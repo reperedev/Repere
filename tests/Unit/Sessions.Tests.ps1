@@ -210,6 +210,16 @@ Describe 'Utilisateurs connectés…: the window''s list' {
         $view.List.Copy.CommandParameter | Should -BeLike "✔ C : accueil (*`r`n✔ A : *`r`nD : *`r`n✖ B : *"
     }
 
+    It 'Shows a single computer, without a count of answers' {
+        $view = New-TestView 'A'
+        Update-ConnectedUserList $view
+        Get-TestShown $view | Should -BeExactly 'A'
+        $view.Answers.Enqueue((New-TestAnswer 0 ($script:French -join "`n")))
+        Update-ConnectedUserView $view
+        $view.Message | Should -BeExactly ''
+        $view.MessageName | Should -BeLike "Qui ?`n✔ A : accueil (*"
+    }
+
     It 'Opens before a computer that doesn''t answer, shows its answer when it comes, and stops the query once closed' {
         # The query and the window stand in; the dispatcher runs the timer.
         $script:Query = $null
