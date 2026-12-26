@@ -1338,7 +1338,8 @@ function Start-ComputerWrite([string]$Action, $Computers, $Value, [string]$Title
     $arguments = @($Action, @(ConvertTo-ReadComputer $write.Computers), $Value, $null)
     $functions = @($command, 'Remove-ComputerFromAD', 'Test-GroupRefusal', 'Test-SelfAccount', 'Get-DomainOfDN')
     if ($Detail) {
-        # On the DC its Propriétés reads from.
+        # On the DC its Propriétés reads from. The pointer that waits stays the main window's.
+        Set-DetailChanged $Detail['Window']
         $arguments = @($write.Computers[0].Domain, 3, $command, $arguments)
         $command = 'Invoke-OnUserServer'
     }

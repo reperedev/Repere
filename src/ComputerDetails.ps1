@@ -163,8 +163,7 @@ function Get-ComputerDetailChipXaml($Detail) {
     ConvertTo-DetailChipXaml $chips
 }
 
-function Get-ComputerDetailXaml($Detail, $Dhcp = $null) {
-    $sections = Get-ComputerDetailSection $Detail
+function Get-ComputerDetailXaml($Detail, $Dhcp = $null, $Sections = (Get-ComputerDetailSection $Detail)) {
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add($script:DetailPanelXaml.Replace('user_detail_', 'computer_detail_'))
     $toggle = if ($Detail.Computer.Enabled) {
@@ -211,17 +210,7 @@ function Get-ComputerDetailXaml($Detail, $Dhcp = $null) {
 }
 
 function Get-ComputerGroupXaml($Detail) {
-    # Only a direct group that was read has a box to tick: a row that says why groups couldn't be read has no type.
-    $items = foreach ($group in $Detail.Groups) {
-        $kind = @($group.Type, $group.Scope, $(if ($group.Domain -ne $Detail.Row.Domain) { $group.Domain })) | Where-Object { $_ }
-        $membership = Tr $group.Membership
-        @{
-            Name = $group.Name; Badge = $membership; Automation = "$($group.Name) | $membership"; Target = if ($group.Type) { $group }
-            CanPick = $group.Membership -eq 'Directe' -and [bool]$group.Type
-            Detail = (@($kind -join ', ') + @($group.Description | Where-Object { $_ })) -join ' · '
-            Tone = switch ($group.Membership) { 'Directe' { 'accent' } 'Principale' { 'neutral' } default { 'outline' } }
-        }
-    }
+    $items = Get-DetailGroupItem $Detail.Groups $Detail.Row.Domain
     $body = if ($Detail.Groups.Count) { Get-DetailListXaml @($items) 'computer_group' (Tr 'À retirer') -FilterTip (Tr 'Filtrer les groupes') -NoMatch (Tr 'Aucun groupe.') }
             else { '<TextBlock Style="{StaticResource Txt.Muted}" Margin="14,0,14,8" Text="Membre d''aucun groupe."/>' }
     $action = @'
@@ -235,8 +224,53 @@ function Get-ComputerGroupXaml($Detail) {
     Get-DetailCardXaml 'Groupes' $body $action -Count $Detail.Groups.Count -Footer (Tr "Prend effet au prochain redémarrage de l'ordinateur.")
 }
 
+function Get-ComputerDetailShown($Detail, $Sections, [string]$Chips) {
+    # Everything the chips and the cards are made of but Réseau (DHCP), as a list of texts: the same list, the same
+    # cards. A list, not one text: any separator can be in AD's text. Each row and each group gives as many texts, so
+    # one can't pass for another. The day: « il y a 3 jours » is another text tomorrow.
+    # Written out rather than added to a list: a method call for each would take longer than all the rest.
+    [string[]]$shown = @(
+        [string](Get-Date).ToString('yyyyMMdd')
+        $Chips
+        [string]$Detail.Row.Domain
+        [string][bool]$Detail.Computer.Enabled
+        [string][bool]$Detail.Computer.ProtectedFromAccidentalDeletion
+        [string]$Detail.Laps.Kind
+        [string]$Detail.BitLocker.Count
+        [string]$Detail.BitLocker.Problem
+        foreach ($title in $Sections.Keys) {
+            [string]$title
+            [string]@($Sections[$title]).Count
+            foreach ($entry in $Sections[$title]) { for ($i = 0; $i -lt 5; $i++) { if ($i -lt $entry.Count) { [string]$entry[$i] } else { '' } } }
+        }
+        foreach ($group in $Detail.Groups) {
+            [string]$group.Name
+            [string]$group.Type
+            [string]$group.Scope
+            [string]$group.Membership
+            [string]$group.Domain
+            [string]$group.Description
+            [string]$group.DistinguishedName
+        }
+    )
+    , $shown
+}
+
+function Test-ComputerDetailShown($State, $Shown, [bool]$HasDhcp) {
+    # $true when the window's cards already show $Shown (Get-ComputerDetailShown), and have the Réseau (DHCP) card or
+    # not, as they should. Not when they were replaced by a message (Start-DetailRead).
+    $before = $State['Shown']
+    if (-not $before -or -not [object]::ReferenceEquals($before.Body, $State.Body.Content)) { return $false }
+    if ($HasDhcp -ne ($null -ne $before.Body.FindName('computer_detail_dhcp_card'))) { return $false }
+    [System.Linq.Enumerable]::SequenceEqual([string[]]$before.Values, [string[]]$Shown)
+}
+
+# One for every box (UserDetails.ps1, $DetailOpenHandler).
+$script:ComputerGroupPickHandler = [System.Windows.RoutedEventHandler]{ param($box) Update-ComputerGroupPick ([System.Windows.Window]::GetWindow($box).Tag) }
+
 function Update-ComputerDetail($State, $Detail, [switch]$Short) {
-    # Reads the computer again unless $Detail was just read, then rebuilds the cards. The DHCP card has its own read,
+    # Reads the computer again unless $Detail was just read, then rebuilds the cards, unless what they show is the same:
+    # what's ticked, the focus and the scroll then stay. The DHCP card has its own read,
     # when the window opens and on Actualiser or F5 (they set Refresh), not for each change made from the window, which
     # says nothing new of the lease. -Short: after a change of one field (Get-ComputerDetailRead).
     if (-not $Detail) {
@@ -256,10 +290,15 @@ function Update-ComputerDetail($State, $Detail, [switch]$Short) {
     $State.Subtitle.Text = (@([string]$computer.Description, $row.Domain, (Get-OUPath $row.DistinguishedName)) | Where-Object { $_ }) -join ' · '
     $State.Initials.Visibility = 'Collapsed'
     $State.Glyph.Visibility = 'Visible'
-    $State.Chips.Content = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDetailChipXaml $Detail))
-    # As its read stands: the body is rebuilt for each AD read, the card's own read only fills it in place.
+    $sections = Get-ComputerDetailSection $Detail
+    $chips = Get-ComputerDetailChipXaml $Detail
     $dhcpCard = Get-ComputerDhcpCardOf $State
-    $body = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDetailXaml $Detail $dhcpCard))
+    $shown = Get-ComputerDetailShown $Detail $sections $chips
+    # The boxes and the buttons keep the groups read before, which have the same values.
+    if (Test-ComputerDetailShown $State $shown ([bool]$dhcpCard)) { return }
+    $State.Chips.Content = [System.Windows.Markup.XamlReader]::Parse($chips)
+    # The DHCP card as its read stands: the card's own read only fills it in place.
+    $body = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDetailXaml $Detail $dhcpCard $sections))
     $State.Body.Content = $body
     $body.FindName('computer_detail_toggle').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'Toggle' })
     $body.FindName('computer_detail_edit').Add_Click({ param($button) Invoke-ComputerDetailAction ([System.Windows.Window]::GetWindow($button).Tag) 'Description' })
@@ -282,25 +321,30 @@ function Update-ComputerDetail($State, $Detail, [switch]$Short) {
         if (-not $pick) { continue }
         $pick.Tag = $Detail.Groups[$i]
         $State.Picks.Add($pick)
-        $pick.Add_Checked({ param($box) Update-ComputerGroupPick ([System.Windows.Window]::GetWindow($box).Tag) })
-        $pick.Add_Unchecked({ param($box) Update-ComputerGroupPick ([System.Windows.Window]::GetWindow($box).Tag) })
+        $pick.Add_Checked($script:ComputerGroupPickHandler)
+        $pick.Add_Unchecked($script:ComputerGroupPickHandler)
     }
     Register-DetailOpen $body 'computer_group' $Detail.Groups
     Register-DetailFilter $body 'computer_group' $State
     Register-DetailSection $body
-    $sections = Get-ComputerDetailSection $Detail
     Register-DetailCopy $body $sections @('dns') 'computer_detail'
     foreach ($entry in @($sections.Values | ForEach-Object { $_ })) {
         if ($entry.Count -gt 4 -and $entry[4]) { $body.FindName("computer_detail_$($entry[2])").ToolTip = [string]$entry[4] }
     }
+    # Last: cards whose making failed halfway are made again by the next read.
+    $State.Shown = @{ Body = $body; Values = $shown }
 }
 
 function Get-ComputerDetailTarget($State) {
     # The page's own row while its grid lists that computer (so it changes too), else the window's copy.
     $dn = [string]$State.Row.DistinguishedName
-    $rows = if (Test-Path variable:script:results) { @($script:results.Rows) } else { @() }
-    $shown = $rows | Where-Object { [string]::Equals([string]$_.DistinguishedName, $dn, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
-    if ($shown) { $State.Row.Computer = $shown }
+    # The grid can have thousands of rows: no pipeline, and -eq first, as a method call for each row takes ten times as
+    # long.
+    if (Test-Path variable:script:results) {
+        foreach ($shown in $script:results.Rows) {
+            if ($shown.DistinguishedName -eq $dn -and [string]::Equals([string]$shown.DistinguishedName, $dn, [System.StringComparison]::OrdinalIgnoreCase)) { $State.Row.Computer = $shown; break }
+        }
+    }
     $State.Row.Computer
 }
 

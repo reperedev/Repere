@@ -551,3 +551,146 @@ Describe 'Sync-ComputerDetailRow' {
         $copy.Disabled | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Get-ComputerDetailTarget: the page''s row' {
+    BeforeAll {
+        $script:Rows = @('A', 'B', 'b', 'C' | ForEach-Object { [pscustomobject]@{ Id = $_; DistinguishedName = "CN=$_,DC=demo" } })
+        function New-TargetState([string]$Dn) { @{ Row = [pscustomobject]@{ DistinguishedName = $Dn; Computer = 'copy' } } }
+    }
+    AfterEach { Remove-Variable results -Scope Script -ErrorAction Ignore }
+
+    It 'is the first one with its DN, whatever its case, and becomes the window''s' {
+        $script:results = @{ Rows = $script:Rows }
+        $state = New-TargetState 'cn=B,dc=DEMO'
+        (Get-ComputerDetailTarget $state).Id | Should -BeExactly 'B'
+        $state.Row.Computer.Id | Should -BeExactly 'B'
+    }
+
+    It 'is the window''s copy when the grid doesn''t list it, is empty, or isn''t there' {
+        foreach ($rows in $script:Rows, @(), $null) {
+            $script:results = @{ Rows = $rows }
+            Get-ComputerDetailTarget (New-TargetState 'CN=Z') | Should -BeExactly 'copy'
+        }
+        Remove-Variable results -Scope Script
+        Get-ComputerDetailTarget (New-TargetState 'CN=A,DC=demo') | Should -BeExactly 'copy'
+    }
+}
+
+Describe 'Update-ComputerDetail: the cards when the computer is read again' {
+    BeforeAll {
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+        # Otherwise it ends with its last window, and can't be made twice.
+        $app.ShutdownMode = 'OnExplicitShutdown'
+        $script:Read = Read-TestComputer 'ORD-01'
+        function Show-DhcpSearch { }
+        function Show-Dialog([hashtable]$State) { $script:Asked = $State.Groups }
+
+        function New-ReadAgain {
+            # The same values in new objects, as another read gives them.
+            $detail = $script:Read.Clone()
+            $detail.Row = [pscustomobject]@{ Name = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = $script:Read.Row.DistinguishedName; Computer = $script:Read.Row.Computer }
+            $detail.Computer = $script:Read.Computer.PSObject.Copy()
+            $detail.Laps = $script:Read.Laps.Clone()
+            $detail.BitLocker = $script:Read.BitLocker.Clone()
+            $detail.Groups = @(for ($i = 0; $i -lt 12; $i++) {
+                [pscustomobject]@{ Name = "GG-$i"; Type = 'Sécurité'; Scope = 'Globale'; Membership = $(if ($i) { 'Directe' } else { 'Principale' }); Domain = 'demo.local'; Description = "Groupe $i"; DistinguishedName = "CN=GG-$i,DC=demo,DC=local" }
+            })
+            $detail
+        }
+        function New-CardState {
+            # The window, never shown.
+            $parts = @{ Row = (New-ReadAgain).Row; Detail = $null; Dhcp = $null; Window = [System.Windows.Window]::new() }
+            foreach ($name in 'Title', 'Subtitle', 'Initials') { $parts[$name] = [System.Windows.Controls.TextBlock]::new() }
+            foreach ($name in 'Glyph', 'Chips', 'Body') { $parts[$name] = [System.Windows.Controls.ContentControl]::new() }
+            $parts.Window.Content = $parts.Body
+            $parts.Window.Tag = $parts
+            $parts.Row.Computer = [pscustomobject]@{ ComputerName = 'ORD-01'; Description = $null; IsOn = $true; Disabled = $null }
+            $parts
+        }
+        function Get-CountShown($State) { $State.Body.Content.FindName('computer_group_remove_label').Text }
+    }
+    BeforeEach {
+        $script:State = New-CardState
+        Update-ComputerDetail $script:State (New-ReadAgain)
+        $script:Cards = $script:State.Body.Content
+        $script:Cards.FindName('computer_group_pick_3').IsChecked = $true
+    }
+    AfterEach { $script:State.Window.Close() }
+
+    It 'leaves the cards, what is ticked and the filter when everything they show is the same' {
+        Get-CountShown $script:State | Should -BeExactly 'Retirer (1)…'
+        $again = New-ReadAgain
+        Mock Register-ServerDown { }
+        Update-ComputerDetail $script:State $again
+        [object]::ReferenceEquals($script:State.Body.Content, $script:Cards) | Should -BeTrue
+        [object]::ReferenceEquals($script:State.Detail, $again) | Should -BeTrue
+        Should -Invoke Register-ServerDown -Times 1 -Exactly
+        $script:Cards.FindName('computer_group_pick_3').IsChecked | Should -BeTrue
+        # Retirer… still counts and removes what's ticked.
+        $script:Cards.FindName('computer_group_pick_5').IsChecked = $true
+        Get-CountShown $script:State | Should -BeExactly 'Retirer (2)…'
+        Remove-ComputerGroup $script:State
+        $script:Asked.Name | Should -Be @('GG-3', 'GG-5')
+        $script:Cards.FindName('computer_group_pick_5').IsChecked = $false
+        Get-CountShown $script:State | Should -BeExactly 'Retirer (1)…'
+    }
+
+    It 'makes the cards again when this differs: <What>' -ForEach @(
+        @{ What = 'the description'; Change = { param($d) $d.Computer.Description = 'autre' } }
+        @{ What = 'the case of the description'; Change = { param($d) $d.Computer.Description = "$($d.Computer.Description)".ToUpperInvariant() } }
+        @{ What = 'disabled'; Change = { param($d) $d.Computer.Enabled = $false } }
+        @{ What = 'the protection'; Change = { param($d) $d.Computer.ProtectedFromAccidentalDeletion = -not $d.Computer.ProtectedFromAccidentalDeletion } }
+        @{ What = 'the last logon, and its chip'; Change = { param($d) $d.Computer.LastLogonDate = [datetime]'2020-01-01' } }
+        @{ What = 'LAPS'; Change = { param($d) $d.Laps.Kind = $null } }
+        @{ What = 'the number of BitLocker keys'; Change = { param($d) $d.BitLocker.Count = 2 } }
+        @{ What = 'why the keys were not read'; Change = { param($d) $d.BitLocker.Problem = 'refusé' } }
+        @{ What = 'one group less'; Change = { param($d) $d.Groups = @($d.Groups | Select-Object -Skip 1) } }
+        @{ What = 'the order of the groups'; Change = { param($d) $d.Groups = @($d.Groups[1], $d.Groups[0]) + @($d.Groups | Select-Object -Skip 2) } }
+        @{ What = 'a group''s name'; Change = { param($d) $d.Groups[4].Name = 'x' } }
+        @{ What = 'a group''s type'; Change = { param($d) $d.Groups[4].Type = 'Distribution' } }
+        @{ What = 'a group''s scope'; Change = { param($d) $d.Groups[4].Scope = 'Universelle' } }
+        @{ What = 'a group''s membership'; Change = { param($d) $d.Groups[4].Membership = 'Héritée' } }
+        @{ What = 'a group''s domain'; Change = { param($d) $d.Groups[4].Domain = 'nord.demo.local' } }
+        @{ What = 'a group''s description'; Change = { param($d) $d.Groups[4].Description = '' } }
+        @{ What = 'a group''s DN'; Change = { param($d) $d.Groups[4].DistinguishedName = 'CN=x' } }
+        @{ What = 'a text that moved from one value to the next'; Change = { param($d) $d.Groups[4].Name = 'GG-4Sécurité'; $d.Groups[4].Type = '' } }
+        @{ What = 'the computer''s domain'; Change = { param($d) $d.Row.Domain = 'nord.demo.local' } }
+    ) {
+        $again = New-ReadAgain
+        & $Change $again
+        Update-ComputerDetail $script:State $again
+        [object]::ReferenceEquals($script:State.Body.Content, $script:Cards) | Should -BeFalse
+        Get-CountShown $script:State | Should -BeExactly 'Retirer…'
+    }
+
+    It 'makes them again the next day: « il y a 3 jours » is another text' {
+        $sections = Get-ComputerDetailSection $script:State.Detail
+        $today = Get-ComputerDetailShown $script:State.Detail $sections ''
+        Mock Get-Date { [datetime]::Now.AddDays(1) }
+        $tomorrow = Get-ComputerDetailShown $script:State.Detail $sections ''
+        Test-ComputerDetailShown @{ Shown = @{ Body = $script:Cards; Values = $today }; Body = $script:State.Body } $today $false | Should -BeTrue
+        Test-ComputerDetailShown @{ Shown = @{ Body = $script:Cards; Values = $today }; Body = $script:State.Body } $tomorrow $false | Should -BeFalse
+    }
+
+    It 'makes them again after a message took their place, and when the Réseau (DHCP) card comes or goes' {
+        $script:State.Body.Content = New-DetailMessage 'Lecture impossible'
+        Update-ComputerDetail $script:State (New-ReadAgain)
+        $script:State.Body.Content.FindName('computer_detail_toggle') | Should -Not -BeNullOrEmpty
+
+        $script:State.Dhcp = @{ Result = $null; Problem = '' }
+        Update-ComputerDetail $script:State (New-ReadAgain)
+        $with = $script:State.Body.Content
+        $with.FindName('computer_detail_dhcp_state').Text | Should -BeExactly 'Lecture…'
+        # The card's own read fills it in place: left as it stands.
+        $script:State.Dhcp = @{ Result = $null; Problem = 'refusé' }
+        Update-ComputerDhcpCard $script:State
+        Update-ComputerDetail $script:State (New-ReadAgain)
+        [object]::ReferenceEquals($script:State.Body.Content, $with) | Should -BeTrue
+        $with.FindName('computer_detail_dhcp_content').Content.FindName('computer_detail_dhcp_state').Text | Should -BeExactly 'Non lu : refusé'
+        $script:State.Dhcp = $null
+        Update-ComputerDetail $script:State (New-ReadAgain)
+        $script:State.Body.Content.FindName('computer_detail_dhcp_card') | Should -BeNullOrEmpty
+    }
+}
