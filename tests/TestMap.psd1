@@ -51,7 +51,7 @@
 
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'ScreenReader', 'UserPage', 'UserPassword', 'ConfirmMany', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
-        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'ComputerDetail' }
+        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'GroupPage', 'ComputerDetail' }
         'src/UserRemoval.ps1'                              = @{ Unit = 'UserRemoval', 'Timeouts', 'ADFidelity'; UI = 'UserRemoval', 'UserPage', 'UserDetail' }
         'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare', 'SecurityRendering'; UI = 'UserPage' }
         'src/GroupPage.ps1'                                = @{ Unit = 'ScreenReader', 'Groups'; UI = 'GroupPage' }
