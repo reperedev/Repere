@@ -266,6 +266,13 @@ Describe 'Complete-ComputerDetailChange: what a change made from Propriétés sa
         Should -Invoke Update-ComputerDetail -Times 1 -Exactly
     }
 
+    It 'lists the groups refused, then those done, in a report that scrolls' {
+        $groups = @('GG-A', 'GG-B' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+        $outcome = @{ Progress = @{ 0 = @{ Problem = $null }; 1 = @{ Problem = 'refusé' } }; Problem = $null; TimedOut = $false; Timeout = 45 }
+        Complete-ComputerGroupWrite $script:State $groups $true $outcome
+        $script:Reported | Should -Be @('✖ ORD-01 : non ajouté à GG-B (refusé)', '✔ GG-A')
+    }
+
     It 'says « Désactivé. » when it went well' {
         Complete-ComputerDetailChange $script:State @('✔ ORD-01') 'Désactiver' @('Désactivé', 'Désactivés')
         $script:Reported | Should -BeNullOrEmpty

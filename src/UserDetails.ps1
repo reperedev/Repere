@@ -1481,7 +1481,7 @@ function Complete-UserGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
     }
     if ($lines) {
         $title = if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }
-        Show-Dialog -Title $title -Message (@($lines) -join "`n") -Owner (Get-DetailOwner $State)
+        Show-ActionReport (@($lines) + @($done | ForEach-Object { "✔ $_" })) $title -Owner (Get-DetailOwner $State)
     }
 }
 

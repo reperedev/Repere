@@ -1050,3 +1050,15 @@ Describe "Propriétés: the Responsable is a link to the manager's Propriétés"
         $xaml | Should -Match '<TextBlock x:Name="computer_detail_system"[^>]*Foreground="\{DynamicResource R\.WarnText\}"'
     }
 }
+
+Describe 'Complete-UserGroupWrite: groups refused, in a report that scrolls' {
+    It 'lists the groups refused, then those done' {
+        function Show-ActionReport { }
+        $script:Reported = $null
+        Mock Show-ActionReport { $script:Reported = $args[0] }
+        $groups = @('GG-A', 'GG-B' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+        $outcome = @{ Progress = @{ 0 = @{ Problem = $null }; 1 = @{ Problem = 'refusé' } }; Problem = $null; TimedOut = $false; Timeout = 45 }
+        Complete-UserGroupWrite @{ Row = [pscustomobject]@{ Login = 'jdupont' }; Window = $null; Closed = $true } $groups $false $outcome
+        $script:Reported | Should -Be @('✖ jdupont : non retiré de GG-B (refusé)', '✔ GG-A')
+    }
+}

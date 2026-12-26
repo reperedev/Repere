@@ -573,6 +573,37 @@ Describe 'Ordinateurs › OU dont le nom commence par: the OUs each search looks
             $answer.Error | Should -BeExactly 'DNS trop lent : 1 ordinateurs vérifiés sur 3 en 1 secondes. Précisez le nom.'
             $answer.Rows | Should -HaveCount 0
         }
+
+        It 'Says the list is incomplete when a computer was found before the time limit' {
+            Mock Resolve-DnsName {
+                if ($Type -eq 'PTR') { throw 'no answer' }
+                Start-Sleep -Milliseconds 1100
+                [pscustomobject]@{ IPAddress = '10.0.1.14' }
+            }
+            $answer = Search-SlowDns 1
+            $answer.Error | Should -BeNullOrEmpty
+            $answer.Rows | Should -HaveCount 1
+
+            # Complete-Search alone, from its source, with what it calls of the window left out.
+            $definition = $computerPage.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Complete-Search' }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+            foreach ($name in 'Set-Searching', 'Show-ResultRow', 'Set-ResultCount', 'Update-ComputerNotFound', 'Get-SearchTimingTable', 'Show-SearchResult', 'Show-SearchTime', 'Show-SearchError', 'Format-AdvancedSearch', 'Get-TextProperty') {
+                . ([scriptblock]::Create("function $name {}"))
+            }
+            $script:searchTimer = [pscustomobject]@{} | Add-Member ScriptMethod Stop {} -PassThru
+            $script:resultsScope = [pscustomobject]@{ Text = '' }
+            $script:results = @{ Rows = @() }
+            $shell = [powershell]::Create().AddScript({ param($answer) $answer }).AddArgument($answer)
+            $script:search.Current = @{
+                Jobs = @(@{ Domain = 'demo.local'; Shell = $shell; Handle = $shell.BeginInvoke(); Cancelled = $false; TimedOut = $false })
+                Domains = @('demo.local'); Request = @{}; OUName = ''; Changes = @{}; Limit = 0; Today = (Get-Date).Date; Advanced = $null; Address = '10.0.1.14'
+                Names = @(); TextProperties = @(); SortBy = 'ComputerName'; Prefix = 'ORD'; Typed = $null; Watch = [System.Diagnostics.Stopwatch]::StartNew()
+            }
+            Complete-Search
+            $script:results.Failed | Should -BeFalse
+            $script:results.ErrorText | Should -BeExactly '(DNS trop lent, liste incomplète : demo.local)'
+            $script:results.ErrorDetails | Should -BeExactly 'demo.local : DNS trop lent : 1 ordinateurs vérifiés sur 3 en 1 secondes. Précisez le nom.'
+        }
     }
 }
 

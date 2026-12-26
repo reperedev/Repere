@@ -685,6 +685,7 @@ $domainSearchScript = {
         }
         $truncated = -not $dnsEach -and $Limit -gt 0 -and @($computers).Count -gt $Limit
         if ($truncated) { $computers = @($computers | Select-Object -First $Limit) }
+        $slow = $null
         if ($dnsEach) {
             if (@($computers).Count -gt 300) {
                 return [pscustomobject]@{ Domain = $Domain; NamedOUs = $NamedOUs; Rows = @(); Error = $null; Need = 'NarrowerName'; Truncated = $false; Timing = $null }
@@ -698,8 +699,9 @@ $domainSearchScript = {
                 if (& $hasAddress $computer.DNSHostName) { $computer }
                 $done++
             })
-            if (-not $computers.Count -and $done -lt $asked.Count) {
-                throw ((Tr 'DNS trop lent : {0} ordinateurs vérifiés sur {1} en {2} secondes. Précisez le nom.') -f $done, $asked.Count, $DnsTimeout)
+            if ($done -lt $asked.Count) {
+                $slow = (Tr 'DNS trop lent : {0} ordinateurs vérifiés sur {1} en {2} secondes. Précisez le nom.') -f $done, $asked.Count, $DnsTimeout
+                if (-not $computers.Count) { throw $slow }
             }
         }
         $queryTime = $watch.ElapsedMilliseconds
@@ -711,6 +713,7 @@ $domainSearchScript = {
             NamedOUs  = $NamedOUs
             Rows      = $rows
             Error     = $null
+            SlowDns   = $slow
             Truncated = $truncated
             Timing    = @{ Query = $queryTime; Rows = $watch.ElapsedMilliseconds - $queryTime; Count = $rows.Count }
         }
@@ -1076,6 +1079,7 @@ function Complete-Search {
     $errors = [ordered]@{}
     $cancelled = [System.Collections.Generic.List[string]]::new()
     $truncated = [System.Collections.Generic.List[string]]::new()
+    $slowDns = [ordered]@{}
     $needs = [System.Collections.Generic.List[string]]::new()
     $timedOut = [System.Collections.Generic.List[string]]::new()
     foreach ($job in $current.Jobs) {
@@ -1106,6 +1110,7 @@ function Complete-Search {
         }
         if ($current.OUName -and $null -ne $answer.NamedOUs) { $current.NamedOUs[$job.Domain] = @($answer.NamedOUs) }
         if ($answer.Truncated) { $truncated.Add($job.Domain) }
+        if ($answer.PSObject.Properties['SlowDns'] -and $answer.SlowDns) { $slowDns[$job.Domain] = $answer.SlowDns }
         if ($answer.PSObject.Properties['Need'] -and $answer.Need) { $needs.Add($answer.Need) }
         if ($answer.PSObject.Properties['Timing'] -and $answer.Timing) { $timings[$job.Domain] = $answer.Timing }
         $found.Add($answer.Rows)
@@ -1143,7 +1148,7 @@ function Complete-Search {
         if ($current.Address) { $script:resultsScope.Text += ', ' + ((Tr 'adresse {0}') -f $current.Address) }
         if (@($current.Names).Count) { $script:resultsScope.Text += ', ' + ((Tr 'liste de noms ({0})') -f @($current.Names).Count) }
         $rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new()
-        $details = @(@($errors.Keys | ForEach-Object { (Tr '{0} : {1}') -f $_, $errors[$_] }) + @($cancelled | ForEach-Object { (Tr '{0} : recherche annulée') -f $_ })) -join "`n"
+        $details = @(@($errors.Keys | ForEach-Object { (Tr '{0} : {1}') -f $_, $errors[$_] }) + @($cancelled | ForEach-Object { (Tr '{0} : recherche annulée') -f $_ }) + @($slowDns.Keys | ForEach-Object { (Tr '{0} : {1}') -f $_, $slowDns[$_] })) -join "`n"
 
         if ($succeeded -le 0) {
             $script:results.Failed = $true
@@ -1161,6 +1166,7 @@ function Complete-Search {
         if ($failed.Count) { $missing += (Tr 'erreur : {0}') -f ($failed -join ', ') }
         if ($timedOut.Count) { $missing += (Tr 'sans réponse : {0}') -f ($timedOut -join ', ') }
         if ($cancelled.Count) { $missing += (Tr 'annulé : {0}') -f ($cancelled -join ', ') }
+        if ($slowDns.Count) { $missing += (Tr 'DNS trop lent, liste incomplète : {0}') -f (@($slowDns.Keys) -join ', ') }
         if ($missing.Count) {
             $script:results.ErrorText = "($($missing -join (Tr ' ; ')))"
             $script:results.ErrorDetails = $details
