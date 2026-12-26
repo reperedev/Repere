@@ -1,32 +1,22 @@
-﻿# Propriétés… of a group (the Groupes page): its members, the groups it belongs to and the group itself, in the window a
-# user's Propriétés uses (UserDetails.ps1: Show-DetailWindow, the cards, chips and lists). Members can be added (users,
-# computers and groups of its domain) and removed (the direct ones ticked, after a confirmation); the rest is read only.
-# A group can hold thousands of members: they're never read whole, but $MemberListMax at a time, and found by a search
-# that AD runs. A group or a user listed in its cards opens in its own Propriétés, on top: that's how nesting is
-# followed, one level at a time. Dot-sourced by the main script, after GroupsDialog.ps1 (Get-ObjectGroup), UserDetails.ps1 and
-# GroupPage.ps1.
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+﻿# Propriétés… of a group: its members, the groups it belongs to and the group itself, in the window a user's Propriétés
+# uses (Show-DetailWindow). A group can hold thousands of members: they're never read whole, but $MemberListMax at a
+# time, and found by a search that AD runs. A group or a user listed opens in its own Propriétés: that's how nesting is
+# followed, one level at a time.
 
-# A member's kind, from its objectClass, and how many members are read and shown at most. The kind is a key, compared
-# and sorted on, in French in every language: Tr says it.
+# The kind is a key, in French in every language: Tr says it.
 $script:MemberKinds = @{ user = 'Utilisateur'; inetOrgPerson = 'Utilisateur'; computer = 'Ordinateur'; group = 'Groupe'; contact = 'Contact'; foreignSecurityPrincipal = 'Externe' }
 $script:MemberListMax = 200
-# A member's kind as Get-GroupMemberObject reads it in its domain (any other: its class read there first).
+# Any other kind: its class is read in its domain first (Get-GroupMemberObject).
 $script:MemberReadKinds = @{ Utilisateur = 'User'; Ordinateur = 'Computer'; Groupe = 'Group' }
-# A domain local group's members of other domains are read one by one: this many at most per list.
+# A domain local group's members of other domains, read one by one: this many at most per list.
 $script:MemberForeignMax = 50
-# The forest's global catalog, once found (Get-GlobalCatalog).
 $script:GlobalCatalog = $null
 
 function Read-GroupDetail($Row, [string]$Filter, [string]$Server) {
-    # Everything the window shows, read in the group's domain (on a search runspace: Start-DetailRead): the group
-    # (without its member list), its members as Read-GroupMember finds them, and the groups it belongs to directly
-    # (MemberOf). Not tokenGroups, which a hardened domain can refuse and which leaves out distribution groups: a parent
-    # group's own Propriétés shows what it is in. The global catalog found or forgotten meanwhile comes back with the
-    # members (Read-GroupMember), for the next reads. $Server: the DC its changes go to (Get-UserServer: the PDC), so the window read again shows them (#256). One that
-    # doesn't answer: another DC that does instead (Get-DomainFallback), and Down says which, for the window's thread
-    # to send the next changes there (Register-ServerDown).
+    # On a search runspace. The groups it belongs to directly (MemberOf), not tokenGroups, which a hardened domain can
+    # refuse and which leaves out distribution groups. $Server: the DC its changes go to, so the window read again shows
+    # them (#256). When it doesn't answer, another DC does, and Down says which, for the next changes to go there
+    # (Register-ServerDown).
     $domain = $Row.Domain
     if (-not $Server) { $Server = $domain }
     $down = $null
@@ -47,10 +37,9 @@ function Read-GroupDetail($Row, [string]$Filter, [string]$Server) {
 }
 
 function Get-GlobalCatalog([switch]$Again) {
-    # A global catalog of the forest (its host and port 3268), '' when none is found. The one found is kept for the next
-    # reads, until a search on it fails (Read-GroupMember forgets it); a lookup that failed isn't, so the next read looks
-    # again rather than going domain by domain for the rest of the session (#250). -Again: looks past the one kept, and
-    # past the DC locator's own cache (-ForceDiscover), which would give the same one back.
+    # Its host and port 3268, '' when none is found. The one found is kept until a search on it fails; a lookup that
+    # failed isn't, so the next read looks again rather than going domain by domain for the rest of the session (#250).
+    # -Again: looks past the DC locator's own cache too, which would give the same one back.
     if ($Again -or -not $script:GlobalCatalog) {
         $script:GlobalCatalog = try { "$(@((Get-ADDomainController -Discover -Service GlobalCatalog -ForceDiscover:$Again -ErrorAction Stop).HostName)[0]):3268" } catch { $null }
     }
@@ -58,29 +47,20 @@ function Get-GlobalCatalog([switch]$Again) {
 }
 
 function Save-GlobalCatalog($Members) {
-    # The global catalog a read on a search runspace found or forgot (Read-GroupMember's Catalog, there only when it
-    # used one), kept on this thread for the next reads.
+    # What a read on a search runspace found or forgot, kept on this thread for the next reads.
     if ($Members -is [hashtable] -and $Members.ContainsKey('Catalog')) { $script:GlobalCatalog = $Members.Catalog }
 }
 
 function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
-    # The group's members, $MemberListMax at most, each search asking AD for one more to tell whether there are others
-    # (Truncated). $Filter, the start of a name or login, goes to AD with them: a group of thousands is never read
-    # whole. Not ANR, which also matches the office, the email addresses and phonetic forms (« mont » would find
-    # everyone in Montréal and fill the list): the name, login, display name, first or last name that starts with it
-    # (#250). A DC knows only its own domain's member lists, so where the direct members are found depends on the
-    # group's scope:
-    # - global: its domain, where all of them are;
-    # - universal, in a forest of several domains: a global catalog, every domain at once; when none answers, each
-    #   domain, and Problem says members of other domains may be missing. The one kept from an earlier read may have
-    #   gone down since: when its search fails, another is looked for once and asked instead. One whose search fails
-    #   isn't kept, and Catalog says what is, for the window's thread (Save-GlobalCatalog);
-    # - domain local: its domain, then its members of other domains from its own member list, each read in its domain,
-    #   $MemberForeignMax at most (such groups usually hold a few global groups); the search keeps those whose name
-    #   starts with the text.
-    # Then the accounts whose primary group it is (primaryGroupID, its domain). A member from another forest (a foreign
-    # security principal, found in its domain) is named by its account, DOMAINE\nom, when Windows can translate its SID.
-    # A search that fails is said in Problem. Its domain asked on $Server (Read-GroupDetail's), any of its DCs without.
+    # $MemberListMax at most, each search asking AD for one more to tell whether there are others (Truncated). $Filter,
+    # the start of a name or login, goes to AD with them. Not ANR, which also matches the office, the email addresses
+    # and phonetic forms: « mont » would find everyone in Montréal (#250). A DC knows only its own domain's member
+    # lists, so where the direct members are found depends on the group's scope. Global: its domain, where all of them
+    # are. Universal, in a forest of several domains: a global catalog; when none answers, each domain, and Problem says
+    # members of other domains may be missing. Domain local: its domain, then its members of other domains from its own
+    # member list, each read in its domain, $MemberForeignMax at most. Then the accounts whose primary group it is
+    # (primaryGroupID). A foreign security principal is named by its account when Windows can translate its SID.
+    # Catalog: for Save-GlobalCatalog, only when one was used.
     $at = if ($Server) { $Server } else { $Row.Domain }
     $text = if ($Filter) {
         $value = Get-LdapText $Filter
@@ -110,7 +90,7 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
     $search = {
         param([string]$Server, [string]$LdapFilter, [string]$Membership, [bool]$Forest)
         $left = $max - $found.Count
-        # The list full: one more asked for, only to tell whether there are others (a group of exactly $max isn't cut).
+        # The list full: one more asked for, only to tell whether there are others.
         if ($left -le 0 -and $state.Truncated) { return }
         $where = if ($Forest) { @{ SearchBase = '' } } else { @{} }
         try {
@@ -141,7 +121,7 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
         $result.Catalog = $script:GlobalCatalog
         if (-not $catalog) {
             $problems.Add((Tr "aucun catalogue global ne répond : des membres d'autres domaines peuvent manquer"))
-            # A domain kept as down (Get-DomainDown) isn't asked: said instead.
+            # A domain kept as down isn't asked: said instead.
             foreach ($domain in @($at) + $others) {
                 $why = if ($domain -ne $at) { Get-DomainDown $domain }
                 if ($why) { $problems.Add(((Tr '{0} : {1}') -f $domain, $why)) } else { & $search $domain $memberOf 'Directe' $false }
@@ -157,7 +137,7 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
             })
             $left = [Math]::Min($max - $found.Count, $script:MemberForeignMax)
             if ($foreign.Count -gt $left) { $state.Truncated = $true; $foreign = @($foreign | Select-Object -First $left) }
-            # Those of a domain kept as down (Get-DomainOfDN), or found down here, by their DN, without asking it.
+            # Those of a domain kept as down, or found down here, by their DN, without asking it.
             foreach ($dn in $foreign) {
                 $of = Get-DomainOfDN $dn
                 if (-not (Get-DomainDown $of)) {
@@ -181,7 +161,6 @@ function Read-GroupMember($Row, $Group, [string]$Filter, [string]$Server) {
 }
 
 function Get-GroupDetailSection($Detail) {
-    # The group's card, as the user's: rows of label, value and id.
     $group = $Detail.Group
     [ordered]@{
         Groupe = @(
@@ -200,8 +179,7 @@ function Get-GroupDetailSection($Detail) {
 }
 
 function Get-GroupDetailChipXaml($Detail) {
-    # The header's chips: its type and scope, and « Vide » when it has no member (as far as a search without a name
-    # tells).
+    # « Vide »: as far as a search without a name tells.
     $group = $Detail.Group
     $chips = [System.Collections.Generic.List[object]]::new()
     $security = [string]$group.GroupCategory -eq 'Security'
@@ -213,8 +191,6 @@ function Get-GroupDetailChipXaml($Detail) {
 }
 
 function Get-GroupDetailXaml($Detail) {
-    # The cards: Membres (Ajouter des membres…, and Retirer… for the direct ones ticked), Membre de, then the group
-    # itself, read only. Each folds by its header, like a user's.
     $sections = Get-GroupDetailSection $Detail
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add($script:DetailPanelXaml.Replace('user_detail_', 'group_detail_'))
@@ -226,8 +202,7 @@ function Get-GroupDetailXaml($Detail) {
 }
 
 function Get-GroupMemberXaml($Detail) {
-    # Membres: a box to search a member by the start of its name (AD runs the search), then the list
-    # (Get-GroupMemberListXaml, replaced as the search changes).
+    # The list is apart (Get-GroupMemberListXaml), replaced as the search changes.
     $x = { param($value) ConvertTo-XamlValue $value }
     $body = @"
       <Border Style="{StaticResource Field}" Height="34" Margin="12,0,12,8">
@@ -243,23 +218,21 @@ function Get-GroupMemberXaml($Detail) {
     $footer = if ([string]$Detail.Group.GroupCategory -eq 'Security') { Tr 'Prend effet à la prochaine ouverture de session (au redémarrage pour un ordinateur).' }
     $action = @'
 <StackPanel Grid.Column="2" Orientation="Horizontal">
-  <Button x:Name="group_member_remove" IsEnabled="False" ToolTip="Retirer les membres directs cochés">
+  <Button x:Name="group_member_remove" AutomationProperties.Name="{Binding Text, ElementName=group_member_remove_label}" IsEnabled="False" ToolTip="Retirer les membres directs cochés">
     <StackPanel Orientation="Horizontal">{{icon:trash:14}}<TextBlock x:Name="group_member_remove_label" Text="Retirer…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="group_member_add" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des membres…" Margin="8,0,0,0"/></StackPanel></Button>
+  <Button x:Name="group_member_add" AutomationProperties.Name="Ajouter des membres…" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter des membres…" Margin="8,0,0,0"/></StackPanel></Button>
 </StackPanel>
 '@
     Get-DetailCardXaml 'Membres' $body $action -Footer $footer
 }
 
 function Get-GroupMemberListXaml($Detail) {
-    # The members found: each one's kind, login and location; the direct ones have a box to tick, those whose primary
-    # group it is don't (AD doesn't take them out of it). Under them, how many, and what to do when there are more.
+    # The members whose primary group it is have no box to tick: AD doesn't take them out of it.
     $members = $Detail.Members
     $items = foreach ($member in $members.List) {
         $where = @($member.Login, $(if ($member.Domain -ne $Detail.Row.Domain) { $member.Domain }), $member.OUPath) | Where-Object { $_ }
         if ($member.Membership -eq 'Principale') { $where += Tr 'groupe principal' }
-        # Kind and Membership are keys: shown through Tr.
         $kind = Tr $member.Kind
         @{
             Name = $member.Name; Badge = $kind; Detail = $where -join ' · '; Tone = if ($member.Membership -eq 'Directe') { 'accent' } else { 'outline' }
@@ -289,8 +262,6 @@ $list
 }
 
 function Get-GroupParentXaml($Detail) {
-    # Membre de: the groups it belongs to directly, each with its type; read only. Each opens in its own Propriétés,
-    # which shows what that one belongs to in turn. A long list has a box to filter it, as a user's Groupes.
     $items = foreach ($parent in $Detail.Parents) {
         $kind = @($parent.Scope, $(if ($parent.Domain -ne $Detail.Row.Domain) { $parent.Domain })) | Where-Object { $_ }
         @{
@@ -304,10 +275,9 @@ function Get-GroupParentXaml($Detail) {
 }
 
 function Update-GroupDetail($State, $Detail) {
-    # Reads the group again in the background (Start-DetailRead), its members by the name searched, unless $Detail was
-    # just read: then rebuilds the cards.
+    # Reads the group again in the background, unless $Detail was just read.
     if (-not $Detail) { Start-DetailRead $State; return }
-    # What's typed in the search box stays: a read started before it was typed would empty it.
+    # A read started before it was typed would empty the search box.
     $typed = $null
     if ($State.Body.Content -is [System.Windows.FrameworkElement]) {
         $box = $State.Body.Content.FindName('group_member_filter')
@@ -316,7 +286,7 @@ function Update-GroupDetail($State, $Detail) {
     $Detail.Members = Get-GroupDetailMember $State.Detail $Detail $State.MemberFilter
     $State.Detail = $Detail
     Save-GlobalCatalog $Detail.Members
-    # The PDC didn't answer the read: kept as down, and the changes go where it read instead.
+    # The PDC didn't answer the read: the changes go where it read instead.
     Register-ServerDown $State.Row.Domain $Detail.Down
     $group = $State.Detail.Group
     $row = $State.Row
@@ -329,7 +299,7 @@ function Update-GroupDetail($State, $Detail) {
     $State.Body.Content = $body
     $body.FindName('group_member_add').Add_Click({ param($button) Show-GroupMemberAddDialog ([System.Windows.Window]::GetWindow($button).Tag) })
     $body.FindName('group_member_remove').Add_Click({ param($button) Remove-GroupMember ([System.Windows.Window]::GetWindow($button).Tag) })
-    # The search: once the typing pauses, or at Entrée. Its text put back first, without searching again.
+    # Its text put back first, without searching again.
     $filter = $body.FindName('group_member_filter')
     if ($null -ne $typed) { $filter.Text = $typed }
     $filter.Add_TextChanged({ param($box) $state = [System.Windows.Window]::GetWindow($box).Tag; $state.FilterTimer.Stop(); $state.FilterTimer.Start() })
@@ -344,16 +314,14 @@ function Update-GroupDetail($State, $Detail) {
 }
 
 function Get-GroupDetailMember($Current, $Detail, [string]$Searched) {
-    # The members a read of the whole window ($Detail) shows: its own, unless a search for another text ($Searched,
-    # Update-GroupMemberSearch's) started after the read did and has answered: that one's ($Current, the window's), the
-    # newer. One that hasn't answered yet shows its own when it does.
+    # Its own, unless a search for another text started after the read did and has answered: that one's ($Current), the
+    # newer.
     if ($Current -and $Detail.Members.Filter -ne $Searched -and $Current.Members.Filter -eq $Searched) { return $Current.Members }
     $Detail.Members
 }
 
 function Update-GroupMemberSearch($State) {
-    # The members whose name starts with the text of the search box, asked of AD again, in the background; an answer
-    # for a text since changed is left.
+    # An answer for a text since changed is left.
     $State.FilterTimer.Stop()
     $text = "$($State.Body.Content.FindName('group_member_filter').Text)".Trim()
     if ($text -eq $State.MemberFilter -and $State.Detail.Members.Filter -eq $text) { return }
@@ -373,19 +341,16 @@ function Update-GroupMemberSearch($State) {
 }
 
 function Get-GroupReadFunction {
-    # The functions a group's reads need on their runspace.
     'Read-GroupMember', 'Get-GlobalCatalog', 'Get-ObjectGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DnName', 'Test-ServerDown', 'Get-DomainFallback',
     'Get-DomainDown', 'Set-DomainDown'
 }
 
 function Get-GroupDetailRead($State) {
-    # What Start-DetailRead runs for a group: read where its changes go (Get-UserServer, argument 2), looked up on the
-    # read's runspace when it isn't known yet (Start-UserServerRead), which gives that choice back to this thread.
+    # Read where its changes go: argument 2 (Start-UserServerRead).
     @{ Command = 'Read-GroupDetail'; Arguments = @($State.Row, $State.MemberFilter, $null); Domain = $State.Row.Domain; At = 2; Functions = Get-GroupReadFunction }
 }
 
 function Show-GroupMemberList($State) {
-    # The members found, in their card, their boxes wired to Retirer….
     $list = [System.Windows.Markup.XamlReader]::Parse((Get-GroupMemberListXaml $State.Detail))
     $State.Body.Content.FindName('group_member_list').Content = $list
     $State.Picks = [System.Collections.Generic.List[object]]::new()
@@ -403,35 +368,38 @@ function Show-GroupMemberList($State) {
 }
 
 function Update-GroupMemberPick($State) {
-    # Retirer… says how many members are ticked, and waits for one.
     $count = @($State.Picks | Where-Object IsChecked).Count
     $State.Body.Content.FindName('group_member_remove').IsEnabled = $count -gt 0
     $State.Body.Content.FindName('group_member_remove_label').Text = if ($count) { (Tr 'Retirer ({0})…') -f $count } else { Tr 'Retirer…' }
 }
 
 function Show-GroupMemberAddDialog($State) {
-    # Ajouter des membres… of a group's Propriétés: the window reads itself again, and says what was added.
     $row = $State.Row
     Show-GroupMemberPicker $row $State.Window (Get-GroupListedMember $State) $State {
         param($state, $result)
-        # Added in the background (Start-GroupMemberWrite): closed meanwhile, what failed is said over the main window.
+        # Closed meanwhile, what failed is said over the main window.
         $open = -not $state['Closed']
         if ($open) { Update-GroupDetail $state }
         $text = Get-GroupMemberAddText $state.Row $result
         if ($text -and $open) { Show-DetailNotice $state $text }
-        if ($result.Failed) { Show-Dialog -Title (Tr 'Ajouter des membres') -Message ($result.Failed -join "`n") -Owner (Get-DetailOwner $state) }
+        if ($result.Failed) { Show-ActionReport (Get-GroupMemberReport $result) (Tr 'Ajouter des membres') -Owner (Get-DetailOwner $state) }
     }
 }
 
+function Get-GroupMemberReport($Result) {
+    # Those that failed, then those added or removed, for Show-ActionReport to count.
+    $done = if ($Result.ContainsKey('Added')) { $Result.Added } else { $Result.Removed }
+    @($Result.Failed) + @($done | ForEach-Object { "✔ $_" })
+}
+
 function Get-GroupListedMember($State) {
-    # The distinguished names of the direct members a Propriétés lists (none: not open, or not read yet), which the
-    # picker leaves out; the group itself is left out by the picker.
+    # The direct ones, which the picker leaves out; none when it isn't open, or not read yet.
     if (-not $State -or -not $State.Detail) { return @() }
     @($State.Detail.Members.List | Where-Object Membership -eq 'Directe' | ForEach-Object DistinguishedName)
 }
 
 function Get-GroupMemberAddText($Row, $Result) {
-    # What an addition did, for its notice: « Julie Bertrand ajouté à GG-Accueil. », $null when nothing was added.
+    # « Julie Bertrand ajouté à GG-Accueil. », $null when nothing was added.
     $added = @($Result.Added)
     if (-not $added.Count) { return $null }
     $text = if ($added.Count -eq 1) { Tr '{0} ajouté à {1}.' } else { Tr '{0} ajoutés à {1}.' }
@@ -439,10 +407,8 @@ function Get-GroupMemberAddText($Row, $Result) {
 }
 
 function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scriptblock]$OnDone) {
-    # Ajouter des membres…, from a group's Propriétés or from the Groupes page: the users, computers and groups of the
-    # group's domain whose name starts with the text, those $Listed (its direct members) and itself left out; each one
-    # ticked is added, after a second confirmation when the group is a privileged one (Confirm-PrivilegedGroup, #233).
-    # Then & $OnDone $Context $result (Add-GroupMemberList).
+    # $Listed: its direct members, left out. A second confirmation when the group is a privileged one (#233). Then &
+    # $OnDone $Context $result (Complete-GroupMemberWrite).
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Border Style="{StaticResource Field}" Height="34">
@@ -465,7 +431,6 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
           <DataTemplate>
             <Grid Margin="2,2">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <!-- Ticked as the account is chosen: a click on the row ticks or unticks it. -->
               <CheckBox IsHitTestVisible="False" Focusable="False" VerticalAlignment="Center" Margin="0,0,8,0"
                         IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
               <StackPanel Grid.Column="1">
@@ -482,8 +447,7 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
   </Border>
 </StackPanel>
 '@))
-    # Its members are left out of the choices by the search itself (Get-GroupMemberChoice), those listed and the group
-    # by their DN.
+    # Its other members are left out by the search itself (Get-GroupMemberChoice).
     $already = @($Listed) + $Row.DistinguishedName
     $content.Tag = @{ Domain = $Row.Domain; Group = [string]$Row.DistinguishedName; Already = $already; Timer = $null }
     $timer = [System.Windows.Threading.DispatcherTimer]::new()
@@ -491,13 +455,14 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
     $timer.Tag = $content
     $timer.Add_Tick({ param($tick) $tick.Stop(); Find-GroupMemberChoice $tick.Tag })
     $content.Tag.Timer = $timer
-    # Searched once the typing pauses, so each letter doesn't query AD.
+    # Once the typing pauses, so each letter doesn't query AD.
     $content.FindName('member_query').Add_TextChanged({ param($box) $timer = $box.Parent.Parent.Parent.Tag.Timer; $timer.Stop(); $timer.Start() })
     $content.FindName('member_query').Add_KeyDown({
         $e = $args[1]
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-GroupMemberChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('member_query').Focus() })
+    Register-PickerClose $content
 
     Show-Dialog -Title (Tr 'Ajouter des membres') -Heading ((Tr 'Ajouter des membres à {0}') -f $Row.Name) -Icon 'users' -Owner $Owner `
         -Message ((Tr 'Cochez un ou plusieurs comptes de {0}.') -f $Row.Domain) -Content $content -PickFrom $content.FindName('member_results') -OkText (Tr 'Ajouter') `
@@ -505,29 +470,33 @@ function Show-GroupMemberPicker($Row, $Owner, [string[]]$Listed, $Context, [scri
         param($dialog)
         $dialog.Members = @($dialog.Content.FindName('member_results').SelectedItems)
         if (-not $dialog.Members.Count) { return }
-        # The group is read again for its adminCount and SID: a group row doesn't carry them. One that can't be read
-        # is added to as any other: AD says what it refuses.
-        $group = try { Get-ADGroup -Server $dialog.Row.Domain -Identity $dialog.Row.DistinguishedName -Properties adminCount -ErrorAction Stop } catch { $null }
-        $target = [pscustomobject]@{ Name = $dialog.Row.Name; Privileged = [bool]($group -and (Test-PrivilegedGroup $group)) }
-        $who = if ($dialog.Members.Count -eq 1) { [string]$dialog.Members[0].Name } else { (Tr '{0} comptes') -f $dialog.Members.Count }
-        Confirm-PrivilegedGroup @($target) $who $dialog.Owner $dialog {
-            param($dialog)
-            Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
-        }
+        # For its adminCount and SID, which a row doesn't carry.
+        $dn = [string]$dialog.Row.DistinguishedName
+        Start-PrivilegedGroupRead @($dn) "$dn;$(Get-WindowReadTarget $dialog.Members)" $dialog.Owner $dialog { param($dialog, $read) Confirm-GroupMemberAdd $dialog $read }
+    }
+}
+
+function Confirm-GroupMemberAdd($Dialog, $Read) {
+    # $Read: Get-PrivilegedGroupName's.
+    # Closed meanwhile (a Propriétés): over the main window.
+    if ($Dialog.Owner -and -not $Dialog.Owner.IsVisible) { $Dialog.Owner = $null }
+    $unread = if (@($Read.Unread).Count) { if ($Read.Problem) { [string]$Read.Problem } else { Tr 'AD n''a rien renvoyé' } }
+    $target = [pscustomobject]@{ Name = $Dialog.Row.Name; Privileged = [bool](@($Read.Names).Count -or $unread); Unread = $unread }
+    $who = if ($Dialog.Members.Count -eq 1) { [string]$Dialog.Members[0].Name } else { (Tr '{0} comptes') -f $Dialog.Members.Count }
+    Confirm-PrivilegedGroup @($target) $who $Dialog.Owner $Dialog {
+        param($dialog)
+        Start-GroupMemberWrite $true $dialog.Row $dialog.Members $dialog.Owner $dialog.Context $dialog.OnDone
     }
 }
 
 function Add-GroupMemberList($Row, $Members) {
-    # The members ($Members: the picker's items) into the group, one by one, as Added (their names) and Failed (a line
-    # for each AD refused). One already in it (Test-GroupRefusal: $GroupAlreadyIn) is as wanted: added, as Ajouter à
-    # un groupe says it. On a search runspace (Start-GroupMemberWrite): each one's Problem as it goes too
-    # (Add-WriteProgress, by index).
+    # On a search runspace, one by one. One already in it is as wanted: added.
     $added = [System.Collections.Generic.List[string]]::new()
     $Members = @($Members)
     $failed = for ($i = 0; $i -lt $Members.Count; $i++) {
         $member = $Members[$i]
         try {
-            # On the DC the window reads again (Invoke-UserChange: the PDC), so the member shows at once (#256).
+            # On the DC the window reads again, so the member shows at once (#256).
             try { $null = Invoke-UserChange $Row.Domain { param($server) Add-ADGroupMember -Server $server -Identity $Row.DistinguishedName -Members $member.DistinguishedName -ErrorAction Stop } }
             catch { if (-not (Test-GroupRefusal $_.Exception $script:GroupAlreadyIn)) { throw } }
             $added.Add($member.Name)
@@ -542,11 +511,8 @@ function Add-GroupMemberList($Row, $Members) {
 }
 
 function Start-GroupMemberWrite([bool]$Add, $Row, $Members, $Window, $Context, [scriptblock]$OnDone) {
-    # Ajouter des membres… ($Add) or Retirer… of a group, in the background (Add-GroupMemberList,
-    # Remove-GroupMemberList, Start-ADWrite): $Window, the window it was asked from, stays usable, its pointer saying it
-    # runs; a member already being added or removed is left out. Then, on the window's thread, & $OnDone $Context
-    # $result: Added or Removed, the names done; Failed, a line for each refused, or perhaps done (its DC didn't answer
-    # in time: Get-WriteAnswer).
+    # A member already being added or removed is left out. Then, on the window's thread, & $OnDone $Context $result:
+    # Added or Removed, the names done; Failed, a line for each refused, or perhaps done.
     $key = { param($member) "Member|$($Row.Domain)|$($Row.DistinguishedName)|$($member.DistinguishedName)" }
     $pending = @($Members | Where-Object { -not (Test-ADWriteBusy (& $key $_)) })
     if (-not $pending.Count) { return }
@@ -568,7 +534,6 @@ function Start-GroupMemberWrite([bool]$Add, $Row, $Members, $Window, $Context, [
 }
 
 function Complete-GroupMemberWrite($Write, $Outcome) {
-    # Start-GroupMemberWrite's change: each member's line from what it did (Get-WriteAnswer), then its OnDone.
     $done = [System.Collections.Generic.List[string]]::new()
     $failed = @(for ($i = 0; $i -lt $Write.Members.Count; $i++) {
         $member = $Write.Members[$i]
@@ -585,9 +550,9 @@ function Complete-GroupMemberWrite($Write, $Outcome) {
 }
 
 function Find-GroupMemberChoice($Content) {
-    # The users (by name, login or email: AD's ambiguous name resolution), computers and groups whose name starts with
-    # the text, in the group's domain: 50 at most, users first, searched in the background. Those ticked stay, at the
-    # top, so a user and a computer can be added at once. An answer for a text since changed is left.
+    # Those ticked stay, at the top, so a user and a computer can be added at once. An answer for a text since changed
+    # is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('member_query').Text)".Trim()
     $hint = $Content.FindName('member_hint')
     if (-not $text) {
@@ -598,8 +563,9 @@ function Find-GroupMemberChoice($Content) {
     }
     if (-not $Content.FindName('member_results').Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-GroupMemberChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $Content.Tag.Group) -Functions 'Get-LdapText' `
-        -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Variables (Get-DetailReadVariable) -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('member_query').Text)".Trim() -ne $context.Text) { return }
         $hint = $content.FindName('member_hint')
@@ -611,7 +577,6 @@ function Find-GroupMemberChoice($Content) {
 }
 
 function Show-GroupMemberChoice($Content, $Items) {
-    # The list: what's ticked first (still ticked), then $Items not among them.
     $list = $Content.FindName('member_results')
     $kept = @($list.SelectedItems)
     $list.Items.Clear()
@@ -624,11 +589,9 @@ function Show-GroupMemberChoice($Content, $Items) {
 }
 
 function Get-GroupMemberChoice([string]$Domain, [string]$Text, [string[]]$Already, [string]$Group) {
-    # The users, computers and groups of $Domain whose name starts with $Text, those in $Already left out: as Items.
-    # $Group's members are left out by the searches themselves (memberOf, which its domain's DCs know): a group of
-    # thousands, or one whose list was searched, doesn't offer an account already in it, which AD would refuse.
-    # It runs at each pause in the typing, from the first letter: each search asks AD for no more than can be shown (50,
-    # and those in $Already, left out after), so « a » doesn't make the DC send every account that starts with it.
+    # The group's members are left out by the searches themselves (memberOf), as AD would refuse them. It runs at each
+    # pause in the typing: each search asks AD for no more than can be shown (50, and those in $Already, left out
+    # after).
     $ldap = Get-LdapText $Text
     $notIn = if ($Group) { "(!(memberOf=$(Get-LdapText $Group)))" } else { '' }
     $size = 50 + @($Already).Count
@@ -647,7 +610,6 @@ function Get-GroupMemberChoice([string]$Domain, [string]$Text, [string[]]$Alread
 }
 
 function Remove-GroupMember($State) {
-    # Retirer…: the direct members ticked out of the group, after one confirmation that names them.
     $row = $State.Row
     $members = @($State.Picks | Where-Object IsChecked | ForEach-Object Tag)
     if (-not $members.Count) { return }
@@ -660,18 +622,16 @@ function Remove-GroupMember($State) {
     }
     elseif ($one) { Tr 'Il ne recevra plus ce qui est envoyé à la liste.' }
     else { Tr 'Ils ne recevront plus ce qui est envoyé à la liste.' }
-    # The technician's own account among them: said, and that this group is a privileged one (Get-GroupRemovalNote).
     $own = @($members | Where-Object { $_.Kind -eq 'Utilisateur' -and (Test-OwnAccount $_) })
     if ($own.Count) {
         $privileged = if (Test-PrivilegedGroup $State.Detail.Group) { [string]$row.Name }
         $message += "`n`n" + (Get-GroupRemovalNote $own[0].Login $privileged)
     }
+    $typed = if ($members.Count -gt $script:TypeToConfirmAbove) { [string]$members.Count }
     Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($members.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
-        -Message $message -OkText (Tr 'Retirer') -CancelIsDefault -State @{ Detail = $State; Members = $members } -OnOk {
+        -Message $message -OkText (Tr 'Retirer') -CancelIsDefault -TypeToConfirm $typed -State @{ Detail = $State; Members = $members } -OnOk {
         param($dialog)
         $state = $dialog.Detail
-        # In the background (Start-GroupMemberWrite), then the window read again. Closed meanwhile: what failed is
-        # said over the main window.
         Start-GroupMemberWrite $false $state.Row $dialog.Members $state.Window $state {
             param($state, $result)
             $removed = @($result.Removed)
@@ -681,18 +641,15 @@ function Remove-GroupMember($State) {
                 $text = if ($removed.Count -eq 1) { Tr '{0} retiré de {1}.' } else { Tr '{0} retirés de {1}.' }
                 Show-DetailNotice $state ($text -f (Join-FrenchList $removed), $state.Row.Name)
             }
-            if ($result.Failed.Count) { Show-Dialog -Title (Tr 'Retirer du groupe') -Message ($result.Failed -join "`n") -Owner (Get-DetailOwner $state) }
+            if ($result.Failed.Count) { Show-ActionReport (Get-GroupMemberReport $result) (Tr 'Retirer du groupe') -Owner (Get-DetailOwner $state) }
         }
     }
 }
 
 function Remove-GroupMemberList($Row, $Members) {
-    # Each member (Read-GroupMember's) out of the group, one at a time so one refused doesn't keep the others in:
-    # Removed, their names, and Failed, a line each for the others. A member of another domain (a universal or domain
-    # local group's) goes as read in its own domain, which the group's DC can't find by DN (Get-GroupMemberObject); a
-    # foreign security principal is in the group's domain, by DN as before. A domain that doesn't answer is tried once:
-    # its other members fail with the same reason, rather than a timeout each. On a search runspace
-    # (Start-GroupMemberWrite): each one's Problem as it goes too (Add-WriteProgress, by index).
+    # On a search runspace, one at a time so one refused doesn't keep the others in. A member of another domain goes as
+    # read in its own domain, since the group's DC can't find it by DN. A domain that doesn't answer is tried once: its
+    # other members fail with the same reason, rather than a timeout each.
     $removed = [System.Collections.Generic.List[string]]::new()
     $read = @{}
     $down = @{}
@@ -704,13 +661,13 @@ function Remove-GroupMemberList($Row, $Members) {
             try { $as = Get-GroupMemberObject @{ Domain = $member.Domain; DistinguishedName = $member.DistinguishedName; Kind = $script:MemberReadKinds[$member.Kind] } $Row.Domain $read }
             catch {
                 $why = $_.Exception.Message
-                # Only the domain's silence counts for its others: one member not found says nothing of them.
+                # One member not found says nothing of the others.
                 if (Test-ServerDown $_) { $down[[string]$member.Domain] = $why }
             }
         }
         if (-not $why) {
             try {
-                # On the DC the window reads again (Invoke-UserChange: the PDC), so it shows at once (#256).
+                # On the DC the window reads again, so it shows at once (#256).
                 $null = Invoke-UserChange $Row.Domain { param($server) Remove-ADGroupMember -Server $server -Identity $Row.DistinguishedName -Members $as -Confirm:$false -ErrorAction Stop }
                 $removed.Add($member.Name)
                 Add-WriteProgress $i @{ Problem = $null }
@@ -725,7 +682,6 @@ function Remove-GroupMemberList($Row, $Members) {
 }
 
 function Get-GroupDetailText($State) {
-    # Copier: the group, the members listed (as searched) and the groups it belongs to, as text.
     $detail = $State.Detail
     $members = $detail.Members
     $count = $members.List.Count
@@ -735,7 +691,6 @@ function Get-GroupDetailText($State) {
                elseif ($filter) { (Tr 'Membres dont le nom commence par « {0} »') -f $filter }
                else { Tr 'Membres' }
     $lines = @("$($State.Row.Name) ($($State.Row.Domain))", '', $heading)
-    # Kind and Membership are keys: said through Tr.
     foreach ($member in $members.List) { $lines += "  $($member.Name) ($((@((Tr $member.Kind), $member.Login, (Tr $member.Membership)) | Where-Object { $_ }) -join ', '))" }
     $lines += '', (Tr 'Membre de')
     foreach ($parent in $detail.Parents) { $lines += "  $($parent.Name) ($(Tr $parent.Membership))" }
@@ -745,9 +700,8 @@ function Get-GroupDetailText($State) {
 }
 
 function Show-GroupDetail($Row, $Owner, $Icon) {
-    # The window opens at once, « Lecture… »; the group is read in the background.
     $state = @{ Row = $Row; Detail = $null; Picks = $null; Update = 'Update-GroupDetail'; Read = 'Get-GroupDetailRead'; CopyText = 'Get-GroupDetailText'; MemberFilter = '' }
-    # The members' search waits for the typing to pause, so each letter doesn't query AD.
+    # Once the typing pauses, so each letter doesn't query AD.
     $state.FilterTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $state.FilterTimer.Interval = [timespan]::FromMilliseconds(400)
     $state.FilterTimer.Tag = $state

@@ -1,15 +1,9 @@
-﻿# Comparer les groupes…: the groups of two users side by side, in a window of three lists (Seulement A, Les deux,
-# Seulement B), to see why one has an access the other hasn't. From the Utilisateurs page (two users selected) or a
-# user's Propriétés › Groupes (Comparer avec…, the other user picked by a search). Each group says how each user
-# belongs to it (Directe, Principale, Héritée, as in Propriétés) and opens its Propriétés. Dot-sourced by the main
-# script, after GroupsDialog.ps1 (Get-ObjectGroup), UserDetails.ps1 and GroupDetails.ps1.
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+﻿# Comparer les groupes…: the groups of two users side by side, in three lists (Seulement A, Les deux, Seulement B), to
+# see why one has an access the other hasn't.
 
 function Read-UserGroupList($Row, [string]$Server) {
-    # The groups of one user (Get-ObjectGroup), as its Propriétés reads them: on $Server, the DC its changes go to
-    # (Get-UserServer: the PDC), so a group just added shows; any DC of its domain without. One that doesn't answer:
-    # another DC that does (Get-DomainFallback).
+    # $Server: the DC the user's changes go to, so a group just added shows; any DC of its domain without. When it
+    # doesn't answer, another DC does.
     if (-not $Server) { $Server = $Row.Domain }
     $user = try { Get-ADUser -Server $Server -Identity $Row.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop }
             catch {
@@ -22,15 +16,13 @@ function Read-UserGroupList($Row, [string]$Server) {
 }
 
 function Read-UserGroupCompare($RowA, $RowB) {
-    # Both users' groups, on a search runspace (Show-UserGroupCompare), each on its domain's DC as Get-UserServer gives
-    # it, from the window's copy of $DomainCache; Cache: what it looked up, for the window's (Merge-DomainCache).
+    # On a search runspace. Cache: what it looked up of the domains, for the window's (Merge-DomainCache).
     @{ A = @(Read-UserGroupList $RowA (Get-UserServer $RowA.Domain)); B = @(Read-UserGroupList $RowB (Get-UserServer $RowB.Domain)); Cache = $script:DomainCache }
 }
 
 function Compare-UserGroup($GroupsA, $GroupsB) {
-    # The groups of A and B as one list, by name: each group once (by its DN whatever its case, or by its name for a row
-    # that couldn't be read), with A and B how each belongs to it (a Membership id, $null when not), and Side: A, Both
-    # or B.
+    # One list, by name, each group once: by its DN, or by its name for a row that couldn't be read. A and B: how each
+    # user belongs to it (a Membership id, $null when not). Side: A, Both or B.
     $byKey = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($side in 'A', 'B') {
         foreach ($group in @(if ($side -eq 'A') { $GroupsA } else { $GroupsB })) {
@@ -51,22 +43,19 @@ function Compare-UserGroup($GroupsA, $GroupsB) {
 }
 
 function Get-GroupCompareLabel([string]$Login, [string]$Domain, [bool]$SameLogin) {
-    # How a user is named in the window and its CSV: its login, with its domain when the other user has the same login.
+    # With its domain when the other user has the same login.
     if ($SameLogin) { return "$Login ($Domain)" }
     $Login
 }
 
 function Get-GroupCompareMembership($Entry, [string]$LabelA, [string]$LabelB) {
-    # How the users belong to a group, in this run's language: « Directe » for one side, or both alike; otherwise
-    # « jbertrand : Directe, jebertrand : Héritée ».
+    # « Directe » for one side, or both alike; otherwise « jbertrand : Directe, jebertrand : Héritée ».
     if ($Entry.Side -ne 'Both') { return Tr $(if ($Entry.A) { $Entry.A } else { $Entry.B }) }
     if ($Entry.A -eq $Entry.B) { return Tr $Entry.A }
     (Tr '{0} : {1}, {2} : {3}') -f $LabelA, (Tr $Entry.A), $LabelB, (Tr $Entry.B)
 }
 
 function Get-GroupCompareText($Entries, [string]$NameA, [string]$NameB, [string]$LabelA, [string]$LabelB) {
-    # Copier: the three lists as text, each under its title and count, a group per line with how the users belong to
-    # it.
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add(((Tr 'Groupes de {0} et de {1}') -f $NameA, $NameB))
     foreach ($side in 'A', 'Both', 'B') {
@@ -99,7 +88,7 @@ $script:GroupCompareXaml = @'
         <Setter.Value>
           <DataTemplate>
             <StackPanel Margin="2,2">
-              <!-- The group's domain at the row's right, every time: groups of two domains can have one name. -->
+              <!-- Groups of two domains can have one name. -->
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource R.FontWeightStrong}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
@@ -131,10 +120,10 @@ $script:GroupCompareXaml = @'
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock x:Name="compare_status" Style="{StaticResource Txt.Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal">
-        <Button x:Name="compare_export" MinWidth="90" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)">
+        <Button x:Name="compare_export" AutomationProperties.Name="Exporter" MinWidth="90" ToolTip="Enregistrer les groupes affichés en CSV (pour Excel)">
           <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="compare_copy" MinWidth="90" Margin="8,0,0,0" ToolTip="Les trois listes, en texte">
+        <Button x:Name="compare_copy" AutomationProperties.Name="Copier" MinWidth="90" Margin="8,0,0,0" ToolTip="Les trois listes, en texte">
           <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsCancel="True" Content="Fermer"/>
@@ -165,18 +154,15 @@ $script:GroupCompareXaml = @'
 </Border>
 '@
 
-# The comparison windows open, by pair of users (their DNs, whatever their case), and the pairs being read: asked
-# again, the open one comes to the front, and one being read isn't read twice.
+# By pair of users (their DNs, whatever their case and which comes first): the window, or $true while they're read.
 $script:GroupCompareWindows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
 
 function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
-    # Reads both users' groups in the background, $Owner (the main window, or a Propriétés) waiting meanwhile, then
-    # opens the window over it; why they couldn't be read, otherwise.
     if (-not $Owner) { $Owner = $script:win }
-    $key = "$($RowA.Domain)|$($RowA.DistinguishedName)|$($RowB.Domain)|$($RowB.DistinguishedName)"
+    $key = @("$($RowA.Domain)|$($RowA.DistinguishedName)", "$($RowB.Domain)|$($RowB.DistinguishedName)" | Sort-Object) -join '|'
     $open = $null
     if ($script:GroupCompareWindows.TryGetValue($key, [ref]$open)) {
-        # Being read: nothing to bring yet.
+        # Being read: nothing to bring forward yet.
         if ($open -is [System.Windows.Window]) {
             if ($open.WindowState -eq 'Minimized') { $open.WindowState = 'Normal' }
             $null = $open.Activate()
@@ -214,9 +200,7 @@ function Show-UserGroupCompare($RowA, $RowB, [System.Windows.Window]$Owner) {
 }
 
 function New-GroupCompareWindow($RowA, $RowB, $Entries, [System.Windows.Window]$Owner, [string]$Key) {
-    # The window: the three lists, the filter, Copier, Exporter and Fermer (or Échap). A window of its own, as
-    # Propriétés: the window it opened over stays usable. A group opens its Propriétés by a double-click, Entrée or its
-    # right-click menu.
+    # A window of its own, as Propriétés: the one it opened over stays usable.
     $same = [string]$RowA.Login -eq [string]$RowB.Login
     $labelA = Get-GroupCompareLabel $RowA.Login $RowA.Domain $same
     $labelB = Get-GroupCompareLabel $RowB.Login $RowB.Domain $same
@@ -237,10 +221,7 @@ function New-GroupCompareWindow($RowA, $RowB, $Entries, [System.Windows.Window]$
     Register-OwnerFocus $window
 
     $root.FindName('compare_title').Text = $window.Title
-    # The lists' titles say how many groups each has.
     $root.FindName('compare_summary').Text = (Tr 'Sous chaque groupe, comment {0} et {1} y appartiennent : Directe, Principale ou Héritée (par un autre groupe). Double-clic sur un groupe : ses propriétés.') -f $labelA, $labelB
-    # Each group as the lists show it: its domain beside its name, how the users belong to it, then its type, scope and
-    # description.
     $items = foreach ($entry in $Entries) {
         $membership = Get-GroupCompareMembership $entry $labelA $labelB
         $kind = @($entry.Type, $entry.Scope) | Where-Object { $_ }
@@ -266,7 +247,7 @@ function New-GroupCompareWindow($RowA, $RowB, $Entries, [System.Windows.Window]$
         [System.Windows.Automation.AutomationProperties]::SetName($list, $(switch ($side) { 'A' { (Tr 'Seulement {0}') -f $RowA.Name } 'Both' { Tr 'Les deux' } 'B' { (Tr 'Seulement {0}') -f $RowB.Name } }))
         $list.Add_MouseDoubleClick({
             param($control, $e)
-            # On a group, not on the list's scroll bar or its empty part.
+            # Not on the list's scroll bar or its empty part.
             if ($control.ContainerFromElement($e.OriginalSource)) { Open-GroupCompareItem $control }
         })
         $list.Add_KeyDown({ param($control, $e) if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Open-GroupCompareItem $control } })
@@ -296,7 +277,6 @@ function New-GroupCompareWindow($RowA, $RowB, $Entries, [System.Windows.Window]$
 }
 
 function Update-GroupCompareHead($State) {
-    # Each list's title, with how many groups it shows (of how many, while filtered).
     $names = @{ A = (Tr 'Seulement {0}') -f $State.RowA.Name; Both = Tr 'Les deux'; B = (Tr 'Seulement {0}') -f $State.RowB.Name }
     foreach ($side in 'A', 'Both', 'B') {
         $view = $State.Views[$side]
@@ -307,13 +287,12 @@ function Update-GroupCompareHead($State) {
 }
 
 function Get-GroupCompareShown($State) {
-    # The groups the lists show (after the filter), in their order: what Copier and Exporter take.
+    # After the filter, in the lists' order.
     foreach ($side in 'A', 'Both', 'B') { foreach ($item in $State.Views[$side]) { $item.Entry } }
 }
 
 function Copy-GroupCompare($State, [System.Windows.Controls.Button]$Button) {
-    # Copier: the groups shown as text (Get-GroupCompareText). The button and the status line say whether they were
-    # copied (#248): another program can hold the clipboard, and nothing then is.
+    # Another program can hold the clipboard, and nothing is then copied: said (#248).
     $shown = @(Get-GroupCompareShown $State)
     $copied = Set-ClipboardText (Get-GroupCompareText $shown $State.RowA.Name $State.RowB.Name $State.LabelA $State.LabelB)
     Show-CopyFeedback $Button $copied
@@ -323,7 +302,7 @@ function Copy-GroupCompare($State, [System.Windows.Controls.Button]$Button) {
 }
 
 function Open-GroupCompareItem($List) {
-    # Propriétés of the group chosen in a list, over the comparison; a group that couldn't be read (no type) doesn't open.
+    # One that couldn't be read (no type) doesn't open.
     $item = $List.SelectedItem
     if (-not $item -or -not $item.Entry.Type) { return }
     $entry = $item.Entry
@@ -332,9 +311,8 @@ function Open-GroupCompareItem($List) {
 }
 
 function Export-GroupCompare([System.Windows.Window]$Window) {
-    # Exporter: the groups shown as CSV, as the pages export (UTF-8 with a BOM, the culture's list separator): the group,
-    # its domain, then how each user belongs to it (empty when not). $env:REPERE_EXPORT_PATH, for the UI tests, saves
-    # there without asking (with the fake AD only: Get-TestHook).
+    # As the pages export: UTF-8 with a BOM, the culture's list separator. EXPORT_PATH: the UI tests save there without
+    # asking.
     $state = $Window.Tag
     $shown = @(Get-GroupCompareShown $state)
     if (-not $shown.Count) { return }
@@ -344,7 +322,7 @@ function Export-GroupCompare([System.Windows.Window]$Window) {
         $dialog = [Microsoft.Win32.SaveFileDialog]::new()
         $dialog.Title = $title
         $dialog.Filter = Tr 'Fichiers CSV (*.csv)|*.csv'
-        # The date in the Gregorian calendar whatever the culture's (-f would write 2569 in th-TH), so exports sort by name.
+        # In the Gregorian calendar whatever the culture's (-f would write 2569 in th-TH), so exports sort by name.
         $dialog.FileName = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, (Tr 'Repere_groupes_{0}_{1}_{2:yyyy-MM-dd}.csv'),
             ($state.RowA.Login -replace '[^\w\.\-]+', '-'), ($state.RowB.Login -replace '[^\w\.\-]+', '-'), (Get-Date))
         $dialog.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
@@ -352,8 +330,8 @@ function Export-GroupCompare([System.Windows.Window]$Window) {
         $path = $dialog.FileName
     }
     try {
-        # The headers: Groupe, Domaine and the two users' labels, each once. A login can be « groupe », or both users
-        # the same login in two domains: a header already taken gets (2) after it, as keys ignore case.
+        # A login can be « groupe », or both users the same login in two domains: a header already taken gets (2) after
+        # it, as keys ignore case.
         $headers = [System.Collections.Generic.List[string]]::new()
         foreach ($label in (Tr 'Groupe'), (Tr 'Domaine'), [string]$state.LabelA, [string]$state.LabelB) {
             $header = $label
@@ -377,8 +355,7 @@ function Export-GroupCompare([System.Windows.Window]$Window) {
 }
 
 function Show-UserCompareDialog($State) {
-    # Comparer avec… (a user's Propriétés › Groupes): the other user, found by the start of a name, login or email in
-    # every domain (AD's ambiguous name resolution), the window's user left out; OK compares their groups.
+    # From a user's Propriétés › Groupes: the other user, found in every domain.
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Border Style="{StaticResource Field}" Height="34">
@@ -420,7 +397,7 @@ function Show-UserCompareDialog($State) {
     $timer.Tag = $content
     $timer.Add_Tick({ param($tick) $tick.Stop(); Find-CompareUserChoice $tick.Tag })
     $content.Tag.Timer = $timer
-    # Searched once the typing pauses, so each letter doesn't query AD.
+    # Once the typing pauses, so each letter doesn't query AD.
     $query = $content.FindName('compare_user_query')
     $query.Add_TextChanged({ param($box) $timer = $box.Parent.Parent.Parent.Tag.Timer; $timer.Stop(); $timer.Start() })
     $query.Add_KeyDown({
@@ -428,6 +405,7 @@ function Show-UserCompareDialog($State) {
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-CompareUserChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('compare_user_query').Focus() })
+    Register-PickerClose $content
 
     Show-Dialog -Title (Tr 'Comparer les groupes') -Heading ((Tr 'Comparer les groupes de {0} avec…') -f $row.Name) -Icon 'columns' -Owner $State.Window `
         -Message (Tr "Choisissez l'autre utilisateur : ses groupes et ceux-ci, côte à côte.") -Content $content -OkText (Tr 'Comparer') `
@@ -441,9 +419,9 @@ function Show-UserCompareDialog($State) {
 }
 
 function Find-CompareUserChoice($Content) {
-    # The users the text finds (25 at most), in every domain, searched in the background; a result for a text since
-    # changed is left. The note under the list names each domain that couldn't be searched, so a user of it isn't
-    # taken for missing from AD.
+    # A result for a text since changed is left, and its read stopped. The note names each domain that couldn't be
+    # searched, so a user of it isn't taken for missing from AD.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('compare_user_query').Text)".Trim()
     $list = $Content.FindName('compare_user_results')
     $hint = $Content.FindName('compare_user_hint')
@@ -456,8 +434,9 @@ function Find-CompareUserChoice($Content) {
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-CompareUserChoice' -Arguments @(@($script:domainList | Where-Object { $_ }), $text, $Content.Tag.Except) -Functions 'Get-LdapText' `
-        -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('compare_user_query').Text)".Trim() -ne $context.Text) { return }
         $list = $content.FindName('compare_user_results')
@@ -476,11 +455,8 @@ function Find-CompareUserChoice($Content) {
 }
 
 function Get-CompareUserChoice([string[]]$Domains, [string]$Text, [string]$Except) {
-    # On a search runspace: the users of $Domains that $Text finds (AD's ambiguous name resolution), $Except (the
-    # window's user) left out, 25 at most, by name, as Items (one object: a read gives back the last one written);
-    # each with the row the comparison needs. A domain that can't be searched is passed over, unless none can be, and
-    # given back in Unsearched with why (as Get-UserGroupChoice does), for the note under the list.
-    # anr, as on the Utilisateurs page: with mail and userPrincipalName, which a real DC's anr doesn't cover.
+    # On a search runspace, 25 at most. With mail and userPrincipalName, which a real DC's anr doesn't cover. A domain
+    # that can't be searched is given back in Unsearched with why, unless none can be.
     $name = Get-LdapText $Text
     $filter = "(&(objectCategory=person)(objectClass=user)(|(anr=$name)(mail=$name*)(userPrincipalName=$name*)))"
     $problem = $null

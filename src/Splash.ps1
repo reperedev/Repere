@@ -1,26 +1,20 @@
-﻿# The splash: Repère's logo and a moving bar, shown as soon as PowerShell has loaded WPF, a second or so after the
-# double-click, while the main window is made: two seconds more, up to fifteen the first time after Windows
-# starts, when nothing is in memory yet. It shows that Repère is coming, so a second double-click doesn't start a
-# second Repère. Dot-sourced by the main script.
+﻿# The splash, shown as soon as PowerShell has loaded WPF: the main window takes seconds more, up to fifteen the first
+# time after Windows starts, and someone who sees nothing starts a second Repère.
 #
-# On a thread of its own, a runspace's: the main window's thread is busy until that window shows, so a splash on it
-# wouldn't be drawn again, and Windows would show it as not responding after five seconds. That runspace has no
-# commands (an empty InitialSessionState, opened in a few milliseconds), only .NET, and nothing crosses between the two
-# threads but $State, a synchronized hashtable. It never stops Repère: without it, the main window shows as before.
+# On a thread of its own: the main window's is busy until that window shows, and Windows would show a splash on it as
+# not responding. Its runspace has no commands, only .NET, and nothing crosses between the two threads but $State, a
+# synchronized hashtable. It never stops Repère.
 #
-# A bare HwndSource, not a Window: Repère's handlers for every Window (Theme.ps1, Register-UiText) would run for a Window
-# of this thread too, on the main runspace, where its objects can't be touched. It never takes the focus (a window
-# that can't be activated, without a taskbar button), so the main window and Repère's dialogs get it as they do
-# without it. It can be dragged out of the way, though, by any part of it.
+# A bare HwndSource, not a Window: Repère's handlers for every Window (Theme.ps1, Register-UiText) would run for a
+# Window of this thread too, on the main runspace, where its objects can't be touched. It never takes the focus.
 
 $script:Splash = $null
 
-# Run on the splash's runspace. $Name is the name shown and $Title its window's, for UI Automation (not the main
-# window's, which the UI tests find it by); $AppearancePath is apparence.json.
+# $Title isn't the main window's, which the UI tests find it by.
 $script:SplashScript = {
     param($State, [string]$Name, [string]$Title, [string]$AppearancePath, [string]$LogoPath)
     try {
-        # An error on this thread closes the splash, and only it: unhandled, it would stop Repère.
+        # Unhandled, an error on this thread would stop Repère.
         $dispatcher = [System.Windows.Threading.Dispatcher]::CurrentDispatcher
         $dispatcher.add_UnhandledException({
             param($splashDispatcher, $failure)
@@ -29,10 +23,8 @@ $script:SplashScript = {
             $null = $splashDispatcher.BeginInvokeShutdown('Normal')
         })
 
-        # The Windows calls the splash needs, defined with Reflection.Emit as Taskbar.ps1 does (Add-Type would compile
-        # them, a quarter to half a second): finding the screen it opens on, placing and showing the window without
-        # activating it, moving it when it's dragged, and rounding its corners on Windows 11. Points go as arrays of two
-        # ints, rectangles of four, and MONITORINFO of ten, rather than as structures this assembly would have to define.
+        # Defined with Reflection.Emit, as in Taskbar.ps1. Points go as arrays of two ints, rectangles of four and
+        # MONITORINFO of ten, rather than as structures this assembly would have to define.
         $assembly = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly([System.Reflection.AssemblyName]::new('RepereSplash'), 'Run')
         $nativeType = $assembly.DefineDynamicModule('RepereSplash').DefineType('RepereSplash.Native', 'Public, Class, Abstract, Sealed')
         foreach ($call in @(@('user32.dll', 'GetCursorPos', [int], @(, [int[]])),
@@ -48,19 +40,15 @@ $script:SplashScript = {
             $method.SetImplementationFlags('PreserveSig')
         }
         $native = $nativeType.CreateType()
-        # Where the mouse pointer is as Repère is launched, in pixels: the screen the splash and the main window open on
-        # (Get-RepereLaunchCursor), the one just used to launch it.
+        # In pixels. The main window opens on that screen too (Get-RepereLaunchCursor).
         $cursor = [int[]]::new(2)
         if ($native::GetCursorPos($cursor) -ne 0) { $State.Cursor = $cursor }
 
-        # Light or dark, as the main window will be: apparence.json's mode (Read-Appearance), Windows's for apps when it's
-        # Système (Get-ThemeVariant). Read with a regex, without ConvertFrom-Json, which this runspace doesn't have: only
-        # Clair and Sombre matter.
+        # Light or dark, as the main window will be. Read with a regex: this runspace has no ConvertFrom-Json.
         $saved = try { [System.IO.File]::ReadAllText($AppearancePath) } catch { '' }
         $dark = if ($saved -match '"Theme"\s*:\s*"(Clair|Sombre)"') { $Matches[1] -eq 'Sombre' }
                 else { [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize', 'AppsUseLightTheme', 1) -eq 0 }
-        # The colors of Repère's own theme (Theme.ps1's RepereLight and RepereDark palettes, and its accents), the logo's,
-        # whatever theme the main window has; Windows's own in high contrast.
+        # Theme.ps1's RepereLight and RepereDark palettes and accents, whatever theme the main window has.
         $brush = { param([int]$Rgb) $value = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromRgb($Rgb -shr 16, ($Rgb -shr 8) -band 255, $Rgb -band 255)); $value.Freeze(); $value }
         $colors = if ([System.Windows.SystemParameters]::HighContrast) {
             @{ Surface = [System.Windows.SystemColors]::WindowBrush; Border = [System.Windows.SystemColors]::WindowTextBrush; Text = [System.Windows.SystemColors]::WindowTextBrush
@@ -69,10 +57,10 @@ $script:SplashScript = {
         elseif ($dark) { @{ Surface = & $brush 0x241E2C; Border = & $brush 0x3B3247; Text = & $brush 0xEEEAF3; Track = & $brush 0x3B3247; Accent = & $brush 0x7553FF } }
         else { @{ Surface = & $brush 0xFFFFFF; Border = & $brush 0xDED7E8; Text = & $brush 0x241D2D; Track = & $brush 0xEAE5F0; Accent = & $brush 0x6A48F2 } }
 
-        # Each element with a style of its own, an empty one: none of the application's (the main thread's) is looked up
-        # from this thread.
+        # An empty style of its own for each: none of the application's (the main thread's) is looked up from this
+        # thread.
         $element = { param([type]$Type) $value = $Type::new(); $value.Style = [System.Windows.Style]::new($Type); $value }
-        # The logo (compass.png) read at three times its size, sharp up to 300 % scaling, rather than whole (1024 pixels).
+        # Three times its size, sharp up to 300 % scaling, rather than whole (1024 pixels).
         $logo = & $element ([System.Windows.Controls.Image])
         $logo.Width = 64
         $logo.Height = 64
@@ -94,8 +82,7 @@ $script:SplashScript = {
         $label.Foreground = $colors.Text
         $label.HorizontalAlignment = 'Center'
         $label.Margin = [System.Windows.Thickness]::new(0, 10, 0, 0)
-        # The bar: a third of its track, crossing it again and again, at 30 frames a second (half WPF's usual), which is
-        # enough for it and leaves the processor to the main window.
+        # 30 frames a second, half WPF's usual, leave the processor to the main window.
         $track = & $element ([System.Windows.Controls.Border])
         $track.Width = 120
         $track.Height = 4
@@ -114,22 +101,20 @@ $script:SplashScript = {
         $move.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
         $move.EasingFunction = [System.Windows.Media.Animation.SineEase]@{ EasingMode = 'EaseInOut' }
         [System.Windows.Media.Animation.Timeline]::SetDesiredFrameRate($move, 30)
-        # Still, in the middle, when Windows's animations are turned off (Accessibilité › Effets visuels).
+        # Still when Windows's animations are turned off.
         if ([System.Windows.SystemParameters]::ClientAreaAnimation) { $shift.BeginAnimation([System.Windows.Media.TranslateTransform]::XProperty, $move) }
         else { $shift.X = 40 }
         $panel = & $element ([System.Windows.Controls.StackPanel])
         $panel.HorizontalAlignment = 'Center'
         $panel.VerticalAlignment = 'Center'
         foreach ($child in $logo, $label, $track) { $null = $panel.Children.Add($child) }
-        # The card, edge to edge: Windows 11 draws its own border over the edge, and its shadow (CS_DROPSHADOW).
         $card = & $element ([System.Windows.Controls.Border])
         $card.Background = $colors.Surface
         $card.BorderBrush = $colors.Border
         $card.BorderThickness = [System.Windows.Thickness]::new(1)
         $card.Cursor = [System.Windows.Input.Cursors]::AppStarting
         $card.Child = $panel
-        # Moved by dragging it anywhere, as by a title bar (WM_NCLBUTTONDOWN on HTCAPTION, which Windows moves it for),
-        # still without taking the focus. While it's held, it stays even once the main window has drawn, until let go.
+        # Dragged as by a title bar (WM_NCLBUTTONDOWN on HTCAPTION), still without taking the focus.
         $card.add_MouseLeftButtonDown({
             param($sender, $press)
             $press.Handled = $true
@@ -137,32 +122,27 @@ $script:SplashScript = {
             # Returns once it's let go.
             $null = $native::SendMessage($source.Handle, 0x00A1, [IntPtr]2, [IntPtr]::Zero)
             # The press went to this thread, not the main window's: Windows now lets only this thread bring a window in
-            # front, and the main window would open behind the others (a maximized one). It hands that on to Repère
-            # (AllowSetForegroundWindow); once the main window is shown (Close-RepereSplash gives it), it brings it in
-            # front itself. Moved first: whichever thread is last sees the other's part.
+            # front, and the main window would open behind the others. It hands that on to Repère, or does it itself
+            # once the main window is shown. Moved first: whichever thread is last sees the other's part.
             $null = $native::AllowSetForegroundWindow([Environment]::ProcessId)
             $State.Moved = $true
             if ($State.MainWindow -ne [IntPtr]::Zero) { $null = $native::SetForegroundWindow($State.MainWindow) }
         })
 
-        # The window, hidden until it's placed: a popup (WS_POPUP) that can't be activated and has no taskbar button
-        # (WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW), with a shadow (CS_DROPSHADOW).
+        # WS_POPUP; WS_EX_NOACTIVATE and WS_EX_TOOLWINDOW (no taskbar button); CS_DROPSHADOW.
         $parameters = [System.Windows.Interop.HwndSourceParameters]::new($Title)
         $parameters.WindowStyle = 0x80000000
         $parameters.ExtendedWindowStyle = 0x08000080
         $parameters.WindowClassStyle = 0x00020000
         $source = [System.Windows.Interop.HwndSource]::new($parameters)
-        # Its size is set below; otherwise, given none, it would take its content's.
+        # Otherwise, given no size, it would take its content's.
         $source.SizeToContent = 'Manual'
         $source.RootVisual = $card
-        # Its size and place in WPF's units, as the main window's: 280 by 184, centered on the work area (the screen
-        # without its taskbar) of the screen under the mouse pointer, as the main window will be. Without the pointer
-        # (none read), on the main screen's.
+        # In WPF's units, centered on the work area of the screen under the mouse pointer.
         $width = 280
         $height = 184
-        # In pixels for Windows, at the scale WPF draws at: the system's, as Repère is aware of the system's DPI and not of
-        # each screen's (Get-ScreenWorkArea). Windows gives it every screen's rectangle and the pointer at that scale too,
-        # so one scale converts both ways.
+        # Repère is aware of the system's DPI, not of each screen's, and Windows gives it every screen's rectangle at
+        # that scale: one scale converts both ways.
         $scale = $source.CompositionTarget.TransformToDevice
         $area = [System.Windows.SystemParameters]::WorkArea
         if ($State.Cursor) {
@@ -179,9 +159,8 @@ $script:SplashScript = {
         $corner = 2   # DWMWCP_ROUND; refused before Windows 11, which leaves the corners square.
         $null = $native::DwmSetWindowAttribute($source.Handle, 33, [ref]$corner, 4)
 
-        # Closed by Close-RepereSplash from the main thread (BeginInvokeShutdown, which takes the window with it); before
-        # it shows, when it was asked to close already. Shown on top, without taking the focus (SWP_NOACTIVATE,
-        # SWP_SHOWWINDOW).
+        # Close-RepereSplash shuts the dispatcher down from the main thread, or sets Closing when it's too early for
+        # that. 0x0050: SWP_NOACTIVATE and SWP_SHOWWINDOW.
         $State.Dispatcher = $dispatcher
         if ($State.Closing) { return }
         $null = $native::SetWindowPos($source.Handle, [IntPtr]::Zero, [int](($x - $width / 2) * $scale.M11), [int](($y - $height / 2) * $scale.M22),
@@ -208,29 +187,25 @@ function Show-RepereSplash([string]$LogoPath) {
         $null = $shell.AddArgument((Get-SettingPath 'apparence.json')).AddArgument($LogoPath)
         $script:Splash = @{ State = $state; Shell = $shell; Run = $shell.BeginInvoke() }
     }
-    catch { Write-Verbose "Écran de démarrage non affiché : $_" }
+    catch { Write-Verbose "Startup screen not shown: $_" }
 }
 
 function Get-RepereLaunchCursor {
-    # Where the mouse pointer was as Repère was launched, in pixels, as the splash read it: the main window opens
-    # centered on that screen (Get-CursorWorkArea), where the splash was. $null without a splash, or before it read it.
+    # In pixels. $null without a splash, or before it read it.
     if ($script:Splash) { $script:Splash.State.Cursor }
 }
 
 function Close-RepereSplash([System.Windows.Window]$Window) {
-    # Once the main window has drawn (its ContentRendered, $Window), or before a reason to stop is shown (Exit-Repere).
-    # Never having had the focus, the splash has none to hand on: the window or dialog has it as without a splash.
-    # Moved, though, the splash's thread brings $Window in front (its handle given here), or has let it come in front.
+    # Never having had the focus, the splash has none to hand on, unless it was dragged: its thread then brings $Window
+    # in front (its handle given here), or has let it come in front.
     $splash = $script:Splash
     if (-not $splash) { return }
     $script:Splash = $null
     if ($Window) {
         $splash.State.MainWindow = [System.Windows.Interop.WindowInteropHelper]::new($Window).Handle
-        # Let go after it showed, before it was given: shown behind, then let to come in front.
         if ($splash.State.Moved -and -not $Window.IsActive) { $null = $Window.Activate() }
     }
     $splash.State.Closing = $true
     if ($splash.State.Dispatcher) { $null = $splash.State.Dispatcher.BeginInvokeShutdown('Normal') }
-    # What went wrong on its thread, if anything, for the console: the splash didn't show, or went early.
-    if ($splash.State.Error) { Write-Verbose "Écran de démarrage : $($splash.State.Error)" }
+    if ($splash.State.Error) { Write-Verbose "Startup screen: $($splash.State.Error)" }
 }

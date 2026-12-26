@@ -1,88 +1,59 @@
-﻿# What the Utilisateurs and Groupes pages share: their search (in the background, one domain or all of them), the count
-# under the grid, the filter box, Exporter, Copier, Propriétés…, their keys (Ctrl+F, F5, Entrée, Ctrl+C) and their
-# columns. Each page is a hashtable ($script:UserPage, UserPage.ps1; $script:GroupPage, GroupPage.ps1) holding its state
-# (its Root once built, whether it's Shown, its Rows and their View, the Search under way and its Timer, the Filter
-# box's text and its FilterTimer, the domains' Errors, MultiDomain, a list's entries NotFound and the Unanswered domains
-# where they may be) and what differs between the pages, as data:
-#   Prefix        the start of its control names (user_query, group_grid…), which double as UI Automation ids.
-#   (The count's and the empty grid's words, « 1 utilisateur », « Aucun groupe trouvé », are $script:PageCountTexts',
-#   by Prefix: English doesn't make them from a noun as French does.)
-#   Types         its search types: its Id (saved), the LDAP Clause each adds, whether it NeedsText (and Prompt when it's
-#                 missing), the Match its text adds ({0}: the text, escaped), the query box's Tag, and ScopeText for the scope.
-#                 A list (Liste d'identifiants, Liste de noms) has List instead of Match: the function that reads its
-#                 entries from the text, ListMatch (the clauses of one entry, escaped, ORed with the others') and TooMany.
-#   SearchSetting its key in $PageSearchSettings: the search it was left on and its recent searches.
-#   Ldap          the filter every search makes ({0}: the type's clauses); Script, the search runspace's script, given
-#                 Domain, LdapFilter, RowBuilder, Limit, what Parameters returns for the type and, for a list, its
-#                 Entries. It returns Domain, Rows, Error, Truncated (more than Limit found: the first Limit kept) and,
-#                 for a list, the entries its rows Matched.
-#   Action        the function that follows the selection (its buttons); Detail, the one that opens Propriétés…
-#                 for a row, which has RowProperty (a double-click on a header has none).
-#   Copy          the property Copier and Ctrl+C copy; Copied, each property's words for several rows.
-#   Export        Exporter's Title and FileName; its Fields and Last, what the columns write (Get-ExportField).
+﻿# What the Utilisateurs and Groupes pages share. Each page is a hashtable ($script:UserPage, $script:GroupPage) with its
+# state and what differs between the pages, as data:
+#   Prefix        the start of its control names (user_query, group_grid…), which are UI Automation IDs too.
+#   Types         its search types: Id (saved), the LDAP Clause, NeedsText and its Prompt, the Match its text adds ({0}:
+#                 the text, escaped), the query box's Tag, and ScopeText. A list has List instead of Match: the function
+#                 that reads its entries, ListMatch (the clauses of one entry) and TooMany.
+#   SearchSetting its key in $PageSearchSettings.
+#   Ldap          the filter every search makes ({0}: the type's clauses).
+#   Script        the search runspace's script, given Domain, LdapFilter, RowBuilder, Limit, what Parameters returns and
+#                 a list's Entries. Returns Domain, Rows, Error, Truncated and the entries its rows Matched.
+#   Action, Detail   what follows the selection, and what opens Propriétés for a row, which has RowProperty.
+#   Copy, Copied     the property Ctrl+C copies, and each property's words for several rows.
+#   Export        Title, FileName, Fields and Last (Get-ExportField).
 #   Setting, Hidden, Columns   its columns (Initialize-PageColumn).
-#   FilterSpecs   what its columns' filters read (a script block giving Initialize-ColumnFilter's Specs), and
-#                 ColumnFilter, its filters once made (ColumnFilter.ps1); RowFilter, the predicate made from them. The
-#                 view has one only while something filters (Set-PageViewFilter).
-# Dot-sourced by the main script, after Theme.ps1 (Expand-Icon, Save-Appearance) and before UserPage.ps1 and
-# GroupPage.ps1; uses the main script's search runspaces ($searchPool), domains and dialogs, and ComputerPage.ps1's row
-# builder.
+#   FilterSpecs   what its columns' filters read (Initialize-ColumnFilter's Specs).
 
-# The pages built, by prefix: their controls' handlers find their page by name (Get-ControlPage).
+# Their controls' handlers find their page by name (Get-ControlPage).
 $script:SearchPages = @{}
-# The pages, by prefix, whose rows stay as they were given: only a search or a read brings others, all at once
-# (Set-PageRow). Their view gets the set of the rows that pass (New-RowSetFilter), which wouldn't follow a row changed in
-# place. The leases' Expire does change with time: whatever changes it filters again (Update-DhcpClock). Not Utilisateurs:
-# Déverrouiller, among others, changes its rows (Sync-PageRow), then only refreshes the view.
+# The pages whose rows stay as they were given: their view gets the set of the rows that pass (New-RowSetFilter), which
+# wouldn't follow a row changed in place. The leases' Expire does change with time: whatever changes it filters again
+# (Update-DhcpClock). Not Utilisateurs: Déverrouiller, among others, changes its rows.
 $script:FixedRowPages = 'dhcp', 'dhcpr', 'group'
-# The rows a search shows per domain at most, every page's (the computers' too): a search that finds more says so, and
-# Tout afficher runs it again without the limit. A one-letter prefix or « Description contient e » would otherwise make
-# a DC send a whole domain. $env:REPERE_SEARCH_LIMIT, for the UI tests, sets another (the sample data is small), with the
-# fake AD only (Get-TestHook).
+# Per domain. Without a limit, a one-letter prefix would make a DC send a whole domain.
 function Get-SearchLimit {
     [int]((Get-TestHook SEARCH_LIMIT) ?? 2000)
 }
-# How long a domain's search may go without AD sending anything back, in seconds, counted from when it starts on a
-# runspace (one waiting for a free runspace isn't counted). Past it, the domain is stopped as Annuler stops it, and the
-# other domains' rows show. Only until it answers: once AD sends its first object (or ends a query that found none), the
-# search takes as long as it needs. A whole domain is sent in pages of a few hundred objects as AD finds them, so Tout
-# afficher on a big domain isn't cut short. A DC that answers sends its first page within seconds. 20 seconds leave
-# room for the slowest case, a filter it has no index for (Nom contient, Description contient) that matches few
-# objects in a big domain: it scans until the page is full or the domain ends. Twenty seconds with nothing at all
-# means the DC has stopped answering, or the network drops what goes to it (Windows gives up on such a connection after
-# about 21). The AD module's own wait is longer, and the other domains' rows would wait for it.
+# Seconds a domain's search may go without AD sending anything back, from when it starts on a runspace. Once AD has
+# answered, the search takes as long as it needs: Tout afficher on a big domain isn't cut short. 20 leave room for a
+# filter AD has no index for (Nom contient), which scans until a page is full or the domain ends. The AD module's own
+# wait is longer, and the other domains' rows would wait for it.
 $script:SearchAnswerTimeout = 20
 
 function New-SearchClock {
-    # What a domain's search says of itself from its runspace, for its time limit (Test-SearchTimedOut): when it
-    # Started, and whether AD has Answered yet. The search scripts take it as -Clock.
+    # What a domain's search says of itself from its runspace, for its time limit.
     [hashtable]::Synchronized(@{ Started = $null; Answered = $false })
 }
 
 function Test-SearchTimedOut($Job, [datetime]$Now = [datetime]::UtcNow, [int]$Timeout = $script:SearchAnswerTimeout) {
-    # Whether a domain's search, still running, started $Timeout seconds ago or more without AD having answered.
     $clock = $Job['Clock']
     [bool]($clock -and $Job.Handle -and -not $Job.Handle.IsCompleted -and -not $Job['Cancelled'] -and -not $Job['TimedOut'] -and
            $clock.Started -and -not $clock.Answered -and ($Now - [datetime]$clock.Started).TotalSeconds -ge $Timeout)
 }
 
 function Stop-SilentSearch($Jobs) {
-    # The domains of a search that haven't answered in time (Test-SearchTimedOut): stopped as Annuler stops them, not
-    # waited for (Remove-StoppedJob disposes of them once they end), and TimedOut, for the search's result to say so.
+    # Stopped as Annuler stops them, not waited for (Remove-StoppedJob disposes of them once they end).
     foreach ($job in @($Jobs | Where-Object { Test-SearchTimedOut $_ })) {
         $job.TimedOut = $true
-        $null = $job.Shell.BeginStop($null, $null)
+        Stop-Shell $job.Shell
         $script:search.Stopping.Add($job)
     }
 }
 
 function Get-SearchTimeoutText {
-    # Why a domain has no rows when it didn't answer in time, in the count's tooltip and the search's error.
     (Tr 'pas de réponse après {0} secondes (contrôleur de domaine injoignable ?)') -f $script:SearchAnswerTimeout
 }
-# Each page's count and empty grid, by its prefix: one row, several ({0}: how many), none, none for a text ({0}), and
-# none the filters let through; and in the search time's tooltip, a domain's line as screen readers read it
-# (Format-SearchTiming) and the rows' column (Get-SearchTimingTable).
+# By page prefix. {0}: how many, or the text searched. Timing is the line screen readers read (Format-SearchTiming).
 $script:PageCountTexts = @{
     user  = @{ One = Tr '1 utilisateur'; Many = Tr '{0} utilisateurs'; None = Tr 'Aucun utilisateur trouvé.'; NoneFor = Tr 'Aucun utilisateur trouvé pour « {0} ».'
                Filtered = Tr 'Aucun utilisateur ne correspond au filtre.'
@@ -91,53 +62,42 @@ $script:PageCountTexts = @{
                Filtered = Tr 'Aucun groupe ne correspond au filtre.'
                Timing = Tr '{0} : AD {1} ms, lignes {2} ms ({3} groupes)'; Column = Tr 'Groupes' }
 }
-# The pages whose columns are saved when Repère closes.
 $script:ColumnPages = [System.Collections.Generic.List[object]]::new()
-# Each page's search as it was left, by its SearchSetting (Users, Groups): its Domain ('*': all of them), its search Type
-# (the type's Id) and its Recent searches (each a Domain, Type and Text, the last one first). Kept in recherche.json
-# with the computers' (ComputerPage.ps1: Read-SearchSetting, Save-SearchSetting).
+# By SearchSetting. Domain '*' is all of them, Type the type's Id. Kept in recherche.json (Save-SearchSetting).
 $script:PageSearchSettings = @{ Users = $null; Groups = $null }
 $script:MaxPageRecent = 10
-# Liste d'identifiants and Liste de noms: the entries one search takes at most (an LDAP filter's length), as the
-# computers' Liste de noms.
+# An LDAP filter's length is limited.
 $script:MaxPageListEntries = 200
 
 function Get-LdapText([string]$Text) {
-    # A value as an LDAP filter takes it: *, (, ), \ and NUL escaped, so a name with a parenthesis stays a name.
     $Text.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29').Replace([string][char]0, '\00')
 }
 
 function Get-ADFilterText([string]$Text, [switch]$Wildcard) {
-    # A text typed, as the value of a -like clause of AD's -Filter takes it: the same text and nothing else, its * a star
-    # rather than any text, its \ a backslash (LDAP's escapes, which the filter passes on as they are), its quote doubled.
-    # The filter escapes the parentheses itself. -Wildcard: its * stays any text, as it always was in the name boxes and
-    # the pickers; its \ is escaped all the same (DEMO\ORD-01 pasted: a raw \O would be an invalid LDAP escape).
+    # For the value of a -like clause of AD's -Filter: * and \ as LDAP's escapes, which the filter passes on, and '
+    # doubled. The filter escapes parentheses itself. -Wildcard: * stays any text, but \ is still escaped (DEMO\ORD-01
+    # pasted: a raw \O would be an invalid LDAP escape).
     $Text = $Text.Replace('\', '\5c')
     if (-not $Wildcard) { $Text = $Text.Replace('*', '\2a') }
     $Text.Replace("'", "''")
 }
 
 function ConvertTo-ComputerNameList([string]$Text) {
-    # Computer names as pasted from a ticket or a spreadsheet (Ordinateurs › Liste de noms): separated by spaces, commas,
-    # semicolons or line breaks, each once whatever its case, without a domain (DEMO\ORD-01, ord-01.demo.local) or the
-    # account's trailing $. An IP address pasted among them stays whole, to be said not found as it was given: cut at
-    # its first dot as a domain is, 10.0.1.14 became « 10 ».
+    # Names as pasted from a ticket or a spreadsheet, each once, without a domain or the account's trailing $. An IP
+    # address among them stays whole: cut at its first dot, 10.0.1.14 became « 10 ».
     $names = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($part in $Text -split '[\s,;]+') {
         $name = if ($part -match '^[\d.]+$') { $part } else { $part -replace '^.*\\', '' -replace '\..*$', '' -replace '\$$', '' }
         if ($name -and $seen.Add($name)) { $names.Add($name) }
     }
-    # Each name on its own: @() around the call makes the list, empty when there's none.
     $names
 }
 
 function ConvertTo-SearchAddress([string]$Text) {
-    # Ordinateurs › Adresse IP: the address typed, written the way the DNS gives it back (Address), or why it can't be
-    # searched (Problem). IPv4 needs its four numbers: .NET reads « 10.0.1 » as 10.0.0.1 and « 10.1 » as 10.0.0.1, so
-    # a part of an address would quietly search another one. A subnet or a range (10.0.1., 10.0.1.*, 10.0.1.0/24) isn't
-    # searched either: each computer would have to be looked up in the DNS. 'Incomplete' for those, 'Invalid' for
-    # anything else. Leading zeros are read as decimal (010 is 10), not octal as some parsers do.
+    # IPv4 needs its four numbers: .NET reads « 10.0.1 » as 10.0.0.1, so a part of an address would quietly search
+    # another one. A subnet or a range isn't searched either: each computer would have to be looked up in the DNS.
+    # Problem is 'Incomplete' for those, 'Invalid' for anything else. Leading zeros are read as decimal (010 is 10).
     $value = "$Text".Trim()
     if ($value -match ':') {
         $parsed = $null
@@ -149,8 +109,7 @@ function ConvertTo-SearchAddress([string]$Text) {
     if ($parts.Count -eq 4 -and $numbers.Count -eq 4) {
         return @{ Address = ([System.Net.IPAddress]::new([byte[]]@($parts | ForEach-Object { [int]$_ }))).ToString(); Problem = $null }
     }
-    # The start of an address (fewer than four numbers, or a dot at the end), or a range (with * / or -): numbers up to
-    # 255 and those signs only. Five numbers, an empty one between two dots or 300 are just not an address.
+    # The start of an address, or a range (with * / or -). Five numbers, an empty one or 300 are just not an address.
     $tooBig = @([regex]::Matches($value, '\d+') | Where-Object { $_.Value.Length -gt 3 -or [int]$_.Value -gt 255 })
     $partial = $value -match '[*/-]' -or $parts.Count -lt 4 -or ($parts.Count -eq 4 -and $value.EndsWith('.') -and $value -notmatch '\.\.')
     if ($value -match '^\d[\d.*/-]*$' -and -not $tooBig.Count -and $partial) { return @{ Address = $null; Problem = 'Incomplete' } }
@@ -158,18 +117,15 @@ function ConvertTo-SearchAddress([string]$Text) {
 }
 
 function Add-ListEntry($Entries, $Seen, [string]$Text) {
-    # One entry of a list pasted on the Utilisateurs or Groupes page: without its quotes, a stray comma and its domain
-    # (DEMO\jdoe), and once whatever its case.
+    # Without its quotes, a stray comma and its domain, and once whatever its case.
     $entry = $Text.Trim().Trim('"', "'", ',').Trim() -replace '^[^\\\s]+\\(?=\S)', ''
     if ($entry -and $Seen.Add($entry)) { $Entries.Add($entry) }
 }
 
 function ConvertTo-UserEntryList([string]$Text) {
-    # Users as pasted from an email, a ticket or a spreadsheet (Utilisateurs › Liste d'identifiants), in the first way
-    # that fits: one per line or between semicolons, whole entries, which may be display names (Jean Bertrand); on one
-    # line, addresses as Outlook copies them, « Jean Bertrand <jdoe@demo.com> », their emails (a comma can be inside
-    # « "Bertrand, Jean" »); entries between commas, whole too (Jean Bertrand, Léa Perrin); otherwise logins (jdoe,
-    # DEMO\jdoe), UPNs or emails separated by spaces.
+    # As pasted from an email, a ticket or a spreadsheet, in the first way that fits: one per line or between
+    # semicolons, whole (they may be display names); addresses as Outlook copies them, « Jean Bertrand <jdoe@demo.com>
+    # »; between commas, whole; otherwise between spaces.
     $entries = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $address = '<([^<>\s]+@[^<>\s]+)>'
@@ -182,7 +138,6 @@ function ConvertTo-UserEntryList([string]$Text) {
 }
 
 function ConvertTo-GroupEntryList([string]$Text) {
-    # Group names as pasted (Groupes › Liste de noms): one per line or between semicolons; on one line, between commas.
     # Never between spaces: group names often have some.
     $entries = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -191,31 +146,26 @@ function ConvertTo-GroupEntryList([string]$Text) {
 }
 
 function Get-ListText([string[]]$Entries, [int]$Shown = 3) {
-    # A list's first entries, then how many more: « a, b, c (+12) ».
     (@($Entries | Select-Object -First $Shown) -join ', ') + $(if ($Entries.Count -gt $Shown) { " (+$($Entries.Count - $Shown))" })
 }
 
 function Get-ControlPage($Control) {
-    # The page a control belongs to, by its name's prefix (user_query: the users').
     $script:SearchPages[($Control.Name -split '_', 2)[0]]
 }
 
 function Show-SearchHint($Hint, [string]$Text, $Under, $Field, $Focus) {
-    # What a search is missing, said where the eye already is rather than down in the count: in $Hint (a page's
-    # …search_hint, in a Canvas under its search row), just under $Under (a box or a button; the field's start without
-    # one), the $Field it's about outlined in red, and the box to fill ($Focus) focused, its text selected to retype.
-    # It stays until the search changes (Hide-SearchHint).
+    # What a search is missing, under $Under (a box or a button; the field's start without one), with $Field outlined in
+    # red and $Focus ready to retype. It stays until the search changes (Hide-SearchHint).
     $canvas = $Hint.Parent
     $Hint.Child.Text = $Text
     $Hint.MaxWidth = [math]::Max(120, $canvas.ActualWidth)
     $Hint.Visibility = 'Visible'
     $Hint.Measure([System.Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
     $left = if ($Under) { $Under.TranslatePoint([System.Windows.Point]::new(0, 0), $canvas).X } else { 0 }
-    # Kept inside the row: under the last button, it ends where the row does.
     [System.Windows.Controls.Canvas]::SetLeft($Hint, [math]::Max(0, [math]::Min($left, $canvas.ActualWidth - $Hint.DesiredSize.Width)))
     if ($Hint.Tag -and $Hint.Tag -ne $Field) { $Hint.Tag.ClearValue([System.Windows.Controls.Border]::BorderBrushProperty) }
     $Hint.Tag = $Field
-    # Its own value outranks the style's, the accent of the focused field included.
+    # A local value outranks the style's, the focused field's accent included.
     if ($Field) { $Field.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'R.DangerText') }
     if ($Focus -and $Focus.IsEnabled) {
         $null = $Focus.Focus()
@@ -224,7 +174,6 @@ function Show-SearchHint($Hint, [string]$Text, $Under, $Field, $Focus) {
 }
 
 function Hide-SearchHint($Hint) {
-    # The search changed (a box, the type, the domain) or runs: what was missing no longer is, or will be said again.
     if ($Hint.Visibility -ne 'Visible') { return }
     $Hint.Visibility = 'Collapsed'
     if ($Hint.Tag) { $Hint.Tag.ClearValue([System.Windows.Controls.Border]::BorderBrushProperty) }
@@ -232,8 +181,7 @@ function Hide-SearchHint($Hint) {
 }
 
 function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
-    # Builds a page the first time its tab is chosen, and wires what every page has. The page's own buttons are wired
-    # by its Initialize-…Page.
+    # Built the first time its tab is chosen. The page's own buttons are wired by its Initialize-…Page.
     $root = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $Xaml))
     $HostControl.Content = $root
     $Page.Root = $root
@@ -242,7 +190,6 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
 
     $domainBox = $root.FindName("$($prefix)_domain")
     if ($script:showDomains) {
-        # Tous les domaines first, as on the Ordinateurs page.
         foreach ($domain in @(Tr 'Tous les domaines') + $script:domainList) { $null = $domainBox.Items.Add($domain) }
         $domainBox.SelectedItem = $script:defaultDomain
     }
@@ -253,7 +200,6 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
     $typeBox.Add_SelectionChanged({
         param($box)
         $page = Get-ControlPage $box
-        # The box's placeholder and tooltip say what this type matches.
         $type = $page.Types[[string]$box.SelectedItem]
         $query = $page.Root.FindName("$($page.Prefix)_query")
         $query.Tag = $type['Tag']
@@ -261,7 +207,6 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
         Hide-SearchHint $page.Root.FindName("$($page.Prefix)_search_hint")
         Save-PageSearchChoice $page
     })
-    # The domain and search type it was left on.
     $saved = Get-PageSearchSetting $Page
     Select-PageSearch $Page $saved.Domain $saved.Type
     $domainBox.Add_SelectionChanged({
@@ -270,7 +215,6 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
         Hide-SearchHint $page.Root.FindName("$($page.Prefix)_search_hint")
         Save-PageSearchChoice $page
     })
-    # What a search was missing goes once something's typed.
     $root.FindName("$($prefix)_query").Add_TextChanged({
         param($box)
         $page = Get-ControlPage $box
@@ -281,13 +225,11 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
     $grid = $root.FindName("$($prefix)_grid")
     $grid.ItemsSource = $Page.Rows
     $Page.View = [System.Windows.Data.CollectionViewSource]::GetDefaultView($Page.Rows)
-    # The filter box and the column filters (Initialize-PageColumn), once both are set up.
     $grid.Add_SelectionChanged({ param($grid) & (Get-ControlPage $grid).Action })
 
     $root.FindName("$($prefix)_search").Add_Click({ param($button) Invoke-PageSearch (Get-ControlPage $button) })
     $root.FindName("$($prefix)_cancel").Add_Click({ param($button) Stop-PageSearch (Get-ControlPage $button) })
-    # Entrée in the search box searches (the computers' Rechercher stays the window's default button); ↓ opens the recent
-    # searches, as the field's button does.
+    # The computers' Rechercher stays the window's default button.
     $root.FindName("$($prefix)_query").Add_KeyDown({
         param($box, $e)
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Invoke-PageSearch (Get-ControlPage $box) }
@@ -299,8 +241,7 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
             $e.Handled = $true
         }
     })
-    # A list's lines pasted in that one-line box (a column from Excel, a ticket's lines) stay apart: a semicolon between
-    # each, which keeps a name with spaces whole, and after the text already before them.
+    # Lines pasted in that one-line box stay apart: a semicolon between each keeps a name with spaces whole.
     [System.Windows.DataObject]::AddPastingHandler($root.FindName("$($prefix)_query"), [System.Windows.DataObjectPastingEventHandler]{
         param($box, $e)
         $page = Get-ControlPage $box
@@ -319,8 +260,7 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
     $recentButton.ContextMenu.Tag = $Page
     $recentButton.Add_Click({ param($button) Open-PageRecentMenu (Get-ControlPage $button) })
     $recentButton.Add_ContextMenuOpening({ param($button) Update-PageRecentMenu (Get-ControlPage $button) })
-    # Each filter redraws the grid, slow with thousands of rows: then it waits for a pause in the typing, as the
-    # computers' does (ComputerPage.ps1), so a word typed quickly costs one redraw rather than one per letter.
+    # Each filter redraws the grid, slow with thousands of rows: it then waits for a pause in the typing.
     $Page.FilterTimer = [System.Windows.Threading.DispatcherTimer]::new()
     $Page.FilterTimer.Interval = [timespan]::FromMilliseconds(200)
     $Page.FilterTimer.Tag = $Page
@@ -337,7 +277,7 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
         if ($page.Rows.Count -ge 1000) { $page.FilterTimer.Start() } else { Update-PageFilter $page }
     })
     foreach ($name in "$($prefix)_details", "$($prefix)_menu_details") { $root.FindName($name).Add_Click({ param($control) Show-PageDetail (Get-ControlPage $control) }) }
-    # A double-click on a row opens its Propriétés (one on a header has no row behind it).
+    # A header has no row behind it.
     $grid.Add_MouseDoubleClick({
         param($grid, $e)
         $page = Get-ControlPage $grid
@@ -365,7 +305,6 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
     })
     Initialize-GridText $grid
 
-    # The search's timer has no name: it carries its page.
     $Page.Timer = [System.Windows.Threading.DispatcherTimer]::new()
     $Page.Timer.Interval = [timespan]::FromMilliseconds(40)
     $Page.Timer.Tag = $Page
@@ -375,20 +314,17 @@ function Initialize-SearchPage($Page, $HostControl, [string]$Xaml) {
 }
 
 function Get-TypedSearch($Controls) {
-    # What the search's boxes hold, to know whether someone went on typing while it ran.
+    # To know whether someone went on typing while the search ran.
     @($Controls | Where-Object { $_ -is [System.Windows.Controls.TextBox] } | ForEach-Object { $_.Text }) -join "`n"
 }
 
 function Set-ResultFocus($Grid, $SearchControls, [string]$Typed, [switch]$SelectOnly) {
-    # After a search: nothing is selected, so no action is ready to act on a row nobody chose, but the keys go to the
-    # grid, so ↓ or ↑ starts from the first or last row right away (Enter-GridByKey). No row stays current either: a
-    # row kept from before (Tout afficher, F5) would be where ↓ went on from, out of sight.
-    # The keys stay put if the search's controls are no longer where they are: someone typing the next search while this
-    # one ran, or who went to another control, or to another page or window. The search's button has no focus to give:
-    # it's disabled while the search runs, which leaves the focus nowhere.
-    # -SelectOnly (a page's SelectSingle): a search that found exactly one row selects it, and the keys start in it.
+    # Nothing is selected, so no action is ready to act on a row nobody chose, but the keys go to the grid. No row stays
+    # current: ↓ would go on from one out of sight. The focus stays put when the user has moved on: typing the next
+    # search, or in another control, page or window. The search's button, disabled while the search runs, leaves the
+    # focus nowhere. -SelectOnly: a lone result is selected.
     $Grid.UnselectAll()
-    # An empty cell: the struct has no parameterless constructor PowerShell can call.
+    # The struct has no parameterless constructor PowerShell can call.
     $Grid.CurrentCell = [Activator]::CreateInstance([System.Windows.Controls.DataGridCellInfo])
     if (-not $Grid.Items.Count -or -not $Grid.IsVisible -or -not [System.Windows.Window]::GetWindow($Grid).IsActive) { return }
     $focus = [System.Windows.Input.Keyboard]::FocusedElement
@@ -405,9 +341,8 @@ function Set-ResultFocus($Grid, $SearchControls, [string]$Typed, [switch]$Select
 }
 
 function Enter-GridByKey($Grid, $e) {
-    # ↓, Page suivante or Début in a grid where nothing is selected, and no row is current to go on from: the first row
-    # is selected with the keys in it, and the keys go on from there; ↑, Page précédente or Fin: the last row. A grid with
-    # no current cell ignores them (Set-GridFocus). Returns whether it was one.
+    # A grid with no current cell ignores these keys: they start from the first row, or the last for ↑, Page précédente
+    # and Fin. Returns whether it was one.
     if ($e.Key -notin 'Down', 'Up', 'PageDown', 'PageUp', 'Home', 'End' -or [System.Windows.Input.Keyboard]::Modifiers -ne [System.Windows.Input.ModifierKeys]::None) { return $false }
     if ($Grid.SelectedItems.Count -or -not $Grid.Items.Count) { return $false }
     if ($null -ne $Grid.CurrentItem -and $Grid.Items.Contains($Grid.CurrentItem)) { return $false }
@@ -420,8 +355,8 @@ function Enter-GridByKey($Grid, $e) {
 }
 
 function Set-GridFocus($Grid, $Item) {
-    # The keys in that row's first cell, because a grid's keys start from its current cell: on the grid itself, ↓ has
-    # nowhere to go from. A row scrolled out of sight has no cell: the grid takes them, and stays where it's scrolled.
+    # A grid's keys start from its current cell: on the grid itself, ↓ has nowhere to go from. A row scrolled out of
+    # sight has no cell: the grid then takes the focus.
     $column = @($Grid.Columns | Where-Object { $_.Visibility -eq 'Visible' } | Sort-Object DisplayIndex)[0]
     if (-not $Item -or -not $column -or -not $Grid.Items.Contains($Item)) { $null = $Grid.Focus(); return }
     $Grid.CurrentCell = [System.Windows.Controls.DataGridCellInfo]::new($Item, $column)
@@ -434,7 +369,6 @@ function Set-GridFocus($Grid, $Item) {
 function Get-PageSearchControl($Page) { $Page.Root.FindName("$($Page.Prefix)_query"), $Page.Root.FindName("$($Page.Prefix)_search") }
 
 function Invoke-PageKey($Page, $e) {
-    # The window's keys while the page shows: Échap stops a search, Ctrl+F the search box, F5 the search again.
     $root = $Page.Root
     if ($e.Key -eq 'Escape' -and $Page.Search) {
         Stop-PageSearch $Page
@@ -453,8 +387,7 @@ function Invoke-PageKey($Page, $e) {
 }
 
 function Get-PageFilter($Page, $Type, [string]$Text, [string[]]$Entries) {
-    # The LDAP filter a page's search sends: its type's clause, then the text it matches (Match), or each entry of a list
-    # (ListMatch, ORed), escaped, in the page's own (Ldap). tests\Test-RepereAD.ps1 sends a real domain the same.
+    # tests\Test-RepereAD.ps1 sends a real domain the same.
     $clause = $Type.Clause
     if ($Type['List']) { $clause += "(|$(-join @(foreach ($entry in $Entries) { & $Type.ListMatch (Get-LdapText $entry) })))" }
     elseif ($Text) { $clause += $Type.Match -f (Get-LdapText $Text) }
@@ -471,7 +404,6 @@ function Invoke-PageSearch($Page) {
     $count = $root.FindName("$($prefix)_count")
     $hint = $root.FindName("$($prefix)_search_hint")
     Hide-SearchHint $hint
-    # A list: its entries, each once, 200 at most.
     $entries = @()
     $problem = if ($type.NeedsText -and -not $text) { $type.Prompt }
     if (-not $problem -and $type['List']) {
@@ -479,7 +411,6 @@ function Invoke-PageSearch($Page) {
         $problem = if (-not $entries.Count) { $type.Prompt } elseif ($entries.Count -gt $script:MaxPageListEntries) { $type.TooMany -f $script:MaxPageListEntries, $entries.Count }
     }
     if ($problem) {
-        # Under the box, which gets the focus; the count still tells the rows shown.
         Show-SearchHint $hint $problem $queryBox $root.FindName("$($prefix)_search_field") $queryBox
         return
     }
@@ -487,23 +418,19 @@ function Invoke-PageSearch($Page) {
     $filter = Get-PageFilter $Page $type $text $entries
     $domain = if ($script:showDomains) { [string]$root.FindName("$($prefix)_domain").SelectedItem } else { $script:defaultDomain }
     $domains = @(if ($domain -eq (Tr 'Tous les domaines')) { $script:domainList } else { $domain })
-    # One search at a time, as on Ordinateurs: this one replaces the one under way (Entrée, a recent search), whose
-    # boxes no longer say what it searched. Dropped instead, it went on and showed its rows under this one's boxes.
+    # This one replaces the one under way.
     if ($Page.Search) { Stop-PageSearch $Page }
     $state = Get-PageSearchState $Page
     Add-PageRecent $Page @{ Domain = $state.Domain; Type = $state.Type; Text = $text }
 
-    # The page's own parameters, worked out once for the whole search (the users': the date the ages are counted from).
     $extra = if ($Page.Parameters) { & $Page.Parameters $type } else { @{} }
-    # A list's entries, for the search to say which ones its rows matched.
     if ($type['List']) { $extra.Entries = [string[]]$entries }
-    # Kept as it was asked, for Tout afficher: the boxes may have changed by then. It becomes the page's LastRequest once
-    # a domain has answered (Complete-PageSearch).
+    # Kept as it was asked, for Tout afficher: the boxes may have changed by then.
     Start-PageSearch $Page @{ Filter = $filter; Domains = $domains; Extra = $extra; Type = $typeName; Text = $text; Limit = Get-SearchLimit }
 }
 
 function ConvertFrom-SavedPageSearch($Saved) {
-    # A page's search as recherche.json holds it (Read-SearchSetting): what this version knows, $null when there's none.
+    # $null when there's none.
     if (-not $Saved) { return }
     $Saved = $Saved | Select-Object Domain, Type, Recent
     $setting = @{ Domain = [string]$Saved.Domain; Type = [string]$Saved.Type; Recent = [System.Collections.Generic.List[object]]::new() }
@@ -515,7 +442,6 @@ function ConvertFrom-SavedPageSearch($Saved) {
 }
 
 function Get-PageSearchSetting($Page) {
-    # The page's search as it was left, made empty the first time.
     $key = $Page.SearchSetting
     if (-not $script:PageSearchSettings[$key]) {
         $script:PageSearchSettings[$key] = @{ Domain = ''; Type = ''; Recent = [System.Collections.Generic.List[object]]::new() }
@@ -524,7 +450,7 @@ function Get-PageSearchSetting($Page) {
 }
 
 function Get-PageSearchState($Page) {
-    # The domain ('*': all of them) and the search type's Id the page's boxes show, as they're saved.
+    # As they're saved: '*' for all the domains, the type's Id.
     $root = $Page.Root
     $domain = if ($script:showDomains) { [string]$root.FindName("$($Page.Prefix)_domain").SelectedItem } else { $script:defaultDomain }
     $type = $Page.Types[[string]$root.FindName("$($Page.Prefix)_search_type").SelectedItem]
@@ -532,7 +458,6 @@ function Get-PageSearchState($Page) {
 }
 
 function Save-PageSearchChoice($Page) {
-    # A domain or search type chosen: kept for the next launch (recherche.json is written when Repère closes).
     $saved = Get-PageSearchSetting $Page
     $state = Get-PageSearchState $Page
     $saved.Domain = $state.Domain
@@ -540,7 +465,7 @@ function Save-PageSearchChoice($Page) {
 }
 
 function Select-PageSearch($Page, [string]$Domain, [string]$Type) {
-    # Shows a domain and a search type in the page's boxes; one no longer offered leaves the box as it is.
+    # One no longer offered leaves the box as it is.
     $root = $Page.Root
     if ($script:showDomains -and $Domain) {
         $name = if ($Domain -eq '*') { Tr 'Tous les domaines' } else { $Domain }
@@ -553,7 +478,7 @@ function Select-PageSearch($Page, [string]$Domain, [string]$Type) {
 }
 
 function Add-PageRecent($Page, $Entry) {
-    # A search made: first of the page's recent searches (the same one earlier in the list is removed), and saved.
+    # The same search earlier in the list is removed.
     $saved = Get-PageSearchSetting $Page
     $saved.Domain = $Entry.Domain
     $saved.Type = $Entry.Type
@@ -567,22 +492,19 @@ function Add-PageRecent($Page, $Entry) {
 }
 
 function Format-RecentPart([string]$Label, [string]$Text) {
-    # One part of a recent search: the search type in words, then its text (Description contient « accueil »).
     (Tr '{0} « {1} »') -f $Label, $Text
 }
 
 function Join-RecentSearch([object[]]$Parts, [string]$Domain) {
-    # A recent search as the three pages' menus say it: its parts, then the domain shown, when there are several.
-    # Nom contient « ORD » · Description commence par « acc »  —  Tous les domaines.
+    # As the three pages' menus say it: Nom contient « ORD » · Description commence par « acc » — Tous les domaines.
     $text = @($Parts | Where-Object { $_ }) -join ' · '
     if ($script:showDomains) { $text += "  —  $Domain" }
     $text
 }
 
 function Set-RecentHeader($Item, [string]$Text) {
-    # A recent search's menu item: a text block as its header, so an underscore in a name isn't taken for an access key.
-    # A long one (Recherche avancée criteria, a long name) is cut with an ellipsis, and its tooltip says it whole; one
-    # that fits has none.
+    # A text block, so an underscore in a name isn't taken for an access key. Its tooltip only opens when the text is
+    # cut.
     $header = [System.Windows.Controls.TextBlock]::new()
     $header.Text = $Text
     $header.MaxWidth = 560
@@ -596,15 +518,12 @@ function Set-RecentHeader($Item, [string]$Text) {
         $formatted = [System.Windows.Media.FormattedText]::new($block.Text, [System.Globalization.CultureInfo]::CurrentUICulture, $block.FlowDirection,
                                                                 $typeface, $block.FontSize, [System.Windows.Media.Brushes]::Black,
                                                                 [System.Windows.Media.VisualTreeHelper]::GetDpi($block).PixelsPerDip)
-        # A pixel to spare, for the rounding of the layout.
         if ($formatted.WidthIncludingTrailingWhitespace -le $block.ActualWidth + 1) { $e.Handled = $true }
     })
 }
 
 function Format-PageRecent($Page, $Entry) {
-    # The search type in words, then its text: Nom contient « vpn »  —  demo.local, Verrouillés · Nom « bert ». A list
-    # says it's one: « Liste : a, b, c (+12) », as the computers' Liste de noms. $null for a type this version doesn't
-    # have.
+    # $null for a type this version doesn't have.
     $typeName = @($Page.Types.Keys | Where-Object { $Page.Types[$_].Id -eq $Entry.Type })
     if (-not $typeName) { return }
     $type = $Page.Types[$typeName[0]]
@@ -621,7 +540,6 @@ function Format-PageRecent($Page, $Entry) {
 }
 
 function Update-PageRecentMenu($Page) {
-    # The page's recent searches, filled when the menu opens; picking one runs it again.
     $menu = $Page.Root.FindName("$($Page.Prefix)_recent_menu")
     $menu.Items.Clear()
     $entries = @((Get-PageSearchSetting $Page).Recent | Where-Object { Format-PageRecent $Page $_ })
@@ -652,7 +570,6 @@ function Update-PageRecentMenu($Page) {
 }
 
 function Open-PageRecentMenu($Page) {
-    # Under the whole search field, from its left edge, as the computers' are.
     Update-PageRecentMenu $Page
     $menu = $Page.Root.FindName("$($Page.Prefix)_recent_menu")
     $menu.PlacementTarget = $Page.Root.FindName("$($Page.Prefix)_search_field")
@@ -661,24 +578,21 @@ function Open-PageRecentMenu($Page) {
 }
 
 function Use-PageRecent($Page, $Entry) {
-    # The search as it was, run again.
     Select-PageSearch $Page $Entry.Domain $Entry.Type
     $Page.Root.FindName("$($Page.Prefix)_query").Text = $Entry.Text
     Invoke-PageSearch $Page
 }
 
 function Show-PageAll($Page) {
-    # Tout afficher: the search whose rows are shown again, as it was asked, without the limit.
+    # Tout afficher: as it was asked, without the limit.
     if ($Page.Search -or -not $Page.LastRequest) { return }
     $request = $Page.LastRequest.Clone()
     $request.Limit = 0
-    # The same search: the column filters stay.
     $request.KeepFilters = $true
     Start-PageSearch $Page $request
 }
 
 function Start-PageSearch($Page, $Request) {
-    # One job per domain, on the search runspaces (Start-PageJob); Update-PageSearch shows their rows once all have answered.
     $root = $Page.Root
     $prefix = $Page.Prefix
     $root.FindName("$($prefix)_count").SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.Muted')
@@ -695,7 +609,7 @@ function Start-PageSearch($Page, $Request) {
 }
 
 function Start-PageJob($Page) {
-    # The search's jobs, once the runspaces are ready (they may still be loading the AD module right after start).
+    # The runspaces may still be loading the AD module right after start.
     $current = $Page.Search
     if ($current.Jobs.Count -or $script:searchPool.RunspacePoolStateInfo.State -ne 'Opened') { return }
     $request = $current.Request
@@ -709,18 +623,15 @@ function Start-PageJob($Page) {
 }
 
 function Set-PageSearching($Page, [bool]$Searching) {
-    # As on Ordinateurs: Rechercher waits while a search runs, and Annuler (or Échap) stops it.
     $Page.Root.FindName("$($Page.Prefix)_search").IsEnabled = -not $Searching
     $Page.Root.FindName("$($Page.Prefix)_cancel").Visibility = ConvertTo-Visibility $Searching
 }
 
 function Update-PageSearch($Page) {
-    # On each tick: disposes the cancelled jobs that have ended, starts the jobs when the runspaces are ready, and shows
-    # the results once every domain has answered.
+    # On each tick of the page's timer.
     Remove-StoppedJob
     $search = $Page.Search
-    # No search: the timer goes on only while cancelled jobs are still ending, so they're disposed even when no search of
-    # Ordinateurs runs, whose timer was the only one to dispose of them.
+    # The timer goes on only to dispose of the cancelled jobs still ending.
     if (-not $search) {
         if (-not $script:search.Stopping.Count) { $Page.Timer.Stop() }
         return
@@ -730,49 +641,44 @@ function Update-PageSearch($Page) {
         $Page.Search = $null
         Set-PageSearching $Page $false
         $count = $Page.Root.FindName("$($Page.Prefix)_count")
-        $count.Text = (Tr 'Erreur: recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message
+        $count.Text = (Tr 'Erreur : recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message
         $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.DangerText')
         return
     }
     Start-PageJob $Page
-    # A domain that hasn't answered in time is stopped: the others' rows don't wait for it.
+    # The others' rows don't wait for it.
     Stop-SilentSearch $search.Jobs
     if (-not $search.Jobs.Count -or @($search.Jobs | Where-Object { -not $_.Handle.IsCompleted -and -not $_['TimedOut'] }).Count) { return }
     Complete-PageSearch $Page
-    # Its ticks dispose of the domains stopped once they've ended, as after Annuler.
     if ($script:search.Stopping.Count) { $Page.Timer.Start() }
 }
 
 function Stop-PageSearch($Page) {
-    # Annuler: the domains that haven't answered are stopped; those that have are shown.
+    # Those that have answered are shown.
     $search = $Page.Search
     if (-not $search) { return }
     foreach ($job in $search.Jobs) {
         if (-not $job.Handle.IsCompleted -and -not $job['TimedOut']) {
             $job.Cancelled = $true
-            # Not waited for: a query stuck on an unreachable DC may only end on its own (Remove-StoppedJob).
-            $null = $job.Shell.BeginStop($null, $null)
+            # Not waited for: a query stuck on an unreachable DC may only end on its own.
+            Stop-Shell $job.Shell
             $script:search.Stopping.Add($job)
         }
     }
     Complete-PageSearch $Page
-    # Its ticks dispose of the jobs stopped once they've ended (Update-PageSearch).
     if ($script:search.Stopping.Count) { $Page.Timer.Start() }
 }
 
 function Format-SearchTiming([string]$Domain, $Timing, [string]$Format) {
-    # A domain's line of the search time's tooltip, as screen readers read it. $Format: the Utilisateurs and Groupes
-    # pages', which name their own rows.
+    # One line of the search time's tooltip, for screen readers.
     $culture = Get-TextCulture
     if (-not $Format) { $Format = Tr '{0} : AD {1} ms, lignes {2} ms ({3} ordinateurs)' }
     $Format -f $Domain, ([long]$Timing.Query).ToString('N0', $culture), ([long]$Timing.Rows).ToString('N0', $culture), ([int]$Timing.Count).ToString('N0', $culture)
 }
 
 function Get-SearchTimingTable([System.Collections.IDictionary]$Timings, [long]$GridTime, $Words) {
-    # The search time's tooltip, every page's: where the time went, as a table, each domain's AD query, rows and count
-    # under their column's name, then the grid's time. One line per domain in a sentence wrapped at the tooltip's width
-    # read poorly with long domain names (#334). $Timings: each domain's Timing, by name. $Words: the page's
-    # PageCountTexts, $null for the computers. Lines: the same as sentences, for screen readers.
+    # Where the time went, as a table: one sentence per domain read poorly with long domain names (#334). $Words: the
+    # page's PageCountTexts, $null for the computers. Lines: the same as sentences, for screen readers.
     $culture = Get-TextCulture
     $format = if ($Words) { $Words.Timing }
     $column = if ($Words) { $Words.Column } else { Tr 'Ordinateurs' }
@@ -792,7 +698,6 @@ function Get-SearchTimingTable([System.Collections.IDictionary]$Timings, [long]$
 }
 
 function Add-SearchTimingCell($Table, [string]$Text, [int]$Row, [int]$Column) {
-    # A cell of the search time's tooltip: the names on the left, the numbers right-aligned so their digits line up.
     $cell = [System.Windows.Controls.TextBlock]::new()
     $cell.Text = $Text
     $cell.Margin = if ($Column) { '16,1,0,1' } else { '0,1,0,1' }
@@ -804,9 +709,7 @@ function Add-SearchTimingCell($Table, [string]$Text, [int]$Row, [int]$Column) {
 }
 
 function New-SearchTimingTip($Table) {
-    # Get-SearchTimingTable's table, drawn: the columns' names muted, a line above the grid's time. A long domain name
-    # wraps at its dots rather than widening the tooltip. Wider than Fluent's 320 at most: the columns would leave the
-    # names hardly any room.
+    # Wider than Fluent's 320 at most: the columns would leave the names hardly any room.
     $grid = [System.Windows.Controls.Grid]::new()
     $columns = 1 + $Table.Columns.Count
     for ($i = 0; $i -lt $columns; $i++) { $grid.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]@{ Width = [System.Windows.GridLength]::Auto }) }
@@ -817,7 +720,7 @@ function New-SearchTimingTip($Table) {
     }
     $row = 1
     foreach ($domain in $Table.Domains) {
-        # A zero-width space after each dot: where the name may wrap.
+        # A zero-width space after each dot, where a long name may wrap.
         $name = Add-SearchTimingCell $grid ($domain.Name -replace '\.', ".$([char]0x200B)") $row 0
         $name.MaxWidth = 300
         $name.TextWrapping = 'Wrap'
@@ -840,15 +743,13 @@ function New-SearchTimingTip($Table) {
 }
 
 function Set-SearchTimingTip($Target, $Table) {
-    # The search time's tooltip, or none ($Table $null). A table isn't text screen readers (and the UI tests) can read:
-    # its lines are given as the help text instead.
+    # Screen readers (and the UI tests) can't read a table: its lines are given as the help text.
     $Target.ToolTip = if ($Table) { New-SearchTimingTip $Table } else { $null }
     if ($Table) { [System.Windows.Automation.AutomationProperties]::SetHelpText($Target, ($Table.Lines -join "`n")) }
     else { $Target.ClearValue([System.Windows.Automation.AutomationProperties]::HelpTextProperty) }
 }
 
 function Complete-PageSearch($Page) {
-    # The domains' rows, sorted by name, and the domains that failed or were stopped said in the count.
     $search = $Page.Search
     $Page.Timer.Stop()
     $Page.Search = $null
@@ -857,12 +758,9 @@ function Complete-PageSearch($Page) {
     $errors = [ordered]@{}
     $truncated = [System.Collections.Generic.List[string]]::new()
     $words = $script:PageCountTexts[$Page.Prefix]
-    # Where the time went, as on Ordinateurs: each domain's AD query and rows, by domain, then the grid
-    # (Get-SearchTimingTable).
     $timings = [ordered]@{}
-    # A list: the entries some domain's rows matched.
+    # A list's entries that some domain's rows matched.
     $matched = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    # The domains stopped as they didn't answer in time (Stop-SilentSearch): an error the count names apart.
     $timedOut = [System.Collections.Generic.List[string]]::new()
     foreach ($job in $search.Jobs) {
         if ($job['TimedOut']) {
@@ -888,8 +786,7 @@ function Complete-PageSearch($Page) {
     $root = $Page.Root
     $prefix = $Page.Prefix
     Set-PageSearching $Page $false
-    # No domain answered: stopped before any did, so the previous rows stay, and with them the search Tout afficher runs
-    # again (#235): the one stopped isn't the page's LastRequest.
+    # Stopped before any domain answered: the previous rows stay, with the search Tout afficher runs again (#235).
     if (-not @($search.Jobs | Where-Object { -not $_.Cancelled }).Count) {
         $root.FindName("$($prefix)_time").Text = Tr 'recherche annulée'
         if ($Page.Truncated) {
@@ -900,11 +797,10 @@ function Complete-PageSearch($Page) {
         return
     }
     $Page.LastRequest = $search.Request
-    # A new search clears the column filters; Tout afficher keeps them.
     if (-not $search.KeepFilters -and $Page.ColumnFilter.Active.Count) { Clear-ColumnFilter $Page.ColumnFilter }
-    # The accounts deleted while it ran (Remove-UserPageRow): a domain may have answered before their delete.
+    # A domain may have answered before their delete (Remove-UserPageRow).
     if ($search['Removed']) { $found = @($found | Where-Object { -not $search.Removed.Contains("$($_.Domain)|$($_.DistinguishedName)") }) }
-    # And the rows changed while it ran (Sync-PageRow), for the same reason: what was changed wins over what was read.
+    # What was changed meanwhile (Sync-PageRow) wins over what was read.
     if ($search['Changes']) {
         foreach ($row in $found) {
             $changes = $search.Changes["$($row.Domain)|$($row.DistinguishedName)"]
@@ -921,13 +817,10 @@ function Complete-PageSearch($Page) {
     $Page.Errors = $errors
     $Page.TimedOut = @($timedOut)
     $Page.Truncated = @{ Domains = @($truncated); Limit = $search.Limit; MultiDomain = $search.Domains.Count -gt 1 }
-    # What the empty grid says when the search found nothing (Update-PageCount). A list says its entries not found above
-    # the grid rather than in it.
+    # A list says its entries not found above the grid instead.
     $Page.EmptyText = if ($search.Text -and -not $search.Entries.Count) { $words.NoneFor -f $search.Text } else { $words.None }
     $Page.NotFound = @($search.Entries | Where-Object { -not $matched.Contains($_) })
-    # The domains that failed or were stopped (#236): those entries may be there after all, so the banner says so rather
-    # than calling them truly not found. Set on each search that shows rows, as NotFound is: a search stopped before any
-    # domain answered keeps the previous rows, and with them the previous search's banner and its domains.
+    # Those entries may be in a domain that failed or was stopped: the banner says so (#236).
     $Page.Unanswered = @($errors.Keys)
     Update-PageNotFound $Page
     Update-PageCount $Page
@@ -939,8 +832,8 @@ function Complete-PageSearch($Page) {
 }
 
 function Set-PageRow($Page, [object[]]$Rows) {
-    # A search's rows, all at once as on Ordinateurs (Show-ResultRow): added one by one, the view would filter and sort at
-    # each. The new view keeps the old one's filter and sort, which the grid forgets when it gets new rows.
+    # All at once: added one by one, the view would filter and sort at each. The grid forgets its filter and sort when
+    # it gets new rows.
     $grid = $Page.Root.FindName("$($Page.Prefix)_grid")
     $old = $Page.View
     # Taken now: the grid empties the old view's sorts as soon as it has other rows.
@@ -959,14 +852,12 @@ function Set-PageRow($Page, [object[]]$Rows) {
 }
 
 function Sync-PageRow($Page, $Row, [string[]]$Properties) {
-    # A change made to a copy of a row (Déverrouiller's result, its Propriétés read again): its $Properties, on the
-    # page's rows of the same object, whichever search showed them, and on those of a search under way, which may have
-    # read it before the change (Complete-PageSearch). Échap or F5 during Déverrouiller otherwise showed the account still
-    # locked under a report saying it was unlocked. Not before the page is built: it has no rows yet.
+    # A change made to a copy of a row, on the page's rows of the same object, whichever search showed them, and on
+    # those of a search under way, which may have read it before the change.
     $key = "$($Row.Domain)|$($Row.DistinguishedName)"
     $same = @(if ($Page['Rows']) { foreach ($other in $Page.Rows) { if ("$($other.Domain)|$($other.DistinguishedName)" -eq $key) { $other } } })
     $search = $Page['Search']
-    # Neither: the copy's values aren't read, as it may lack some the page's rows have.
+    # The copy may lack some values the page's rows have: not read when nobody needs them.
     if (-not $same.Count -and -not $search) { return }
     $values = [ordered]@{}
     foreach ($name in $Properties) { $values[$name] = $Row.$name }
@@ -978,8 +869,7 @@ function Sync-PageRow($Page, $Row, [string[]]$Properties) {
 }
 
 function Get-SearchLimitText($Truncated) {
-    # What the count adds when a search found more than its limit (a hashtable: Domains, Limit, MultiDomain), or $null:
-    # « limite de 2 000 atteinte », with the domains when several were searched.
+    # « limite de 2 000 atteinte », or $null.
     if (-not $Truncated -or -not @($Truncated.Domains).Count) { return }
     $limit = ([int]$Truncated.Limit).ToString('N0', (Get-TextCulture))
     $text = (Tr 'limite de {0} atteinte') -f $limit
@@ -988,7 +878,6 @@ function Get-SearchLimitText($Truncated) {
 }
 
 function Update-PageCount($Page) {
-    # The count of rows shown (after the filter box and the column filters), and the domains that couldn't be searched.
     $root = $Page.Root
     $shown = @($Page.View).Count
     $total = $Page.Rows.Count
@@ -997,11 +886,10 @@ function Update-PageCount($Page) {
     if ($shown -ne $total) { $text = (Tr '{0} sur {1}') -f $shown, $text }
     $errors = $Page.Errors
     $count = $root.FindName("$($Page.Prefix)_count")
-    # More found than the limit: said in amber (in red with an error), and Tout afficher offered.
     $limited = Get-SearchLimitText $Page.Truncated
     if ($limited) { $text += " · $limited" }
     if ($errors -and $errors.Count) {
-        # The domains that didn't answer in time apart from those that failed: they may answer if searched again.
+        # Apart from those that failed: they may answer if searched again.
         $late = @($Page['TimedOut'] | Where-Object { $_ })
         $failed = @($errors.Keys | Where-Object { $late -notcontains $_ })
         $parts = @(
@@ -1019,8 +907,6 @@ function Update-PageCount($Page) {
     $root.FindName("$($Page.Prefix)_show_all").Visibility = if ($limited) { 'Visible' } else { 'Collapsed' }
     $count.Text = $text
     $root.FindName("$($Page.Prefix)_empty").Visibility = if ($shown) { 'Collapsed' } else { 'Visible' }
-    # Why the grid is empty, as on Ordinateurs: the filter box or the column filters hide every row, or the search found
-    # nothing. Before the first search, what to type, as the page's XAML says it.
     if (-not $shown -and ($total -or $Page['EmptyText'])) {
         $root.FindName("$($Page.Prefix)_empty_text").Text = if ($total) { $words.Filtered } else { $Page.EmptyText }
     }
@@ -1028,22 +914,21 @@ function Update-PageCount($Page) {
 }
 
 function Update-PageNotFound($Page) {
-    # A list's entries no domain had, in the order they were given, above the grid in amber: as many as fit on the
-    # banner's line, then how many more (Copier copies them all, one per line). Unanswered: the domains that failed or
-    # were cancelled, where those entries may be after all.
+    # The entries no domain had, as many as fit on the banner's line, then how many more (Copier copies them all).
+    # Unanswered: the domains where they may be after all.
     $notFound = @($Page.NotFound)
     $root = $Page.Root
     $root.FindName("$($Page.Prefix)_not_found").Visibility = if ($notFound.Count) { 'Visible' } else { 'Collapsed' }
     if (-not $notFound.Count) { return }
     $block = $root.FindName("$($Page.Prefix)_not_found_text")
-    # The first time: fitted again whenever the banner's width changes (the window resized, or the banner shown).
+    # Fitted again whenever the banner's width changes.
     if ($null -eq $block.Tag) { $block.Add_SizeChanged({ param($sender, $e) if ($e.WidthChanged) { Set-NotFoundText $sender } }) }
     $block.Tag = @{ NotFound = $notFound; Unanswered = @($Page.Unanswered | Where-Object { $_ }) }
     Set-NotFoundText $block
 }
 
 function Get-NotFoundText([string[]]$NotFound, [string[]]$Unanswered, [int]$Shown) {
-    # The banner's text with the first $Shown entries: « 3 introuvables : a, b (+1) · sans réponse de nord.demo.local ».
+    # « 3 introuvables : a, b (+1) · sans réponse de nord.demo.local ».
     $listed = Get-ListText $NotFound $Shown
     $text = if ($NotFound.Count -eq 1) { (Tr '1 introuvable : {0}') -f $listed } else { (Tr '{0} introuvables : {1}') -f $NotFound.Count, $listed }
     if ($Unanswered.Count) { $text += ' · ' + ((Tr 'sans réponse de {0}') -f ($Unanswered -join ', ')) }
@@ -1051,9 +936,8 @@ function Get-NotFoundText([string[]]$NotFound, [string[]]$Unanswered, [int]$Show
 }
 
 function Set-NotFoundText($Block) {
-    # As many entries as fit on $Block's one line (its width is the banner's, less Copier: the text doesn't change it).
-    # At least one, trimmed with an ellipsis in a very narrow window. Not laid out yet (the banner just shown): every
-    # entry, until its width is known.
+    # At least one, trimmed with an ellipsis in a very narrow window. Not laid out yet: every entry, until its width is
+    # known.
     $notFound = @($Block.Tag.NotFound)
     $unanswered = @($Block.Tag.Unanswered)
     $width = $Block.ActualWidth
@@ -1068,10 +952,9 @@ function Set-NotFoundText($Block) {
         param([int]$Shown)
         $formatted = [System.Windows.Media.FormattedText]::new((Get-NotFoundText $notFound $unanswered $Shown), $culture, $Block.FlowDirection, $typeface,
                                                                 $Block.FontSize, [System.Windows.Media.Brushes]::Black, $pixelsPerDip)
-        # A pixel to spare, for the rounding of the layout: the last entry isn't cut by the ellipsis.
         $formatted.WidthIncludingTrailingWhitespace -le $width - 1
     }
-    # The most that fit: one more entry makes the text longer, so they're searched by halves.
+    # The most that fit, by halves: one more entry always makes the text longer.
     $low = 1
     $high = $notFound.Count
     while ($low -lt $high) {
@@ -1081,22 +964,26 @@ function Set-NotFoundText($Block) {
     $Block.Text = Get-NotFoundText $notFound $unanswered $low
 }
 
+function Show-CopyFailure {
+    # Set-ClipboardText said $false.
+    Show-ActionNotice (Tr 'Copie impossible') (Tr '✖ le presse-papiers est occupé par un autre programme')
+}
+
 function Copy-PageNotFound($Page) {
     $notFound = @($Page.NotFound)
     if (-not $notFound.Count) { return }
-    Set-Clipboard -Value ($notFound -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText ($notFound -join [Environment]::NewLine))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($notFound.Count -eq 1) { "✔ $($notFound[0])" } else { (Tr '✔ {0} {1} copiés') -f $notFound.Count, (Tr 'introuvables') })
 }
 
 function Protect-SpreadsheetText([object[]]$Values) {
-    # A row's values on their way to Excel, in a CSV file or pasted: a value Excel would read as a formula (AD's data, a
-    # description that starts with =) stays text, behind an apostrophe. Excel evaluates pasted tab-separated text as if
-    # it were typed. The other values come back as they are, not as text: Exporter writes the dates in the culture's way.
-    # One array, a value per index: sent down the pipeline, a $null or a list among the values would shift the others.
+    # A value Excel would read as a formula stays text, behind an apostrophe: AD's data can start with =, and Excel
+    # evaluates pasted text as if it were typed. The others keep their type, as Exporter writes the dates in the
+    # culture's way. One array, by index: sent down the pipeline, a $null or a list would shift the others.
     $protected = [object[]]::new($Values.Count)
     for ($i = 0; $i -lt $Values.Count; $i++) {
         $protected[$i] = $Values[$i]
-        if ("$($Values[$i])" -match '^[=+\-@\t\r]') { $protected[$i] = "'$($Values[$i])" }
+        if ("$($Values[$i])" -match '^[=+\-@\t\r\n]') { $protected[$i] = "'$($Values[$i])" }
     }
     , $protected
 }
@@ -1105,16 +992,14 @@ function ConvertTo-CellText([object[]]$Values) {
     # Values on their way to the clipboard, for Excel, as text: a line break or a tab in one would make it two rows or two
     # columns once pasted, and a formula would be evaluated (behind an apostrophe, as Protect-SpreadsheetText puts it).
     # The operators take all the values at once: a row's (Format-RowLine) or a whole column's (Get-RowClipboardText).
-    , ([string[]]@(foreach ($value in $Values) { "$value" }) -replace '^(?=[=+\-@\t\r])', "'" -replace '\s*[\r\n\t]+\s*', ' ')
+    , ([string[]]@(foreach ($value in $Values) { "$value" }) -replace '^(?=[=+\-@\t\r\n])', "'" -replace '\s*[\r\n\t]+\s*', ' ')
 }
 
 function Format-RowLine([object[]]$Values) {
-    # A row's values on one line of the clipboard, a tab between each (ConvertTo-CellText).
     (ConvertTo-CellText $Values) -join "`t"
 }
 
 filter Protect-CsvValue {
-    # A row on its way to a CSV file, its values kept from being read as formulas (Protect-SpreadsheetText).
     $properties = @($_.PSObject.Properties)
     $values = [object[]]::new($properties.Count)
     for ($i = 0; $i -lt $properties.Count; $i++) { $values[$i] = $properties[$i].Value }
@@ -1124,16 +1009,11 @@ filter Protect-CsvValue {
 }
 
 function Get-ExportField($Columns, [System.Collections.IDictionary]$Fields = @{}, [object[]]$Last = @()) {
-    # What Exporter writes and Copier les lignes copies, on every page (the computers' too): the grid's columns as it
-    # shows them, the ones chosen in Colonnes, in the order they're shown (a header dragged moves its column), each
-    # under its header as shown, in this run's language. $Columns: the grid's (each with its SortMemberPath, Header,
-    # Visibility and DisplayIndex). A column writes the row property it sorts by (its SortMemberPath), except those
-    # in $Fields, by key: what the grid shows there isn't the value (an icon, an age, a short name), or isn't all of
-    # it, so each gives the fields it writes instead (a Header of its own, or the column's; a Value, a row property or
-    # a script block given the row; and, where a long list needs it, Values, a script block given all the rows, for the
-    # same values at once, one a row). $Last: written after them whatever is shown, for what tells a row apart and
-    # where it is once in a spreadsheet, the distinguished name. A column hidden in the grid stays out of the file:
-    # what was hidden on purpose isn't wanted there either.
+    # What Exporter writes and Copier les lignes copies, on every page: the columns shown, in the order shown, under
+    # their headers. A column writes the property it sorts by, except those in $Fields (by key), whose grid text isn't
+    # the whole value: each gives the fields it writes instead (Header; Value: a property or a script block given the
+    # row; and, where a long list needs it, Values: a script block given all the rows, for the same values at once).
+    # $Last: written after them whatever is shown, for what tells a row apart.
     $list = [System.Collections.Generic.List[object]]::new()
     foreach ($column in @($Columns | Where-Object { "$($_.Visibility)" -eq 'Visible' } | Sort-Object { [int]$_.DisplayIndex })) {
         $key = [string]$column.SortMemberPath
@@ -1141,14 +1021,12 @@ function Get-ExportField($Columns, [System.Collections.IDictionary]$Fields = @{}
         foreach ($spec in @($specs)) { $list.Add(@{ Header = $(if ($spec['Header']) { [string]$spec['Header'] } else { [string]$column.Header }); Value = $spec['Value']; Values = $spec['Values'] }) }
     }
     foreach ($spec in @($Last)) {
-        # Unless a column shows it already.
         if ($spec -and -not @($list | Where-Object { $_.Header -eq $spec['Header'] }).Count) { $list.Add(@{ Header = [string]$spec['Header']; Value = $spec['Value'] }) }
     }
     , $list.ToArray()
 }
 
 function ConvertTo-ExportRow($Rows, [object[]]$Fields) {
-    # The rows as Exporter writes them: one object each, a property per field (Get-ExportField), in its order.
     foreach ($row in @($Rows)) {
         $line = [ordered]@{}
         foreach ($field in $Fields) { $line[$field.Header] = if ($field.Value -is [scriptblock]) { & $field.Value $row } else { $row.($field.Value) } }
@@ -1196,8 +1074,7 @@ function Join-RowColumn([object[]]$Columns, [int]$Count, [string]$Separator) {
 }
 
 function Get-RowClipboardText($Rows, [object[]]$Fields) {
-    # Copier les lignes: the rows as Exporter writes them, a line each and a tab between the columns (ConvertTo-CellText),
-    # to paste into Excel or a ticket. Without the header: a paste goes under the rows already there.
+    # Without the header: a paste goes under the rows already there.
     $list = @($Rows)
     $columns = @(foreach ($column in Get-RowColumn $list $Fields) { , (ConvertTo-CellText $column.Values) })
     Join-RowColumn $columns $list.Count "`t"
@@ -1224,7 +1101,7 @@ function ConvertTo-RowCsv($Rows, [object[]]$Fields, [char]$Delimiter) {
     }
     $texts = @(foreach ($column in $columns) {
             # Never a formula, as Protect-SpreadsheetText has it.
-            , (ConvertTo-CsvText ([string[]]$column.Values -replace '^(?=[=+\-@\t\r])', "'") $Delimiter)
+            , (ConvertTo-CsvText ([string[]]$column.Values -replace '^(?=[=+\-@\t\r\n])', "'") $Delimiter)
         })
     $header = (ConvertTo-CsvText @($columns | ForEach-Object Header) $Delimiter) -join $Delimiter
     $count = $list.Count
@@ -1238,23 +1115,27 @@ function ConvertTo-RowCsv($Rows, [object[]]$Fields, [char]$Delimiter) {
     $header + [Environment]::NewLine + (Join-RowColumn $texts $count $Delimiter)
 }
 
+function ConvertTo-ExportCsv($Rows, [object[]]$Fields) {
+    # What Exporter writes on every page, with the culture's list separator.
+    $delimiter = (Get-Culture).TextInfo.ListSeparator
+    $text = ConvertTo-RowCsv $Rows $Fields $delimiter
+    if ($null -ne $text) { return $text }
+    ConvertTo-ExportRow $Rows $Fields | Protect-CsvValue | ConvertTo-Csv -Delimiter $delimiter -UseQuotes AsNeeded
+}
+
 function Get-PageExportField($Page) {
-    # A page's columns as Exporter writes them: its grid's, with what its Export says (Fields, Last).
     Get-ExportField $Page.Root.FindName("$($Page.Prefix)_grid").Columns $Page.Export.Fields $Page.Export.Last
 }
 
 function Copy-PageRow($Page) {
-    # Copier les lignes: the selected rows as Exporter writes them, to paste into Excel or a ticket.
     $selected = Get-PageSelection $Page
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (Get-RowClipboardText $selected (Get-PageExportField $Page))
+    if (-not (Set-ClipboardText (Get-RowClipboardText $selected (Get-PageExportField $Page)))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($selected.Count -eq 1) { Tr '✔ 1 ligne copiée' } else { (Tr '✔ {0} lignes copiées') -f $selected.Count })
 }
 
 function Export-PageRow($Page) {
-    # Exporter: the rows shown (after the filter, in the grid's order) as CSV for French Excel, like the computers': UTF-8
-    # with a BOM, the culture's list separator, the columns shown (Get-ExportField), exact dates.
-    # $env:REPERE_EXPORT_PATH, for the UI tests, saves there without asking (with the fake AD only: Get-TestHook).
+    # As CSV for French Excel: UTF-8 with a BOM, the culture's list separator, exact dates.
     $rows = @(foreach ($row in $Page.View) { $row })
     if (-not $rows.Count) { return }
     $export = $Page.Export
@@ -1263,7 +1144,7 @@ function Export-PageRow($Page) {
         $dialog = [Microsoft.Win32.SaveFileDialog]::new()
         $dialog.Title = $export.Title
         $dialog.Filter = Tr 'Fichiers CSV (*.csv)|*.csv'
-        # The date in the Gregorian calendar whatever the culture's (-f would write 2569 in th-TH), so exports sort by name.
+        # In the Gregorian calendar whatever the culture's (-f would write 2569 in th-TH), so exports sort by name.
         $dialog.FileName = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, $export.FileName, (Get-Date))
         $dialog.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
         if (-not $dialog.ShowDialog($script:win)) { return }
@@ -1271,13 +1152,8 @@ function Export-PageRow($Page) {
     }
     $time = $Page.Root.FindName("$($Page.Prefix)_time")
     try {
-        $fields = Get-PageExportField $Page
-        $delimiter = (Get-Culture).TextInfo.ListSeparator
-        $lines = ConvertTo-RowCsv $rows $fields $delimiter
-        if ($null -eq $lines) { $lines = ConvertTo-ExportRow $rows $fields | Protect-CsvValue | ConvertTo-Csv -Delimiter $delimiter -UseQuotes AsNeeded }
-        Set-Content -LiteralPath $path -Value $lines -Encoding utf8BOM -ErrorAction Stop
+        Set-Content -LiteralPath $path -Value (ConvertTo-ExportCsv $rows (Get-PageExportField $Page)) -Encoding utf8BOM -ErrorAction Stop
         $time.Text = if ($rows.Count -eq 1) { Tr '· 1 ligne exportée' } else { (Tr '· {0} lignes exportées') -f $rows.Count }
-        # The file's path in place of the search's times, which go with the text they explained.
         Set-SearchTimingTip $time $null
         $time.ToolTip = $path
     }
@@ -1287,7 +1163,7 @@ function Export-PageRow($Page) {
 }
 
 function Get-PageSelection($Page) {
-    # The selected rows, as a copy: actions change the rows. Copied at once: Ctrl+A in a DHCP scope selects 65,000.
+    # A copy: actions change the rows. Copied at once: Ctrl+A in a DHCP scope selects 65,000.
     $items = $Page.Root.FindName("$($Page.Prefix)_grid").SelectedItems
     $rows = [object[]]::new($items.Count)
     $items.CopyTo($rows, 0)
@@ -1295,27 +1171,24 @@ function Get-PageSelection($Page) {
 }
 
 function Show-PageDetail($Page) {
-    # Propriétés…, for one row ($Page.Detail: Show-UserDetail, UserDetails.ps1, or Show-GroupDetail, GroupDetails.ps1).
     $selected = Get-PageSelection $Page
     if ($selected.Count -ne 1) { return }
     & $Page.Detail $selected[0] $script:win $script:windowIcon
 }
 
 function Copy-PageText($Page, [string]$Property) {
-    # The selected rows' $Property, one per line; the rows without one (a user without an email) are left out. The
-    # selection held first: piped as it comes, the list would go through as one object.
+    # The rows without one are left out. The selection held first: piped as it comes, the list would go through as one
+    # object.
     $selected = Get-PageSelection $Page
     $selected = @($selected | Where-Object { "$($_.$Property)" })
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (@($selected | ForEach-Object { $_.$Property }) -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText (@($selected | ForEach-Object { $_.$Property }) -join [Environment]::NewLine))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($selected.Count -eq 1) { "✔ $($selected[0].$Property)" } else { (Tr '✔ {0} {1} copiés') -f $selected.Count, $Page.Copied[$Property] })
 }
 
 function Initialize-PageColumn($Page) {
-    # A page's grid columns (Utilisateurs, Groupes), like the computers': shown or hidden (Colonnes, or a right-click on a
-    # column header), moved by dragging their header, resized, and kept in apparence.json ($Page.Setting). Each column's
-    # key is its SortMemberPath; the controls are named after $Page.Prefix. Nom is always shown; Domaine only after a
-    # search of several domains.
+    # Kept in apparence.json ($Page.Setting). A column's key is its SortMemberPath. Nom is always shown; Domaine only
+    # after a search of several domains.
     $columns = $Page.Columns
     $prefix = $Page.Prefix
     $grid = $Page.Root.FindName("$($prefix)_grid")
@@ -1353,11 +1226,9 @@ function Initialize-PageColumn($Page) {
     $reset.Name = "$($prefix)_column_reset"
     $reset.Add_Click({ param($item) Set-PageColumnLayout $item.Parent.Tag $item.Parent.Tag.Columns.Default })
     $null = $columns.Menu.Items.Add($reset)
-    # The same menu on every column header (a header with its own style gets it too) and on the Colonnes button.
     $headerStyle = [System.Windows.Style]::new([System.Windows.Controls.Primitives.DataGridColumnHeader], $grid.ColumnHeaderStyle)
     $headerStyle.Setters.Add([System.Windows.Setter]::new([System.Windows.FrameworkElement]::ContextMenuProperty, $columns.Menu))
     $grid.ColumnHeaderStyle = $headerStyle
-    # The column filters, in the same menu, then the view's filter.
     $Page.ColumnFilter = Initialize-ColumnFilter -Grid $grid -Prefix "$($prefix)_" -Specs (& $Page.FilterSpecs) -Toggle $Page.Root.FindName("$($prefix)_column_filters") `
         -Menu $columns.Menu -Setting $Page.SearchSetting -Holder $Page -QueryKey 'Filter' -OnChange { param($state) Update-PageFilter $state.Holder }
     $Page.RowFilter = New-RowFilter $Page.ColumnFilter
@@ -1381,7 +1252,6 @@ function Initialize-PageColumn($Page) {
     }
     else { Update-PageColumn $Page }
     $columns.Loaded = Get-PageColumnLayout $Page | ConvertTo-Json -Compress
-    # Saved when Repère closes, only if they changed.
     $script:ColumnPages.Add($Page)
     if ($script:ColumnPages.Count -eq 1) { $script:win.Add_Closing({ Save-PageColumn }) }
 }
@@ -1408,19 +1278,16 @@ function Get-PageColumnLayout($Page) {
 }
 
 function Get-SavedColumnWidth($Column) {
-    # A column's width as it's saved (#277): a share of the room (Star) or pixels as they are. A column fitted to its
-    # content by a double-click on its header's edge is Auto, which a saved layout doesn't restore (it would come back
-    # at its default width): it's saved as wide as it shows.
+    # A column fitted to its content by a double-click is Auto, which a saved layout doesn't restore: it's saved as wide
+    # as it shows (#277).
     $width = $Column.Width
     if ($width.IsStar -or $width.IsAbsolute) { return @{ Width = [Math]::Round($width.Value, 2); Unit = [string]$width.UnitType } }
     @{ Width = [Math]::Round($Column.ActualWidth, 2); Unit = 'Pixel' }
 }
 
 function Register-ColumnResize($Grid) {
-    # A column the user resizes keeps the width given (#277). WPF leaves a resized star column a share of the room, so
-    # its width changed again with the window, a column shown or hidden (Domaine, En ligne) or the scroll bar: once its
-    # header's edge is let go, it's that many pixels. The other star columns share what's left, so the grid still fills.
-    # (The header marks the event handled: the grid asks for it all the same.)
+    # WPF leaves a resized star column a share of the room, so its width would change again with the window: once its
+    # header's edge is let go, it's that many pixels (#277). The header marks the event handled, hence $true below.
     $Grid.AddHandler([System.Windows.Controls.Primitives.Thumb]::DragCompletedEvent, [System.Windows.Controls.Primitives.DragCompletedEventHandler]{
         param($grid, $e)
         Set-ResizedColumnPixel $grid $e.OriginalSource
@@ -1428,8 +1295,7 @@ function Register-ColumnResize($Grid) {
 }
 
 function Set-ResizedColumnPixel($Grid, $Gripper) {
-    # The column a header's gripper resized: its own (the right edge), or the one shown before it (the left edge). The
-    # grid's other thumbs (its scroll bars, the rows' headers) aren't in a column header and are left alone.
+    # The left edge resizes the column shown before. The grid's other thumbs (its scroll bars) are left alone.
     $header = $Gripper.TemplatedParent
     if ($header -isnot [System.Windows.Controls.Primitives.DataGridColumnHeader] -or -not $header.Column) { return }
     $column = $header.Column
@@ -1443,7 +1309,7 @@ function Set-ResizedColumnPixel($Grid, $Gripper) {
 }
 
 function Set-PageColumnLayout($Page, $Layout) {
-    # A saved layout: the order, then each column's visibility and width (what doesn't make sense is left out).
+    # What doesn't make sense in a saved layout is left out.
     $columns = $Page.Columns
     $known = @($Layout | Where-Object { $_ -and $columns.ByKey.Contains([string]$_.Key) } | Sort-Object { [int]$_.Index })
     $knownKeys = @($known | ForEach-Object { [string]$_.Key })
@@ -1462,7 +1328,6 @@ function Set-PageColumnLayout($Page, $Layout) {
 }
 
 function Update-PageColumn($Page) {
-    # Shows the columns chosen and ticks them in the menu. Domaine only shows after a search of several domains.
     $columns = $Page.Columns
     $columns.Updating = $true
     try {
@@ -1473,15 +1338,13 @@ function Update-PageColumn($Page) {
         }
     }
     finally { $columns.Updating = $false }
-    # A filtered column now hidden is no longer filtered.
     if (Sync-ColumnFilter $Page.ColumnFilter) { Update-PageFilter $Page }
 }
 
 function Set-PageViewFilter($Page) {
-    # The view's predicate only while the filter box or a column filter narrows the rows: a view with one runs it on every
-    # row at each refresh, 70 ms at 56,000 rows (a DHCP scope) to let them all through. On a page whose rows stay as they
-    # were given ($FixedRowPages), the rows that pass are found now (New-RowSetFilter); on another, each time (RowFilter,
-    # New-RowFilter's). $true when it changed: the view has filtered its rows again then, and needs no refresh.
+    # Only while something filters: a view with a predicate runs it on every row at each refresh, 70 ms at 56,000 rows
+    # (a DHCP scope). On a page whose rows stay as they were given ($FixedRowPages), the rows that pass are found now;
+    # on another, each time. $true when it changed: the view has filtered its rows again then.
     $state = $Page['ColumnFilter']
     if (-not $state -or -not $Page['RowFilter']) { return $false }
     $wanted = if ($state.Holder[$state.QueryKey] -or @($state.List).Count) {
@@ -1493,8 +1356,7 @@ function Set-PageViewFilter($Page) {
 }
 
 function Update-PageFilter($Page) {
-    # The rows the filter box and the column filters let through, and their count: a page with a Count function (the DHCP
-    # page's, whose count says the scope it is in) gives its own.
+    # A page with a Count function gives its own count.
     if (-not (Set-PageViewFilter $Page)) { $Page.View.Refresh() }
     if ($Page['Count']) { & $Page.Count $Page } else { Update-PageCount $Page }
 }

@@ -28,14 +28,37 @@
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
 
 ### Ordinateurs, Utilisateurs et Groupes
+- **Annuler une lecture ne peut plus fermer Repère** : très rarement, une lecture arrêtée juste au moment où elle finissait le fermait sans message.
 - **Une nouvelle recherche garde le tri choisi dans Utilisateurs et Groupes** : le clic sur un en-tête de colonne était oublié dès que la liste changeait.
 - **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection, et l'export d'une longue liste est plus rapide aussi.
+- **Activer demande une confirmation pour plusieurs comptes** : au-delà de 25, Activer, Désactiver et le retrait de membres d'un groupe demandent d'en taper le nombre.
+- **Fermer Repère pendant une modification de l'AD demande d'abord confirmation** : elle pouvait s'arrêter en route, sans compte rendu.
+- **Une même modification ne peut plus être lancée deux fois en même temps** : si le contrôleur de domaine cesse de répondre, seules les lignes incertaines sont à vérifier.
+- **Le compte rendu d'une modification montre toutes les lignes, avec Copier** : il s'arrêtait à 15, et un identifiant avec une espace en cachait la raison. Une longue liste d'échecs défile.
+- **Copier dit « Copie impossible » quand un autre programme occupe le presse-papiers** : Repère disait « Copié » sans avoir rien copié.
+- **Un réglage qui n'a pas pu être enregistré est signalé** : certains étaient annoncés comme enregistrés.
+- **Ajouter des membres et les autres changements de groupe ne figent plus la fenêtre** : et la confirmation d'un groupe privilégié est demandée même quand Repère n'a pas pu le vérifier.
+- **Une suppression qui échoue en route dit ce qui est déjà supprimé** : le nombre d'objets enfants, clés BitLocker comprises. La fiche de l'utilisateur est alors conservée.
+- **Les lecteurs d'écran nomment les lignes, les cellules et les boutons** : les onglets y changent aussi de page.
+- **Une valeur qui commence par un saut de ligne est protégée dans les copies et les exports** : comme celles qu'Excel prendrait pour une formule.
 
 ### Ordinateurs
 - **Prendre la main… dit l'état d'une session dans la langue de Repère** : « Active » ou « Déconnectée », au lieu de l'abréviation de Windows (« Déco », « Disc »).
+- **Caractéristiques s'affiche plus vite** : Repère ne demande plus à Windows que les valeurs affichées, lit les parties lentes en même temps que les autres, et garde la connexion de sa vérification au lieu de se reconnecter.
+  - Le filtre des logiciels attend une pause dans la frappe.
+- **La liste des logiciels de Caractéristiques est plus grande** : elle suit la hauteur de la fenêtre, au lieu d'en montrer toujours neuf. Au bout de la liste, la molette fait défiler la page.
+- **Une modification sans réponse à temps n'est plus annoncée comme faite** : les Propriétés disaient « Désactivé. » quand le contrôleur de domaine n'avait pas répondu.
+- **Supprimer de l'AD… dit si la corbeille AD est activée** : comme pour un utilisateur.
+- **Adresse IP ne prend plus un DNS lent pour un contrôleur de domaine qui ne répond pas** : la recherche s'arrête après 60 secondes et dit si la liste est incomplète.
+- **Prochain nom… répond plus vite quand des milliers de noms sont pris** : les noms lus ne sont plus relus à chaque changement du format.
+- **Exporter est environ deux fois plus rapide** sur des milliers d'ordinateurs.
+- **Groupes… montre tout de suite un groupe qui vient d'être ajouté** : il est lu là où la modification est faite.
+- **Activer WinRM de nouveau repousse l'heure où il est remis comme avant** : un terminal ouvert vers la fin pouvait le perdre.
 
 ### Utilisateurs
 - **Les fiches des utilisateurs supprimés de l'AD ne sont plus gardées sans limite** : elles contiennent des données personnelles, et Repère efface celles de plus d'un an chaque fois qu'il supprime des utilisateurs.
+- **Supprimer un membre de DnsAdmins le signale comme privilégié** : comme les autres groupes d'administration.
+- **Un mot de passe réinitialisé ne garde plus l'ancienne date d'expiration** : ni dans le tri, ni dans Exporter.
 
 ### Documentation
 - **Le guide est réécrit autour de ce que vous voulez faire** : une page par sujet, des images numérotées, une liste d'astuces, et le dépannage par message exact. L'administration et une page de référence gardent le détail.

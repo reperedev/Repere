@@ -107,7 +107,6 @@ Describe 'Clés BitLocker: the newest key of each disk' {
             New-TestKey '2026-01-15T09:30:00-05:00' '6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61' $script:VolumeC
             New-TestKey '2024-03-02T11:05:00-05:00' 'A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54' $script:VolumeC
         )
-        # Sélectionner les anciennes ticks the keys that aren't Latest: only C:'s 2024 one.
         @($rows | Where-Object { -not $_.Latest } | ForEach-Object KeyId) | Should -Be @('A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54')
         @($rows | ForEach-Object { "$($_.DiskNumber)/$($_.DiskCount) $($_.Latest) $($_.KeyId.Split('-')[0])" }) | Should -Be @(
             '1/2 True 6F1C2E7A', '1/2 False A2E47C19', '2/2 True CCCCCCCC'
@@ -265,5 +264,21 @@ Describe 'Copier les clés: what the copy says it holds (Copy-BitLockerKeyText)'
         $script:Status = $copy.CommandParameter.Status
         $script:Status.Text | Should -BeExactly '2 clés copiées, dont 1 sans mot de passe (droits insuffisants)'
         Test-Amber | Should -BeTrue
+    }
+}
+
+Describe 'A deletion that can''t start (Start-BitLockerRemoval)' {
+    It 'Says so in a dialog, and the keys can be deleted again: <Case>' -ForEach @(
+        @{ Case = 'an error'; Start = { throw 'plus de mémoire' }; Reason = 'plus de mémoire' }
+        @{ Case = 'the same key being deleted'; Start = { $false }; Reason = 'suppression déjà en cours' }
+    ) {
+        function Show-Dialog { param($Title, $Icon, $Tone, $Message, $Owner) $script:Said = $Message }
+        $script:Said = $null
+        Mock Start-ADWrite $Start
+        Mock Update-BitLockerFooter { }
+        $state = @{ Removing = $false; Window = $null }
+        Start-BitLockerRemoval $state @([pscustomobject]@{ Domain = 'demo.local'; DistinguishedName = 'CN=1,CN=ORD-50,DC=demo,DC=local' })
+        $script:Said | Should -BeExactly "Clés BitLocker non supprimées : $Reason"
+        $state.Removing | Should -BeFalse
     }
 }

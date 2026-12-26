@@ -101,7 +101,7 @@ Describe 'Copier les lignes: the text copied, to the character' {
             @(foreach ($line in ConvertTo-ExportRow $Rows $Fields) {
                     @(foreach ($property in $line.PSObject.Properties) {
                             $text = "$($property.Value)"
-                            if ($text -match '^[=+\-@\t\r]') { $text = "'$text" }
+                            if ($text -match '^[=+\-@\t\r\n]') { $text = "'$text" }
                             $text -replace '\s*[\r\n\t]+\s*', ' '
                         }) -join "`t"
                 }) -join [Environment]::NewLine
@@ -175,12 +175,24 @@ Describe 'Exporter: the CSV written, to the character' {
         foreach ($text in '=1+1', '+33 1', '-x', '@SUM(A1)', "`t=1", "`r=2") {
             ConvertTo-RowCsv @([pscustomobject]@{ A = $text }) $script:three[0] ';' | Should -BeExactly "Nom$([Environment]::NewLine)'$text"
         }
+        # A line feed too, in quotes as it breaks the line; the same when copied, and when a column isn't all text.
+        ConvertTo-RowCsv @([pscustomobject]@{ A = "`n=3" }) $script:three[0] ';' | Should -BeExactly "Nom$([Environment]::NewLine)`"'`n=3`""
+        Format-RowLine @("`n=3") | Should -BeExactly "' =3"
+        (Protect-SpreadsheetText @("`n=3", 1))[0] | Should -BeExactly "'`n=3"
         ConvertTo-RowCsv @([pscustomobject]@{ A = '=a;"b"' }) $script:three[0] ';' | Should -BeExactly "Nom$([Environment]::NewLine)`"'=a;`"`"b`"`"`""
     }
 
     It 'Writes a header given twice once, with the last one''s value' {
         $fields = $script:three[0], $script:three[1], @{ Header = 'nom'; Value = 'C' }
         ConvertTo-RowCsv $script:rows $fields ';' | Should -BeExactly (Get-ReferenceCsv $script:rows $fields ';')
+    }
+
+    It 'Ordinateurs'' rows too, the fast way: one text, the same as ConvertTo-Csv''s' {
+        $rows = @(foreach ($text in $script:texts) { New-ComputerRow @{ Description = $text; Disabled = $(if ($text) { 'Désactivé' } else { '' }); LastLogon = $null; OnlineLabel = $text } })
+        $fields = Get-ComputerExportField (New-TestGrid $script:computerColumns).Columns
+        $csv = @(ConvertTo-ExportCsv $rows $fields)
+        $csv.Count | Should -Be 1
+        $csv[0] | Should -BeExactly (Get-ReferenceCsv $rows $fields (Get-Culture).TextInfo.ListSeparator)
     }
 
     It 'Leaves to ConvertTo-Csv what isn''t a text: <Case>' -ForEach @(

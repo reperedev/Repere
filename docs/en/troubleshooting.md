@@ -105,7 +105,11 @@ After that, Repère uses the last list it read and doesn't ask again.
 
 ### Nothing opens after the double-click
 
-Wait about fifteen seconds: the first start after Windows starts takes longer. If the startup screen doesn't show, run Repère.cmd from a command prompt to read the message.
+Wait about fifteen seconds: the first start after Windows starts takes longer. If the startup screen doesn't show, open a command prompt in Repère's folder and run this command to read the message:
+
+```
+pwsh -ExecutionPolicy Bypass -File "src\Repere - Recherche PC AD par description.ps1"
+```
 
 ### The startup screen's bar doesn't move
 

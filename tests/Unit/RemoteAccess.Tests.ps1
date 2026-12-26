@@ -11,6 +11,11 @@ BeforeAll {
     $env:USERNAME = 'technicien'
     $script:Rule = 'Repere-WinRM-technicien'
 
+    function Wait-Closed([scriptblock]$Test) {
+        # Closed on another thread.
+        [System.Threading.SpinWait]::SpinUntil([System.Func[bool]]$Test, 5000)
+    }
+
     function Get-TaskCall {
         # The scheduled task commands the fake AD received, as « Command TaskName », a gpupdate or WinRM-on task's
         # random end left out.
@@ -143,7 +148,7 @@ Describe 'The tasks'' dates, whatever the technician''s culture' {
         $until = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
         try {
             # Turned on already: the time comes from the task's trigger, as the computer gives it.
-            $again = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 4
+            $again = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 1
             [math]::Abs(($again - $until).TotalSeconds) | Should -BeLessThan 1
         }
         finally { Restore-TemporaryWinRM 'ord-04.demo.local' }
@@ -219,7 +224,6 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
             Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeTrue
         }
         finally {
-            # The older Repère, done too.
             Start-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM'
         }
         Test-RemotePort 'ord-04.demo.local' 5985 | Should -BeFalse
@@ -242,10 +246,37 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     It 'Turned on already by Repère: only lets these addresses in, and keeps the task that puts it back' {
         $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
         Clear-FakeADLog
-        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 4
+        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 1
         Get-TaskCall | Should -Be 'Register-ScheduledTask Repere-WinRM-on', 'Start-ScheduledTask Repere-WinRM-on', 'Remove-CimInstance Repere-WinRM-on'
         @(Read-FakeADLog | Where-Object Command -eq 'Register-ScheduledTask')[0].Arguments | Should -BeLike '/c netsh.exe advfirewall firewall add rule * remoteip=10.0.0.6'
         Restore-TemporaryWinRM 'ord-04.demo.local'
+    }
+
+    It 'Turned on again: moves the time of the task that puts it back later, never earlier, and nothing else of it' {
+        $first = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 2
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        try {
+            $before = (Get-ScheduledTask -CimSession $session -TaskName $script:Rule).PSObject.Copy()
+            Clear-FakeADLog
+            $later = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+            ($later - $first).TotalHours | Should -BeGreaterThan 1.9
+            # Before the task that turns WinRM on, so the old time can't strike meanwhile.
+            (Get-TaskCall)[0] | Should -Be "Set-ScheduledTask $script:Rule"
+            $task = Get-ScheduledTask -CimSession $session -TaskName $script:Rule
+            $task.Triggers.Kind | Should -Be @('Once', 'Boot')
+            [math]::Abs((([datetimeoffset]$task.Triggers[0].StartBoundary).LocalDateTime - $later).TotalSeconds) | Should -BeLessThan 2
+            $task.Actions[0].Arguments | Should -BeExactly $before.Actions[0].Arguments
+            $task.Principal.UserId | Should -BeExactly 'S-1-5-18'
+
+            Clear-FakeADLog
+            [math]::Abs(((Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 1) - $later).TotalSeconds) | Should -BeLessThan 2
+            Get-TaskCall | Should -Not -Contain "Set-ScheduledTask $script:Rule"
+
+            # It can't be moved: WinRM is turned on all the same, until the time the task has.
+            Mock Set-ScheduledTask { throw 'Access is denied' }
+            [math]::Abs(((Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 8) - $later).TotalSeconds) | Should -BeLessThan 2
+        }
+        finally { Restore-TemporaryWinRM 'ord-04.demo.local' }
     }
 
     It 'Puts back what it changed when turning WinRM on fails' {
@@ -301,7 +332,7 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
         Clear-FakeADLog
         try {
             $at = ([datetimeoffset]$later.StartBoundary).LocalDateTime.ToString('HH:mm')
-            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers $at, ou à son prochain démarrage."
+            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 1 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers $at, ou à son prochain démarrage."
             Get-TaskCall | Should -BeNullOrEmpty
         }
         finally { Start-ScheduledTask -CimSession $session -TaskName $script:Rule }
@@ -380,7 +411,7 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         # ComputerActions.ps1 loads only with the window: the functions alone, from its source. The background actions,
         # the bar, the reports, the terminal and Caractéristiques' toast stand in, noting what they were given.
         $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
-        foreach ($name in 'Start-RemotePowerShell', 'Start-SpecsCheck', 'Update-WinRMLease', 'Test-WinRMHolderDone') {
+        foreach ($name in 'Start-RemotePowerShell', 'Start-SpecsCheck', 'Close-SpecsCheckSession', 'Update-WinRMLease', 'Test-WinRMHolderDone') {
             $definition = $source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
             . ([scriptblock]::Create($definition.Extent.Text))
         }
@@ -396,7 +427,13 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         function Show-SpecsCheckNotice([string]$HostName, [string]$Text) { $script:Said.Add("CHECK: $Text") }
         function Exit-SpecsCheck([string]$HostName) { $null = $script:SpecsChecks.Remove($HostName) }
         function Get-SpecsCheckWarning { $null }
-        function Open-SpecsWindow($Computer, [string]$Protocol) { $script:Said.Add("WINDOW: $($Computer.ComputerName)") }
+        function Open-SpecsWindow($Computer, [string]$Protocol, [hashtable]$Connection) { $script:Said.Add("WINDOW: $($Computer.ComputerName)"); $script:Given = $Connection }
+        function Read-SccmSetting { $null }
+        function Request-TemporaryWinRM($Computer) { $script:Said.Add("OFFER: $($Computer.ComputerName)") }
+        function Get-ReadyAnswer {
+            # Its session says whether it was closed: a stream stands for it.
+            [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM'; Connection = @{ Session = [System.IO.MemoryStream]::new(); Protocol = 'WinRM'; System = $null } }
+        }
         $script:winrmTimer = [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Start -Value { } -PassThru | Add-Member -MemberType ScriptMethod -Name Stop -Value { } -PassThru
         $script:winrmCheckScript = 'check'
         $script:winrmRestoreScript = 'restore'
@@ -470,8 +507,7 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
     }
 
     It 'Checks Caractéristiques again, rather than open its window, when WinRM begins being put back while it is checked' {
-        # Read with nothing under way: its window opens.
-        $ready = [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM' }
+        $ready = Get-ReadyAnswer
         Start-SpecsCheck $script:Computer
         & $script:Started[0].OnDone @($ready) $null $script:Started[0].State
         $script:Said[-1] | Should -Be 'WINDOW: ORD-04'
@@ -488,6 +524,7 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         $restore.Script | Should -Be 'restore'
         & $check.OnDone @($ready) $null $check.State
         $script:Said | Should -Not -Contain 'WINDOW: ORD-04'
+        Wait-Closed { -not $ready.Connection.Session.CanRead } | Should -BeTrue
         $script:Said[-1] | Should -Be "NOTICE: ORD-04 : WinRM est en train d'être remis comme avant. Caractéristiques reprend ensuite."
         $script:SpecsChecks.Count | Should -Be 0
         # Put back: checked again, as for any computer.
@@ -495,6 +532,32 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         $script:Started | Should -HaveCount 3
         $script:Started[2].Script | Should -Be 'specs'
         $script:WinRMRestoring.Count | Should -Be 0
+    }
+
+    It 'Gives the window the check''s session, still open' {
+        $ready = Get-ReadyAnswer
+        Start-SpecsCheck $script:Computer
+        & $script:Started[0].OnDone @($ready) $null $script:Started[0].State
+        [object]::ReferenceEquals($script:Given, $ready.Connection) | Should -BeTrue
+        $ready.Connection.Session.CanRead | Should -BeTrue
+    }
+
+    It 'Closes the check''s session when the check failed after all' {
+        $ready = Get-ReadyAnswer
+        Mock Get-SpecsCheckWarning { @{ Notice = 'failed' } }
+        Start-SpecsCheck $script:Computer
+        & $script:Started[0].OnDone @($ready) 'Boom' $script:Started[0].State
+        $script:Said | Should -Not -Contain 'WINDOW: ORD-04'
+        Wait-Closed { -not $ready.Connection.Session.CanRead } | Should -BeTrue
+    }
+
+    It 'Takes an answer without a session, none at all, or a fake AD session' {
+        Start-SpecsCheck $script:Computer
+        & $script:Started[0].OnDone @([pscustomobject]@{ State = 'NoWinRM' }) $null $script:Started[0].State
+        $script:Said[-1] | Should -Be 'OFFER: ORD-04'
+        { Close-SpecsCheckSession $null } | Should -Not -Throw
+        { Close-SpecsCheckSession @([pscustomobject]@{ State = 'NoWinRM' }) } | Should -Not -Throw
+        { Close-SpecsCheckSession @([pscustomobject]@{ State = 'Ready'; Connection = @{ Session = [pscustomobject]@{ FakeHost = 'ord-01' } } }) } | Should -Not -Throw
     }
 
     It 'Asks again for both a terminal and Caractéristiques asked for meanwhile' {
@@ -505,6 +568,111 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         $script:Started | Should -HaveCount 1
         & $script:Started[0].OnDone $null $null $script:Started[0].State
         @($script:Started | Select-Object -Skip 1 | ForEach-Object { $_.Script }) | Should -Be 'check', 'specs'
+    }
+}
+
+Describe 'The check before Caractéristiques, in its own runspace (ComputerActions.ps1 $specsCheckScript)' {
+    BeforeAll {
+        $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        $assignment = $source.Find({
+            param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'specsCheckScript' }, $true)
+        $script:CheckScript = $assignment.Right.Find({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true).ScriptBlock.GetScriptBlock().ToString()
+        $script:FakeModulePath = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
+        function Invoke-InRunspace([string]$Script, [hashtable]$Parameters) {
+            # As Start-BackgroundAction does.
+            $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+            try { $shell.AddScript($Script).AddParameters($Parameters).Invoke() }
+            finally { $shell.Dispose() }
+        }
+        function Invoke-StubbedCheck([string]$HostName, [string]$Closed, [string]$Stub = '') {
+            # The CIM commands and the ports stand in, noting each session opened and closed. $Closed: what fails.
+            $commands = @'
+param($HostName, $FakeModule, $Closed, $Log)
+function Test-ComputerPort($HostName, $Ports) { if ($Closed -notlike "*port$($Ports[0])*") { $Ports[0] } }
+function New-CimSessionOption($Protocol) { $Protocol }
+function New-CimSession($ComputerName, $OperationTimeoutSec, $SessionOption, $ErrorAction) { $kind = if ($SessionOption) { 'DCOM' } else { 'WinRM' }; $Log.Add("open $kind"); $kind }
+function Get-CimInstance($CimSession, $ClassName, $OperationTimeoutSec, $ErrorAction) { if ($Closed -like "*read$CimSession*") { throw "no $CimSession" }; "system $CimSession" }
+function Remove-CimSession($CimSession, $ErrorAction) { $Log.Add("close $CimSession") }
+'@
+            $script:Log = [System.Collections.Generic.List[string]]::new()
+            $text = "$commands`n$Stub`n& {`n$($script:CheckScript)`n} `$HostName ''"
+            Invoke-InRunspace $text @{ HostName = $HostName; FakeModule = ''; Closed = $Closed; Log = $script:Log }
+        }
+    }
+
+    It 'Gives a session of the fake AD that another runspace reads' {
+        $answer = Invoke-InRunspace $script:CheckScript @{ HostName = 'ord-01.demo.local'; FakeModule = $script:FakeModulePath }
+        $answer.State | Should -Be 'Ready'
+        $answer.Connection.Protocol | Should -Be $answer.Protocol
+        $answer.Connection.System.Caption | Should -Not -BeNullOrEmpty
+        $read = 'param($Module, $Session) Import-Module $Module; Get-CimInstance -CimSession $Session -ClassName Win32_OperatingSystem -ErrorAction Stop'
+        (Invoke-InRunspace $read @{ Module = $script:FakeModulePath; Session = $answer.Connection.Session }).Caption | Should -Be $answer.Connection.System.Caption
+    }
+
+    It 'Gives a session of Windows that outlives its runspace (this computer only)' {
+        $session = (Invoke-InRunspace '@{ Session = New-CimSession -ErrorAction Stop }' @{}).Session
+        $read = 'param($Session) (Get-CimInstance -CimSession $Session -ClassName Win32_OperatingSystem -ErrorAction Stop).Caption'
+        Invoke-InRunspace $read @{ Session = $session } | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create((Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')).Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Close-SpecsCheckSession' }, $true).Extent.Text))
+        Close-SpecsCheckSession @([pscustomobject]@{ State = 'Ready'; Connection = @{ Session = $session } })
+        Wait-Closed { try { $null = $session.TestConnection([ref]$null, [ref]$null); $false } catch { $_.Exception.GetBaseException() -is [System.ObjectDisposedException] } } | Should -BeTrue
+    }
+
+    It '<Case>: <State>, <Expected>' -ForEach @(
+        @{ Case = 'WinRM reads'; Closed = ''; State = 'Ready'; Protocol = 'WinRM'; Expected = 'open WinRM' }
+        @{ Case = 'WinRM refuses, DCOM reads'; Closed = 'readWinRM'; State = 'Ready'; Protocol = 'DCOM'; Expected = 'open WinRM, close WinRM, open DCOM' }
+        @{ Case = 'WinRM closed, DCOM reads'; Closed = 'port5985'; State = 'NoWinRM'; Protocol = ''; Expected = 'open DCOM, close DCOM' }
+        @{ Case = 'both refuse'; Closed = 'readWinRM readDCOM'; State = 'Failed'; Protocol = ''; Expected = 'open WinRM, close WinRM, open DCOM, close DCOM' }
+    ) {
+        $answer = Invoke-StubbedCheck '127.0.0.1' $Closed
+        $answer.State | Should -Be $State
+        $script:Log -join ', ' | Should -Be $Expected
+        if (-not $Protocol) { $answer.PSObject.Properties['Connection'] | Should -BeNullOrEmpty; return }
+        $answer.Protocol | Should -Be $Protocol
+        $answer.Connection.Protocol | Should -Be $Protocol
+        $answer.Connection.Session | Should -Be $Protocol
+        $answer.Connection.System | Should -Be "system $Protocol"
+    }
+
+    It 'Closes its session when it is stopped while it reads' {
+        $log = [System.Collections.ArrayList]::Synchronized([System.Collections.ArrayList]::new())
+        $stubs = @'
+param($HostName, $Log)
+function Test-ComputerPort($HostName, $Ports) { $Ports[0] }
+function New-CimSession { 'session' }
+function Get-CimInstance { $null = $Log.Add('read'); Start-Sleep -Seconds 30 }
+function Remove-CimSession { $null = $Log.Add('close') }
+'@
+        $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
+        try {
+            $null = $shell.AddScript("$stubs`n& {`n$($script:CheckScript)`n} `$HostName ''").AddParameters(@{ HostName = '127.0.0.1'; Log = $log })
+            $null = $shell.BeginInvoke()
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $log.Count -and $watch.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 20 }
+            $shell.Stop()
+            $log -join ', ' | Should -Be 'read, close'
+        }
+        finally { $shell.Dispose() }
+    }
+
+    It 'Knows a name of the hosts file or of this network (<HostName>), without Windows'' DNS module' -ForEach @(
+        @{ HostName = 'localhost' }
+        @{ HostName = $env:COMPUTERNAME }
+    ) {
+        (Invoke-StubbedCheck $HostName '').State | Should -Be 'Ready'
+    }
+
+    It 'Says NoDns for a name nobody knows, and asks no port' {
+        # .invalid is never registered (RFC 2606).
+        (Invoke-StubbedCheck 'repere.invalid' '').State | Should -Be 'NoDns'
+        $script:Log.Count | Should -Be 0
+        (Invoke-InRunspace $script:CheckScript @{ HostName = 'nobody.demo.local'; FakeModule = $script:FakeModulePath }).State | Should -Be 'NoDns'
+    }
+
+    It 'Asks a Resolve-DnsName already loaded first' {
+        (Invoke-StubbedCheck 'repere.invalid' '' 'function Resolve-DnsName { }').State | Should -Be 'Ready'
+        (Invoke-StubbedCheck 'localhost' '' 'function Resolve-DnsName { throw "unknown" }').State | Should -Be 'NoDns'
     }
 }
 
@@ -577,9 +745,9 @@ Describe 'Repère closing puts WinRM back where only its windows used it (Comput
 
     It 'Is wired in the main window''s Closing' {
         $main = Get-RepereScriptAst $script:RepereMainScript
-        $closing = $main.Find({
+        $closing = $main.FindAll({
             param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '$win' -and "$($node.Member)" -eq 'Add_Closing' }, $true)
-        $closing.Arguments[0].Extent.Text | Should -Match '\bExit-WinRMLease\b'
+        @($closing | Where-Object { $_.Arguments[0].Extent.Text -match '\bExit-WinRMLease\b' }) | Should -HaveCount 1
     }
 }
 

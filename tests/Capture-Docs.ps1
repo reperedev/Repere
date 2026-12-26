@@ -198,7 +198,6 @@ function Save-DocImage([string]$Name, $Target = $window, [object[]]$Crop = @(), 
 }
 
 function Close-Window($Window) {
-    # As its × does.
     $Window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
     Wait-DialogsClosed
     Start-Sleep -Milliseconds 300
@@ -297,7 +296,6 @@ $script:Captures = [ordered]@{
         Close-ColumnFilterList 'cancel'
     }
     'colonnes'         = {
-        # The columns to show, from the button Colonnes.
         $null = Open-ColumnMenu
         Start-Sleep -Milliseconds 600
         Save-DocImage 'colonnes' -Crop (@(Get-Popup) + (Find-Control 'export') + (Find-Control 'filter'))
@@ -410,7 +408,6 @@ $script:Captures = [ordered]@{
         Close-SpecsWindow $specsWindow
     }
     'prendre-la-main'  = {
-        # ORD-01's two sessions.
         Select-ResultRow 'ORD-01'
         Invoke-ResultMenuItem (T 'Prendre la main…')
         $dialog = Wait-Dialog (T 'Prendre la main')
@@ -428,7 +425,6 @@ $script:Captures = [ordered]@{
         Start-Sleep -Milliseconds 500
     }
     'editeur-theme'    = {
-        # Paramètres › Apparence › Créer un thème.
         Open-Editor 'create_theme'
         $settings = Wait-Dialog (T 'Paramètres')
         Start-Sleep -Milliseconds 800
@@ -580,7 +576,6 @@ $script:Captures = [ordered]@{
         Start-Sleep -Milliseconds 500
     }
     'dhcp-serveurs'    = {
-        # Ajouter ou retirer des serveurs…
         if (-not (Find-ShownControl 'dhcp_servers')) { Invoke-Element (Find-Control 'tab_dhcp') }
         $null = Wait-Until { Find-DhcpRailItem 'Nord – Postes' 'Button' } 20 200
         Invoke-Element (Find-ShownControl 'dhcp_servers')

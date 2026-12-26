@@ -58,17 +58,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# The sessions, in a full run's order (tests\UISessions.psd1), and those this run goes through.
 $sessionTable = @((Import-PowerShellDataFile (Join-Path $PSScriptRoot 'UISessions.psd1')).Sessions)
 $sessionNames = @($sessionTable | ForEach-Object { $_.Name })
 $unknownSessions = @($Only | Where-Object { $_ -ne '*' -and $sessionNames -notcontains $_ })
 if ($unknownSessions) { throw "Unknown session(s): $($unknownSessions -join ', '). The sessions (tests\UISessions.psd1): $($sessionNames -join ', ')." }
 
 function Get-SessionPlan([string[]]$Only, [string]$Shard) {
-    # The sessions a run goes through, in the table's order: those of -Only (every one without it, or with '*'), less
-    # those Within a session that runs too (it runs their checks). Planned: all of them, whatever the shard. Run: with
-    # -Shard number/count, that shard's share, balanced by their Seconds: the longest first, each to the shard with the
-    # least so far (the same for each shard, as each works it out on its own).
+    # The sessions a run goes through, in the table's order. Planned: those of -Only (every one without it, or with
+    # '*'), less those Within a session that runs too. Run: with -Shard number/count, that shard's share, balanced by
+    # their Seconds: the longest first, each to the shard with the least so far (each shard works out the same split).
     $everyOne = -not $Only -or $Only -contains '*'
     $wanted = @($sessionTable | Where-Object { $everyOne -or $Only -contains $_.Name })
     $wantedNames = @($wanted | ForEach-Object { $_.Name })
@@ -230,7 +228,6 @@ $scenarios = @(
     @{ Name = 'Liste de noms without a name asks for them, without querying AD'
        Prefix = ''; Term = ' , ; '; Type = 'Liste de noms'; Message = 'Entrez les noms des ordinateurs (ex. ORD-01, ORD-04)'
        Focus = 'search_term' }
-    # Adresse IP: the Address session ($addressScenarios).
     # ID de clé BitLocker: ORD-09 holds 6F1C2E7A… (its C: key) and A2E47C19… (the one of 2024, left behind). A key that
     # isn't there finds no computer, and no computer is asked for.
     @{ Name = 'ID de clé BitLocker finds the computer holding the key, from the 8 characters the recovery screen shows'
@@ -290,7 +287,7 @@ $secondSessionScenarios = @(
        Filter = "Name -like '*ORD*'"; Count = 0; SearchBases = @() }
     @{ Name = 'An unreachable domain shows its error'
        Prefix = 'ORD'; Term = ''; Type = 'Description contient'; Domain = 'nord.demo.local'
-       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur: Le serveur ne répond pas*' }
+       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur : Le serveur ne répond pas*' }
     @{ Name = 'Tous les domaines shows what the others found and names the unreachable one'
        Prefix = 'ORD-01'; Term = ''; Type = 'Description contient'; Domain = 'Tous les domaines'
        Filter = "Name -like '*ORD-01*'"; Rows = 'ORD-01'; ShownDomains = 'demo.local'; Label = '1 ordinateur (erreur : nord.demo.local)' }
@@ -463,7 +460,6 @@ function Start-App([string]$Arguments, [switch]$KeepSettings) {
     $errors = @{}
     # (Not when another script uses these helpers: Capture-Docs.ps1 has no such list.)
     if ($env:REPERE_STRICT -and $null -ne $script:StrictErrorFiles) {
-        # Named after the session, which Show-StrictError says for each error.
         $script:StrictErrorFiles.Add((Join-Path ([IO.Path]::GetTempPath()) "repere-errors-$PID-$($script:StrictErrorFiles.Count)-$($script:currentSession).txt"))
         $errors.RedirectStandardError = $script:StrictErrorFiles[-1]
     }
@@ -488,7 +484,7 @@ function Stop-App {
             $handle = [IntPtr]$script:window.Current.NativeWindowHandle
             $script:window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
         }
-        catch { Write-Verbose "Fenêtre déjà fermée : $_" }
+        catch { Write-Verbose "Window already closed: $_" }
         $script:window = $null
     }
     if ($script:app) {
@@ -509,13 +505,11 @@ function Get-UIPatience {
 }
 
 function Wait-Until([scriptblock]$WaitCondition, [double]$WaitSeconds = 2, [int]$WaitEvery = 100, [switch]$Clock) {
-    # Asks $WaitCondition again every $WaitEvery ms until it gives something true, for $WaitSeconds at most times the
-    # patience (-Patience, for a slow runner): returns what it gave, or $null once the time is up. The time is that of
-    # the pauses between looks, as in the loops this replaced: a slow look (UI Automation going through a busy window)
-    # doesn't make it give up sooner. -Clock counts the looks too, for the waits that were timed so (a search's). It's
-    # asked once more at the end. UI Automation can lose an element while a window is redrawn: an error counts as
-    # « not yet », and the last one is thrown when the time runs out on it. (The names are long so that the condition,
-    # which sees this function's variables, still sees its caller's.)
+    # Asks $WaitCondition every $WaitEvery ms until it gives something true, for $WaitSeconds times the patience at
+    # most, and once more at the end: returns what it gave, or $null. Only the pauses count, so a slow look (a busy
+    # window) doesn't make it give up sooner; -Clock counts the looks too. UI Automation can lose an element while a
+    # window is redrawn: an error counts as « not yet », and the last one is thrown when the time runs out on it. The
+    # names are long because the condition sees this function's variables before its caller's.
     $waitLimit = $WaitSeconds * 1000 * (Get-UIPatience)
     $waitWatch = [System.Diagnostics.Stopwatch]::StartNew()
     $waitPaused = 0
@@ -573,7 +567,6 @@ function Select-ComboItem([string]$AutomationId, [string]$Type) {
 }
 
 function Get-ComboItemName([string]$AutomationId) {
-    # The items of a list, in order: opened, read, then closed again.
     $combo = Find-Control $AutomationId
     $expand = $combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     $isItem = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
@@ -589,7 +582,6 @@ function Select-SearchType([string]$Type) { Select-ComboItem 'search_type' $Type
 function Select-Domain([string]$Domain) { Select-ComboItem 'domain' $Domain }
 
 function Open-AdvancedSearch {
-    # Avancée's popup, once it shows.
     Invoke-Element (Find-Control 'advanced')
     if (-not (Wait-Until { Find-ShownControl 'advanced_reset' } 3 150)) { throw "Avancée's popup didn't open." }
     Start-Sleep -Milliseconds 150
@@ -690,7 +682,6 @@ function Start-SlowSearch([string]$Domain, [string]$Prefix) {
 }
 
 function Wait-Elapsed($Watch, [int]$Milliseconds) {
-    # Until $Milliseconds have passed on $Watch.
     $left = $Milliseconds - $Watch.ElapsedMilliseconds
     if ($left -gt 0) { Start-Sleep -Milliseconds $left }
 }
@@ -699,7 +690,7 @@ function Stop-RunningSearch {
     # After a failed check: Annuler if a search still runs, so the next check doesn't start during it.
     $cancelButton = Find-ShownControl 'cancel_search'
     if ($cancelButton) {
-        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler déjà parti : $_" }
+        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler already gone: $_" }
     }
     Wait-SearchEnd
 }
@@ -721,24 +712,25 @@ function Get-ResultName {
 
 function Get-ResultItemName {
     # The names of the grid's rows from its items (its ItemContainerPattern), drawn or not: what its view holds, the rows
-    # the filters keep, as the page's count counts them. Each item's name is its row as text: « @{ComputerName=ORD-06; … ».
+    # the filters keep, as the page's count counts them. An item's name is the computer's when its row is
+    # drawn, else its row as text: « @{ComputerName=ORD-06; … ».
     $grid = Find-Control 'data_grid'
     $items = $null
     if (-not $grid -or -not $grid.TryGetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern, [ref]$items)) { return @() }
     $names = [System.Collections.Generic.List[string]]::new()
     $item = $items.FindItemByProperty($null, $null, $null)
     for ($i = 0; $item -and $i -lt 500; $i++) {
-        if ($item.Current.Name -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) }
+        $said = $item.Current.Name
+        if ($said -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) } elseif ($said -and $said -notmatch '[{=]') { $names.Add($said) }
         $item = $items.FindItemByProperty($item, $null, $null)
     }
     @($names | Sort-Object)
 }
 
 function Wait-ResultName([string]$Expected, [int]$TimeoutMilliseconds = 10000) {
-    # The grid's names, once they're $Expected or when the time is up: from the rows' cell texts (Get-ResultName) or,
-    # when those don't say it, from the grid's items (Get-ResultItemName). The grid draws the rows a filter brings back a
-    # little after the filter closes; on CI's runner some stayed without readable cells however long it waited, though
-    # the page counted them. When the time is up, both reads and the page's count go to the output.
+    # The grid's names, once they're $Expected or when the time is up: from the rows' cells (Get-ResultName), else from
+    # the grid's items (Get-ResultItemName), as on CI's runner some rows stay without readable cells though the page
+    # counts them. When the time is up, both reads and the page's count go to the output.
     $read = @{ Names = ''; Items = ''; Found = $null }
     $found = Wait-Until {
         $read.Names = (Get-ResultName) -join ', '
@@ -875,7 +867,6 @@ function Select-ResultRow([string]$Name) {
 }
 
 function Add-ResultRow([string]$Name) {
-    # Adds that row to the selection (like Ctrl + click).
     $isName = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock'),
         [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Name))
@@ -924,7 +915,6 @@ function Open-ResultMenu {
 }
 
 function Close-Menu {
-    # Escape, until the menu is gone.
     for ($i = 0; $i -lt 3 -and (Get-OpenMenuItem).Count; $i++) { Send-Key 0x1B }
 }
 
@@ -979,7 +969,6 @@ function Get-MenuItemState([string]$Name) {
 }
 
 function Invoke-ResultMenuItem([string]$Header) {
-    # Opens the right-click menu, then the submenu that holds the item, and clicks it.
     $group = @($menuGroups.Keys | Where-Object { $menuGroups[$_] -contains $Header })[0]
     if (-not $group) { throw "No '$Header' in the right-click menu." }
     $null = Open-ResultMenu
@@ -1374,7 +1363,6 @@ function Test-ResultMenu {
         Invoke-ResultMenuItem $menuItems[2]
         $dialog = Wait-Dialog 'Clés BitLocker'
         Start-Sleep -Milliseconds 300
-        # Disk 1 (C:) first, its January key then the 2024 one, then disk 2 (D:).
         $rows = @(Get-BitLockerKeyRow $dialog)
         $expected = 'ORD-09 | 2026-01-15 à * | La plus récente | 6F1C2E7A-0B9D-4C55-9E3B-1D2A4F8B7C61',
                     'ORD-09 | 2024-03-02 à * | Ancienne | A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54',
@@ -1382,7 +1370,6 @@ function Test-ResultMenu {
         $listed = $rows.Count -eq 3
         for ($i = 0; $listed -and $i -lt 3; $i++) { $listed = $rows[$i] -like $expected[$i] }
         if (-not $listed) { $problems.Add("rows: $($rows -join ' // ')") }
-        # Each recovery password hidden until its eye shows it, and read as hidden meanwhile.
         $hidden = (Get-DialogPart $dialog 'bitlocker_password_0').Current.Name
         if ($hidden -ne 'Mot de passe de récupération masqué') { $problems.Add("before its eye, the first password reads '$hidden'") }
         Invoke-Element (Get-DialogPart $dialog 'bitlocker_show_0')
@@ -1401,7 +1388,6 @@ function Test-ResultMenu {
         $confirm = Wait-OwnedDialog $dialog 'Supprimer des clés BitLocker'
         $text = Get-DialogText $confirm
         if ($text -notlike "Supprimer cette clé BitLocker de l'AD ?*A2E47C19-5D3B-4F60-B8E1-7C9A0D2F6E54*" -or $text -like '*⚠*') { $problems.Add("the confirmation says: '$text'") }
-        # Its recovery password not shown, but copied by Copier les clés.
         if ($text -like '*207152*') { $problems.Add('the confirmation shows the recovery password') }
         Set-Clipboard -Value 'avant'
         Invoke-Element (Get-DialogPart $confirm 'dialog_keys_copy')
@@ -1574,7 +1560,6 @@ function Test-ResultMenu {
             if ($removal.KeyHidden -and (Get-DialogText $dialog) -like $removal.KeyHidden) { $problems.Add("the confirmation shows the BitLocker recovery password: '$(Get-DialogText $dialog)'") }
             (Get-DialogPart $dialog 'dialog_ok').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             if ($removal.Removed) {
-                # Removed: said in the status bar, without a window.
                 Wait-DialogsClosed
                 $reportText = Wait-ActionNotice $removal.Report
                 if (Test-ReportShown) { $problems.Add('a report window opened') }
@@ -1621,7 +1606,7 @@ function Test-ResultMenu {
     }
 
     # ORD-06 and ORD-10 ("Salle ..."), both enabled. With ORD-10 disabled, Activer is greyed out for ORD-06, so if
-    # the wrong row gets selected, Activer (which has no confirmation) can't run on it.
+    # the wrong row gets selected, Activer (which has no confirmation for one computer) can't run on it.
     $ord10DN = 'CN=ORD-10,OU=Postes,DC=demo,DC=local'
     Invoke-PrefixSearch '' 'salle'
 
@@ -1657,7 +1642,7 @@ function Test-ResultMenu {
         if (-not $states[$menuItems[4]] -or $states[$menuItems[5]]) { $problems.Add("for a disabled computer, Activer is $($states[$menuItems[4]]) and Désactiver is $($states[$menuItems[5]])") }
     }
 
-    Invoke-Check 'Activer enables the computer, without confirmation' {
+    Invoke-Check 'Activer enables one computer, without confirmation' {
         param($problems)
         $queriesBefore = @(Get-LoggedQuery).Count
         Select-ResultRow 'ORD-10'
@@ -1748,7 +1733,6 @@ function Get-QuickAccessShown {
 }
 
 function Get-QuickAccessSaved {
-    # The Ordinateurs page's list as accesrapide.json has it.
     $saved = Read-SavedSetting 'accesrapide.json'
     if ($saved -and $saved.PSObject.Properties['Computers']) { @($saved.Computers) } else { $null }
 }
@@ -1836,7 +1820,6 @@ function Test-QuickAccess {
             Send-ModifiedKey 0x12 $key -System
             (Get-QuickAccessShown) -join ', '
         }
-        # Mot de passe LAPS…, pinned last: a place up, another, then one down.
         $expected = 'menu_properties, menu_specs, menu_rdp, menu_laps, menu_copy', 'menu_properties, menu_specs, menu_laps, menu_rdp, menu_copy', 'menu_properties, menu_specs, menu_rdp, menu_laps, menu_copy'
         for ($i = 0; $i -lt 3; $i++) { if ($orders[$i] -ne $expected[$i]) { $problems.Add("after $(('Alt+↑', 'Alt+↑ twice', 'then Alt+↓')[$i]): $($orders[$i])") } }
         $focused = $AE::FocusedElement.Current.AutomationId
@@ -1863,7 +1846,6 @@ function Test-QuickAccess {
         $null = Wait-Until { $AE::FocusedElement.Current.AutomationId -eq 'quick_menu_rdp' } 1
         $focused = $AE::FocusedElement.Current.AutomationId
         if ($focused -ne 'quick_menu_rdp') { $problems.Add("the focus is on '$focused'") }
-        # Caractéristiques… is still in its submenu.
         if (@(Open-MenuGroup 'Outils à distance' | Where-Object { $_.Current.AutomationId -eq 'menu_specs' }).Count -ne 1) { $problems.Add('Caractéristiques… left its submenu') }
         Close-Menu
     }
@@ -2220,7 +2202,6 @@ function Test-SpecsWindow {
                 Close-Dialog $dialog 'dialog_alt'
             }
             $specsWindow = Wait-SpecsWindow $specsCheck.Name
-            # A window of its own: the main window stays usable.
             if (-not (Test-WindowEnabled)) { $problems.Add('the main window is disabled') }
             $status = (Get-DialogPart $specsWindow 'spec_status').Current.Name
             if ($status -notlike $specsCheck.Status) { $problems.Add("status is '$status', expected '$($specsCheck.Status)'") }
@@ -2341,7 +2322,8 @@ function Test-SpecsWindow {
         if ($rows -notcontains 'Adobe Acrobat Reader | 25.001.20756 | Adobe | 2026-09-30 | Ordinateur') { $problems.Add("Adobe's date, in its installer's locale, isn't read: $($rows -join ' // ')") }
         if (@($rows | Where-Object { $_ -like 'Dell Command | Update | *' -and $_ -match '\d{4}-\d{2}-\d{2}' }).Count) { $problems.Add("Dell's date, a digit short, is shown as one: $($rows -join ' // ')") }
         (Get-DialogPart $specsWindow 'software_filter').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('GOOGLE')
-        Start-Sleep -Milliseconds 300
+        # The filter waits for a pause in the typing.
+        Start-Sleep -Milliseconds 600
         $filtered = @(Get-DialogRow $specsWindow)
         if ($filtered.Count -ne 1 -or $filtered[0] -notlike 'Google Chrome | 141.0.7390.66 | Google LLC | *') { $problems.Add("filtered on 'GOOGLE': $($filtered -join ' // ')") }
         $count = (Get-DialogPart $specsWindow 'software_count').Current.Name
@@ -2480,7 +2462,6 @@ function Get-MoveCall([int]$Skip) {
 }
 
 function Test-SameList([string[]]$Shown, [string[]]$Expected) {
-    # Whether two lists hold the same names, in any order.
     (@($Shown | Sort-Object) -join ' | ') -eq (@($Expected | Sort-Object) -join ' | ')
 }
 
@@ -2836,7 +2817,6 @@ function Get-HeaderWidthRatio([string]$Grid, [string]$Name, [string]$Base) {
 }
 
 function Open-ColumnMenu {
-    # The Colonnes button's menu: its items.
     Invoke-Element (Find-Control 'columns')
     $items = Wait-Until { @(Get-OpenMenuItem) } 3 150
     if ($items) { return $items }
@@ -3051,7 +3031,6 @@ function Get-ColumnFilterListText([string]$Prefix = '') {
 }
 
 function Set-ColumnFilterTicked([string[]]$Ticked, [string]$Prefix = '') {
-    # Ticks these values of the open list and unticks the others.
     foreach ($box in Get-ColumnFilterBox $Prefix) {
         $toggle = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
         if (($toggle.Current.ToggleState -eq 'On') -ne ($box.Current.Name -in $Ticked)) { $toggle.Toggle() }
@@ -3186,7 +3165,6 @@ function Test-ColumnFilter {
         if ($hint -ne 'OK : Nom contient « -03 »') { $problems.Add("the hint says '$hint'") }
         Close-ColumnFilterList
         if ((Wait-ResultName 'ORD-03') -ne 'ORD-03') { $problems.Add("rows shown: $((Get-ResultName) -join ', ')") }
-        # Emptied, it's no longer filtered.
         Open-ColumnFilterList 'ComputerName'
         Set-Text 'colfilter_search' ''
         Close-ColumnFilterList
@@ -3215,7 +3193,6 @@ function Test-ColumnFilter {
         if ($shown -ne 'Moins de 1 semaines Off') { $problems.Add("with Moins de and 1 semaines, it says: $shown") }
         Close-ColumnFilterList
         if ((Wait-ResultName 'ORD-01, ORD-02, ORD-04, ORD-06') -ne 'ORD-01, ORD-02, ORD-04, ORD-06') { $problems.Add("less than 1 week, rows shown: $((Get-ResultName) -join ', ')") }
-        # Opened again, it shows what it filters by.
         Open-ColumnFilterList 'LastLogon'
         $shown = Get-ColumnFilterAge
         if ($shown -ne 'Moins de 1 semaines Off') { $problems.Add("opened again, it says: $shown") }
@@ -3258,7 +3235,6 @@ function Test-ColumnFilter {
 }
 
 function Open-RestartDialog([string]$Name) {
-    # Redémarrer… from the right-click menu, for that computer alone.
     Select-ResultRow $Name
     Invoke-ResultMenuItem 'Redémarrer…'
     $dialog = Wait-Dialog "Redémarrer $Name"
@@ -3527,7 +3503,6 @@ function Test-Copy {
         Send-Key 0x26 # ↑
         $selection = (Find-Control 'selection_text').Current.Name
         if ($selection -ne "$($rows[-1][1]) sélectionné") { $problems.Add("after ↑, selection text is '$selection'") }
-        # Début starts from the first row too.
         Invoke-PrefixSearch 'ORD-1'
         Send-Key 0x24 # Début
         $selection = (Find-Control 'selection_text').Current.Name
@@ -4052,7 +4027,6 @@ function Test-ComputerDetail {
             $value = Wait-ComputerDetailValue $details 'description' 'Poste de test'
             if ($value -ne 'Poste de test') { $problems.Add("after Description…, it reads '$value'") }
             if ((Get-ResultCell 'ORD-02' 2) -ne 'Poste de test') { $problems.Add("the row shows '$(Get-ResultCell 'ORD-02' 2)'") }
-            # Emplacement…: cleared, then set.
             foreach ($place in '', 'Salle 12') {
                 Invoke-Element (Get-DialogPart $details 'computer_detail_physical_edit')
                 $dialog = Wait-OwnedDialog $details 'Emplacement physique'
@@ -4062,7 +4036,6 @@ function Test-ComputerDetail {
                 $value = Wait-ComputerDetailValue $details 'physical' $shown
                 if ($value -ne $shown) { $problems.Add("after Emplacement… « $place », it reads '$value'") }
             }
-            # Géré par…: a person found by a search.
             Invoke-Element (Get-DialogPart $details 'computer_detail_manager')
             $dialog = Wait-OwnedDialog $details 'Géré par'
             (Get-DialogPart $dialog 'manager_query').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('julie')
@@ -4575,7 +4548,7 @@ function Test-Safeguard {
     # What Repère never does, run with ORD-10 as the computer it runs on (named SALLE-REU2: its CN isn't its name),
     # jebertrand as its user, and Supprimer asking for the count above 2 computers: DC1 (a domain controller) and
     # ORD-10 are never disabled, deleted or moved, the deletion shows every object it removes, and jebertrand can't
-    # disable their own account. Nothing is changed but two other Bertrands, disabled last.
+    # disable their own account. Nothing is changed but two other Bertrands, disabled then enabled last.
     $changes = 'Disable-ADAccount', 'Remove-ADComputer', 'Remove-ADUser', 'Remove-ADObject', 'Move-ADObject'
     Select-Domain 'demo.local'
 
@@ -4687,6 +4660,25 @@ function Test-Safeguard {
         if ($notice -ne 'Désactivés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
         $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Disable-ADAccount' | ForEach-Object Identity | Sort-Object)
         if (($sent -join ' | ') -ne 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local | CN=Paul Bertrand,OU=Utilisateurs,DC=nord,DC=demo,DC=local') { $problems.Add("disabled: $($sent -join ' | ')") }
+    }
+
+    Invoke-Check 'Activer asks first for several users: Annuler enables no one, OK enables them' {
+        param($problems)
+        Select-UserRow 'Julie Bertrand'
+        Select-UserRow 'Paul Bertrand' -Add
+        $queriesBefore = @(Get-LoggedQuery).Count
+        foreach ($answer in 'dialog_cancel', 'dialog_ok') {
+            Invoke-Element (Find-Control 'user_toggle')
+            $dialog = Wait-Dialog 'Activer'
+            $text = Get-DialogText $dialog
+            if ($text -notlike 'Activer 2 utilisateurs ?*Julie Bertrand*') { $problems.Add("Activer asked '$text'") }
+            Close-Dialog $dialog $answer
+            if ($answer -eq 'dialog_cancel' -and @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count) { $problems.Add('Annuler enabled an account') }
+        }
+        $notice = Wait-ActionNotice 'Activés : ✔ 2 utilisateurs'
+        if ($notice -ne 'Activés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count
+        if ($sent -ne 2) { $problems.Add("accounts enabled: $sent") }
         Invoke-Element (Find-Control 'tab_computers')
     }
 
@@ -4706,7 +4698,6 @@ function Test-Safeguard {
         (Get-DialogPart $add 'dialog_confirm').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('3')
         (Get-DialogPart $add 'group_query').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('postes')
         Start-Sleep -Milliseconds 900
-        # The number typed isn't enough: a group too.
         if ((Get-DialogPart $add 'dialog_ok').Current.IsEnabled) { $problems.Add('Ajouter is enabled with the number typed but no group ticked') }
         Select-GroupChoice $add 'GG-Postes-Accueil'
         if (-not (Get-DialogPart $add 'dialog_ok').Current.IsEnabled) { $problems.Add('Ajouter is disabled with the number typed and a group ticked') }
@@ -5045,7 +5036,12 @@ function Select-UserRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'user_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 
@@ -5526,10 +5522,8 @@ function Test-UserPage {
         $pasted = $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
         if ($pasted -ne 'Julie Bertrand; lperrin; mdurand; srey') { $problems.Add("pasted after them, the box holds '$pasted'") }
 
-        # Another search: the entries not found go.
         $null = Invoke-UserSearch 'demo.local' 'Nom, identifiant ou courriel' 'bert'
         if (Find-ShownControl 'user_not_found') { $problems.Add('after another search, the entries not found still show') }
-        # Nothing to look for: said, without asking AD.
         $queriesBefore = @(Get-LoggedQuery).Count
         $null = Invoke-UserSearch '' "Liste d'identifiants" ' ; , '
         # Said under the field, whose box gets the focus; the count still tells the rows shown.
@@ -5539,7 +5533,6 @@ function Test-UserPage {
         $focused = [System.Windows.Automation.AutomationElement]::FocusedElement.Current.AutomationId
         if ($focused -ne 'user_query') { $problems.Add("without entries, the focus is on '$focused'") }
         if (@(Get-LoggedQuery).Count -ne $queriesBefore) { $problems.Add('without entries, AD was asked') }
-        # Typing makes it go.
         (Find-Control 'user_query').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('jbertrand')
         Start-Sleep -Milliseconds 200
         if (Find-ShownControl 'user_search_hint_text') { $problems.Add('the hint still shows once something is typed') }
@@ -5900,7 +5893,6 @@ function Show-UserPage {
 }
 
 function Open-UserDetail([string]$Type, [string]$Text, [string]$Name) {
-    # Propriétés… of a user found by a search of the Utilisateurs page: the window.
     $null = Invoke-UserSearch 'demo.local' $Type $Text
     Select-UserRow $Name
     Invoke-Element (Find-Control 'user_details')
@@ -6291,7 +6283,6 @@ function Test-UserDetail {
         $exported = @(Read-Export | ForEach-Object { "$($_.Groupe) | $($_.Domaine) | $($_.jbertrand) | $($_.jebertrand)" }) -join ' // '
         if ($exported -ne 'GG-VPN | demo.local | Directe | Directe') { $problems.Add("exported: $exported") }
 
-        # Entrée on a group opens its Propriétés.
         (Get-DialogPart $compare 'compare_filter').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
         Start-Sleep -Milliseconds 300
         $isItem = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
@@ -6304,7 +6295,6 @@ function Test-UserDetail {
         # Closed, the group's Propriétés gives the focus back to the comparison it was opened from.
         if (-not (Test-Foreground $compare)) { $problems.Add("after the group's Propriétés closed, the comparison isn't in front (foreground: $([RepereFocus]::GetForegroundWindow()))") }
 
-        # Asked again: the same window comes to the front.
         Invoke-Element (Find-Control 'user_compare')
         Start-Sleep -Milliseconds 800
         $count = @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Groupes de Julie Bertrand et de Jean Bertrand' }).Count
@@ -6705,7 +6695,6 @@ function Test-UserDetail {
 }
 
 function Show-GroupPage {
-    # The Groupes tab, until its page shows.
     for ($i = 0; $i -lt 3 -and -not (Find-ShownControl 'group_query'); $i++) {
         Invoke-Element (Find-Control 'tab_groups')
         $null = Wait-Until { Find-ShownControl 'group_query' } 2 200
@@ -6731,7 +6720,12 @@ function Select-GroupRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'group_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 
@@ -6747,7 +6741,6 @@ function Open-GroupMenuItem([string]$Name) {
 }
 
 function Open-GroupDetail([string]$Type, [string]$Text, [string]$Name, [string]$Domain = 'demo.local') {
-    # Propriétés… of a group found by a search of the Groupes page: the window.
     $null = Invoke-GroupSearch $Domain $Type $Text
     $isRow = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
     $isCell = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock')
@@ -7270,7 +7263,6 @@ function Test-GroupPage {
         $hint = (Get-DialogPart $add 'member_hint').Current.Name
         if ($hint -ne 'Aucun compte dont le nom commence par « durand ».') { $problems.Add("searching « durand » again: '$hint'") }
         Close-Dialog $add 'dialog_cancel'
-        # The right-click menu opens the same picker.
         Invoke-Element (Open-GroupMenuItem 'Ajouter des membres…')
         $add = Wait-Dialog 'Ajouter des membres'
         Close-Dialog $add 'dialog_cancel'
@@ -7383,7 +7375,6 @@ function Wait-DhcpRail {
 }
 
 function Select-DhcpScopeButton([string]$Name) {
-    # Clicks a scope of the rail and waits for its title.
     $button = Wait-Until { Find-DhcpRailItem $Name 'Button' } 5 200
     if (-not $button) { throw "No '$Name' scope in the rail." }
     Invoke-Element $button
@@ -7391,7 +7382,6 @@ function Select-DhcpScopeButton([string]$Name) {
 }
 
 function Select-DhcpRow([string]$Name) {
-    # Selects the row of the DHCP page's grid whose Nom is $Name.
     $isRow = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::DataItem)
     $isCell = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'CellTextBlock')
     $row = @((Find-Control 'dhcp_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
@@ -7521,7 +7511,6 @@ function Test-DhcpPage {
         # grid has reused its rows.
         $isMac = [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, '00-15-5D-0A-12-01')
         if (-not (Find-Control 'dhcp_grid').FindFirst($Descendants, $isMac)) { $problems.Add("the MAC's rows: $(@(Get-DialogRow (Find-Control 'dhcp_grid')) -join ' // ')") }
-        # Exporter: the rows shown.
         Remove-Item $exportFile -ErrorAction SilentlyContinue
         Invoke-Element (Find-Control 'dhcp_export')
         for ($i = 0; $i -lt 20 -and -not (Test-Path $exportFile); $i++) { Start-Sleep -Milliseconds 150 }
@@ -7727,7 +7716,6 @@ function Test-DhcpAnswer {
             if ((& $count) -ne $wanted) { $problems.Add("for $($case.Address), $(& $count) rows are selected") }
         }
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp-reponse-reservee' }
-        # Not an address anymore: no card.
         Set-Text 'dhcp_query' '10.0.8'
         $null = Wait-Until { -not (Find-ShownControl 'dhcp_answer_title') } 5 150
         if (Find-ShownControl 'dhcp_answer_title') { $problems.Add('the card stays once the search is no address') }
@@ -8881,14 +8869,12 @@ function Test-SettingsSaving {
         for ($i = 0; $i -lt 32 -and (& $test) -ne $expected; $i++) { Start-Sleep -Milliseconds 250 }
         if ((& $test) -ne $expected) { $problems.Add("Tester, another site, says '$(& $test)'") }
         if ((Read-SavedSetting 'parametres.json').SccmSite -ne 'ZZZ') { $problems.Add('Tester didn''t save the site first') }
-        # A bad code: said under its box, not saved.
         Set-LeftDialogText $settingsWindow 'settings_sccm_site' 'P0' 'settings_sccm_test'
         $problem = Get-DialogPartName $settingsWindow 'settings_sccm_site_problem'
         if ($problem -notlike 'Le code du site*') { $problems.Add("a bad code says '$problem' under its box") }
         if (Get-DialogPartName $settingsWindow 'settings_sccm_server_problem') { $problems.Add('a bad code is said under the server too') }
         if (Get-DialogPartName $settingsWindow 'settings_sccm_status') { $problems.Add("beside a bad code, it still says '$(Get-DialogPartName $settingsWindow 'settings_sccm_status')'") }
         if ((Read-SavedSetting 'parametres.json').SccmSite -ne 'ZZZ') { $problems.Add('a bad code was saved') }
-        # Lowercase: saved, and shown, in capitals.
         Set-LeftDialogText $settingsWindow 'settings_sccm_site' 'dem' 'settings_sccm_test'
         if (Get-DialogPartName $settingsWindow 'settings_sccm_site_problem') { $problems.Add('the problem stays once the code is fixed') }
         if ((Read-SavedSetting 'parametres.json').SccmSite -cne 'DEM') { $problems.Add("leaving the box saved '$((Read-SavedSetting 'parametres.json').SccmSite)'") }
@@ -8911,7 +8897,6 @@ function Test-SettingsSaving {
         Set-LeftDialogText $settingsWindow 'settings_sccm_days' '14' 'settings_sccm_test'
         if (Get-DialogPartName $settingsWindow 'settings_sccm_days_problem') { $problems.Add('the problem stays once the number is fixed') }
         if ((Read-SavedSetting 'parametres.json').SccmInventoryDays -ne 14) { $problems.Add("14 saved '$((Read-SavedSetting 'parametres.json').SccmInventoryDays)'") }
-        # Emptied: the default, shown and saved.
         Set-LeftDialogText $settingsWindow 'settings_sccm_days' '' 'settings_sccm_test'
         if ((Get-DialogValue $settingsWindow 'settings_sccm_days') -ne '7') { $problems.Add("emptied, the box shows '$(Get-DialogValue $settingsWindow 'settings_sccm_days')'") }
         if ((Read-SavedSetting 'parametres.json').SccmInventoryDays -ne 7) { $problems.Add("emptied, it saved '$((Read-SavedSetting 'parametres.json').SccmInventoryDays)'") }
@@ -9393,14 +9378,12 @@ function Get-DensityMeasure([string]$Grid = 'data_grid', [string]$SearchButton =
 }
 
 function Get-DensityChoice($SettingsWindow) {
-    # The density toggled on in Paramètres › Apparence, by its id.
     @('density_compact', 'density_normal', 'density_airy' | Where-Object {
         (Get-DialogPart $SettingsWindow $_).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On'
     }) -join ', '
 }
 
 function Get-ChangelogText($Dialog) {
-    # Every text Nouveautés shows: its subtitle, its sections' names, its headlines, « et 6 autres ».
     $isText = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
     @($Dialog.FindAll($Descendants, $isText) | ForEach-Object { $_.Current.Name })
 }
@@ -9665,7 +9648,6 @@ function Find-PopupElement([string]$AutomationId) {
 }
 
 function Wait-ShownPopupControl([string]$AutomationId) {
-    # Find-ShownPopupControl, waiting a few seconds for the control to show.
     Wait-Until { Find-ShownPopupControl $AutomationId } 5 250
 }
 
@@ -9742,7 +9724,6 @@ function Get-ThemeRow {
 }
 
 function Find-ThemeRow($List, [string]$Name) {
-    # A row of the open list of themes.
     $byName = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $Name),
         [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
@@ -9755,7 +9736,6 @@ function Find-ThemeRow($List, [string]$Name) {
 }
 
 function Select-Theme([string]$Name) {
-    # Picks a theme in the list, as a click on its row does.
     $list = Find-PopupControl 'theme_list' 'settings'
     $expand = $list.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     $expand.Expand()
@@ -9780,7 +9760,6 @@ function Wait-WindowBackground($Target, [string]$Color) {
 }
 
 function Get-ChosenScheme {
-    # The theme selected in the list, by name.
     $list = Find-PopupControl 'theme_list' 'settings'
     $selection = $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
     if ($selection.Count) { $selection[0].Current.Name }
@@ -9793,14 +9772,12 @@ function Get-ChosenMode {
 }
 
 function Get-CustomThemeCard {
-    # The rows of the user's own themes, in order, by name.
     $rows = @(Get-ThemeRow)
     $heading = [array]::IndexOf($rows, 'Mes thèmes')
     if ($heading -ge 0) { $rows[($heading + 1)..($rows.Count - 1)] }
 }
 
 function Read-SavedAppearance {
-    # apparence.json's settings, or $null when there's none.
     try { Get-Content $appearanceFile -Raw -Encoding utf8 -ErrorAction Stop | ConvertFrom-Json } catch { $null }
 }
 
@@ -10116,7 +10093,6 @@ function Test-SearchCancel {
         }
     }
 
-    # Annuler and Échap stop nord.demo.local and show what demo.local found.
     $cancels = @(
         @{ Name = 'Annuler shows what the other domains found and names the cancelled one'
            Cancel = { (Find-Control 'cancel_search').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } }
@@ -10568,7 +10544,6 @@ function Test-Appearance {
         $errorText = Find-PopupElement 'editor_error'
         $expected = 'Couleur invalide pour « Listes et cartes » (clair). Exemple : #1E1E1E, ou vide pour la couleur automatique.'
         if (-not $errorText -or $errorText.Current.Name -ne $expected) { $problems.Add("the error message reads '$(if ($errorText) { $errorText.Current.Name })', expected '$expected'") }
-        # Emptied, the box is automatic again.
         Set-PopupText 'editor_color_Surface_light' ''
         Invoke-PopupControl 'editor_save'
         if (-not (Test-GalleryShown)) { $problems.Add("Enregistrer didn't save and go back to the gallery") }

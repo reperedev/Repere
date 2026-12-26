@@ -1,21 +1,13 @@
-﻿# Propriétés… of a user (the Utilisateurs page): everything about the account, in a window of its own, a card per
-# subject. What can be changed there: the account's state (Activer, Désactiver…) and expiration, the account itself
-# (Supprimer de l'AD…, UserRemoval.ps1), its password (Nouveau mot de passe…), its groups (added or removed), a
-# lockout (Déverrouiller, with its details read on the PDC), and the values of Identité, Organisation and Profil
-# (Modifier… in the card, #138); the login, the UPN and the dates stay read only. Each card folds by its header. The
-# window, its cards, chips and lists serve a group's Propriétés too (GroupDetails.ps1). Dot-sourced by the main script,
-# after Theme.ps1, GroupsDialog.ps1 (Get-ObjectGroup) and UserPage.ps1.
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+﻿# Propriétés… of a user: everything about the account, in a window of its own, a card per subject, and what can be
+# changed there; the login, the UPN and the dates stay read only. The window, its cards, chips and lists serve a group's
+# and a computer's Propriétés too. Also here: the DC a change goes to when the PDC is down, and the changes made in the
+# background (Start-ADWrite).
 
-# The dates' culture, this run's language's (Language.ps1).
 $script:UserDetailCulture = Get-TextCulture
 
 $script:UserDetailXaml = @'
 <DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
            Background="{DynamicResource R.Bg}" TextElement.Foreground="{DynamicResource R.Text}">
-  <!-- Also the window's title bar (Set-WindowChrome): a slim caption row with its buttons, then the user, initials in a
-       circle, and chips for what calls for attention. -->
   <Border x:Name="title_bar" DockPanel.Dock="Top" Background="{DynamicResource R.Chrome}" BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1">
     <Grid>
       <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -40,24 +32,21 @@ $script:UserDetailXaml = @'
           <ContentControl x:Name="user_detail_chips" Focusable="False"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,0,0,0">
-          <!-- While AD is read, in the background (Start-DetailRead). -->
           <TextBlock x:Name="user_detail_reading" Text="Lecture…" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"/>
-          <!-- A user's only (Show-UserDetail): their computers, by the description. -->
-          <Button x:Name="user_detail_computers" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Les ordinateurs dont la description contient son nom">
+          <Button x:Name="user_detail_computers" AutomationProperties.Name="Ordinateurs" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Les ordinateurs dont la description contient son nom">
             <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Ordinateurs" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="user_detail_refresh" ToolTip="Lire de nouveau (F5)">
+          <Button x:Name="user_detail_refresh" AutomationProperties.Name="Actualiser" ToolTip="Lire de nouveau (F5)">
             <StackPanel Orientation="Horizontal">{{icon:refresh}}<TextBlock Text="Actualiser" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="user_detail_copy" Margin="8,0,0,0" ToolTip="Tout, en texte">
+          <Button x:Name="user_detail_copy" AutomationProperties.Name="Copier" Margin="8,0,0,0" ToolTip="Tout, en texte">
             <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
           </Button>
         </StackPanel>
       </Grid>
     </Grid>
   </Border>
-  <!-- Tout développer and Tout réduire, as in Caractéristiques: above the cards but outside what scrolls, so they stay
-       in reach however far down the cards are scrolled (#270). They act on the cards shown (Register-DetailFoldBar). -->
+  <!-- Outside what scrolls, so they stay in reach however far down the cards are scrolled (#270). -->
   <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Right" Margin="28,8,28,4">
     <StackPanel.Resources>
       <Style x:Key="Detail.Link" TargetType="Button" BasedOn="{StaticResource Btn.Ghost}">
@@ -68,11 +57,9 @@ $script:UserDetailXaml = @'
     <Button x:Name="user_detail_expand_all" Style="{StaticResource Detail.Link}" Content="Tout développer"/>
     <Button x:Name="user_detail_collapse_all" Style="{StaticResource Detail.Link}" Content="Tout réduire"/>
   </StackPanel>
-  <!-- No bottom bar: Échap or the title bar's × close the window. What a change did shows in a toast, bottom right. -->
   <Grid>
     <ScrollViewer x:Name="user_detail_scroll" VerticalScrollBarVisibility="Auto">
-      <!-- The cards stop growing at a comfortable width, centred when the window is wider: their rows are a label and a
-           value, which a maximized window would stretch into long lines with the value far from its label. -->
+      <!-- A maximized window would stretch the rows into long lines, the value far from its label. -->
       <ContentControl x:Name="user_detail_body" Margin="28,0,28,16" MaxWidth="1100" Focusable="False"/>
     </ScrollViewer>
     <Border x:Name="user_detail_toast" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,28,20" Padding="12,9,14,9" MaxWidth="460"
@@ -96,14 +83,11 @@ function Get-DnName([string]$DistinguishedName) {
 }
 
 function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) {
-    # Everything the window shows, read in the user's domain (on a search runspace: Start-DetailRead). The lockout's
-    # details (badPwdCount, the last bad password) are read on the PDC: each DC counts the bad passwords sent to it, and
-    # the PDC's count is the one that locks. $Known: what $DomainCache keeps of the domain (its PDC, its password policy,
-    # whether the PDC was found down), as of $Started (UTC). A PDC that doesn't answer, now or a few minutes ago
-    # (Get-PdcFallback): the account read from one other DC (Get-DomainFallback; found again, once, when that one
-    # doesn't answer either), and PdcProblem says why, for the lockout card; any other error on the PDC fails the read.
-    # Server: where it was read, the DC the changes go to meanwhile (Get-UserServer, once Update-UserDetail keeps it).
-    # Pso: the fine-grained password policy that applies to the user, if any (the domain's Policy is $DomainCache's).
+    # On a search runspace. The lockout's details are read on the PDC: each DC counts the bad passwords sent to it, and
+    # the PDC's count is the one that locks. $Known: what $DomainCache keeps of the domain, as of $Started (UTC). When
+    # the PDC doesn't answer, the account is read from one other DC, and PdcProblem says why; any other error on the PDC
+    # fails the read. Server: where it was read, the DC the changes go to meanwhile (Get-UserServer). Pso: the
+    # fine-grained password policy that applies to the user, if any.
     $domain = $Row.Domain
     $fallback = Get-PdcFallback $Known
     $pdc = if ($Known -and $Known.Pdc) { $Known.Pdc }
@@ -140,9 +124,8 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
     $inherited = Read-TokenGroup { Get-ADUser -Server $server -Identity $Row.DistinguishedName -Properties tokenGroups -ErrorAction Stop }
     # A PDC found by Get-UserServer comes without the policy.
     $policy = if ($Known -and $Known.Policy) { $Known.Policy } else { try { Get-ADDefaultDomainPasswordPolicy -Server $domain -ErrorAction Stop } catch { $null } }
-    # A fine-grained password policy (PSO) that applies to the user, or to one of its groups, takes the domain's place
-    # for the lockout: msDS-ResultantPSO, empty when none does, or when the reader may not see it. Read where the
-    # account was. By default only Domain Admins read a PSO: then Pso has its DN and why, not its settings (Policy).
+    # msDS-ResultantPSO is empty when none applies, or when the reader may not see it. By default only Domain Admins
+    # read a PSO: then Pso has its DN and why, not its settings.
     $pso = $null
     $psoDn = if ($user.PSObject.Properties['msDS-ResultantPSO']) { [string]$user.'msDS-ResultantPSO' }
     if ($psoDn) {
@@ -163,16 +146,15 @@ function Read-UserDetail($Row, $Known, [datetime]$Started = [datetime]::UtcNow) 
 }
 
 function Get-UserManagerTarget([string]$DistinguishedName) {
-    # What Open-DetailTarget opens for a user's Responsable: the manager's name, DN and domain (the DNS name its DC=
-    # parts make), as a user. $null without a DN, or one that isn't an object's: the name stays plain text.
+    # $null without a DN, or one that isn't an object's: the name stays plain text.
     if ($DistinguishedName -notmatch '^[^=]+=.+?,(?<dc>DC=.+)$') { return $null }
     $domain = (($Matches.dc -split '(?<!\\),') | ForEach-Object { $_ -replace '^DC=' }) -join '.'
     [pscustomobject]@{ Name = (Get-DnName $DistinguishedName); DistinguishedName = $DistinguishedName; Domain = $domain; Kind = 'Utilisateur' }
 }
 
 function Get-UserDetailSection($Detail) {
-    # The cards, as [ordered] title -> rows (label, value, id); a value of $null shows « — ». The titles are ids, in
-    # French (Get-DetailCardXaml shows them in this run's language); the labels and values are in this run's language.
+    # As [ordered] title -> rows (label, value, id, tone…). The titles are ids, in French; the labels and values are in
+    # this run's language.
     $user = $Detail.User
     $row = $Detail.Row
     $now = Get-Date
@@ -186,14 +168,12 @@ function Get-UserDetailSection($Detail) {
                   $when = switch ($days) { 0 { Tr "aujourd'hui" } 1 { Tr 'demain' } default { (Tr 'dans {0} jours') -f $days } }
                   (Tr 'Fin du {0} ({1})') -f (Format-TextDate $expires.AddDays(-1) -Day), $when
               }
-    # What calls for attention takes the warning's color (amber), or the danger's (red) when the account can't be used.
     $stateTone = if (-not $user.Enabled -or $user.LockedOut) { 'danger' }
     $expiryTone = if (-not $expires) { '' } elseif ($expires -le $now) { 'danger' } elseif (($expires.AddDays(-1).Date - $now.Date).Days -le 14) { 'warn' } else { '' }
     $lockout = if ($user.LockedOut) {
         if ($user.AccountLockoutTime) { (Tr 'Verrouillé depuis le {0}') -f (Format-TextDate $user.AccountLockoutTime) } else { Tr 'Verrouillé' }
     } else { Tr 'Non verrouillé' }
-    # The lockout's policy: the fine-grained one (PSO) that applies to the user, named, else the domain's. A PSO whose
-    # settings couldn't be read gives no threshold: the domain's isn't the one that applies.
+    # A PSO whose settings couldn't be read gives no threshold: the domain's isn't the one that applies.
     $pso = $Detail['Pso']
     $policy = if ($pso) { $pso.Policy } else { $Detail.Policy }
     $threshold = if ($policy -and $policy.LockoutThreshold) { [int]$policy.LockoutThreshold }
@@ -260,9 +240,8 @@ function Get-UserDetailSection($Detail) {
 }
 
 function Get-UserDetailChipXaml($Detail) {
-    # The header's chips: what needs attention, each in its tone. Verrouillé, désactivé, then the account's or the
-    # password's expiration when it's near or past. An account that's fine has none: Compte › État says it's enabled,
-    # and a chip saying so pushed the others to a second line at a large text size.
+    # What needs attention. An account that's fine has none: Compte › État says it's enabled, and a chip saying so
+    # pushed the others to a second line at a large text size.
     $user = $Detail.User
     $row = $Detail.Row
     $chips = [System.Collections.Generic.List[object]]::new()
@@ -284,8 +263,7 @@ function Get-UserDetailChipXaml($Detail) {
 }
 
 function ConvertTo-DetailChipXaml($Chips) {
-    # Chips, each a text, a tone (Danger, Warn, Success, or Neutral: the controls' colors) and an icon, in a row that
-    # wraps.
+    # Each a text, a tone (Danger, Warn, Success or Neutral) and an icon.
     $x = { param($value) ConvertTo-XamlValue $value }
     $parts = foreach ($chip in $Chips) {
         $brushes = if ($chip[1] -eq 'Neutral') { 'R.Control', 'R.Border', 'R.Text' } else { "R.$($chip[1])Bg", "R.$($chip[1])Border", "R.$($chip[1])Text" }
@@ -297,37 +275,30 @@ function ConvertTo-DetailChipXaml($Chips) {
 }
 
 function Get-UserDetailXaml($Detail) {
-    # The cards: Compte (with Activer or Désactiver…, the expiration's Modifier…, and Supprimer de l'AD…),
-    # Verrouillage (with Déverrouiller), Mot de passe (with Nouveau mot de passe…), Groupes (with Ajouter à un groupe…
-    # and Retirer… for the direct ones ticked), then Identité, Organisation and Profil, each with Modifier… (its values as text until then, and its
-    # fields after, Get-UserEditXaml).
-    # Each folds by its header (FoldedSections, kept in apparence.json).
     $sections = Get-UserDetailSection $Detail
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add($script:DetailPanelXaml)
     $locked = [bool]$Detail.User.LockedOut
-    # Activer for a disabled account, Désactiver… for an enabled one, as on the page.
     $toggle = if ($Detail.User.Enabled) {
-        '<Button x:Name="user_detail_toggle" ToolTip="Désactiver le compte"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
+        '<Button x:Name="user_detail_toggle" AutomationProperties.Name="Désactiver…" ToolTip="Désactiver le compte"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
     }
-    else { '<Button x:Name="user_detail_toggle" ToolTip="Activer le compte"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
+    else { '<Button x:Name="user_detail_toggle" AutomationProperties.Name="Activer" ToolTip="Activer le compte"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
     foreach ($title in $sections.Keys) {
         $action = switch ($title) {
             'Compte' {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">$toggle" +
-                '<Button x:Name="user_detail_expiry_edit" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button>' +
-                '<Button x:Name="user_detail_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l''AD…">{{icon:trash:14}}</Button></StackPanel>'
+                '<Button x:Name="user_detail_expiry_edit" AutomationProperties.Name="Modifier l''expiration…" Margin="8,0,0,0" ToolTip="Changer la date d''expiration du compte"><StackPanel Orientation="Horizontal">{{icon:calendar:14}}<TextBlock Text="Modifier l''expiration…" Margin="8,0,0,0"/></StackPanel></Button>' +
+                '<Button x:Name="user_detail_remove" AutomationProperties.Name="Supprimer de l''AD…" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l''AD…">{{icon:trash:14}}</Button></StackPanel>'
             }
-            'Mot de passe' { '<Button x:Name="user_detail_reset" Grid.Column="2" ToolTip="Un mot de passe généré, celui par défaut ou un autre"><StackPanel Orientation="Horizontal">{{icon:password:14}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel></Button>' }
+            'Mot de passe' { '<Button x:Name="user_detail_reset" AutomationProperties.Name="Nouveau mot de passe…" Grid.Column="2" ToolTip="Un mot de passe généré, celui par défaut ou un autre"><StackPanel Orientation="Horizontal">{{icon:password:14}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel></Button>' }
             # Déverrouiller is the one accent button, while there's something to unlock.
-            'Verrouillage' { "<Button x:Name=`"user_detail_unlock`" Grid.Column=`"2`" IsEnabled=`"$locked`"$(if ($locked) { ' Style="{StaticResource Btn.Primary}"' })><StackPanel Orientation=`"Horizontal`">{{icon:unlock:14}}<TextBlock Text=`"Déverrouiller`" Margin=`"8,0,0,0`"/></StackPanel></Button>" }
-            # Modifier…, then Annuler and Enregistrer in its place while the card is edited (Show-UserCardEdit).
+            'Verrouillage' { "<Button x:Name=`"user_detail_unlock`" AutomationProperties.Name=`"Déverrouiller`" Grid.Column=`"2`" IsEnabled=`"$locked`"$(if ($locked) { ' Style="{StaticResource Btn.Primary}"' })><StackPanel Orientation=`"Horizontal`">{{icon:unlock:14}}<TextBlock Text=`"Déverrouiller`" Margin=`"8,0,0,0`"/></StackPanel></Button>" }
             { $script:UserEditFields.Contains($_) } {
                 $key = $script:DetailSectionKeys[$title]
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">" +
-                "<Button x:Name=`"user_edit_$key`" ToolTip=`"Modifier ces valeurs dans l'AD`"><StackPanel Orientation=`"Horizontal`">{{icon:pencil:14}}<TextBlock Text=`"Modifier…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
+                "<Button x:Name=`"user_edit_$key`" AutomationProperties.Name=`"Modifier…`" ToolTip=`"Modifier ces valeurs dans l'AD`"><StackPanel Orientation=`"Horizontal`">{{icon:pencil:14}}<TextBlock Text=`"Modifier…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
                 "<Button x:Name=`"user_cancel_$key`" Visibility=`"Collapsed`" Content=`"Annuler`" ToolTip=`"Annuler les modifications (Échap)`"/>" +
-                "<Button x:Name=`"user_save_$key`" Visibility=`"Collapsed`" Margin=`"8,0,0,0`" Style=`"{StaticResource Btn.Primary}`" ToolTip=`"Enregistrer dans l'AD (Entrée)`">" +
+                "<Button x:Name=`"user_save_$key`" AutomationProperties.Name=`"Enregistrer`" Visibility=`"Collapsed`" Margin=`"8,0,0,0`" Style=`"{StaticResource Btn.Primary}`" ToolTip=`"Enregistrer dans l'AD (Entrée)`">" +
                 "<StackPanel Orientation=`"Horizontal`">{{icon:check:14}}<TextBlock Text=`"Enregistrer`" Margin=`"8,0,0,0`"/></StackPanel></Button></StackPanel>"
             }
         }
@@ -342,7 +313,6 @@ function Get-UserDetailXaml($Detail) {
         }
         $tone = if ($title -eq 'Verrouillage' -and $locked) { 'danger' }
         $body = Get-DetailRowsXaml $sections[$title] -Copy $script:UserDetailCopy
-        # A card that can be edited: its values as text (user_view_<key>), and its fields, hidden until Modifier….
         if ($script:UserEditFields.Contains($title)) {
             $body = "<StackPanel x:Name=`"user_view_$($script:DetailSectionKeys[$title])`">$body</StackPanel>$(Get-UserEditXaml $title)"
         }
@@ -357,9 +327,8 @@ function Get-UserDetailXaml($Detail) {
 # The values of a user's Propriétés that have a Copier button, by id: one is often asked for alone.
 $script:UserDetailCopy = 'login', 'upn', 'mail'
 
-# The cards, a user's, a group's then a computer's (its Groupes are a user's), by title: the key each is folded by
-# (FoldedSections), and its icon. A title is an id, in French (Get-DetailCardXaml shows it in this run's language);
-# found by its translation too.
+# A user's, a group's and a computer's cards, by title: the key each is folded by (FoldedSections), and its icon. A
+# title is an id, in French; found by its translation too.
 $script:DetailSectionKeys = @{ Compte = 'compte'; Verrouillage = 'verrouillage'; 'Mot de passe' = 'motdepasse'; Groupes = 'groupes'; Identité = 'identite'; Organisation = 'organisation'; Profil = 'profil'
                                Groupe = 'groupe'; Membres = 'membres'; 'Membre de' = 'membrede'
                                Ordinateur = 'ordinateur'; Gestion = 'gestion'; Système = 'systeme'; Connexion = 'connexion'; Sécurité = 'securite'; Objet = 'objet' }
@@ -371,8 +340,6 @@ foreach ($sectionTitle in @($script:DetailSectionKeys.Keys)) {
     $script:DetailSectionIcons[(Tr $sectionTitle)] = $script:DetailSectionIcons[$sectionTitle]
 }
 
-# The start of the cards' panel, with the style of a card's header: its chevron, icon and title, which fold or unfold
-# the card. Tout développer and Tout réduire are the window's ($UserDetailXaml), out of what scrolls.
 $script:DetailPanelXaml = @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <StackPanel.Resources>
@@ -394,10 +361,8 @@ $script:DetailPanelXaml = @'
 '@
 
 function Get-DetailCardXaml([string]$Title, [string]$Body, [string]$Action, [string]$Note, [string]$Count, [string]$Footer, [string]$Tone) {
-    # A card: its header (the fold toggle with the chevron, the icon in its tile, the title, $Count and $Note, then
-    # $Action), then $Body and $Footer, hidden while the card is folded. $Tone: 'danger' (a red border, a red tile) or
-    # 'readonly' (a quiet tile, « lecture seule » at the end of the header). $Title: the card's id ($DetailSectionKeys),
-    # shown in this run's language.
+    # $Tone: 'danger' (a red border, a red tile) or 'readonly' (a quiet tile, « lecture seule » at the end of the
+    # header). $Title: the card's id ($DetailSectionKeys).
     $x = { param($value) ConvertTo-XamlValue $value }
     $key = $script:DetailSectionKeys[$Title]
     $shownTitle = Tr $Title
@@ -423,7 +388,7 @@ function Get-DetailCardXaml([string]$Title, [string]$Body, [string]$Action, [str
     <StackPanel>
       <Grid Margin="6,3,8,3">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <!-- The whole header folds the card, up to its actions (as in Caractéristiques); « lecture seule » lets clicks through. -->
+        <!-- « lecture seule » lets clicks through to the header. -->
         <ToggleButton x:Name="user_section_$key" Grid.ColumnSpan="2" Margin="0,0,8,0" Style="{StaticResource Toggle.Fold}" IsChecked="$open" MinHeight="34" ToolTip="Replier ou déplier" AutomationProperties.Name="$(& $x $shownTitle)">
           <StackPanel Orientation="Horizontal">
             <Border x:Name="user_section_chevron_$key" TextElement.Foreground="{DynamicResource R.Muted}" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
@@ -441,7 +406,6 @@ function Get-DetailCardXaml([string]$Title, [string]$Body, [string]$Action, [str
         $readOnly
         $Action
       </Grid>
-      <!-- The card's content in a panel of its own, a shade apart from the header (the window's background). -->
       <Border x:Name="user_section_body_$key" Visibility="$(if ($open) { 'Visible' } else { 'Collapsed' })" Margin="8,0,8,6" Padding="0,6,0,2"
               CornerRadius="8" Background="{DynamicResource R.Bg}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1">
         <StackPanel>
@@ -455,24 +419,20 @@ $footerXaml
 }
 
 function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$Copy = @()) {
-    # A label and its value per row (the value named $Prefix_<id>); a missing value is a faint « — », one that calls
-    # for attention amber or red. The ids in $Copy, when they have a value, have a small Copier button after it
-    # ($Prefix_copy_<id>; Register-DetailCopy wires it, and a right-click on the value).
-    # Each row: its label, value, id, then optionally its tone, its tooltip (which the window sets once the XAML is
-    # parsed, ComputerDetails.ps1) and its target. Two different things: a tooltip alone leaves the value as text.
+    # The value is named $Prefix_<id>. The ids in $Copy have a small Copier button after it ($Prefix_copy_<id>; wired by
+    # Register-DetailCopy). Each row: its label, value, id, then optionally its tone, its tooltip (which the window sets
+    # once the XAML is parsed, ComputerDetails.ps1) and its target.
     $x = { param($value) ConvertTo-XamlValue $value }
     $lines = for ($i = 0; $i -lt $Rows.Count; $i++) {
         $entry = $Rows[$i]
         $missing = $null -eq $entry[1] -or "$($entry[1])" -eq ''
         $value = if ($missing) { '—' } else { [string]$entry[1] }
-        # Its tone, the fourth element, when it has one.
         $tone = if ($entry.Count -gt 3) { $entry[3] }
         $color = if ($missing) { ' Style="{StaticResource Txt.Faint}"' }
                  elseif ($tone -eq 'warn') { ' Foreground="{DynamicResource R.WarnText}"' }
                  elseif ($tone -eq 'danger') { ' Foreground="{DynamicResource R.DangerText}"' }
         $label = "<TextBlock Grid.Row=`"$i`" Style=`"{StaticResource Txt.Muted}`" Text=`"$(& $x $entry[0])`" Margin=`"0,0,12,4`"/>"
-        # A row with a target, its sixth element (a user's Responsable): its value is a link to that object's
-        # Propriétés (Update-UserDetail wires the Responsable's).
+        # A row with a target (a user's Responsable): its value is a link to that object's Propriétés.
         if (-not $missing -and $entry.Count -gt 5 -and $entry[5]) {
             $open = (Tr 'Propriétés de {0}') -f $value
             $label + "<Button x:Name=`"$($Prefix)_$($entry[2])`" Grid.Row=`"$i`" Grid.Column=`"1`" Style=`"{StaticResource Btn.Ghost}`" HorizontalAlignment=`"Left`" MinHeight=`"0`" Padding=`"3,0`" Margin=`"-3,0,0,4`"" +
@@ -495,13 +455,9 @@ function Get-DetailRowsXaml($Rows, [string]$Prefix = 'user_detail', [string[]]$C
 }
 
 function Get-UserGroupXaml($Detail) {
-    # Groupes: each group, how the user belongs to it (Directe, Principale, Héritée through another group), its type and
-    # description. The direct ones have a box to tick: Retirer… takes the user out of those ticked. Comparer avec…
-    # (another user's groups, GroupCompare.ps1) and Ajouter à un groupe… in the header. A long list has a box to find
-    # a group by its name or its detail (#322), in the groups read: no search of AD.
-    # Membership is an id, in French: shown translated. Only a group that was read has a box (#249): a row that says
-    # why groups couldn't be (Get-ObjectGroup) has no type, and Retirer… would fail on it; « groupes de ce domaine non
-    # lus » has a domain's name for its DN.
+    # Each group, how the user belongs to it (Directe, Principale, Héritée through another group), its type and
+    # description. Only a group that was read has a box (#249): a row that says why groups couldn't be has no type, and
+    # Retirer… would fail on it; « groupes de ce domaine non lus » has a domain's name for its DN.
     $items = foreach ($group in $Detail.Groups) {
         $kind = @($group.Type, $group.Scope, $(if ($group.Domain -ne $Detail.Row.Domain) { $group.Domain })) | Where-Object { $_ }
         $membership = Tr $group.Membership
@@ -515,16 +471,15 @@ function Get-UserGroupXaml($Detail) {
     $rows = Get-DetailListXaml @($items) 'user_group' (Tr 'À retirer') -FilterTip (Tr 'Filtrer les groupes') -NoMatch (Tr 'Aucun groupe.')
     $action = @'
 <StackPanel Grid.Column="2" Orientation="Horizontal">
-  <Button x:Name="user_group_remove" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
+  <Button x:Name="user_group_remove" AutomationProperties.Name="{Binding Text, ElementName=user_group_remove_label}" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
     <StackPanel Orientation="Horizontal">{{icon:trash:14}}<TextBlock x:Name="user_group_remove_label" Text="Retirer…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="user_group_compare" Margin="8,0,0,0" ToolTip="Ses groupes et ceux d'un autre utilisateur, côte à côte">
+  <Button x:Name="user_group_compare" AutomationProperties.Name="Comparer avec…" Margin="8,0,0,0" ToolTip="Ses groupes et ceux d'un autre utilisateur, côte à côte">
     <StackPanel Orientation="Horizontal">{{icon:columns:14}}<TextBlock Text="Comparer avec…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="user_group_add" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
+  <Button x:Name="user_group_add" AutomationProperties.Name="Ajouter à un groupe…" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
 </StackPanel>
 '@
-    # The rows closer to the panel's edge than the other cards' text.
     Get-DetailCardXaml 'Groupes' $rows $action -Count $Detail.Groups.Count `
         -Footer (Tr 'Prend effet à la prochaine ouverture de session.')
 }
@@ -533,21 +488,15 @@ function Get-UserGroupXaml($Detail) {
 $script:DetailFilterMin = 11
 
 function Get-DetailListXaml($Items, [string]$Prefix, [string]$PickTip, [string]$FilterTip, [string]$NoMatch) {
-    # A card's list: per item, its Name (named $Prefix_<i>, read by UI Automation as its Automation text), its Detail
-    # (muted, on the right) and a Badge in its Tone (accent, neutral or outline). An item that CanPick has a box
-    # ($Prefix_pick_<i>); ticked, its row takes the selection's color. An item that is a group or a user (Target) has a
-    # button to open its Propriétés ($Prefix_open_<i>; Register-DetailOpen wires it, and the row's right-click and
-    # double-click).
-    # Given a $FilterTip, a list of $DetailFilterMin items or more starts with a box to filter it ($Prefix_filter, the
-    # tip its placeholder; Register-DetailFilter wires it), and ends with $NoMatch ($Prefix_filter_none), hidden until
-    # the box matches no row. Each row's Tag holds its name and detail, what the box matches.
-    # The rows sit closer to the panel's edge than the other cards' text.
+    # Each item: its Name (read by UI Automation as its Automation text), its Detail, a Badge in its Tone (accent,
+    # neutral or outline); CanPick: with a box; Target: with a button to open its Propriétés. Given a $FilterTip, a list
+    # of $DetailFilterMin items or more starts with a box to filter it, and ends with $NoMatch, hidden until the box
+    # matches no row. Each row's Tag holds its name and detail, what the box matches.
     $x = { param($value) ConvertTo-XamlValue $value }
     $filter = $FilterTip -and $Items.Count -ge $script:DetailFilterMin
     $rows = for ($i = 0; $i -lt $Items.Count; $i++) {
         $item = $Items[$i]
-        # The badge, a label rather than a button (#199): filled for a direct membership or a group's type, outlined and
-        # muted otherwise. Its word says which, not its color.
+        # A label rather than a button (#199). Its word says which, not its color.
         $badge = if ($item.Tone -in 'accent', 'neutral') { 'Badge' } else { 'Badge.Quiet' }
         # By key: a read-only list's items (Membre de) have no CanPick.
         $pick, $style = if ($item['CanPick']) {
@@ -582,7 +531,6 @@ function Get-DetailListXaml($Items, [string]$Prefix, [string]$PickTip, [string]$
     }
     $list = "<StackPanel Margin=`"0,-4,0,0`">$($rows -join "`n")</StackPanel>"
     if (-not $filter) { return $list }
-    # The box as Membres has its search, its icon a filter's: it hides rows here, rather than asking AD.
     @"
       <Border Style="{StaticResource Field}" Height="34" Margin="12,0,12,8">
         <Grid>
@@ -597,8 +545,7 @@ $list
 }
 
 function Test-DetailFilterMatch([string]$Text, [string]$Filter) {
-    # Whether $Text holds what was typed in a list's box ($Filter), whatever the case and the accents: « metal » finds
-    # Atelier-Métal, as one types without them. An empty box matches every row.
+    # Whatever the case and the accents: « metal » finds Atelier-Métal, as one types without them.
     $Filter = $Filter.Trim()
     if (-not $Filter) { return $true }
     $options = [System.Globalization.CompareOptions]::IgnoreCase -bor [System.Globalization.CompareOptions]::IgnoreNonSpace
@@ -606,10 +553,9 @@ function Test-DetailFilterMatch([string]$Text, [string]$Filter) {
 }
 
 function Register-DetailFilter($Root, [string]$Prefix, $State) {
-    # The box of a list that has one (Get-DetailListXaml), as it's typed into: the rows it doesn't match are hidden,
-    # not built again, so a box ticked stays ticked, and counted by Retirer (n)…, while its row is hidden. Échap clears
-    # it; empty, Échap goes on to the window (which closes). What it holds is kept in $State, for the cards built again
-    # (a Retirer…, F5).
+    # The rows the box doesn't match are hidden, not built again, so a box ticked stays ticked. Échap clears it; empty,
+    # Échap goes on to the window (which closes). What it holds is kept in $State, for the cards built again (a
+    # Retirer…, F5).
     $box = $Root.FindName("$($Prefix)_filter")
     if (-not $box) { return }
     $box.Text = [string]$State["$($Prefix)_filter"]
@@ -626,8 +572,7 @@ function Register-DetailFilter($Root, [string]$Prefix, $State) {
 }
 
 function Update-DetailFilter($Box) {
-    # The rows its text matches shown, the others hidden; the first one shown without the line above it, as the
-    # list's first row. The list's line for no match ($Prefix_filter_none) when none is.
+    # The first one shown goes without the line above it, as the list's first row.
     $prefix = $Box.Name -replace '_filter$'
     $shown = 0
     for ($i = 0; ($row = $Box.FindName("$($prefix)_row_$i")); $i++) {
@@ -641,10 +586,8 @@ function Update-DetailFilter($Box) {
 }
 
 function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
-    # The groups and users of a card's list ($Targets, in its order: each with a Name, DistinguishedName and Domain,
-    # and Kind « Utilisateur » for a user; $null for an item that doesn't open): their button, a right-click on their row
-    # (Propriétés…) and a double-click open them. The row's Tag stays what its list's box matches (Get-DetailListXaml):
-    # a double-click opens what the row's button holds.
+    # $Targets, in the list's order: each with a Name, DistinguishedName and Domain, and Kind « Utilisateur » for a
+    # user; $null for an item that doesn't open.
     for ($i = 0; $i -lt @($Targets).Count; $i++) {
         $target = @($Targets)[$i]
         $button = $Root.FindName("$($Prefix)_open_$i")
@@ -671,10 +614,8 @@ function Register-DetailOpen($Root, [string]$Prefix, $Targets) {
 $script:DetailTargetReads = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
 
 function Open-DetailTarget($Control) {
-    # Propriétés of a group or a user listed in a window's card, in a window of its own (Show-DetailWindow); the window
-    # it was opened from reads itself again once that one closes (the other window may have changed a membership). A
-    # menu item finds its window through the row it opened on. A user is read first, as the Utilisateurs page reads its
-    # rows.
+    # The window it was opened from reads itself again once that one closes. A menu item finds its window through the
+    # row it opened on.
     $anchor = if ($Control -is [System.Windows.Controls.MenuItem]) { $Control.Parent.PlacementTarget } else { $Control }
     $window = [System.Windows.Window]::GetWindow($anchor)
     $target = if ($Control -is [System.Windows.Controls.Button]) { $Control.CommandParameter } else { $Control.Tag }
@@ -686,8 +627,7 @@ function Open-DetailTarget($Control) {
         # Already open, or no room for it: not read for nothing.
         if (Show-OpenDetailWindow (Get-DetailWindowKey 'user_detail' $target)) { return }
         if (-not (Test-DetailWindowRoom ([string]$target.Name) $window)) { return }
-        # Read in the background, the window's pointer saying so meanwhile (Enter-BusyWindow: counted, so a change of
-        # the window that ends first doesn't take it away).
+        # Enter-BusyWindow is counted, so a change of the window that ends first doesn't take the busy pointer away.
         $null = $script:DetailTargetReads.Add($window)
         Enter-BusyWindow $window
         $filter = "(&(objectCategory=person)(objectClass=user)(distinguishedName=$(Get-LdapText ([string]$target.DistinguishedName))))"
@@ -720,8 +660,6 @@ function Open-DetailTarget($Control) {
 }
 
 function Show-DetailNotice($State, [string]$Text) {
-    # What a change did, in a toast over the window's bottom right corner for a few seconds; AD's English errors in
-    # French.
     $State.Status.Text = ConvertTo-FrenchError $Text
     $toast = $State.Toast
     $toast.Visibility = 'Visible'
@@ -732,8 +670,7 @@ function Show-DetailNotice($State, [string]$Text) {
 }
 
 function Update-UserDetail($State, $Detail) {
-    # Reads the user again in the background (Start-DetailRead), unless $Detail was just read: then rebuilds the cards,
-    # and the row of the Utilisateurs page follows, when it still shows that user (Sync-UserPageRow).
+    # Without $Detail, reads the user again first. The page's row follows, when it still shows that user.
     if (-not $Detail) { Start-DetailRead $State; return }
     $State.Detail = $Detail
     Update-DomainCache $State.Row.Domain $Detail
@@ -743,12 +680,11 @@ function Update-UserDetail($State, $Detail) {
     $row.IsEnabled = [bool]$user.Enabled
     $row.IsExpired = Test-UserExpired $user.AccountExpirationDate (Get-Date)
     $row.State = Get-UserState $row.IsEnabled $row.IsLocked $row.IsExpired
-    # Mot de passe as just read, as a search shows it: the window's copy of the row would be the page's old one (a
-    # Nouveau mot de passe… there meanwhile).
+    # The window's copy of the row would be the page's old one (a Nouveau mot de passe… there meanwhile).
     $password = Get-UserPasswordState $user (Get-Date).Date (Get-UserPasswordText)
     foreach ($name in $password.Keys) { $row.$name = $password[$name] }
     $row.PasswordNeverExpires = [bool]$user.PasswordNeverExpires
-    # What Identité and Organisation may have changed (#138), as the page's search makes its rows.
+    # As the page's search makes its rows (#138).
     $row.Name = if ($user.DisplayName) { [string]$user.DisplayName } else { [string]$user.Name }
     $row.Title = [string]$user.Title
     $row.Department = [string]$user.Department
@@ -758,7 +694,7 @@ function Update-UserDetail($State, $Detail) {
     Sync-UserPageRow $row
     $State.Title.Text = $row.Name
     $State.Subtitle.Text = "$($row.Login) · $($row.Domain) · $($row.OUPath)"
-    # JT for Julie Bertrand: the first letters of the given name and surname, else of the name's first two words.
+    # JB for Julie Bertrand; without a given name or a surname, the name's first two words.
     $words = @(@($user.GivenName, $user.Surname) | Where-Object { $_ })
     if ($words.Count -lt 2) { $words = @("$($row.Name)" -split '\s+' | Where-Object { $_ } | Select-Object -First 2) }
     $State.Initials.Text = (-join ($words | ForEach-Object { $_.Substring(0, 1) })).ToUpper()
@@ -789,7 +725,6 @@ function Update-UserDetail($State, $Detail) {
         $pick.Add_Unchecked({ param($box) Update-UserGroupPick ([System.Windows.Window]::GetWindow($box).Tag) })
     }
     Register-DetailOpen $body 'user_group' $State.Detail.Groups
-    # The Responsable, when it has a target: a link to its Propriétés (Get-DetailRowsXaml).
     $manager = $body.FindName('user_detail_manager')
     if ($manager -is [System.Windows.Controls.Button]) {
         $manager.CommandParameter = Get-UserManagerTarget ([string]$State.Detail.User.Manager)
@@ -801,14 +736,11 @@ function Update-UserDetail($State, $Detail) {
     Register-UserEdit $State $body
 }
 
-# The values Modifier… changes in Identité, Organisation and Profil (#138), by card, in the order its fields show: per
-# field, its id (its value user_detail_<id>, its box user_field_<id>), its label (in this run's language), the LDAP
-# attribute Set-ADUser's -Replace and -Clear take, the property Read-UserDetail reads it as, and the most
-# characters AD takes (the schema's rangeUpper). Kind: Mail, Manager (a user's DN, picked by a search:
-# Show-UserManagerDialog), Drive (a letter), Home (a network path, or a local one without a drive), Unc (a network
-# path), Path (the logon script: relative to NETLOGON, or a full path); in Home and Unc, %username% is the login, as
-# Utilisateurs et ordinateurs Active Directory has it. A field without an attribute is shown, never changed: the login
-# and the UPN (renaming is another, rarer action). A card's id is in French, as Get-UserDetailSection's.
+# The values Modifier… changes (#138), by card, in the order its fields show: the LDAP attribute Set-ADUser's -Replace
+# and -Clear take, the property Read-UserDetail reads it as, and the most characters AD takes (the schema's rangeUpper).
+# Kind: Mail, Manager (a user's DN), Drive (a letter), Home (a network path, or a local one without a drive), Unc, Path
+# (the logon script: relative to NETLOGON, or a full path); in Home and Unc, %username% is the login, as Utilisateurs et
+# ordinateurs Active Directory has it. A field without an attribute is shown, never changed.
 $script:UserEditFields = [ordered]@{
     Identité = @(
         @{ Id = 'display_name'; Label = (Tr 'Nom complet'); Attribute = 'displayName'; Property = 'DisplayName'; Max = 256 }
@@ -844,20 +776,17 @@ foreach ($editCard in $script:UserEditFields.Keys) { foreach ($editField in $scr
 $script:UncPattern = '^\\\\[^\\/:*?"<>|\s]+\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]*)*$'
 
 function Get-UserEditValue($User, $Field) {
-    # A field's value as AD has it, as text: '' for none.
+    # '' for none.
     $property = $User.PSObject.Properties[$Field.Property]
     if ($property -and $null -ne $property.Value) { [string]$property.Value } else { '' }
 }
 
 function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$Login, [hashtable]$Original) {
-    # What Enregistrer sends for a card: each field whose value as typed ($Values, by id; trimmed) differs from the one
-    # its edit started from ($Original, by id: AD's at Modifier…; AD's now, $User, without it) and from AD's now, in
-    # Replace (attribute -> value) or, emptied, in Clear; Fields, those fields (Id, Label, Attribute), in the card's
-    # order. A value someone changed in AD meanwhile, left as it was here, isn't sent: theirs stays (the window may have
-    # read it again since). Conflicts: each field changed both here and in AD since (Id, Label, Kind, and Current, AD's
-    # value now), sent neither. Problems: each value AD would refuse or Windows couldn't use, « Label : why » with its
-    # field's Id, checked on the fields changed only, so a value AD already has never holds the others back. The drive
-    # and the home folder are checked together when either changed: a drive maps a network path.
+    # $Values: as typed, by id; $Original: AD's at Modifier…; $User: AD's now. Replace and Clear hold each field that
+    # differs from both. A value someone changed in AD meanwhile, left as it was here, isn't sent: theirs stays.
+    # Conflicts: each field changed both here and in AD since, sent neither. Problems: checked on the fields changed
+    # only, so a value AD already has never holds the others back. The drive and the home folder are checked together: a
+    # drive maps a network path.
     $replace = @{}
     $clear = [System.Collections.Generic.List[string]]::new()
     $fields = [System.Collections.Generic.List[object]]::new()
@@ -910,9 +839,8 @@ function Get-UserEditChange([string]$Card, $User, [hashtable]$Values, [string]$L
 }
 
 function Set-UserEditConflict($Edit, $Conflicts) {
-    # Enregistrer found values changed in AD since the card's edit started (Get-UserEditChange's Conflicts): nothing is
-    # sent, and the card's error names each with AD's value now, its field framed in red. That value becomes the one the
-    # edit started from: Enregistrer again writes what was typed over it, and Annuler keeps it.
+    # AD's value now becomes the one the edit started from: Enregistrer again writes what was typed over it, and Annuler
+    # keeps it.
     $lines = foreach ($conflict in $Conflicts) {
         $Edit.Original[$conflict.Id] = $conflict.Current
         $shown = if ($conflict.Kind -eq 'Manager') { Get-DnName $conflict.Current } else { $conflict.Current }
@@ -924,11 +852,9 @@ function Set-UserEditConflict($Edit, $Conflicts) {
 }
 
 function Save-UserEditChange($Row, $Change) {
-    # Enregistrer, on a search runspace (Save-UserCard): a card's changes (Get-UserEditChange) in one Set-ADUser, on the
-    # DC the window reads from (Invoke-UserChange). AD writes a Set-ADUser whole or not at all: when it refuses one
-    # (rights on one attribute, a value out of range), each field is sent alone, so those AD takes are saved and those
-    # it refuses named. Saved: the ids written; Failed: each field refused, with its Id, Label and Problem. A DC that
-    # doesn't answer (Invoke-UserChange has tried another already): nothing saved, each field failed for it.
+    # On a search runspace. AD writes a Set-ADUser whole or not at all: when it refuses one, each field is sent alone,
+    # so those AD takes are saved and those it refuses named. A DC that doesn't answer: nothing saved, each field failed
+    # for it.
     $whole = @{}
     if ($Change.Replace.Count) { $whole.Replace = $Change.Replace }
     if ($Change.Clear.Count) { $whole.Clear = [string[]]$Change.Clear }
@@ -957,9 +883,7 @@ function Save-UserEditChange($Row, $Change) {
 }
 
 function Get-UserEditXaml([string]$Card) {
-    # A card's fields, hidden until Modifier… (user_form_<key>): its error first (user_edit_error_<key>), then a label and
-    # a box per field (user_field_<id>), the login and the UPN as text, Responsable as the name picked, with Choisir… and
-    # Aucun. What they hold is set by the code (Show-UserCardEdit), never written in the XAML.
+    # Hidden until Modifier…. What the fields hold is set by the code (Show-UserCardEdit), never written in the XAML.
     $x = { param($value) ConvertTo-XamlValue $value }
     $key = $script:DetailSectionKeys[$Card]
     $fields = @($script:UserEditFields[$Card])
@@ -995,9 +919,7 @@ function Get-UserEditXaml([string]$Card) {
 }
 
 function Register-UserEdit($State, $Body) {
-    # Modifier…, Annuler and Enregistrer of each card that can be edited, Entrée in its boxes (Enregistrer), and
-    # Responsable's Choisir… and Aucun; then the cards being edited when the cards were built again show their edit as
-    # it was (Show-UserCardEdit).
+    # The cards being edited when the cards were built again show their edit as it was.
     if (-not $State['Edits']) { $State.Edits = @{} }
     foreach ($card in $script:UserEditFields.Keys) {
         $key = $script:DetailSectionKeys[$card]
@@ -1022,9 +944,8 @@ function Register-UserEdit($State, $Body) {
 }
 
 function Start-UserCardEdit($State, [string]$Card) {
-    # Modifier…: the card's fields, each holding AD's value, the first one focused. Those values kept as the edit's
-    # Original: what Enregistrer compares with (Get-UserEditChange), however often the window reads the account again
-    # meanwhile.
+    # AD's values are kept as the edit's Original, which Enregistrer compares with, however often the window reads the
+    # account again meanwhile.
     if (-not $State.Detail) { return }
     $user = $State.Detail.User
     $values = @{}
@@ -1037,8 +958,6 @@ function Start-UserCardEdit($State, [string]$Card) {
 }
 
 function Show-UserCardEdit($State, [string]$Card) {
-    # A card in its edit: unfolded, its fields in place of its values, Annuler and Enregistrer in place of Modifier…, each
-    # box holding what was typed ($State.Edits), the card's error said and the fields it names framed in red.
     $body = $State.Body.Content
     $key = $script:DetailSectionKeys[$Card]
     $edit = $State.Edits[$Card]
@@ -1072,8 +991,7 @@ function Show-UserCardEdit($State, [string]$Card) {
 }
 
 function Read-UserCardEdit($State) {
-    # What is typed in the cards being edited, into $State.Edits: before Enregistrer, and before the cards are built
-    # again (a read), so nothing typed is lost.
+    # Before Enregistrer, and before the cards are built again (a read), so nothing typed is lost.
     if (-not $State['Edits'] -or -not $State.Edits.Count) { return }
     $body = $State.Body.Content
     if ($body -isnot [System.Windows.FrameworkElement]) { return }
@@ -1086,7 +1004,6 @@ function Read-UserCardEdit($State) {
 }
 
 function Stop-UserCardEdit($State, [string]$Card) {
-    # Annuler, or a card saved whole: its values as text again, what was typed dropped.
     $State.Edits.Remove($Card)
     $body = $State.Body.Content
     $key = $script:DetailSectionKeys[$Card]
@@ -1100,8 +1017,8 @@ function Stop-UserCardEdit($State, [string]$Card) {
 }
 
 function Undo-UserCardEdit($State) {
-    # Échap while a card is edited: that edit cancelled (the card the focus is in, else the last one begun), and $true;
-    # $false when there's none (Échap then closes the window). A group's window has no edit.
+    # Échap: the edit of the card the focus is in is cancelled, else the last one begun; $false when there's none (Échap
+    # then closes the window). A group's window has no edit.
     if ($State -isnot [hashtable] -or -not $State['Edits'] -or -not $State.Edits.Count) { return $false }
     $focused = [System.Windows.Input.Keyboard]::FocusedElement
     $card = $null
@@ -1115,10 +1032,7 @@ function Undo-UserCardEdit($State) {
 }
 
 function Save-UserCard($State, [string]$Card) {
-    # Enregistrer: the card's changes checked first (Get-UserEditChange: nothing is sent while a value is wrong, nor
-    # while one typed was changed in AD too since Modifier…, as the window last read it: Set-UserEditConflict), then
-    # sent in the background (Save-UserEditChange, Start-ADWrite), the window usable meanwhile; Enregistrer again while
-    # they're sent is ignored. Then Complete-UserCardSave.
+    # Nothing is sent while a value is wrong, nor while one typed was changed in AD too since Modifier….
     Read-UserCardEdit $State
     $edit = $State.Edits[$Card]
     if (-not $edit -or -not $State.Detail) { return }
@@ -1148,11 +1062,8 @@ function Save-UserCard($State, [string]$Card) {
 }
 
 function Complete-UserCardSave($State, [string]$Card, $Change, $Outcome) {
-    # Save-UserCard's changes sent. All saved, the card shows its values again. A field refused, the card stays in its
-    # edit with what was typed, its error naming each field AD refused, and those it saved. The DC didn't answer in
-    # time: the card stays in its edit, its error saying the values may have been saved. Then the window reads the
-    # account again, and the page's row follows (Update-UserDetail). Closed meanwhile: only a failure is said, over
-    # the main window.
+    # When the DC didn't answer in time, the card stays in its edit, its error saying the values may have been saved.
+    # Closed meanwhile: only a failure is said, over the main window.
     $row = $State.Row
     $result = if (-not $Outcome.Problem) { $Outcome.Result }
     $failed = if ($result) { @($result.Failed) } elseif (-not $Outcome.TimedOut) { @($Change.Fields | ForEach-Object { @{ Id = $_.Id; Label = $_.Label; Problem = $Outcome.Problem } }) }
@@ -1193,8 +1104,6 @@ function Complete-UserCardSave($State, [string]$Card, $Change, $Outcome) {
 }
 
 function Show-UserManagerDialog($State) {
-    # Responsable's Choisir…: the users whose name, login or email starts with what's typed (anr), in each domain of the
-    # forest (New-ManagerPickerContent); the one chosen becomes the card's Responsable, saved with its other fields.
     $content = New-ManagerPickerContent $State.Row.Domain ([string]$State.Row.DistinguishedName)
     $list = $content.FindName('manager_results')
 
@@ -1210,10 +1119,9 @@ function Show-UserManagerDialog($State) {
 }
 
 function New-ManagerPickerContent([string]$Domain, [string]$Self) {
-    # The person picker of a user's Responsable and a computer's Géré par: a search box, and the users whose name,
-    # login or email starts with what's typed, in $Domain then the forest's other domains (Find-UserManagerChoice), but
-    # $Self (the object whose manager it is); one is chosen (its manager_results' SelectedItem). Its Tag's Timer is
-    # stopped once it's closed.
+    # For a user's Responsable and a computer's Géré par: the users found in $Domain then the forest's other domains,
+    # but $Self (the object whose manager it is). The one chosen is its manager_results' SelectedItem; its Tag's Timer
+    # is stopped once it's closed.
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Border Style="{StaticResource Field}" Height="34">
@@ -1258,12 +1166,18 @@ function New-ManagerPickerContent([string]$Domain, [string]$Self) {
     # Searched once the typing pauses, so each letter doesn't query AD.
     $content.FindName('manager_query').Add_TextChanged({ param($box) $timer = $box.Parent.Parent.Parent.Tag.Timer; $timer.Stop(); $timer.Start() })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('manager_query').Focus() })
+    Register-PickerClose $content
     $content
 }
 
+function Register-PickerClose($Content) {
+    # A picker's search, waiting or under way, ends with its dialog.
+    $Content.Add_Unloaded({ param($panel) $panel.Tag.Timer.Stop(); Stop-BackgroundRead $panel })
+}
+
 function Find-UserManagerChoice($Content) {
-    # The users the text finds (Get-UserManagerChoice), searched in the background; a result for a text since changed
-    # is left. The note under the list names a domain that couldn't be searched.
+    # A result for a text since changed is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('manager_query').Text)".Trim()
     $list = $Content.FindName('manager_results')
     $hint = $Content.FindName('manager_hint')
@@ -1275,8 +1189,9 @@ function Find-UserManagerChoice($Content) {
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
     Start-BackgroundRead -Command 'Get-UserManagerChoice' -Arguments @($Content.Tag.Domains, $text, $Content.Tag.Self) -Functions 'Get-LdapText' `
-        -Context @{ Content = $Content; Text = $text } -OnDone {
+        -Context @{ State = $Content; Content = $Content; Text = $text } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('manager_query').Text)".Trim() -ne $context.Text) { return }
         $list = $content.FindName('manager_results')
@@ -1294,11 +1209,8 @@ function Find-UserManagerChoice($Content) {
 }
 
 function Get-UserManagerChoice([string[]]$Domains, [string]$Text, [string]$Self) {
-    # On a search runspace: the users of $Domains whose name, login or email starts with $Text (anr, as the Utilisateurs
-    # page searches), 50 at most, but $Self (the account whose manager it is): as Items, each its Name, DistinguishedName
-    # and Details (login, title, department, and its domain when there are several). Unsearched: each domain that
-    # couldn't be, and why.
-    # anr, as on the Utilisateurs page: with mail and userPrincipalName, which a real DC's anr doesn't cover.
+    # On a search runspace: 50 at most, but $Self. anr with mail and userPrincipalName, which a real DC's anr doesn't
+    # cover.
     $name = Get-LdapText $Text
     $filter = "(&(objectCategory=person)(objectClass=user)(|(anr=$name)(mail=$name*)(userPrincipalName=$name*)))"
     $items = [System.Collections.Generic.List[object]]::new()
@@ -1320,8 +1232,7 @@ function Get-UserManagerChoice([string[]]$Domains, [string]$Text, [string]$Self)
 }
 
 function Set-UserManagerChoice($State, [string]$DistinguishedName, [string]$Name) {
-    # The Responsable picked (Choisir…), or none (Aucun: an empty DN), into the Organisation card's edit, saved with its
-    # other fields.
+    # An empty DN: Aucun.
     Read-UserCardEdit $State
     $edit = $State.Edits['Organisation']
     if (-not $edit) { return }
@@ -1331,8 +1242,6 @@ function Set-UserManagerChoice($State, [string]$DistinguishedName, [string]$Name
 }
 
 function Register-DetailCopy($Body, $Sections, [string[]]$Ids, [string]$Prefix = 'user_detail') {
-    # The values of $Ids that have a Copier button (Get-DetailRowsXaml): it copies the value, and so does Copier in the
-    # value's right-click menu, then the window's toast says what was copied.
     foreach ($entry in @($Sections.Values | ForEach-Object { $_ })) {
         if ($Ids -notcontains $entry[2]) { continue }
         $button = $Body.FindName("$($Prefix)_copy_$($entry[2])")
@@ -1351,9 +1260,7 @@ function Register-DetailCopy($Body, $Sections, [string[]]$Ids, [string]$Prefix =
 }
 
 function Copy-DetailValue($Control) {
-    # A value of Propriétés to the clipboard (Register-DetailCopy); a menu item finds its window through the value it
-    # opened on.
-    # The Copier button shows what the copy did (Show-CopyFeedback); the menu item has nothing to show it on once closed.
+    # A menu item finds its window through the value it opened on, and has nothing to show the copy on once closed.
     $anchor = if ($Control -is [System.Windows.Controls.MenuItem]) { $Control.Parent.PlacementTarget } else { $Control }
     $copy = $Control.CommandParameter
     $copied = Set-ClipboardText $copy.Value
@@ -1363,7 +1270,6 @@ function Copy-DetailValue($Control) {
 }
 
 function Register-DetailSection($Body) {
-    # Each card's header folds or unfolds it (Tout développer and Tout réduire, all of them: Register-DetailFoldBar).
     foreach ($key in @($script:DetailSectionKeys.Values | Select-Object -Unique)) {
         $toggle = $Body.FindName("user_section_$key")
         if (-not $toggle) { continue }
@@ -1374,15 +1280,13 @@ function Register-DetailSection($Body) {
 }
 
 function Register-DetailFoldBar($Root, [string]$Prefix) {
-    # Tout développer and Tout réduire, above the cards: they're the window's, kept across reads, so each click acts on
-    # the cards it shows then. Before the cards are read, or when they couldn't be, there's nothing to fold.
+    # They're the window's, kept across reads, so each click acts on the cards it shows then.
     $Root.FindName("$($Prefix)_expand_all").Add_Click({ param($button) Set-DetailSectionAll ([System.Windows.Window]::GetWindow($button).Tag.Body.Content) $true })
     $Root.FindName("$($Prefix)_collapse_all").Add_Click({ param($button) Set-DetailSectionAll ([System.Windows.Window]::GetWindow($button).Tag.Body.Content) $false })
 }
 
 function Set-DetailSectionAll($Body, [bool]$Open) {
-    # Tout développer or Tout réduire: each card of the window as a click on its header does, apparence.json saved once.
-    # Without cards (a message in their place), nothing to do or save.
+    # apparence.json is saved once, not for each card.
     if ($Body -isnot [System.Windows.Controls.Panel]) { return }
     $script:DetailSectionBatch = $true
     try {
@@ -1397,8 +1301,7 @@ function Set-DetailSectionAll($Body, [bool]$Open) {
 $script:DetailSectionBatch = $false
 
 function Set-DetailSectionOpen($Toggle, [bool]$Open) {
-    # Folds or unfolds a card, and remembers it for the next Propriétés (saved by Set-DetailSectionAll once it has done
-    # every card).
+    # Remembered for the next Propriétés.
     $key = [string]$Toggle.Tag
     $Toggle.FindName("user_section_body_$key").Visibility = if ($Open) { 'Visible' } else { 'Collapsed' }
     $Toggle.FindName("user_section_chevron_$key").RenderTransform.Angle = if ($Open) { 0 } else { -90 }
@@ -1409,21 +1312,17 @@ function Set-DetailSectionOpen($Toggle, [bool]$Open) {
 }
 
 function Update-UserGroupPick($State) {
-    # Retirer… says how many groups are ticked, and waits for one.
     $count = @($State.Picks | Where-Object IsChecked).Count
     $State.Body.Content.FindName('user_group_remove').IsEnabled = $count -gt 0
     $State.Body.Content.FindName('user_group_remove_label').Text = if ($count) { (Tr 'Retirer ({0})…') -f $count } else { Tr 'Retirer…' }
 }
 
 function Invoke-UserDetailUnlock($State) {
-    # In the background (Start-UserDetailWrite), then the window reads the account again.
     Start-UserDetailWrite $State 'Unlock' (Tr 'Déverrouiller') -Done ((Tr '{0} déverrouillé.') -f $State.Row.Login)
 }
 
 function Invoke-UserDetailToggle($State) {
-    # Activer, or Désactiver… after the page's confirmation (Annuler the default), with the page's rule: never the
-    # account running Repère (Test-SelfAccount). In the background (Start-UserDetailWrite), then the window reads the
-    # account again, and the page's row follows.
+    # Never the account running Repère, as on the page.
     $row = $State.Row
     if (-not $State.Detail.User.Enabled) {
         Start-UserDetailWrite $State 'Enable' (Tr 'Activer') -Done ((Tr '{0} activé.') -f $row.Login) -AfterRead
@@ -1434,7 +1333,6 @@ function Invoke-UserDetailToggle($State) {
             -Message ((Tr "Repère ne désactive pas votre propre compte ({0}) : vous ne pourriez plus ouvrir de session.") -f $row.Login)
         return
     }
-    # A sensitive account (adminCount = 1, the built-in Administrateur, krbtgt): said, not refused (Get-SensitiveAccount).
     $message = Tr 'Un compte désactivé ne peut plus ouvrir de session. Rien n''est perdu : Activer le rétablit.'
     $sensitive = Get-SensitiveDisableNote @($row)
     if (-not $sensitive) { $sensitive = Get-SensitiveDisableNote @($State.Detail.User) }
@@ -1449,8 +1347,7 @@ function Invoke-UserDetailToggle($State) {
 }
 
 function Show-UserExpiryDialog($State) {
-    # The account's expiration: never, or the end of a day (AD keeps the start of the next one, as Utilisateurs et
-    # ordinateurs Active Directory does). « Dans 1 mois » and the like pick a day.
+    # AD keeps the start of the next day, as Utilisateurs et ordinateurs Active Directory does.
     $row = $State.Row
     $current = $State.Detail.User.AccountExpirationDate
     $content = [System.Windows.Markup.XamlReader]::Parse((ConvertTo-LocalXaml @'
@@ -1469,7 +1366,6 @@ function Show-UserExpiryDialog($State) {
 </StackPanel>
 '@))
     $picker = $content.FindName('expiry_date')
-    # Its date and calendar in this run's language.
     $picker.Language = [System.Windows.Markup.XmlLanguage]::GetLanguage($script:UserDetailCulture.IetfLanguageTag)
     if ($current) {
         $content.FindName('expiry_on').IsChecked = $true
@@ -1500,7 +1396,6 @@ function Show-UserExpiryDialog($State) {
         $content = $dialog.Content
         $title = Tr 'Expiration du compte'
         $failed = Tr '✖ {0} : expiration non changée ({1})'
-        # A date that can't be the account's last day is said before anything is sent.
         if ($content.FindName('expiry_never').IsChecked) {
             Start-UserDetailWrite $state 'NoExpiry' $title -Done ((Tr "Le compte de {0} n'expire plus.") -f $row.Login) -Failed $failed
             return
@@ -1516,10 +1411,6 @@ function Show-UserExpiryDialog($State) {
 }
 
 function Show-UserGroupAddDialog($State) {
-    # Ajouter à un groupe…: the groups of the user's domain whose name contains the text, and of the other domains those
-    # that can take the user (New-GroupPickerContent), those it's already in left out; each one ticked is added, after a
-    # second confirmation when one is privileged (Confirm-PrivilegedGroup). The change takes effect at the user's next
-    # logon.
     $row = $State.Row
     $content = New-GroupPickerContent $row.Domain @($State.Detail.Groups | Where-Object Membership -in 'Directe', 'Principale' | ForEach-Object DistinguishedName)
 
@@ -1534,16 +1425,12 @@ function Show-UserGroupAddDialog($State) {
 }
 
 function Add-UserGroupList($State, $Groups) {
-    # The user into each of $Groups (the picker's items), in the background (Start-UserGroupWrite), then the window
-    # read again, a notice of those it's in, and the refusals.
     Start-UserGroupWrite $State $Groups $true
 }
 
 function Invoke-UserGroupWrite($Row, $Groups, [bool]$Add, [string]$AsMember = 'Get-UserAsMember') {
-    # On a search runspace: the user ($Row, ConvertTo-WriteUser) into or out of each of $Groups (Name,
-    # DistinguishedName), each one's Problem as it goes (Add-WriteProgress, by index), $null when done. Through
-    # Invoke-UserChange: a group of the user's domain goes where the user's other changes go. $AsMember: what gives
-    # the server and the member a group takes (Get-UserAsMember; Get-ComputerAsMember, for a computer's Propriétés).
+    # On a search runspace. $AsMember: what gives the server and the member a group takes (Get-UserAsMember;
+    # Get-ComputerAsMember, for a computer's Propriétés).
     $account = @{}
     $Groups = @($Groups)
     for ($i = 0; $i -lt $Groups.Count; $i++) {
@@ -1560,10 +1447,7 @@ function Invoke-UserGroupWrite($Row, $Groups, [bool]$Add, [string]$AsMember = 'G
 }
 
 function Start-UserGroupWrite($State, $Groups, [bool]$Add) {
-    # Ajouter à un groupe or Retirer… of a user's Propriétés, in the background (Invoke-UserGroupWrite): the window
-    # usable meanwhile. A group already being changed for this user is left out. Then the window reads the account
-    # again, a notice names the groups done, and a dialog the others: refused, or perhaps done (the DC didn't answer
-    # in time).
+    # A group already being changed for this user is left out.
     $row = $State.Row
     $pending = @($Groups | Where-Object { -not (Test-ADWriteBusy "Group|$($row.Domain)|$($row.DistinguishedName)|$($_.DistinguishedName)") })
     if (-not $pending.Count) { return }
@@ -1577,7 +1461,6 @@ function Start-UserGroupWrite($State, $Groups, [bool]$Add) {
 }
 
 function Complete-UserGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
-    # Start-UserGroupWrite's change: the window read again, the groups done in its toast, the others in a dialog.
     $login = $State.Row.Login
     $done = [System.Collections.Generic.List[string]]::new()
     $lines = for ($i = 0; $i -lt $Groups.Count; $i++) {
@@ -1598,23 +1481,24 @@ function Complete-UserGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
     }
     if ($lines) {
         $title = if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }
-        Show-Dialog -Title $title -Message (@($lines) -join "`n") -Owner (Get-DetailOwner $State)
+        Show-ActionReport (@($lines) + @($done | ForEach-Object { "✔ $_" })) $title -Owner (Get-DetailOwner $State)
     }
 }
 
 function Confirm-PrivilegedGroup($Groups, [string]$Who, $Owner, [hashtable]$State, [scriptblock]$OnOk) {
-    # Ajouter à un groupe's OK, a user's or a selection's: & $OnOk $State. When the groups ticked ($Groups, the picker's
-    # items) include a Privileged one (Get-UserGroupChoice), only after a second confirmation, red, that names them,
-    # Annuler the default: one tick there can give $Who rights over the whole domain, and Enter, pressed out of habit,
-    # mustn't. The other groups ticked are added with them.
+    # When the groups ticked include a privileged one, & $OnOk only after a second confirmation, Annuler the default:
+    # one tick there can give $Who rights over the whole domain, and Enter, pressed out of habit, mustn't. Unread, on a
+    # group alone: why Repère couldn't tell whether it's privileged; asked too, saying so.
     $privileged = @($Groups | Where-Object Privileged)
     if (-not $privileged.Count) { & $OnOk $State; return }
     $names = @($privileged | ForEach-Object { [string]$_.Name })
     # The plain groups ticked with them are added too, Annuler adds none: said, since only the privileged are named.
     $plain = @($Groups | Where-Object { -not $_.Privileged } | ForEach-Object { [string]$_.Name })
     $heading, $message = if ($names.Count -eq 1) {
+        $unread = $privileged[0].PSObject.Properties['Unread']
         ((Tr 'Ajouter {0} à {1} ?') -f $Who, $names[0]),
-        ((Tr "{0} est un groupe privilégié de l'AD : ses membres peuvent avoir des droits sur tout le domaine.") -f $names[0])
+        $(if ($unread -and $unread.Value) { (Tr "Repère n'a pas pu vérifier si {0} est un groupe privilégié de l'AD ({1}).") -f $names[0], $unread.Value }
+          else { (Tr "{0} est un groupe privilégié de l'AD : ses membres peuvent avoir des droits sur tout le domaine.") -f $names[0] })
     }
     else {
         ((Tr 'Ajouter {0} à {1} groupes privilégiés ?') -f $Who, $names.Count),
@@ -1629,28 +1513,47 @@ function Confirm-PrivilegedGroup($Groups, [string]$Who, $Owner, [hashtable]$Stat
 }
 
 function Test-PrivilegedGroup($Group) {
-    # Whether $Group (read with adminCount) is one Confirm-PrivilegedGroup asks twice for: the groups AD protects
-    # (adminCount), the administration groups by their RID (Test-AdminGroupSid), and DnsAdmins, by its name.
+    # The groups AD protects (adminCount), the administration groups by their RID, and DnsAdmins by its name: AD doesn't
+    # protect it and its RID is any, but its members can run code on the DCs.
     $protected = $Group.PSObject.Properties['adminCount']
     [bool]($protected -and $protected.Value -ge 1) -or (Test-AdminGroupSid "$($Group.SID)") -or [string]$Group.SamAccountName -eq 'DnsAdmins'
 }
 
+function Get-AdminGroupName([string]$Sid) {
+    # The name of the administration group with that SID, nothing for any other. By its RID: Windows gives one under 1000
+    # the same meaning in every domain. Their adminCount says it too, but not before SDProp has run, and dsHeuristics
+    # can leave the Opérateurs groups out.
+    if ($Sid -match '^S-1-5-21-.+-(\d+)$') {
+        switch ($Matches[1]) {
+            '512' { Tr 'Admins du domaine' }
+            '516' { Tr 'Contrôleurs de domaine' }
+            '518' { Tr 'Administrateurs du schéma' }
+            '519' { Tr "Administrateurs de l'entreprise" }
+            '521' { Tr 'Contrôleurs de domaine en lecture seule' }
+            '526' { Tr 'Administrateurs clés' }
+            '527' { Tr 'Administrateurs clés Enterprise' }
+        }
+    }
+    elseif ($Sid -match '^S-1-5-32-(\d+)$') {
+        switch ($Matches[1]) {
+            '544' { Tr 'Administrateurs' }
+            '548' { Tr 'Opérateurs de compte' }
+            '549' { Tr 'Opérateurs de serveur' }
+            '550' { Tr "Opérateurs d'impression" }
+            '551' { Tr 'Opérateurs de sauvegarde' }
+            '552' { Tr 'Duplicateurs' }
+        }
+    }
+}
+
 function Test-AdminGroupSid([string]$Sid) {
-    # Whether $Sid is one of the groups AD protects, by its RID: Admins du domaine (512), Contrôleurs de domaine (516,
-    # and 521 read-only), Administrateurs du schéma (518) and de l'entreprise (519), Administrateurs clés (526, 527), and
-    # the built-in Administrateurs (544), Opérateurs de compte, de serveur, d'impression et de sauvegarde (548 to 551)
-    # and Duplicateurs (552). Under 1000, a RID is one Windows gives the same meaning in every domain, and 544 to 552 only
-    # exist under Builtin (S-1-5-32). Their adminCount says it too, but not before SDProp has run, and dsHeuristics can
-    # leave the Opérateurs groups out of AdminSDHolder: then they have none.
-    [bool]($Sid -match '-(\d+)$' -and [int]$Matches[1] -in 512, 516, 518, 519, 521, 526, 527, 544, 548, 549, 550, 551, 552)
+    [bool](Get-AdminGroupName $Sid)
 }
 
 function Get-SensitiveAccount($Account) {
-    # Whether $Account (a row, or an account as AD gives it: SID, adminCount, SamAccountName or Login) is one whose change
-    # deserves a word more, and why, or $null. Kind: Krbtgt (RID 502, or named krbtgt: the domain's Kerberos key),
-    # Administrator (RID 500, the built-in one) or Protected (adminCount = 1: in a protected group now, or once; AD never
-    # clears it). Said in the confirmations (Désactiver, Nouveau mot de passe…), never refused: as Supprimer de l'AD…, the
-    # technician acts on what they chose. An account without those properties (a row made elsewhere) is none of them.
+    # Kind: Krbtgt (RID 502: the domain's Kerberos key), Administrator (RID 500, the built-in one) or Protected
+    # (adminCount = 1: in a protected group now, or once; AD never clears it). Said in the confirmations, never refused.
+    # An account without those properties (a row made elsewhere) is none of them.
     if ($null -eq $Account) { return }
     $value = { param($name) $property = $Account.PSObject.Properties[$name]; if ($property) { $property.Value } }
     $sid = [string](& $value 'SID')
@@ -1667,8 +1570,7 @@ function Get-SensitiveAccount($Account) {
 }
 
 function Get-SensitiveDisableNote($Accounts) {
-    # What Désactiver says of the sensitive accounts among $Accounts, a line each (« ⚠ htremblay : adminCount = 1… »), or
-    # $null when none is.
+    # A line each, or $null when none is.
     $lines = @(foreach ($account in @($Accounts)) {
         $sensitive = Get-SensitiveAccount $account
         if ($sensitive) {
@@ -1681,8 +1583,6 @@ function Get-SensitiveDisableNote($Accounts) {
 }
 
 function Get-SensitiveResetNote($Account) {
-    # What Nouveau mot de passe… says of a sensitive account, or $null: krbtgt's reset invalidates the Kerberos tickets of
-    # the whole domain, and Microsoft's procedure does it twice.
     $sensitive = Get-SensitiveAccount $Account
     if ($sensitive) {
         switch ($sensitive.Kind) {
@@ -1693,13 +1593,11 @@ function Get-SensitiveResetNote($Account) {
     }
 }
 
-# The SID of the account running Repère, read the first time Test-OwnAccount needs it. Set here so strict mode can read
-# it before then.
+# Read the first time Test-OwnAccount needs it. Set here so strict mode can read it before then.
 $script:SelfSid = $null
 
 function Test-OwnAccount($Account) {
-    # Whether $Account (a row or a member: SID, Login, Domain) is the account running Repère: by its SID when it has one,
-    # and by its name in its domain as the pages do (Test-SelfAccount), which is all a member listed has.
+    # By its SID when it has one, else by its name in its domain, which is all a member listed has.
     $value = { param($name) $property = $Account.PSObject.Properties[$name]; if ($property) { [string]$property.Value } }
     $sid = & $value 'SID'
     if ($sid) {
@@ -1709,36 +1607,53 @@ function Test-OwnAccount($Account) {
     Test-SelfAccount (& $value 'Login') (& $value 'Domain')
 }
 
-function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged) {
-    # What a removal from groups says besides what the groups give: that it takes the technician's own account out
-    # ($OwnLogin), and, of those groups, which are privileged ones (Test-PrivilegedGroup): they may no longer have the
-    # rights to put it back. Nothing for another account: the groups are marked in the list. $null when there is nothing
-    # to say.
+function Get-GroupRemovalNote([string]$OwnLogin, [string[]]$Privileged, [string[]]$Unread) {
+    # Only for the technician's own account ($OwnLogin): they may no longer have the rights to put it back. $null when
+    # there's nothing to say. $Unread: the groups that couldn't be checked.
     $Privileged = @($Privileged | Where-Object { $_ })
+    $Unread = @($Unread | Where-Object { $_ })
     $lines = @(
         if ($OwnLogin) {
             (Tr 'Vous retirez votre propre compte ({0}).') -f $OwnLogin
             if ($Privileged.Count -eq 1) { (Tr 'Groupe privilégié : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f $Privileged[0] }
             elseif ($Privileged.Count) { (Tr 'Groupes privilégiés : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.') -f ($Privileged -join ', ') }
+            if ($Unread.Count) { (Tr "Repère n'a pas pu vérifier si c'est un groupe privilégié : {0}.") -f ($Unread -join ', ') }
         }
     )
     if ($lines.Count) { $lines -join "`n" }
 }
 
 function Get-PrivilegedGroupName([string[]]$GroupDNs) {
-    # Those of $GroupDNs that are privileged groups (Test-PrivilegedGroup), by name: each read in its domain for its
-    # adminCount and SID. One that can't be read is left out: the removal is said as it is, AD says what it refuses.
-    @(foreach ($dn in @($GroupDNs)) {
-        $group = try { Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop } catch { $null }
-        if ($group -and (Test-PrivilegedGroup $group)) { [string]$group.Name }
+    # On a search runspace. Names: the privileged ones; Unread: the DNs of those that couldn't be read; Problem: why.
+    $unread = [System.Collections.Generic.List[string]]::new()
+    $problem = $null
+    $names = @(foreach ($dn in @($GroupDNs)) {
+        try {
+            $group = Get-ADGroup -Server (Get-DomainOfDN $dn) -Identity $dn -Properties adminCount -ErrorAction Stop
+            if (Test-PrivilegedGroup $group) { [string]$group.Name }
+        }
+        catch {
+            $unread.Add($dn)
+            $problem = $_.Exception.Message
+        }
     })
+    @{ Names = $names; Unread = @($unread); Problem = $problem }
+}
+
+function Start-PrivilegedGroupRead([string[]]$GroupDNs, [string]$Target, $Owner, [hashtable]$Context, [scriptblock]$OnDone) {
+    # Then & $OnDone $Context $read, as Get-PrivilegedGroupName returns it: with every group in Unread when the read
+    # failed or ran out of time. $Target: what's asked, the same one being ignored meanwhile.
+    Start-WindowRead -Kind 'PrivilegedGroup' -Target $Target -Owner $Owner -Command 'Get-PrivilegedGroupName' -Arguments @(, $GroupDNs) `
+        -Functions 'Get-DomainOfDN', 'Test-PrivilegedGroup', 'Test-AdminGroupSid', 'Get-AdminGroupName' -Timeout (Get-ReadTimeout $GroupDNs.Count) `
+        -Context @{ GroupDNs = $GroupDNs; Context = $Context; OnDone = $OnDone } -OnDone {
+        param($wrap, $read, $problem)
+        if ($problem -or -not $read) { $read = @{ Names = @(); Unread = $wrap.GroupDNs; Problem = $(if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }) } }
+        & $wrap.OnDone $wrap.Context $read
+    }
 }
 
 function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
-    # The group picker of Ajouter à un groupe… (a user's Propriétés, and the pages' selection, SelectionGroups.ps1): a
-    # search box and the groups found as the typing pauses (Find-UserGroupChoice), several ticked at once (its
-    # group_results' SelectedItems). The groups of $Domain, then of the other domains those that can take its accounts
-    # (Get-UserGroupChoice); those in $Already left out.
+    # Several groups can be ticked at once (its group_results' SelectedItems); those in $Already are left out.
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Border Style="{StaticResource Field}" Height="34">
@@ -1768,7 +1683,6 @@ function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
                 <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource R.FontWeightStrong}"/>
                 <TextBlock Text="{Binding Details}" FontSize="12" Opacity="0.75" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <!-- A privileged group (Get-UserGroupChoice): a red badge, as the Utilisateurs page marks a disabled account. -->
               <Border Grid.Column="2" VerticalAlignment="Center" Margin="8,0,0,0" CornerRadius="9" Padding="8,1" BorderThickness="1"
                       Background="{DynamicResource R.DangerBg}" BorderBrush="{DynamicResource R.DangerBorder}" TextElement.Foreground="{DynamicResource R.DangerText}"
                       ToolTip="Groupe privilégié de l'AD : ses membres peuvent avoir des droits sur tout le domaine.">
@@ -1810,14 +1724,14 @@ function New-GroupPickerContent([string]$Domain, [string[]]$Already) {
         if ($e.Key -eq [System.Windows.Input.Key]::Enter) { $e.Handled = $true; Find-UserGroupChoice $args[0].Parent.Parent.Parent }
     })
     $content.Add_Loaded({ param($panel) $null = $panel.FindName('group_query').Focus() })
+    Register-PickerClose $content
     $content
 }
 
 function Find-UserGroupChoice($Content) {
-    # The groups whose name contains the text (50 at most), in the user's domain, and in the others when it has none or
-    # Chercher aussi dans les autres domaines is ticked, searched in the background; a result for a text or a box since
-    # changed is left. The note under the list says what it doesn't: that the user's domain had none, or a domain not
-    # searched.
+    # In the user's domain, and in the others when it has none or their box is ticked. A result for a text or a box
+    # since changed is left, and its read stopped.
+    Stop-BackgroundRead $Content
     $text = "$($Content.FindName('group_query').Text)".Trim()
     $others = [bool]$Content.FindName('group_other_domains').IsChecked
     $list = $Content.FindName('group_results')
@@ -1830,9 +1744,10 @@ function Find-UserGroupChoice($Content) {
         return
     }
     if (-not $list.Items.Count) { $hint.Text = Tr 'Recherche…'; $hint.Visibility = 'Visible' }
-    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Test-PrivilegedGroup' `
-        -Variables (Get-DetailReadVariable) -Context @{ Content = $Content; Text = $text; Others = $others } -OnDone {
+    Start-BackgroundRead -Command 'Get-UserGroupChoice' -Arguments @($Content.Tag.Domain, $text, $Content.Tag.Already, $others) -Functions 'Get-LdapText', 'Get-ADFilterText', 'Test-AdminGroupSid', 'Get-AdminGroupName', 'Test-PrivilegedGroup' `
+        -Variables (Get-DetailReadVariable) -Context @{ State = $Content; Content = $Content; Text = $text; Others = $others } -OnDone {
         param($context, $found, $problem)
+        if ($context['ReadStopped']) { return }
         $content = $context.Content
         if ("$($content.FindName('group_query').Text)".Trim() -ne $context.Text -or [bool]$content.FindName('group_other_domains').IsChecked -ne $context.Others) { return }
         $list = $content.FindName('group_results')
@@ -1855,21 +1770,13 @@ function Find-UserGroupChoice($Content) {
 }
 
 function Get-UserGroupChoice([string]$Domain, [string]$Text, [string[]]$Already, [bool]$OtherDomains) {
-    # The groups of $Domain whose name contains $Text, those in $Already left out: as Items, for the list. It runs at each
-    # pause in the typing: AD is asked for no more than can be shown (50, and the user's groups, left out after).
-    # With $OtherDomains, or when $Domain has none, the other domains' after them, their domain in their details: only
-    # those AD lets take an account of another domain (domain local and universal: a global group refuses it), and not
-    # the groups Windows creates (isCriticalSystemObject: Administrateurs, Administrateurs de l'entreprise…), which
-    # would give the user rights over that domain. OthersOnly: $Domain had none. Unsearched: each other domain that
-    # couldn't be searched, and why.
-    # $Domain's own are all offered, Admins du domaine and Opérateurs de sauvegarde with the rest, since an admin may need
-    # them; Privileged marks those, for the list's mark and Ajouter's red confirmation (Confirm-PrivilegedGroup, #233):
-    # the groups AD protects (adminCount, which SDProp sets on Admins du domaine, the Opérateurs groups and the like), and
-    # the administration groups by their RID (Test-AdminGroupSid), and DnsAdmins, by its name: AD doesn't protect it and
-    # its RID is any, but its members can run code on the DCs. Not every group Windows creates (isCriticalSystemObject):
-    # Utilisateurs du Bureau à distance or Invités du domaine are routine, and a red confirmation for them would teach to
-    # click through it. AD doesn't clear adminCount once a group is no longer protected: marked all the same, never
-    # refused. Nesting isn't followed here: a group nested in a protected one is marked by the adminCount SDProp gives it.
+    # The groups of $Domain whose name contains $Text, but those in $Already, 50 at most. With $OtherDomains, or when
+    # $Domain has none, the other domains' after them: only those AD lets take an account of another domain (a global
+    # group refuses it), and not the groups Windows creates (isCriticalSystemObject: Administrateurs, Administrateurs de
+    # l'entreprise…), which would give the user rights over that domain. $Domain's own are all offered, since an admin
+    # may need them; Privileged marks those Ajouter asks twice for (#233), not every group Windows creates: Utilisateurs
+    # du Bureau à distance or Invités du domaine are routine, and a red confirmation for them would teach to click
+    # through it. AD doesn't clear adminCount once a group is no longer protected: marked all the same, never refused.
     $size = 50 + @($Already).Count
     $read = 'Description', 'adminCount'
     $item = {
@@ -1903,10 +1810,8 @@ function Get-UserGroupChoice([string]$Domain, [string]$Text, [string[]]$Already,
 }
 
 function Get-UserAsMember($Row, [string]$Group, [hashtable]$Account) {
-    # The server and the member Add-ADGroupMember and Remove-ADGroupMember take to put the user in or out of $Group: its
-    # domain's DC, and the user's DN; a group of another domain's DC can't find the user by DN, so it's given the user as
-    # read in its own domain (once, kept in $Account). For a group of the user's own domain, the domain's name:
-    # Invoke-UserChange then picks its DC (Get-UserServer).
+    # The server and the member Add-ADGroupMember and Remove-ADGroupMember take. Another domain's DC can't find the user
+    # by DN: it's given the user as read in its own domain (once, kept in $Account).
     $server = Get-DomainOfDN $Group
     if (-not $server -or $server -eq $Row.Domain) { return $Row.Domain, $Row.DistinguishedName }
     if (-not $Account['User']) { $Account.User = Get-ADUser -Server $Row.Domain -Identity $Row.DistinguishedName -ErrorAction Stop }
@@ -1920,33 +1825,38 @@ function Join-FrenchList([string[]]$Items) {
 }
 
 function Remove-UserGroup($State) {
-    # Retirer…: the user out of the direct groups ticked, after one confirmation that names them.
     $row = $State.Row
     $groups = @($State.Picks | Where-Object IsChecked | ForEach-Object Tag)
     if (-not $groups.Count) { return }
-    $names = @($groups | ForEach-Object Name)
-    $heading, $message = if ($groups.Count -eq 1) {
+    if (-not (Test-OwnAccount $row)) { Show-UserGroupRemoval $State $groups $null; return }
+    # Only one's own account: the confirmation says what can't be undone.
+    $dns = @($groups | ForEach-Object { [string]$_.DistinguishedName })
+    Start-PrivilegedGroupRead $dns "$($row.DistinguishedName);$(Get-WindowReadTarget $groups)" $State.Window @{ Detail = $State; Groups = $groups } {
+        param($context, $read)
+        if ($context.Detail['Closed']) { return }
+        Show-UserGroupRemoval $context.Detail $context.Groups (Get-GroupRemovalNote $context.Detail.Row.Login $read.Names @($read.Unread | ForEach-Object { Get-DnName $_ }))
+    }
+}
+
+function Show-UserGroupRemoval($State, $Groups, [string]$Note) {
+    $row = $State.Row
+    $names = @($Groups | ForEach-Object Name)
+    $heading, $message = if ($Groups.Count -eq 1) {
         ((Tr 'Retirer {0} de {1} ?') -f $row.Name, $names[0]), (Tr 'Il perd les accès donnés par ce groupe à sa prochaine ouverture de session.')
     }
     else {
-        ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
+        ((Tr 'Retirer {0} de {1} groupes ?') -f $row.Name, $Groups.Count), (Tr 'Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.')
     }
-    # The technician's own account: said, with the privileged groups among those ticked (Get-GroupRemovalNote).
-    if (Test-OwnAccount $row) {
-        $own = Get-GroupRemovalNote $row.Login (Get-PrivilegedGroupName @($groups | ForEach-Object { $_.DistinguishedName }))
-        $message += "`n`n" + $own
-    }
-    Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
+    if ($Note) { $message += "`n`n" + $Note }
+    Show-Dialog -Title (Tr 'Retirer du groupe') -Heading $heading -Names $(if ($Groups.Count -gt 1) { $names }) -Icon 'users' -Tone 'danger' -Owner $State.Window `
         -Message $message -OkText (Tr 'Retirer') -CancelIsDefault `
-        -State @{ Detail = $State; Groups = $groups } -OnOk {
+        -State @{ Detail = $State; Groups = $Groups } -OnOk {
         param($dialog)
-        # In the background (Start-UserGroupWrite), then the window read again.
         Start-UserGroupWrite $dialog.Detail $dialog.Groups $false
     }
 }
 
 function Get-UserDetailText($State) {
-    # Copier: every card as text, the groups with how the user belongs to them.
     $sections = Get-UserDetailSection $State.Detail
     $lines = @("$($State.Row.Name) ($($State.Row.Login), $($State.Row.Domain))", '')
     foreach ($title in $sections.Keys) {
@@ -1963,32 +1873,27 @@ function Get-UserDetailText($State) {
 }
 
 function Show-UserDetail($Row, $Owner, $Icon) {
-    # The window opens at once, « Lecture… »; the user is read in the background. It acts on its own copy of the row:
-    # a search may replace the page's rows while it's open (Sync-UserPageRow updates the page's).
+    # It acts on its own copy of the row: a search may replace the page's rows while it's open.
     Show-DetailWindow @{ Row = $Row.PSObject.Copy(); Detail = $null; Picks = $null; Update = 'Update-UserDetail'; Read = 'Get-UserDetailRead'; CopyText = 'Get-UserDetailText'; Computers = $true } `
         'user_detail' ((Tr 'Propriétés de {0}') -f $Row.Name) $Owner $Icon
 }
 
 function Get-UserDetailRead($State) {
-    # What Start-DetailRead runs for a user, and the functions it needs.
-    # What the cache knows of the domain, and since when (Update-DomainCache keeps what changed after).
+    # What the cache knows of the domain, and since when: Update-DomainCache keeps what changed after.
     @{ Command = 'Read-UserDetail'; Arguments = @($State.Row, $script:DomainCache[$State.Row.Domain], [datetime]::UtcNow)
        Functions = 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-PdcFallback', 'Get-DomainFallback', 'Test-ServerDown', 'Get-DomainDown', 'Set-DomainDown' }
 }
 
-# Per domain, read once a session: its PDC and password policy (they hardly change). While the PDC is kept as down
-# (PdcDown, when it failed or the DC in its place was last found, in UTC; PdcProblem, why), Fallback: the DC used in its
-# place. An entry is replaced, never changed: a read under way in a runspace holds it.
+# Per domain, read once a session: its PDC and password policy, which hardly change. PdcDown: when the PDC failed, or
+# the DC in its place was last found (UTC); Fallback: the DC used in its place. An entry is replaced, never changed: a
+# read under way in a runspace holds it.
 $script:DomainCache = @{}
 
 function Get-UserServer([string]$Domain) {
-    # The DC a user's changes go to, the one Propriétés reads from next (Read-UserDetail, from the same entry): its
-    # domain's PDC. Sent to any DC, a change would reach the PDC only later (an unlock, userAccountControl and pwdLastSet
-    # aren't replicated at once), and the window, read again at once, would show the account as before. Looked up once
-    # a session, on the thread the change itself is made on: a user's changes run on a search runspace (Start-ADWrite),
-    # which gives what it looked up back to the window's (Merge-DomainCache). While the PDC is kept as down, the DC
-    # used in its place (Get-PdcFallback); the domain itself (any DC) when the PDC can't be looked up, and that is kept
-    # for as long, each lookup a wait.
+    # The DC a user's changes go to and Propriétés reads from next: the domain's PDC. Sent to any DC, a change would
+    # reach the PDC only later (an unlock, userAccountControl and pwdLastSet aren't replicated at once), and the window,
+    # read again at once, would show the account as before. While the PDC is kept as down, the DC used in its place; the
+    # domain itself when the PDC can't be looked up, kept for as long, each lookup being a wait.
     $known = $script:DomainCache[$Domain]
     $fallback = Get-PdcFallback $known
     if ($fallback) { return $fallback }
@@ -2004,8 +1909,7 @@ function Get-UserServer([string]$Domain) {
 }
 
 function Get-KnownUserServer([string]$Domain) {
-    # What Get-UserServer gives when it needn't ask AD (the PDC known, or the DC used in its place); $null when it would
-    # have to look the PDC up, a wait the window's thread leaves to a search runspace (Start-UserServerRead).
+    # $null when the PDC would have to be looked up: a wait the window's thread leaves to a search runspace.
     $known = $script:DomainCache[$Domain]
     $fallback = Get-PdcFallback $known
     if ($fallback) { return $fallback }
@@ -2014,8 +1918,8 @@ function Get-KnownUserServer([string]$Domain) {
 }
 
 function Invoke-OnUserServer([string]$Domain, [int]$At, [string]$Command, [object[]]$Arguments) {
-    # On a search runspace: & $Command @Arguments, its argument $At the DC Get-UserServer gives for $Domain, looked up
-    # here from the window's copy of $DomainCache. Result, and Cache for the window's (Merge-DomainCache).
+    # On a search runspace: $Arguments[$At] is the DC Get-UserServer gives. Cache: for the window's $DomainCache
+    # (Merge-DomainCache).
     $Arguments = @($Arguments)
     $Arguments[$At] = Get-UserServer $Domain
     $result = & $Command @Arguments
@@ -2023,10 +1927,9 @@ function Invoke-OnUserServer([string]$Domain, [int]$At, [string]$Command, [objec
 }
 
 function Start-UserServerRead {
-    # Start-BackgroundRead for a read that goes where $Domain's changes go (Get-UserServer), given as its argument $At:
-    # chosen on the window's thread when it's known, or else looked up on the read's runspace (Invoke-OnUserServer), so
-    # the first read of a session doesn't freeze the window while AD names the PDC. $OnDone gets the read's own result
-    # either way, and Stop-BackgroundRead finds the read by its Context's State as before.
+    # Start-BackgroundRead for a read that goes where $Domain's changes go, the DC given as its argument $At: looked up
+    # on the read's runspace when it isn't known, so the first read of a session doesn't freeze the window while AD
+    # names the PDC.
     param(
         [Parameter(Mandatory)] [string]$Command,
         [object[]]$Arguments = @(),
@@ -2056,8 +1959,7 @@ function Start-UserServerRead {
 }
 
 function Update-DomainCache([string]$Domain, $Detail) {
-    # What a Propriétés read found of the domain's PDC, kept for the next reads and the changes (Get-UserServer). What
-    # a change found meanwhile (a PDC down, a DC found again in its place, after the read's start) is newer: kept.
+    # What a change found meanwhile (a PDC down, a DC found again in its place) is newer: kept.
     if (-not $Detail.Pdc) { return }
     $known = $script:DomainCache[$Domain]
     $down = if ($known -and $known.PdcDown -and $known.PdcDown -gt $Detail.Started) { $known }
@@ -2066,24 +1968,21 @@ function Update-DomainCache([string]$Domain, $Detail) {
 }
 
 function Get-PdcFallback($Known) {
-    # While the domain's PDC is kept as down ($Known, its $DomainCache entry; for 5 minutes from when it failed), the
-    # server used in its place; nothing when the PDC is to be tried.
+    # Kept as down for 5 minutes from when it failed; nothing when the PDC is to be tried.
     if ($Known -and $Known.PdcDown -and ([datetime]::UtcNow - $Known.PdcDown) -lt [timespan]::FromMinutes(5)) { $Known.Fallback }
 }
 
 function Get-DomainFallback([string]$Domain, [string]$Pdc) {
-    # One writable DC of $Domain that answers, found by the DC locator, for the reads and the changes while its PDC
-    # ($Pdc) doesn't: with the domain's name, a change and the read after it could each go to a different DC. The
-    # domain's name when none is found, or only the PDC.
+    # One writable DC, found by the DC locator: with the domain's name, a change and the read after it could each go to
+    # a different DC. The domain's name when none is found, or only the PDC.
     $found = try { [string]@((Get-ADDomainController -Discover -DomainName $Domain -Service ADWS -Writable -ForceDiscover -ErrorAction Stop).HostName)[0] } catch { $null }
     if ($found -and $found -ne $Pdc) { $found } else { $Domain }
 }
 
 function Set-PdcDown([string]$Domain, [string]$Failed, [string]$Problem, [string]$Found) {
-    # $Failed didn't answer: the domain's PDC, then kept as down for a while (Get-PdcFallback), or the DC used in its
-    # place, then found again. Returns the DC to use instead (Get-DomainFallback, or $Found when a search runspace found
-    # it already and made its change there: Register-ServerDown); nothing when $Failed is neither (the domain's own
-    # name: no other to try) or is found again.
+    # $Failed didn't answer: the PDC, then kept as down for a while, or the DC used in its place, then found again.
+    # Returns the DC to use instead ($Found when a search runspace has already made its change there); nothing when
+    # there's no other to try.
     $known = $script:DomainCache[$Domain]
     if (-not $known -or -not $known.Pdc -or $Failed -eq $Domain -or ($Failed -ne $known.Pdc -and $Failed -ne $known.Fallback)) { return }
     # Why the PDC isn't used, for the lockout card: kept when it's the DC in its place that failed.
@@ -2095,9 +1994,8 @@ function Set-PdcDown([string]$Domain, [string]$Failed, [string]$Problem, [string
 }
 
 function Register-ServerDown([string]$Domain, $Down) {
-    # On the window's thread, what a read or change on a search runspace found (#256): $Down.Server not answering, and
-    # the DC it used in its place ($Down.Fallback), kept for the next reads and changes (Set-PdcDown), so they go where
-    # that change went. Left when a change has since chosen another DC: it's the newer.
+    # What a read or change on a search runspace found (#256), kept so the next ones go where it went. Left when a
+    # change has since chosen another DC: it's the newer.
     if (-not $Down) { return }
     $current = Get-PdcFallback $script:DomainCache[$Domain]
     if ($current -and $current -ne $Down.Server) { return }
@@ -2105,11 +2003,8 @@ function Register-ServerDown([string]$Domain, $Down) {
 }
 
 function Invoke-UserChange([string]$Domain, [scriptblock]$Change, [string]$Server) {
-    # & $Change <server>, for a change to a user of $Domain, on the DC its Propriétés read next (Get-UserServer): the
-    # PDC, or while it's kept as down, the DC used in its place. A DC that doesn't answer (Set-PdcDown): the PDC kept as
-    # down, or the DC in its place found again, and the change made once more on the one found, so a DC down doesn't
-    # stop the changes and the next ones don't wait for it. $Server: only another domain's DC (a group's, from
-    # Get-UserAsMember), used as is, nothing to fall back on; $Domain itself counts as none. Any other error is thrown.
+    # & $Change <server> on the DC its Propriétés read next. When that DC doesn't answer, the change is made once more
+    # on the one found in its place. $Server: only another domain's DC (a group's), used as is, nothing to fall back on.
     # Returns the server that took it.
     if ($Server -and $Server -ne $Domain) { $null = & $Change $Server; return $Server }
     $Server = Get-UserServer $Domain
@@ -2125,33 +2020,28 @@ function Invoke-UserChange([string]$Domain, [scriptblock]$Change, [string]$Serve
 }
 
 function Test-ServerDown($ErrorRecord) {
-    # Whether an AD command failed because its DC didn't answer, not for what it was asked (access, policy…): the AD
-    # module's exception in any language, the fake AD's message; either may be wrapped in another exception.
+    # The AD module's exception in any language, the fake AD's message; either may be wrapped in another exception.
     for ($exception = $ErrorRecord.Exception; $exception; $exception = $exception.InnerException) {
         if ($exception.GetType().Name -eq 'ADServerDownException' -or $exception.Message -match '^Unable to contact the server') { return $true }
     }
     $false
 }
 
-# Changes to users (and BitLocker keys) run in the background (Start-ADWrite), as the computers' do
-# (Start-ComputerWrite): a slow DC, or the PDC looked up for the first time, doesn't freeze the window. On a search
-# runspace, Invoke-UserChange picks the DC and falls back as it does on the window's thread, from a copy of
-# $DomainCache. What it learns there (a PDC found, or found down) comes back to the window's (Merge-DomainCache). The
-# changes under way, by what they change (« Unlock|<domain>|<DN> »): the same change asked for again meanwhile is
-# ignored, as a second click on Déverrouiller would only unlock the account twice.
+# Changes run in the background: a slow DC, or the PDC looked up for the first time, doesn't freeze the window. What the
+# runspace learns of the DCs comes back to the window's $DomainCache (Merge-DomainCache). The changes under way, by what
+# they change (« Unlock|<domain>|<DN> »): the same one asked for again meanwhile is ignored.
 $script:ADWrites = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-# What a change on a search runspace has done so far (Add-WriteProgress). When the DC stops answering, the window's
-# thread can then tell what was done from what may have been. Set only there.
+# What a change on a search runspace has done so far: when the DC stops answering, the window's thread can tell what was
+# done from what may have been. Set only there.
 $script:WriteProgress = $null
 # The seconds a change gets for its first object, and for each object after it (Get-WriteTimeout).
 $script:WriteTimeoutFirst = 45
 $script:WriteTimeoutEach = 5
 
 function Get-WriteTimeout([int]$Count = 1) {
-    # How long a change to $Count objects may wait for its DCs, in seconds. The first object gets 45: a PDC that's down
-    # takes about 21 seconds to give up on (TCP's retries), then the DC found in its place (Invoke-UserChange) is asked
-    # and makes the change. More than a read's 30, since a change cut short is a change Repère can't say was made. Each
-    # other object gets 5 seconds more: it goes where the first went, a DC that answers, in well under a second.
+    # In seconds. The first object gets 45: a PDC that's down takes about 21 seconds to give up on (TCP's retries), then
+    # the DC found in its place makes the change. More than a read's 30, since a change cut short is a change Repère
+    # can't say was made. Each other object goes where the first went, a DC that answers.
     $script:WriteTimeoutFirst + $script:WriteTimeoutEach * [Math]::Max(0, $Count - 1)
 }
 
@@ -2161,28 +2051,24 @@ function Get-WriteUnsureText([int]$Seconds) {
 }
 
 function Add-WriteProgress($Key, $Value) {
-    # On a search runspace: a step of a change done (its Key, a row's index or the step's name) and how it went
-    # (Get-WriteAnswer reads it back).
+    # On a search runspace. $Key: a row's index or the step's name.
     if ($null -ne $script:WriteProgress) { $script:WriteProgress[$Key] = $Value }
 }
 
 function Get-ADWriteFunction {
-    # What a change needs on its search runspace besides its own command: Invoke-UserChange and what it calls.
     'Invoke-UserChange', 'Get-UserServer', 'Get-PdcFallback', 'Set-PdcDown', 'Get-DomainFallback', 'Test-ServerDown', 'Add-WriteProgress'
 }
 
 function Invoke-ADWrite([string]$Command, [object[]]$Arguments) {
-    # On a search runspace: the change (& $Command @Arguments) as Result, and Cache, the runspace's $DomainCache once
-    # it's done, for the window's thread (Merge-DomainCache).
+    # On a search runspace. Cache: its $DomainCache once it's done (Merge-DomainCache).
     $result = & $Command @Arguments
     @{ Result = $result; Cache = $script:DomainCache }
 }
 
 function Merge-DomainCache($Sent, $Learnt) {
-    # On the window's thread: what a change on a search runspace learnt of the domains' DCs ($Learnt, its
-    # $DomainCache; $Sent, the copy it was given). Each entry it replaced is kept, unless the window's was meanwhile
-    # replaced by a PDC found down later. An entry is replaced, never changed: one the runspace didn't replace is the
-    # very one it was sent. The password policy a Propriétés read added meanwhile is kept with it.
+    # On the window's thread. $Sent: the copy the runspace was given; $Learnt: its $DomainCache. Each entry it replaced
+    # is kept, unless the window's was meanwhile replaced by a PDC found down later. The password policy a Propriétés
+    # read added meanwhile is kept with it.
     if (-not $Learnt) { return }
     foreach ($domain in @($Learnt.Keys)) {
         $new = $Learnt[$domain]
@@ -2200,19 +2086,14 @@ function Merge-DomainCache($Sent, $Learnt) {
 }
 
 function Test-ADWriteBusy([string[]]$Keys) {
-    # Whether a change to one of $Keys is under way (Start-ADWrite).
     [bool]@($Keys | Where-Object { $script:ADWrites.Contains($_) }).Count
 }
 
 function Start-ADWrite {
-    # A change in the background: Invoke-ADWrite, & $Command @Arguments on a search runspace with $Functions defined
-    # there. $Window, the window it was asked from (the main one by default), stays usable, its pointer saying
-    # something runs. $Keys: what it changes (« Unlock|<domain>|<DN> »); while it runs, a change to one of them is
-    # ignored ($false). $Count: how many objects, for its time limit (Get-WriteTimeout). Then, on the window's thread,
-    # & $OnDone $Context $Outcome. Result: what $Command returned. Problem: why it couldn't run, or the time limit.
-    # TimedOut: the DC didn't answer in time; then Result is $null, what's in Progress (Add-WriteProgress) was done, and
-    # the rest may have been (Get-WriteAnswer). Timeout: its time limit, in seconds. $Variables: more of the runspace's
-    # script-scope variables, as Start-BackgroundRead's.
+    # & $Command @Arguments on a search runspace. $Keys: what it changes; while it runs, a change to one of them is
+    # ignored ($false). $Count: how many objects, for its time limit. Then, on the window's thread, & $OnDone $Context
+    # $Outcome: Result, what $Command returned; Problem, why it couldn't run, or the time limit; TimedOut, the DC didn't
+    # answer in time: what's in Progress was done, and the rest may have been (Get-WriteAnswer); Timeout, in seconds.
     param(
         [Parameter(Mandatory)] [string[]]$Keys,
         [Parameter(Mandatory)] [string]$Command,
@@ -2249,8 +2130,6 @@ function Start-ADWrite {
 }
 
 function Complete-ADWrite($Write, $Read, [string]$Problem, [bool]$TimedOut) {
-    # Start-ADWrite's change ended, or ran out of time: its keys free again, what it learnt of the DCs kept, then its
-    # OnDone.
     foreach ($key in $Write.Keys) { $null = $script:ADWrites.Remove($key) }
     Exit-BusyWindow $Write.Window
     if ($Read) { Merge-DomainCache $Write.Sent $Read.Cache }
@@ -2259,9 +2138,29 @@ function Complete-ADWrite($Write, $Read, [string]$Problem, [bool]$TimedOut) {
     & $Write.OnDone $Write.Context $outcome
 }
 
+$script:ExitAsked = $false
+
+function Confirm-RepereExit {
+    # $true when Repère may close: no change in AD is under way, or the technician quits all the same. While it asks,
+    # another close (the taskbar's still gets through) is refused.
+    if ($script:ExitAsked) { return $false }
+    if (-not $script:ADWrites.Count) { return $true }
+    $script:ExitAsked = $true
+    $answer = @{ Leave = $false }
+    try {
+        # A dialog doesn't show over a reduced window.
+        if ($script:win.WindowState -eq 'Minimized') { $script:win.WindowState = if ($script:windowMaximized) { 'Maximized' } else { 'Normal' } }
+        $null = Show-Dialog -Title (Tr 'Quitter') -Heading (Tr 'Quitter Repère maintenant ?') -Icon 'warning' -Tone 'warn' `
+            -Message (Tr 'Des modifications sont encore en cours dans l''AD. Si vous quittez, elles peuvent s''arrêter en route, sans compte rendu.') `
+            -OkText (Tr 'Quitter quand même') -CancelIsDefault -Owner $script:win -State $answer -OnOk { param($state) $state.Leave = $true }
+    }
+    finally { $script:ExitAsked = $false }
+    $answer.Leave
+}
+
 function Get-WriteAnswer($Outcome, $Key) {
-    # What a change's outcome says of one of its steps ($Key, as Add-WriteProgress has it): Problem, why it wasn't done
-    # ($null when it was); Unsure, $true when the DC stopped answering before it said; Value, what the step gave.
+    # Problem: why the step wasn't done, $null when it was. Unsure: the DC stopped answering before it said. Value: what
+    # the step gave.
     if ($Outcome.Progress.ContainsKey($Key)) {
         $value = $Outcome.Progress[$Key]
         return @{ Problem = $value.Problem; Unsure = $false; Value = $value }
@@ -2272,32 +2171,34 @@ function Get-WriteAnswer($Outcome, $Key) {
 }
 
 function Get-WriteLine([string]$Name, $Answer, [int]$Timeout) {
-    # A report's line for one object (Show-ActionReport): « ✔ jdupont », « ✖ jdupont : why », or « ⚠ jdupont : … »
-    # when the change may have been made.
+    # « ✔ jdupont », « ✖ jdupont : why », or « ⚠ jdupont : … » when the change may have been made.
     if ($Answer.Unsure) { return (Tr '⚠ {0} : {1}') -f $Name, (Get-WriteUnsureText $Timeout) }
     if ($Answer.Problem) { return (Tr '✖ {0} : {1}') -f $Name, $Answer.Problem }
     "✔ $Name"
 }
 
+function Get-WriteBusyLine([string]$Name) {
+    # An object left out of a change, as another is changing the same thing.
+    (Tr '✖ {0} : {1}') -f $Name, (Tr "une modification est déjà en cours, celle-ci n'est pas faite")
+}
+
 function Get-UserWriteKey([string]$Action, $Row) {
-    # What a change to a user changes, for Start-ADWrite's keys: Activer and Désactiver the same thing, as do the
-    # expiration's two choices, so one can't run while the other does.
+    # Activer and Désactiver change the same thing, as do the expiration's two choices: one can't run while the other
+    # does.
     $what = switch ($Action) { { $_ -in 'Enable', 'Disable' } { 'Enabled' } { $_ -in 'Expiry', 'NoExpiry' } { 'Expiry' } default { $Action } }
     "$what|$($Row.Domain)|$($Row.DistinguishedName)"
 }
 
 function ConvertTo-WriteUser($Rows) {
-    # What a change on a search runspace needs of each user: a copy of its login, domain and DN, rather than the page's
-    # row, which the window's thread goes on changing.
+    # A copy: the window's thread goes on changing the page's row.
     foreach ($row in @($Rows)) {
         [pscustomobject]@{ Login = [string]$row.Login; Domain = [string]$row.Domain; DistinguishedName = [string]$row.DistinguishedName }
     }
 }
 
 function Invoke-UserAccountWrite([string]$Action, $Rows, $Value) {
-    # On a search runspace: $Action for each of $Rows (ConvertTo-WriteUser), in its domain, on the DC its Propriétés
-    # reads from (Invoke-UserChange): Unlock, Enable, Disable, Expiry (the account expires at $Value) or NoExpiry. Each
-    # one's Problem as it goes (Add-WriteProgress, by index), $null when it went well.
+    # On a search runspace, on the DC its Propriétés reads from. Each one's Problem as it goes, by index, $null when it
+    # went well.
     $Rows = @($Rows)
     for ($i = 0; $i -lt $Rows.Count; $i++) {
         $row = $Rows[$i]
@@ -2321,15 +2222,13 @@ function Invoke-UserAccountWrite([string]$Action, $Rows, $Value) {
 }
 
 function Get-DetailOwner($State) {
-    # The window a Propriétés' change says how it went over: its own, or the main one once it has closed.
+    # Its own, or the main one once it has closed.
     if ($State['Closed']) { $null } else { $State.Window }
 }
 
 function Start-UserDetailWrite($State, [string]$Action, [string]$Title, $Value, [string]$Done, [string]$Failed, [switch]$AfterRead) {
-    # A change from a user's Propriétés (Invoke-UserAccountWrite's $Action, with $Value), in the background: the window
-    # usable meanwhile, its pointer saying it runs; asked for again while it runs, it's ignored. Then $Done in its
-    # toast (once the window has read the account again, with -AfterRead), or why not in a dialog over it ($Failed: {0}
-    # the login, {1} why; « ✖ {0} : {1} » by default), and the window reads the account again.
+    # $Action and $Value: Invoke-UserAccountWrite's. $Done: the toast's text, once the window has read the account again
+    # with -AfterRead. $Failed: {0} the login, {1} why.
     $row = $State.Row
     $null = Start-ADWrite -Keys @(Get-UserWriteKey $Action $row) -Command 'Invoke-UserAccountWrite' -Arguments @($Action, @(ConvertTo-WriteUser $row), $Value) `
         -Window $State.Window -Context @{ State = $State; Title = $Title; Done = $Done; Failed = $Failed; AfterRead = [bool]$AfterRead } -OnDone {
@@ -2339,9 +2238,7 @@ function Start-UserDetailWrite($State, [string]$Action, [string]$Title, $Value, 
 }
 
 function Complete-UserDetailWrite($Write, $Answer, [int]$Timeout) {
-    # Start-UserDetailWrite's change done, failed, or perhaps done (its DC didn't answer in time): said, then the
-    # window reads the account again, which shows whether it was. Closed meanwhile: a failure is said over the main
-    # window, a success in no toast.
+    # Closed meanwhile: a failure is said over the main window, a success isn't.
     $state = $Write.State
     $login = $state.Row.Login
     $owner = Get-DetailOwner $state
@@ -2359,7 +2256,6 @@ function Complete-UserDetailWrite($Write, $Answer, [int]$Timeout) {
 }
 
 function Get-DetailReadVariable {
-    # The script's variables the reads use, for their runspace.
     @{
         domainList = $script:domainList; GroupTypes = $script:GroupTypes; GroupScopes = $script:GroupScopes; MemberKinds = $script:MemberKinds
         MemberListMax = $script:MemberListMax; MemberForeignMax = $script:MemberForeignMax; GlobalCatalog = $script:GlobalCatalog
@@ -2368,9 +2264,8 @@ function Get-DetailReadVariable {
 }
 
 function Start-DetailRead($State) {
-    # Reads the window's user or group in the background (what $State.Read, a function's name, says to run), with
-    # « Lecture… » and Actualiser waiting meanwhile; then $State.Update with what was read. One read at a time: one
-    # asked for meanwhile follows it. A first read that fails says why in the window, which stays (Actualiser).
+    # One read at a time: one asked for meanwhile follows it. A first read that fails says why in the window, which
+    # stays (Actualiser).
     if ($State['Reading']) { $State.ReadAgain = $true; return }
     $State.Reading = $true
     $State.ReadAgain = $false
@@ -2378,8 +2273,7 @@ function Start-DetailRead($State) {
     $State.RefreshButton.IsEnabled = $false
     try {
         $read = & $State.Read $State
-        # A read that goes where the object's changes go (Domain, and the argument At that names the DC) has that DC
-        # looked up off the window's thread the first time (Start-UserServerRead).
+        # The DC is looked up off the window's thread the first time.
         if ($read.ContainsKey('At')) { Start-UserServerRead @read -Variables (Get-DetailReadVariable) -Context $State -OnDone ${function:Complete-DetailRead} }
         else { Start-BackgroundRead @read -Variables (Get-DetailReadVariable) -Context $State -OnDone ${function:Complete-DetailRead} }
     }
@@ -2392,7 +2286,6 @@ function Start-DetailRead($State) {
 }
 
 function Complete-DetailRead {
-    # What a window's read gives: its cards, or why not.
     param($state, $detail, $problem)
     # Closed meanwhile: its read was stopped (Stop-BackgroundRead), and there's nothing to show it in.
     if ($state['Closed']) { return }
@@ -2414,14 +2307,12 @@ function Complete-DetailRead {
 }
 
 function Set-DetailReading($State, [bool]$On) {
-    # « Lecture… » in the header, and the window's status for UI Automation (the UI tests wait for it to clear: a
-    # value, in French whatever the language).
+    # The UI tests wait for the status to clear: a value, in French whatever the language.
     $State.ReadingLabel.Visibility = if ($On) { 'Visible' } else { 'Collapsed' }
     [System.Windows.Automation.AutomationProperties]::SetItemStatus($State.Window, $(if ($On) { 'Lecture' } else { '' }))
 }
 
 function New-DetailMessage([string]$Text) {
-    # A line in place of the cards: before they're read, or why they couldn't be (in French, ConvertTo-FrenchError).
     $block = [System.Windows.Controls.TextBlock]::new()
     $block.Text = ConvertTo-FrenchError $Text
     $block.TextWrapping = 'Wrap'
@@ -2430,10 +2321,8 @@ function New-DetailMessage([string]$Text) {
     $block
 }
 
-# The Propriétés windows open, users' and groups', by object ($Prefix|domain|DN), in the order they opened; and how
-# many can be open at once. Measured with the fake AD: a group's listing 200 members (the most one lists) takes some
-# 30 MB, a user's a few, so ten stay around 300 MB at worst.
-# By key whatever its case, as AD and Sync-UserPageRow compare names.
+# By object ($Prefix|domain|DN), whatever its case, in the order they opened. Measured with the fake AD: a group's
+# window listing 200 members takes some 30 MB, so ten stay around 300 MB at worst.
 $script:DetailWindows = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
 $script:DetailWindowMax = 10
 
@@ -2442,7 +2331,7 @@ function Get-DetailWindowKey([string]$Prefix, $Row) {
 }
 
 function Show-OpenDetailWindow([string]$Key) {
-    # The Propriétés window of $Key, when one is open: brought to the front ($true).
+    # $true when one is open, brought to the front.
     $open = $script:DetailWindows[$Key]
     if (-not $open) { return $false }
     if ($open.WindowState -eq 'Minimized') { $open.WindowState = 'Normal' }
@@ -2451,7 +2340,6 @@ function Show-OpenDetailWindow([string]$Key) {
 }
 
 function Test-DetailWindowRoom([string]$Name, $Opener) {
-    # Whether another Propriétés may open; at $DetailWindowMax, says so over $Opener, with Tout fermer.
     if ($script:DetailWindows.Count -lt $script:DetailWindowMax) { return $true }
     Show-Dialog -Title (Tr 'Propriétés') -Icon 'info' -Tone 'warn' -Owner $Opener `
         -Heading ((Tr '{0} fenêtres Propriétés sont ouvertes') -f $script:DetailWindows.Count) `
@@ -2461,7 +2349,6 @@ function Test-DetailWindowRoom([string]$Name, $Opener) {
 }
 
 function Update-OpenUserDetail($Rows) {
-    # After a change made on the Utilisateurs page: the open Propriétés of these accounts read themselves again.
     foreach ($row in @($Rows)) {
         $open = $script:DetailWindows[(Get-DetailWindowKey 'user_detail' $row)]
         if ($open) { & $open.Tag.Update $open.Tag }
@@ -2469,7 +2356,6 @@ function Update-OpenUserDetail($Rows) {
 }
 
 function Update-OpenGroupDetail($Rows) {
-    # After a change made on the Groupes page: the open Propriétés of these groups read themselves again.
     foreach ($row in @($Rows)) {
         $open = $script:DetailWindows[(Get-DetailWindowKey 'group_detail' $row)]
         if ($open) { & $open.Tag.Update $open.Tag }
@@ -2477,15 +2363,11 @@ function Update-OpenGroupDetail($Rows) {
 }
 
 function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Icon, [string]$Glyph = 'users') {
-    # The Propriétés window of a user, a group or a computer, its controls named after $Prefix (user_detail,
-    # group_detail, computer_detail): the header, the cards that $State.Update fills (a function's name: called with
-    # the state alone, it reads in the background, and again with what was read), Actualiser and F5, Copier
-    # ($State.CopyText, a function's name too), and Échap. It opens at once, the cards read after. $Glyph: the icon in
-    # the header's circle, for a window without initials (a group's, a computer's).
-    # A window of its own, as Caractéristiques: the main window stays usable, and several can be side by side. One per
-    # object: opening it again brings it to the front. Owned by the main window, which closes them as it closes;
-    # $Opener is the window it was opened from, which it opens over and which, when it's another Propriétés, reads itself
-    # again once this one closes. At most $DetailWindowMax at once.
+    # The Propriétés window of a user, a group or a computer, its controls named after $Prefix. $State.Update fills the
+    # cards (a function's name: called with the state alone, it reads in the background, and again with what was read);
+    # $State.CopyText gives Copier's text. $Glyph: the icon in the header's circle, for a window without initials. Owned
+    # by the main window, which closes them as it closes; $Opener, when it's another Propriétés, reads itself again once
+    # this one closes.
     $key = Get-DetailWindowKey $Prefix $State.Row
     if (Show-OpenDetailWindow $key) { return }
     if (-not (Test-DetailWindowRoom $State.Row.Name $Opener)) { return }
@@ -2498,10 +2380,8 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
     $window.Height = [Math]::Min(860, [System.Windows.SystemParameters]::WorkArea.Height - 40)
     $window.MinWidth = 640
     $window.MinHeight = 420
-    # Centered over the main window, as WPF places it (maximized, or on another screen, too). Opened from another
-    # Propriétés, shown as it is (not maximized): a little lower and to the right of it. Either way within the work area
-    # of its screen, above the taskbar (Set-WindowChrome, Set-WindowInWorkArea): at its edge, it's moved back in, so
-    # it's only as much lower as the screen leaves room for, or over the other one.
+    # Opened from another Propriétés shown as it is (not maximized): a little lower and to the right of it.
+    # Set-WindowChrome keeps it within the work area.
     $window.WindowStartupLocation = 'CenterOwner'
     if ($Opener -and $Opener -ne $script:win -and $Opener.IsVisible -and $Opener.WindowState -eq 'Normal' -and $Opener.Tag -is [hashtable] -and $Opener.Tag['Update']) {
         $window.WindowStartupLocation = 'Manual'
@@ -2535,8 +2415,7 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
     $State.Title.Text = $State.Row.Name
     $State.Body.Content = New-DetailMessage (Tr 'Lecture…')
     & $State.Update $State
-    # Refresh: Actualiser and F5 say it to Update, for a window that reads more than AD (the computer's Réseau (DHCP) card:
-    # Update-ComputerDetail). The user and group windows never read it: the key is harmless there.
+    # Refresh: for a window that reads more than AD (a computer's Réseau (DHCP) card, Update-ComputerDetail).
     $root.FindName("$($Prefix)_refresh").Add_Click({ param($button) $state = [System.Windows.Window]::GetWindow($button).Tag; $state.NoticeAfterRead = Tr 'Relu.'; $state.Refresh = $true; & $state.Update $state })
     $root.FindName("$($Prefix)_copy").Add_Click({
         param($button)
@@ -2546,7 +2425,6 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
         Show-CopyFeedback $button $copied
         Show-DetailNotice $state $(if ($copied) { Tr 'Copié.' } else { Tr 'Non copié : le presse-papiers est occupé par un autre programme.' })
     })
-    # Ordinateurs (a user's): the search runs on the main window's Ordinateurs page, under this window, which stays.
     if ($State['Computers']) {
         $computers = $root.FindName("$($Prefix)_computers")
         $computers.Visibility = 'Visible'
@@ -2557,7 +2435,6 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
             Show-DetailNotice $state (Tr 'Recherche lancée dans Ordinateurs.')
         })
     }
-    # F5 reads it again; Échap cancels a card's edit first (Undo-UserCardEdit), then closes it. F5 sets Refresh as Actualiser does (harmless on the windows that never read it).
     $window.Add_KeyDown({
         param($control, $e)
         if ($e.Key -eq [System.Windows.Input.Key]::F5) { $e.Handled = $true; $control.Tag.NoticeAfterRead = Tr 'Relu.'; $control.Tag.Refresh = $true; & $control.Tag.Update $control.Tag }
@@ -2574,8 +2451,7 @@ function Show-DetailWindow($State, [string]$Prefix, [string]$Title, $Opener, $Ic
         if ($state['FilterTimer']) { $state.FilterTimer.Stop() }
         Stop-BackgroundRead $state
         $script:DetailWindows.Remove($state.Key)
-        # The window it was opened from, still open: it reads itself again (a membership may have changed here). Not
-        # while the main window closes them all.
+        # A membership may have changed here. Not while the main window closes them all.
         $opener = $state.Opener
         if ($opener -and $opener.IsVisible -and -not $script:Settings.Exiting) { & $opener.Tag.Update $opener.Tag }
     })

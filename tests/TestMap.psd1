@@ -13,6 +13,7 @@
         # errors' French, the fake AD every test uses.
         'src/Repere - Recherche PC AD par description.ps1' = @{ Unit = '*'; UI = '*' }
         'src/Background.ps1'                               = @{ Unit = '*'; UI = 'Parallel', 'Copy', 'CopyButton', 'Actions' }
+        'src/StopShell.ps1'                                = @{ Unit = 'StopShell', 'PCSpecs', 'Sccm', 'NextName', 'Sessions', 'SearchPage', 'Dhcp', 'DhcpPage', 'SpecsWindow', 'Helpers'; UI = 'Parallel', 'Actions', 'Specs', 'SpecsDelay' }
         'src/Settings.ps1'                                 = @{ Unit = '*'; UI = 'Settings', 'SettingsSave', 'SearchMemory', 'Appearance' }
         'src/Language.ps1'                                 = @{ Unit = '*'; UI = 'Changelog', 'Search' }
         'src/FakeAD/FakeAD.psm1'                           = @{ Unit = '*'; UI = '*' }
@@ -22,7 +23,7 @@
         # Ordinateurs: the page, its search, its actions and their windows.
         'src/ComputerPage.ps1'                             = @{ Unit = 'SearchPage', 'Export', 'Helpers', 'AdvancedSearch', 'Timeouts', 'SecurityFilters', 'PCSpecs', 'ComputerDetails', 'Dhcp'; UI = 'Search', 'Address', 'Unreachable', 'Limit', 'SearchMemory', 'SingleDomain', 'ComputerDetail' }
         'src/AdvancedSearch.ps1'                           = @{ Unit = 'AdvancedSearch', 'Helpers', 'SecurityFilters'; UI = 'Advanced', 'Search' }
-        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity', 'Notices'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay', 'Specs', 'SpecsSccm', 'ComputerDetail' }
+        'src/ComputerActions.ps1'                          = @{ Unit = 'ComputerGuard', 'ComputerWrite', 'ConfirmMany', 'Laps', 'MoveTarget', 'BitLocker', 'RemoteAccess', 'SecurityRemote', 'ADFidelity', 'Notices'; UI = 'Actions', 'Remote', 'Safeguards', 'MoveRootsLong', 'SpecsDelay', 'Specs', 'SpecsSccm', 'ComputerDetail' }
         # Accès rapide, at the top of the right-click menu: Actions tests it with the rest of the menu.
         'src/QuickAccess.ps1'                              = @{ Unit = 'QuickAccess'; UI = 'Actions' }
         'src/OuTree.ps1'                                   = @{ Unit = 'OuTree', 'MoveTarget'; UI = 'Actions', 'Settings', 'MoveRootsLong', 'SpecsDelay', 'Advanced', 'Unreachable' }
@@ -35,7 +36,7 @@
         'src/RemoteAccess.ps1'                             = @{ Unit = 'RemoteAccess', 'SecurityRemote'; UI = 'Remote', 'WinRMError', 'Specs' }
         'src/ShadowSession.ps1'                            = @{ Unit = 'Sessions', 'Helpers', 'RemoteAccess', 'SecurityRemote'; UI = 'Shadow' }
         'src/PCSpecs.ps1'                                  = @{ Unit = 'PCSpecs', 'Sccm'; UI = 'Specs', 'SpecsDelay', 'SpecsSccm' }
-        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError', 'SpecsSccm' }
+        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SpecsWindow', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError', 'SpecsSccm' }
         'src/NextName.ps1'                                 = @{ Unit = 'NextName', 'SecurityFilters'; UI = 'NextName', 'UnusedBox' }
         'src/FakeAD/FakeSccm.psm1'                         = @{ Unit = 'NextName', 'FakeAD', 'Sccm', 'SccmProbe'; UI = 'NextName', 'SettingsSave', 'SpecsSccm' }
         # What asks SCCM: Prochain nom…, Caractéristiques' inventory, Paramètres › SCCM › Tester.
@@ -49,12 +50,12 @@
         'src/DhcpMap.ps1'                                  = @{ Unit = 'DhcpMap', 'DhcpReadOnly', 'DhcpPage'; UI = 'DhcpPage' }
 
         # Utilisateurs and Groupes.
-        'src/UserPage.ps1'                                 = @{ Unit = 'UserPage', 'UserPassword', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
+        'src/UserPage.ps1'                                 = @{ Unit = 'ScreenReader', 'UserPage', 'UserPassword', 'ConfirmMany', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
         'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'ComputerDetail' }
         'src/UserRemoval.ps1'                              = @{ Unit = 'UserRemoval', 'Timeouts', 'ADFidelity'; UI = 'UserRemoval', 'UserPage', 'UserDetail' }
         'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare', 'SecurityRendering'; UI = 'UserPage' }
-        'src/GroupPage.ps1'                                = @{ Unit = 'Groups'; UI = 'GroupPage' }
-        'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
+        'src/GroupPage.ps1'                                = @{ Unit = 'ScreenReader', 'Groups'; UI = 'GroupPage' }
+        'src/GroupDetails.ps1'                             = @{ Unit = 'Groups', 'ConfirmMany', 'Timeouts', 'SecurityFilters'; UI = 'GroupPage' }
 
         # What the pages share (the DHCP tab uses its columns, filters, export and copies).
         'src/SearchPage.ps1'                               = @{ Unit = 'SearchPage', 'Export', 'Settings', 'Timeouts', 'Helpers', 'ComputerGuard', 'SecurityFilters', 'UserRemoval', 'DhcpPage'; UI = 'Search', 'Limit', 'SearchMemory', 'UserPage', 'GroupPage', 'DhcpPage' }

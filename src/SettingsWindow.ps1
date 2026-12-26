@@ -1,30 +1,24 @@
-﻿# Paramètres: one window for what Repère lets the user set, in sections chosen on the left: Apparence (the mode, the themes
-# and their editor, the text and the language, Theme.ps1), Déplacer vers (the OUs offered by « Déplacer vers… », which it
-# picks in a tree, beside the ones chosen), Redémarrage (the defaults of
-# « Redémarrer… », RestartDialog.ps1), SCCM (the site Prochain nom… and Caractéristiques ask, Sccm.ps1) and Raccourcis (the keyboard shortcuts, to read). Built the first time it's
-# opened, then hidden rather than closed. Dot-sourced by the main script, after Theme.ps1 and
-# RestartDialog.ps1; the Déplacer vers section reads the OUs through OuTree.ps1 (Start-OuLoad, $ouCache) and offers
-# them as ComputerActions.ps1's Get-MoveTarget does.
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+﻿# Paramètres: one window for what Repère lets the user set, in sections chosen on the left. Built the first time it's
+# opened, then hidden rather than closed. The Déplacer vers section reads the OUs through OuTree.ps1 (Start-OuLoad,
+# $ouCache) and offers them as ComputerActions.ps1's Get-MoveTarget does. Control names double as UI Automation ids for
+# tests\Test-RepereUI.ps1.
 
 $script:SettingsPath = Get-SettingPath 'parametres.json'
-# The window, its section, and the Déplacer vers section's state: the domain shown, its tree's check boxes and items by
-# DN, the read of its OUs under way (OuLoad) and the Key of those the tree shows (OuKey, Start-OuLoad), and whether
-# -MoveRoots imposes the OUs. CloseAnyway: closing was refused once for what SCCM or Redémarrage can't save, and nothing
-# changed since: the next close lets it go.
+# MoveBoxes, MoveItems: the Déplacer vers tree's check boxes and items, by DN. OuLoad: the read of its OUs under way;
+# OuKey: the Key of those the tree shows (Start-OuLoad). Imposed: -MoveRoots gives the OUs. CloseAnyway: closing was
+# refused once for what SCCM or Redémarrage can't save, and nothing changed since: the next close lets it go.
 $script:Settings = @{
     Window = $null; Root = $null; Exiting = $false; Imposed = $false; CloseAnyway = $false
     MoveDomain = $null; MoveBoxes = @{}; MoveItems = @{}; UpdatingBoxes = $false; OuLoad = $null; OuKey = $null; Restart = $null; PasswordEye = $null
     UpdatingPassword = $false; PasswordProtected = $null
 }
 
-# A newer release of Repère than this one, once the main script found one on GitHub: its Version and Url (its page).
+# A newer release of Repère than this one, once the main script found one on GitHub.
 $script:NewerRelease = $null
 
 function Get-NewerRelease($Release, [string]$Current) {
-    # GitHub's latest release (its tag_name, v1.2.3 or 1.2.3, and html_url) when it's newer than $Current: its Version
-    # and Url. $null when it isn't, or doesn't read as one (only a page of Repère's own releases on github.com is opened: not another repository's).
+    # GitHub's latest release when it's newer than $Current. $null when it isn't, or doesn't read as one: only a page of
+    # Repère's own releases on github.com is opened.
     if (-not $Release) { return }
     $Release = $Release | Select-Object tag_name, html_url
     if ("$($Release.tag_name)" -notmatch '^v?(\d+\.\d+\.\d+)$') { return }
@@ -34,8 +28,8 @@ function Get-NewerRelease($Release, [string]$Current) {
 }
 
 function Read-ReleaseCheck([string]$Path, [datetime]$Now) {
-    # GitHub's answer as the last check saved it (version.json), while it's less than a day old: its tag_name and
-    # html_url. $null otherwise, or when it can't be read: GitHub is asked again. $Now in UTC.
+    # GitHub's answer as the last check saved it (version.json), while it's less than a day old. $null otherwise: GitHub
+    # is asked again. $Now in UTC.
     $saved = Read-JsonSetting $Path CheckedTicks, tag_name, html_url
     if (-not $saved) { return }
     $ticks = 0L
@@ -44,13 +38,13 @@ function Read-ReleaseCheck([string]$Path, [datetime]$Now) {
 }
 
 function Save-ReleaseCheck([string]$Path, $Release, [datetime]$Now) {
-    # GitHub's answer (its tag_name and html_url), and when it was given ($Now, UTC): Repère asks again a day later.
-    Save-JsonSetting $Path ([ordered]@{ CheckedTicks = $Now.Ticks; tag_name = [string]$Release.tag_name; html_url = [string]$Release.html_url })
+    # $Now in UTC.
+    Save-JsonSetting $Path ([ordered]@{ CheckedTicks = $Now.Ticks; tag_name = [string]$Release.tag_name; html_url = [string]$Release.html_url }) -Quiet
 }
 
 function Update-ReleaseNotice($Release = $script:NewerRelease) {
-    # A newer Repère ($Release, kept): a dot on Paramètres' button, which names it, and in Paramètres a link to its page,
-    # under the version (now, or when Paramètres is first built).
+    # A dot on Paramètres' button, and in Paramètres a link to the release's page, now or when Paramètres is first
+    # built.
     $script:NewerRelease = $Release
     if (-not $Release) { return }
     $script:root.FindName('settings_update_dot').Visibility = 'Visible'
@@ -62,17 +56,15 @@ function Update-ReleaseNotice($Release = $script:NewerRelease) {
 }
 
 function Read-SavedMoveRoot {
-    # The OUs saved for Déplacer vers… (their DNs), or none.
     $saved = Read-JsonSetting $script:SettingsPath MoveRoots
     @(if ($saved) { $saved.MoveRoots | Where-Object { $_ } | ForEach-Object { [string]$_ } })
 }
 
 function Save-MoveRoot([string[]]$DistinguishedName, [bool]$Chosen) {
-    # Adds OUs to those saved (the chosen ones under each are then redundant), or removes them, and gives the OUs saved
-    # then. Applied to the OUs the file holds now, not to those this Repère read: another one open meanwhile keeps its
-    # changes, which show here too. A file that can't be read: to the OUs this Repère has (Save-JsonSetting moves the
-    # file aside). The rest of the file stays as it is. Not saved (a read-only profile, a file another program keeps
-    # open): the OUs as they were, so the boxes show what's saved, not what was asked.
+    # Gives the OUs saved then. One added makes the chosen ones under it redundant. Applied to the OUs the file holds
+    # now, not to those this Repère read: another one open meanwhile keeps its changes. A file that can't be read: to
+    # the OUs this Repère has (Save-JsonSetting moves the file aside). Not saved (a read-only profile, a file another
+    # program keeps open): the OUs as they were, so the boxes show what's saved, not what was asked.
     $unreadable = $false
     $busy = $false
     $saved = Read-JsonSetting $script:SettingsPath MoveRoots -Unreadable ([ref]$unreadable) -Busy ([ref]$busy)
@@ -85,7 +77,6 @@ function Save-MoveRoot([string[]]$DistinguishedName, [bool]$Chosen) {
     if (Save-JsonSetting $script:SettingsPath ([ordered]@{ MoveRoots = $roots }) -Merge -PassThru) { $roots } else { $before }
 }
 
-# The sections, in order: their key, title and icon.
 $script:SettingsSections = [ordered]@{
     appearance = @{ Title = (Tr 'Apparence'); Icon = 'palette' }
     move       = @{ Title = (Tr 'Déplacer vers'); Icon = 'move' }
@@ -95,8 +86,7 @@ $script:SettingsSections = [ordered]@{
     shortcuts  = @{ Title = (Tr 'Raccourcis'); Icon = 'keyboard' }
 }
 
-# The keyboard shortcuts, as Raccourcis lists them: where, the keys, what they do. Each row behind a comma, so the
-# rows stay apart instead of running into one list.
+# Where, the keys, what they do. Each row behind a comma, so the rows stay apart instead of running into one list.
 $script:SettingsShortcuts = @(
     ,@((Tr 'Fenêtre principale'), 'Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4', (Tr 'Ordinateurs, Utilisateurs, Groupes, DHCP'))
     ,@((Tr 'Fenêtre principale'), 'Ctrl+F', (Tr 'Aller au champ de recherche'))
@@ -111,17 +101,15 @@ $script:SettingsShortcuts = @(
     ,@((Tr 'Résultats'), (Tr 'Ctrl+Maj+C'), (Tr 'Copier les lignes sélectionnées'))
     ,@((Tr 'Résultats'), (Tr 'Glisser sur un texte'), (Tr 'Sélectionner ce texte, pour en copier une partie'))
     ,@((Tr 'Résultats'), (Tr 'Clic droit ou Maj+F10'), (Tr 'Toutes les actions'))
-    # On each page's grid (ComputerActions.ps1, SearchPage.ps1).
     ,@((Tr 'Résultats'), (Tr 'Double-clic'), (Tr 'Propriétés…'))
-    # Only the Ordinateurs grid has F2 (ComputerActions.ps1); Suppr, Ordinateurs and Utilisateurs (UserPage.ps1); Groupes
-    # has neither. Accès rapide (QuickAccess.ps1) is only in the Ordinateurs right-click menu so far.
+    # Only Ordinateurs has F2; Ordinateurs and Utilisateurs have Suppr; Groupes has neither.
     ,@((Tr 'Ordinateurs'), 'F2', (Tr 'Modifier la description…'))
     ,@((Tr 'Ordinateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
     ,@((Tr 'Ordinateurs'), (Tr 'Alt+Entrée'), (Tr 'Propriétés…'))
     ,@((Tr 'Ordinateurs'), 'Alt+↑, Alt+↓', (Tr "Déplacer une action d'Accès rapide, en haut du clic droit"))
     ,@((Tr 'Utilisateurs'), (Tr 'Suppr'), (Tr "Supprimer de l'AD… (avec confirmation)"))
-    # The DHCP page's own keys (Invoke-DhcpKey, Invoke-DhcpRailKey, its splitter and the grids in DhcpPage.ps1): F5 reads
-    # the scope shown again, Ctrl+F5 everything, and Ctrl+C copies IP addresses where the other pages copy names.
+    # F5 reads the scope shown again, Ctrl+F5 everything, and Ctrl+C copies IP addresses where the other pages copy
+    # names.
     ,@('DHCP', 'Ctrl+F', (Tr 'Aller au champ de recherche'))
     ,@('DHCP', (Tr 'Entrée (champ de recherche)'), (Tr 'Ouvrir la première étendue trouvée, ou aller à la ligne de l''adresse'))
     ,@('DHCP', (Tr '↓ ↑ (liste des serveurs)'), (Tr 'Parcourir les serveurs et les étendues'))
@@ -135,13 +123,12 @@ $script:SettingsShortcuts = @(
     ,@((Tr 'Caractéristiques'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Caractéristiques'), 'Ctrl+C', (Tr 'Copier le rapport'))
     ,@((Tr 'Caractéristiques'), (Tr 'Échap'), (Tr 'Arrêter la lecture, puis fermer la fenêtre'))
-    # Show-DetailWindow (UserDetails.ps1), for a user, a group or a computer.
     ,@((Tr 'Propriétés'), 'F5', (Tr 'Lire de nouveau'))
     ,@((Tr 'Propriétés'), (Tr 'Échap'), (Tr 'Annuler la modification en cours, puis fermer la fenêtre'))
 )
 
 function Get-SettingsWindowXaml {
-    # The titles are in this run's language already (Tr), escaped for XAML as AD's values are (ConvertTo-XamlValue).
+    # The titles are in this run's language already (Tr), escaped for XAML.
     $nav = foreach ($key in $script:SettingsSections.Keys) {
         $section = $script:SettingsSections[$key]
         $title = ConvertTo-XamlValue $section.Title
@@ -170,19 +157,17 @@ function Get-SettingsWindowXaml {
         $($nav -join "`n        ")
       </ListBox>
       <TextBlock x:Name="settings_version" Text="Repère $($script:RepereVersion)" Style="{StaticResource Txt.Faint}" FontSize="12" Margin="10,18,0,0"/>
-      <!-- What this version brought (Show-ChangelogWindow), when CHANGELOG.md has its entry. -->
       <TextBlock x:Name="settings_changelog" FontSize="12" Margin="10,4,10,0">
         <Hyperlink x:Name="settings_changelog_link" AutomationProperties.AutomationId="settings_changelog_link">Nouveautés</Hyperlink>
       </TextBlock>
-      <!-- A newer Repère is out (Update-ReleaseNotice): which, with a link to its page. -->
       <TextBlock x:Name="settings_update" Visibility="Collapsed" FontSize="12" Margin="10,4,10,0" TextWrapping="Wrap">
         <Hyperlink x:Name="settings_update_link" AutomationProperties.AutomationId="settings_update_link"><Run x:Name="settings_update_text"/></Hyperlink>
       </TextBlock>
     </StackPanel>
   </Border>
 
-  <!-- No title bar across the window: the sections' column runs to the top, its « Paramètres » as the title, and the
-       window's buttons end a strip above the section shown, which moves the window (Set-WindowChrome). -->
+  <!-- No title bar across the window: the sections' column runs to the top, and the window's buttons end a strip above
+       the section shown, which moves the window (Set-WindowChrome). -->
   <DockPanel Grid.Column="1">
   <Grid x:Name="title_bar" DockPanel.Dock="Top" Height="32">
     <StackPanel x:Name="caption_buttons" Orientation="Horizontal" HorizontalAlignment="Right"/>
@@ -215,20 +200,17 @@ function Get-SettingsWindowXaml {
           <TextBlock x:Name="settings_restart_preview" TextWrapping="Wrap"/>
         </Border>
         <TextBlock x:Name="settings_restart_problem" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-        <!-- Saved as each box is left, as the unit changes, and as the section or Paramètres is left (Save-RestartChoice). -->
         <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
           <Button x:Name="settings_restart_reset" Content="Valeurs par défaut" ToolTip="5 minutes et le message de Repère"/>
           <TextBlock x:Name="settings_restart_status" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap"/>
         </StackPanel>
       </StackPanel>
 
-      <!-- What « Nouveau mot de passe… » proposes for a user (UserPage.ps1, motdepasse.json). Each change is saved. -->
       <StackPanel x:Name="section_passwords" Visibility="Collapsed">
         <TextBlock Text="Mots de passe" FontSize="15" FontWeight="{DynamicResource R.FontWeightTitle}"/>
         <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
                    Text="Ce que « Nouveau mot de passe… » propose. La personne devra le changer à sa prochaine connexion."/>
         <RadioButton x:Name="settings_password_generated" GroupName="password" Margin="0,16,0,0" Content="Générer un mot de passe facile à dicter"/>
-        <!-- How many words (Update-PasswordWords), and its example. -->
         <StackPanel Orientation="Horizontal" Margin="28,6,0,0">
           <ComboBox x:Name="settings_password_words" Width="70" ItemContainerStyle="{StaticResource Combo.Item}" AutomationProperties.Name="Nombre de mots"/>
           <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Text="mots, puis deux chiffres"/>
@@ -250,9 +232,6 @@ function Get-SettingsWindowXaml {
         <TextBlock x:Name="settings_password_status" Style="{StaticResource Txt.Muted}" Margin="0,12,0,0" TextWrapping="Wrap"/>
       </StackPanel>
 
-      <!-- Where « Prochain nom… » also looks, and what « Caractéristiques » reads when the computer can't be
-           (parametres.json). They read, they write nothing to SCCM. Saved as the boxes are left, and as the section or
-           Paramètres is left (Save-SccmChoice); each box's problem under it. -->
       <StackPanel x:Name="section_sccm" Visibility="Collapsed">
         <TextBlock Text="SCCM" FontSize="15" FontWeight="{DynamicResource R.FontWeightTitle}"/>
         <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
@@ -286,8 +265,8 @@ function Get-SettingsWindowXaml {
     </Grid>
   </ScrollViewer>
 
-  <!-- Outside the scrolling of the other sections: the title and the lists stay, and each card scrolls its own OUs. A
-       card is as tall as its OUs, up to what the window leaves; the tree's column stops growing with a maximized window. -->
+  <!-- Outside the scrolling of the other sections: the title and the lists stay, and each card scrolls its own OUs. The
+       tree's column stops growing with a maximized window. -->
   <DockPanel x:Name="section_move" Visibility="Collapsed" Margin="26,0,26,22">
     <TextBlock DockPanel.Dock="Top" Text="Déplacer vers" FontSize="15" FontWeight="{DynamicResource R.FontWeightTitle}"/>
     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
@@ -341,7 +320,6 @@ function Get-SettingsWindowXaml {
 }
 
 function Initialize-SettingsWindow {
-    # Builds the window and wires its sections, for Show-SettingsWindow.
     $root = [System.Windows.Markup.XamlReader]::Parse((Get-SettingsWindowXaml).Replace('{{APPEARANCE}}', (Get-AppearanceXaml)))
     $window = [System.Windows.Window]::new()
     $window.Title = Tr 'Paramètres'
@@ -359,8 +337,8 @@ function Initialize-SettingsWindow {
     $script:Settings.Root = $root
     Connect-AppearancePanel $root
 
-    # Closing only hides it, until Repère itself closes. Échap closes it too. What SCCM and Redémarrage have typed is
-    # saved first; what can't be (Save-PendingSetting) keeps the window open on it once, and goes the second time.
+    # Closing only hides it, until Repère itself closes. What can't be saved (Save-PendingSetting) keeps the window open
+    # on it once, and goes the second time.
     $window.Add_Closing({
         param($settingsWindow, $e)
         $unsaved = Save-PendingSetting
@@ -375,7 +353,7 @@ function Initialize-SettingsWindow {
         }
         $script:Settings.CloseAnyway = $false
         if ($script:Settings.PasswordEye) { Set-PasswordShown $script:Settings.PasswordEye $false }
-        # Déplacer vers' read of OUs, no longer waited for: shown again, the section reads them again.
+        # No longer waited for: shown again, the section reads them again.
         Stop-OuLoad $script:Settings
         # Hidden, it hands the focus on as a closed window does (Register-OwnerFocus): its owner takes it first. Only
         # now: kept open above, it keeps the keyboard, and the next Échap is its own.
@@ -404,7 +382,6 @@ function Initialize-SettingsWindow {
         }
     })
 
-    # Déplacer vers: the domains, then each one's OUs, looked up in the background when it's shown.
     $domainBox = $root.FindName('move_roots_domain')
     foreach ($domain in $script:domainList) { $domainBox.Items.Add($domain) | Out-Null }
     $domainBox.Visibility = ConvertTo-Visibility ($script:domainList.Count -gt 1)
@@ -421,7 +398,7 @@ function Initialize-SettingsWindow {
         $root.FindName('move_roots_imposed_text').Text = (Tr 'Imposées par -MoveRoots sur la ligne de commande : {0}. Elles ne peuvent pas être changées ici.') -f ($script:moveRootList -join (Tr ' ; '))
     }
 
-    # Redémarrage: the same checks and preview as the restart dialog (Get-RestartChoice), on this section's controls.
+    # The same checks and preview as the restart dialog (Get-RestartChoice), on this section's controls.
     $controls = @{
         restart_amount = $root.FindName('settings_restart_amount'); restart_unit = $root.FindName('settings_restart_unit')
         restart_message = $root.FindName('settings_restart_message'); restart_preview = $root.FindName('settings_restart_preview')
@@ -459,7 +436,6 @@ function Initialize-SettingsWindow {
 }
 
 function Show-SettingsWindow([string]$Section) {
-    # Shows the window (on a section, when given), or brings it to the front. Built the first time.
     if (-not $script:Settings.Window) { Initialize-SettingsWindow }
     $window = $script:Settings.Window
     if (-not $window.Owner) { $window.Owner = $script:win; $window.Icon = $script:windowIcon }
@@ -475,8 +451,8 @@ function Show-SettingsWindow([string]$Section) {
     if (-not $window.IsVisible) {
         Show-ThemeGallery
         $script:Settings.Root.FindName('move_roots_filter').Clear()
-        # Déplacer vers shown again as it was left, without another section chosen in between: its OUs read again, as
-        # each time the section shows (closing stopped its read).
+        # Shown again as it was left, without another section chosen in between: its OUs are read again, as each time
+        # the section shows.
         if ($before -and [object]::ReferenceEquals($nav.SelectedItem, $before) -and $before.Name -eq 'nav_move') { Show-MoveRootSection }
         $window.Show()
     }
@@ -498,9 +474,8 @@ function Show-SettingsSection([string]$Key) {
 }
 
 function Show-MoveRootSection {
-    # Déplacer vers shown: the user's domain the first time. Then the tree stays as it was left, its branches opened
-    # included, and its OUs are read again, so an OU made since appears; a tree that has none yet (its read stopped, or
-    # failed) reads them again as at first.
+    # The tree stays as it was left and its OUs are read again, so an OU made since appears; a tree that has none yet
+    # (its read stopped, or failed) reads them as at first.
     $domainBox = $script:Settings.Root.FindName('move_roots_domain')
     if (-not $domainBox.SelectedItem) { $domainBox.SelectedItem = $script:defaultDomain }
     elseif (-not $script:Settings.OuKey) { Show-MoveRootDomain ([string]$domainBox.SelectedItem) }
@@ -508,8 +483,8 @@ function Show-MoveRootSection {
 }
 
 function Connect-SccmSetting($Root) {
-    # SCCM: the site saved shown, then what's typed saved as the boxes are left (nothing typed: no site, and Prochain
-    # nom… checks AD alone, which is said). Tester saves first, then asks that site.
+    # What's typed is saved as the boxes are left. Nothing typed: no site, and Prochain nom… checks AD alone, which is
+    # said.
     Reset-SccmSetting
     $boxes = 'settings_sccm_site', 'settings_sccm_server', 'settings_sccm_days'
     foreach ($name in $boxes) {
@@ -535,13 +510,12 @@ function Connect-SccmSetting($Root) {
         $parts = $script:Settings.Root
         $status = $parts.FindName('settings_sccm_test_status')
         # What's tested is what's saved, so the answer is about the site Prochain nom… will ask.
-        if ((Save-SccmChoice) -eq 'Problem') { $status.Text = ''; return }
+        if ((Save-SccmChoice) -in 'Problem', 'Failed') { $status.Text = ''; return }
         $site, $server = (Get-SccmSettingField)
         if (-not $site -and -not $server) { $status.Text = Tr 'Entrez un site et son serveur pour les tester.'; return }
         $status.Text = Tr 'Test en cours…'
-        # One test at a time: a site that doesn't answer holds one of SCCM's runspaces up to SccmTotalSeconds
-        # (Get-SccmReadTimeout), and a few clicks would hold them all, Caractéristiques' and Prochain nom's reads of
-        # SCCM then waiting. Tester comes back with the answer, whatever it is.
+        # One test at a time: a site that doesn't answer holds one of SCCM's runspaces up to SccmTotalSeconds, and a few
+        # clicks would hold them all.
         $button.IsEnabled = $false
         try {
             $sccm = @{ Site = $site.ToUpperInvariant(); Server = $server }
@@ -558,7 +532,6 @@ function Connect-SccmSetting($Root) {
             }
         }
         catch {
-            # Not started: the next click can try again.
             $button.IsEnabled = $true
             throw
         }
@@ -566,28 +539,24 @@ function Connect-SccmSetting($Root) {
 }
 
 function Get-SccmSettingField {
-    # The site code and the server as typed in Paramètres › SCCM.
     $Root = $script:Settings.Root
     $Root.FindName('settings_sccm_site').Text.Trim()
     $Root.FindName('settings_sccm_server').Text.Trim()
 }
 
 function Get-SavedSccmField {
-    # The site code and the server parametres.json holds, as typed there: '' for each it doesn't.
+    # '' for each it doesn't hold.
     $saved = Read-JsonSetting $script:SettingsPath SccmSite, SccmServer
     if ($saved) { ([string]$saved.SccmSite).Trim().ToUpperInvariant(); ([string]$saved.SccmServer).Trim() } else { ''; '' }
 }
 
 function Get-SavedSccmInterval {
-    # How often the site inventories computers, as parametres.json holds it, or SccmInventoryDays.
     $saved = Read-JsonSetting $script:SettingsPath SccmInventoryDays
-    # The text checked is the one converted, as Read-SccmSetting does.
     $text = if ($saved) { "$($saved.SccmInventoryDays)".Trim() } else { '' }
     if ($text -and -not (Get-SccmDaysProblem $text)) { [int]$text } else { $script:SccmInventoryDays }
 }
 
 function Reset-SccmSetting {
-    # The section shows the site saved, without problems or messages from before.
     $root = $script:Settings.Root
     $site, $server = (Get-SavedSccmField)
     $root.FindName('settings_sccm_site').Text = $site
@@ -599,7 +568,7 @@ function Reset-SccmSetting {
 }
 
 function Show-SccmProblem([string]$Field, [string]$Text) {
-    # What's wrong with one box ('site', 'server' or 'days'), under it, the box outlined in red; '' takes both away.
+    # $Field: 'site', 'server' or 'days'. '' takes the problem away.
     $root = $script:Settings.Root
     $box = $root.FindName("settings_sccm_$Field")
     $line = $root.FindName("settings_sccm_$($Field)_problem")
@@ -617,9 +586,8 @@ function Show-SccmStatus([string]$Text, [string]$Brush = 'R.Muted') {
 }
 
 function Save-SccmChoice {
-    # Saves the site, server and days typed, when they differ from those saved. 'Saved', 'Same', or 'Problem' when they
-    # can't be: each box's problem under it. Both empty is no site: Prochain nom… then checks AD alone, and
-    # Caractéristiques reads no inventory, said here. No days typed: SccmInventoryDays, shown.
+    # 'Saved', 'Same', 'Failed' when the file couldn't be written, or 'Problem' when they can't be: each box's problem
+    # under it. Both empty is no site, said here. No days typed: SccmInventoryDays, shown.
     $site, $server = (Get-SccmSettingField)
     $site = $site.ToUpperInvariant()
     $daysBox = $script:Settings.Root.FindName('settings_sccm_days')
@@ -638,7 +606,10 @@ function Save-SccmChoice {
     $days = if ($daysText) { [int]$daysText } else { $script:SccmInventoryDays }
     if ($daysBox.Text -ne "$days") { $daysBox.Text = "$days" }
     if ($site -ceq $savedSite -and $server -eq $savedServer -and $days -eq $savedDays) { return 'Same' }
-    Save-JsonSetting $script:SettingsPath ([ordered]@{ SccmSite = $site; SccmServer = $server; SccmInventoryDays = $days }) -Merge
+    if (-not (Save-JsonSetting $script:SettingsPath ([ordered]@{ SccmSite = $site; SccmServer = $server; SccmInventoryDays = $days }) -Merge -PassThru)) {
+        Show-SccmStatus (Tr 'Pas enregistré.') 'R.DangerText'
+        return 'Failed'
+    }
     # Saved goes without saying, as in the rest of Paramètres; only a site taken away is said.
     if ($site -or -not $savedSite) { Show-SccmStatus '' }
     else { Show-SccmStatus (Tr 'SCCM désactivé : « Prochain nom… » ne vérifie que l''AD et « Caractéristiques » ne lit plus d''inventaire par SCCM.') 'R.WarnText' }
@@ -646,8 +617,8 @@ function Save-SccmChoice {
 }
 
 function Save-PendingSetting {
-    # Saves what SCCM and Redémarrage have typed, as the section or Paramètres is left. The section ('sccm' or
-    # 'restart') that holds what can't be saved, the one shown first; nothing when all of it is saved.
+    # As the section or Paramètres is left. Gives the section ('sccm' or 'restart') that holds what can't be saved, the
+    # one shown first; nothing when all of it is saved, or its file couldn't be written (nothing to correct here).
     $problems = @(
         if ((Save-SccmChoice) -eq 'Problem') { 'sccm' }
         if ((Save-RestartChoice) -eq 'Problem') { 'restart' }
@@ -657,7 +628,7 @@ function Save-PendingSetting {
 }
 
 function Show-UnsavedSetting([string]$Key) {
-    # Closing with what can't be saved: said in its section, and the window stays. Closing again lets it go.
+    # Closing with what can't be saved: the window stays. Closing again lets it go.
     $text = Tr 'Pas enregistré : corrigez ce qui est en rouge, ou fermez de nouveau pour abandonner ces changements.'
     if ($Key -eq 'sccm') { Show-SccmStatus $text 'R.WarnText' }
     else {
@@ -668,7 +639,7 @@ function Show-UnsavedSetting([string]$Key) {
 }
 
 function Connect-PasswordSetting($Root) {
-    # Mots de passe: the saved choice shown, then each change saved at once (UpdatingPassword: while it's shown).
+    # Each change is saved at once, but not while the saved choice is being shown (UpdatingPassword).
     $setting = Read-PasswordSetting
     $script:Settings.UpdatingPassword = $true
     $Root.FindName("settings_password_$(if ($setting.Mode -eq 'Default') { 'default' } else { 'generated' })").IsChecked = $true
@@ -710,8 +681,7 @@ function Save-PasswordChoice {
 }
 
 function Update-PasswordWords {
-    # The example for the number of words chosen, and its fewest characters (New-TemporaryPassword). Any number is fine:
-    # the person changes it at the next logon, as the section's heading says.
+    # Any number of words is fine: the person changes the password at the next logon, as the section's heading says.
     $root = $script:Settings.Root
     $words = [int]$root.FindName('settings_password_words').SelectedItem
     $root.FindName('settings_password_example').Text = (Tr 'Ex. {0} : {1} caractères au moins, conforme à la complexité de Windows.') -f (Get-PasswordExample $words), $script:PasswordMinLength
@@ -731,7 +701,6 @@ function Update-PasswordStatus {
 }
 
 function Reset-RestartSetting {
-    # The section shows the defaults saved (or Repère's).
     $saved = Read-RestartSetting
     $state = $script:Settings.Restart
     $c = $state.Controls
@@ -747,8 +716,8 @@ function Reset-RestartSetting {
 }
 
 function Save-RestartChoice {
-    # Saves the delay and message typed, when they differ from those saved. 'Saved', 'Same', or 'Problem' when they
-    # can't be (Get-RestartChoice's error, already shown under the message by Update-RestartSetting).
+    # 'Saved', 'Same', 'Failed' when the file couldn't be written, or 'Problem' when they can't be (already shown by
+    # Update-RestartSetting).
     $state = $script:Settings.Restart
     $c = $state.Controls
     if ($state.Filling -or $null -eq $c.restart_unit.SelectedItem) { return 'Same' }
@@ -756,14 +725,17 @@ function Save-RestartChoice {
     if ($choice.Error) { return 'Problem' }
     $saved = Read-RestartSetting
     if ($choice.Amount -eq $saved.Amount -and $choice.Unit -eq $saved.Unit -and $choice.Message -ceq $saved.Message) { return 'Same' }
-    Save-RestartSetting $choice.Amount $choice.Unit $choice.Message
+    if (-not (Save-RestartSetting $choice.Amount $choice.Unit $choice.Message -PassThru)) {
+        $c.restart_status.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.DangerText')
+        $c.restart_status.Text = Tr 'Pas enregistré.'
+        return 'Failed'
+    }
     $c.restart_status.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.Muted')
     $c.restart_status.Text = [string]::Format((Get-TextCulture), (Tr 'Enregistré ({0:HH:mm:ss}).'), (Get-Date))
     'Saved'
 }
 
 function Update-RestartSetting {
-    # After each change: the preview, the length, the problem if any, and whether it can be saved.
     $state = $script:Settings.Restart
     $c = $state.Controls
     if ($null -eq $c.restart_unit.SelectedItem) { return }
@@ -786,8 +758,7 @@ function Update-RestartSetting {
 }
 
 function Show-MoveRootDomain([string]$Domain) {
-    # A domain's OUs: at once from the last read, if any, and read (again) in the background (Start-MoveRootLoad); the
-    # tree says it's reading meanwhile when it has none to show.
+    # At once from the last read, if any, and read again in the background.
     if (-not $Domain) { return }
     $settings = $script:Settings
     $settings.MoveDomain = $Domain
@@ -805,9 +776,7 @@ function Show-MoveRootDomain([string]$Domain) {
 }
 
 function Start-MoveRootLoad {
-    # The OUs of the domain shown, read for the section (Start-OuLoad), which stops a read of another domain. The tree is
-    # built again only when they changed since it was; until the first read comes, it says why it's empty: still
-    # reading, or why the OUs couldn't be read, a DC that doesn't answer included.
+    # Stops a read of another domain. The tree is built again only when the OUs changed since it was.
     $settings = $script:Settings
     Start-OuLoad $settings $settings.MoveDomain {
         param($settings, $domain, $problem, $changed)
@@ -822,9 +791,8 @@ function Start-MoveRootLoad {
 }
 
 function Update-MoveRootTree {
-    # Every OU of the domain that Déplacer vers… could offer (Domain Controllers left out), each with a check box, under
-    # its parent, sorted by name. Closed, but for the parents of the OUs chosen: those show. Built again with OUs read
-    # since, it keeps the OUs opened, and the filter.
+    # Every OU of the domain that Déplacer vers… could offer, closed, but for the parents of the OUs chosen. Built again
+    # with OUs read since, it keeps the OUs opened, and the filter.
     $settings = $script:Settings
     $root = $settings.Root
     $tree = $root.FindName('move_roots_tree')
@@ -844,7 +812,7 @@ function Update-MoveRootTree {
         # Not the 32 of the app's check boxes: a tree of OUs reads as a list, and a long one fits more of them.
         $box.MinHeight = 0
         $box.MinWidth = 0
-        # Ticked or unticked by a click, the keyboard or a screen reader; not when Update-MoveRootCheck sets it.
+        # Not when Update-MoveRootCheck sets it.
         $toggled = {
             param($box)
             if ($script:Settings.UpdatingBoxes) { return }
@@ -879,7 +847,6 @@ function Update-MoveRootTree {
 }
 
 function Update-MoveRootFilter {
-    # The tree shows the OUs the filter finds, and says so when it finds none.
     $root = $script:Settings.Root
     $found = Set-OuFilter $root.FindName('move_roots_tree').Items "$($root.FindName('move_roots_filter').Text)".Trim()
     if (-not $script:Settings.MoveBoxes.Count) { return }
@@ -889,8 +856,7 @@ function Update-MoveRootFilter {
 }
 
 function Update-MoveRootCheck {
-    # The boxes follow the OUs chosen: an OU under a chosen one is offered with it, so it shows ticked and can't be
-    # unticked on its own. With -MoveRoots, nothing can be changed.
+    # An OU under a chosen one is offered with it, so it shows ticked and can't be unticked on its own.
     $roots = @($script:moveRootList)
     $script:Settings.UpdatingBoxes = $true
     try {
@@ -907,8 +873,7 @@ function Update-MoveRootCheck {
 }
 
 function Update-MoveRootChosen {
-    # The card of the OUs chosen, whatever their domain: what Déplacer vers… then offers (each domain has its own limit:
-    # Get-MoveTarget), and a row to take each one off (-MoveRoots: to read only).
+    # The card of the OUs chosen, whatever their domain; each domain has its own limit (Get-MoveTarget).
     $root = $script:Settings.Root
     $roots = @($script:moveRootList)
     $root.FindName('move_roots_summary').Text = if (-not $roots.Count) { Tr 'Toutes les OU, sauf Domain Controllers. Cochez-en pour limiter la liste.' }
@@ -922,7 +887,6 @@ function Update-MoveRootChosen {
 }
 
 function New-MoveRootRow([string]$DistinguishedName) {
-    # A row of the OUs chosen: its name, where it is, and the button that takes it off.
     $path = Get-ShortPath $DistinguishedName
     $name = (($DistinguishedName -split '(?<!\\),')[0] -replace '^\w+=', '') -replace '\\(.)', '$1'
     $row = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
@@ -958,7 +922,6 @@ function Set-MoveRootFocus([int]$Index) {
 }
 
 function Set-MoveRoot([string]$DistinguishedName, [bool]$Chosen) {
-    # Adds an OU or removes it, saves (Save-MoveRoot), and redraws the boxes.
     if ($script:Settings.Imposed) { return }
     $script:moveRootList = @(Save-MoveRoot $DistinguishedName $Chosen)
     Update-MoveRootCheck

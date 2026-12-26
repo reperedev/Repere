@@ -1,21 +1,15 @@
 ﻿# Forcer les stratégies and PowerShell à distance on a computer where WinRM doesn't answer, without PsExec: what has to
-# run there goes through a scheduled task, created over CIM (WinRM, else DCOM, the connection Caractéristiques falls back
-# to), run as SYSTEM, then deleted. It needs being an administrator of the computer. Dot-sourced by the main script,
-# after Language.ps1; the background actions (ComputerActions.ps1) run the same functions from $RemoteAccessScript.
-#
-# PowerShell à distance turns WinRM on for the technician's session only: the service, its HTTP listener, and a firewall
-# rule that lets only this computer's addresses in. Before changing anything, it registers on the computer a task that
-# puts back what it changed (Repere-WinRM-<user>, as the rule): Repère runs it when its last terminal to that computer
-# closes, or as Repère closes when only its own windows used it, and the task runs on its own after a few hours or when
-# the computer starts, should Repère not be there to (a terminal left open, crashed, network lost). It deletes the technician's rule, and puts the service and its listener back only
-# once no other Repère rule is left (another technician's session), then deletes itself.
-#
-# With the fake AD, its module replaces the CIM, scheduled task and port commands used here.
+# run there goes through a scheduled task, created over CIM (WinRM, else DCOM), run as SYSTEM, then deleted. It needs
+# being an administrator of the computer. PowerShell à distance turns WinRM on for the technician's session only: the
+# service, its HTTP listener, and a firewall rule that lets only this computer's addresses in. Before changing anything,
+# it registers on the computer a task that puts back what it changed (Repere-WinRM-<user>, as the rule). Repère runs it
+# when nothing there uses WinRM any more; the task also runs on its own after a few hours or when the computer starts,
+# should Repère not be there to. It deletes the technician's rule, and puts the service and its listener back only once
+# no other Repère rule is left (another technician's session), then deletes itself.
 
 $script:RemoteAccessScript = {
     function New-RemoteCimSession([string]$HostName, [int]$TimeoutSeconds = 15, [switch]$DcomOnly) {
-        # WinRM first, then DCOM, which domain computers usually answer without any setup. -DcomOnly: WinRM is known not
-        # to answer.
+        # WinRM first, then DCOM, which domain computers usually answer without any setup.
         $common = @{ ComputerName = $HostName; OperationTimeoutSec = $TimeoutSeconds; ErrorAction = 'Stop' }
         $wsmanError = $null
         if (-not $DcomOnly) {
@@ -24,7 +18,7 @@ $script:RemoteAccessScript = {
         }
         try { New-CimSession @common -SessionOption (New-CimSessionOption -Protocol Dcom) }
         catch {
-            # The messages, said as one, and the errors kept with them for their codes (Get-ErrorKind, Errors.ps1).
+            # The errors are kept with the message, for their codes (Get-ErrorKind).
             $message = if ($wsmanError) { (Tr 'WinRM : {0} | DCOM : {1}') -f $wsmanError.Exception.Message.Trim(), $_.Exception.Message.Trim() }
                        else { (Tr 'DCOM : {0}') -f $_.Exception.Message.Trim() }
             $failure = [System.Exception]::new($message, $_.Exception)
@@ -34,7 +28,7 @@ $script:RemoteAccessScript = {
     }
 
     function Test-RemotePort([string]$HostName, [int]$Port, [int]$TimeoutMilliseconds = 2000) {
-        # Whether the computer accepts a connection on the port within the time. The fake AD answers for its computers.
+        # The fake AD answers for its computers.
         if (Get-Command Test-ComputerPort -ErrorAction Ignore) { return [bool](Test-ComputerPort $HostName $Port $TimeoutMilliseconds) }
         $client = [System.Net.Sockets.TcpClient]::new()
         try { $client.ConnectAsync($HostName, $Port).Wait($TimeoutMilliseconds) }
@@ -48,21 +42,20 @@ $script:RemoteAccessScript = {
     }
 
     function New-RemoteTaskSetting([timespan]$TimeLimit) {
-        # A laptop on battery runs it too: tasks are set not to by default.
+        # On battery too: tasks are set not to by default.
         New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit $TimeLimit
     }
 
     function Invoke-RemoteTask {
-        # Runs one command on the computer as SYSTEM, through a task registered for it, and returns its exit code once
-        # it ends. The task is deleted after; should Repère not get to it, it expires in 30 minutes and Windows deletes
-        # it then.
+        # As SYSTEM, through a task registered for it; returns the command's exit code. Should Repère not get to delete
+        # the task, it expires in 30 minutes and Windows deletes it then.
         param($CimSession, [string]$Name, [string]$Execute, [string]$Argument, [string]$Description, [int]$TimeoutSeconds = 150)
         $task = @{ CimSession = $CimSession; TaskName = $Name; TaskPath = '\' }
         $now = Get-Date
         # In the past, by more than the 5 minutes a domain's clocks can differ, so it never starts on its own.
         $trigger = New-ScheduledTaskTrigger -Once -At $now.AddMinutes(-10)
-        # The Task Scheduler reads it as an XML date, whatever the technician's culture: in a custom format, ':' is the
-        # culture's time separator (fi-FI writes 14.30.00) and the calendar is the culture's (th-TH writes the year 2569).
+        # InvariantCulture and quoted separators: the Task Scheduler reads it as an XML date, whatever the technician's
+        # culture (fi-FI writes 14.30.00, th-TH the year 2569).
         $trigger.EndBoundary = $now.AddMinutes(30).ToUniversalTime().ToString("yyyy-MM-dd'T'HH':'mm':'ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
         $settings = New-RemoteTaskSetting (New-TimeSpan -Minutes 5)
         $settings.DeleteExpiredTaskAfter = 'PT0S'
@@ -85,23 +78,20 @@ $script:RemoteAccessScript = {
             }
         }
         finally {
-            # One that hasn't ended (no answer in time, or the connection lost meanwhile) is stopped first: deleting it
-            # may leave it running, and the caller may then put back what it does (Enable-TemporaryWinRM).
+            # Stopped first: deleting it may leave it running, and the caller may then put back what it does.
             if (-not $ended) { try { Stop-ScheduledTask @task -ErrorAction Ignore } catch { $null } }
-            # Deleted as Unregister-ScheduledTask does it (cim:DeleteInstance), without its confirmation: it asks (there's
-            # no one to answer here) unless given -Confirm:$false, which a DCOM session refuses (« does not support the
-            # -Confirm switch »). PowerShell 7.6 and later report that as « The CancellationTokenSource has been
-            # disposed », whatever -ErrorAction says, after the task did its work (#316).
-            # Only the task of that very name: Get-ScheduledTask's name is a pattern (WQL's LIKE, where _ stands for any
-            # character).
+            # Not Unregister-ScheduledTask: it asks for a confirmation unless given -Confirm:$false, which a DCOM
+            # session refuses; PowerShell 7.6 and later report that as « The CancellationTokenSource has been disposed
+            # », whatever -ErrorAction says (#316). Get-ScheduledTask's name is a pattern (WQL's LIKE, where _ stands
+            # for any character): only the task of that very name.
             Get-ScheduledTask @task -ErrorAction Ignore | Where-Object { $_.TaskName -eq $Name -and $_.TaskPath -eq '\' } |
                 Remove-CimInstance -CimSession $CimSession -ErrorAction Ignore
         }
     }
 
     function Invoke-PolicyUpdateTask([string]$HostName) {
-        # gpupdate for the computer's policies, run by a task: the exit code, 0 when they were applied. Without
-        # /target:computer, SYSTEM's own user policies would be updated too, for nothing.
+        # The exit code is 0 when the policies were applied. /target:computer: otherwise SYSTEM's own user policies
+        # would be updated too, for nothing.
         $session = New-RemoteCimSession $HostName
         try {
             Invoke-RemoteTask -CimSession $session -Name "Repere-gpupdate-$([guid]::NewGuid().ToString('N').Substring(0, 8))" -Execute 'gpupdate.exe' `
@@ -111,8 +101,7 @@ $script:RemoteAccessScript = {
     }
 
     function Get-WinRMState($CimSession) {
-        # What PowerShell à distance changes, as it is before: the service's start mode (Auto, Manual, Disabled) and
-        # whether it runs, and whether WinRM has an HTTP listener already, its own or a GPO's.
+        # As it is before PowerShell à distance changes it. The listener may be its own or a GPO's.
         $service = Get-CimInstance -CimSession $CimSession -ClassName Win32_Service -Filter "Name = 'WinRM'" -ErrorAction Stop | Select-Object -First 1
         if (-not $service) { throw (Tr "le service WinRM n'existe pas sur cet ordinateur") }
         $hklm = [uint32]2147483650
@@ -125,16 +114,14 @@ $script:RemoteAccessScript = {
     }
 
     function Get-WinRMRuleName([string]$User = $env:USERNAME) {
-        # The technician's firewall rule, and the task that puts WinRM back, both by this name: each technician's
-        # restore deletes only their own rule, and another's session on the same computer stays. It reaches netsh's and
-        # schtasks' command lines unquoted, so anything but ASCII letters, digits, '.', '_' and '-' is replaced.
+        # One per technician: each one's restore deletes only their own rule. It reaches netsh's and schtasks' command
+        # lines unquoted, so anything but ASCII letters, digits, '.', '_' and '-' is replaced.
         'Repere-WinRM-' + ($User -replace '[^A-Za-z0-9._-]', '_')
     }
 
     function Get-WinRMEnableArgument($State, [string[]]$Addresses, [string]$RuleName = (Get-WinRMRuleName)) {
-        # cmd.exe's arguments to turn WinRM on, as far as it isn't: each step only if the next can run (&&), so the exit
-        # code is the first failure's, then the firewall rule for these addresses. Each address is checked and written
-        # back by .NET: nothing else can reach the command line.
+        # cmd.exe's arguments. Each step only if the one before it worked (&&), so the exit code is the first failure's.
+        # Each address is parsed and written back by .NET: nothing else can reach the command line.
         $ips = @(foreach ($text in $Addresses) {
             $ip = $null
             if ([System.Net.IPAddress]::TryParse("$text", [ref]$ip)) { [System.Net.IPAddress]::new($ip.GetAddressBytes()).ToString() }
@@ -150,11 +137,10 @@ $script:RemoteAccessScript = {
     }
 
     function Get-WinRMRestoreArgument($State, [string]$RuleName = (Get-WinRMRuleName)) {
-        # cmd.exe's arguments to put back what Get-WinRMEnableArgument changed, every step whatever the others do (&).
-        # The service and its listener only once findstr finds no Repère rule left: another technician's, or an older
-        # Repère's (plain Repere-WinRM), whose session still needs them. The listener can only be deleted while the
-        # service runs, which it may not when this runs as the computer starts. The task deletes itself only once its
-        # rule is gone (netsh's show fails): otherwise it stays, and runs again at its time or when the computer starts.
+        # cmd.exe's arguments, every step whatever the others do (&). The service and its listener only once findstr
+        # finds no Repère rule left: another technician's session may still need them. The listener can only be deleted
+        # while the service runs, which it may not as the computer starts. The task deletes itself only once its rule is
+        # gone: otherwise it stays, and runs again later.
         $service = @(
             if (-not $State.Listener) { 'net.exe start WinRM', 'cscript.exe //nologo %windir%\System32\winrm.vbs delete winrm/config/Listener?Address=*+Transport=HTTP' }
             if (-not $State.Running) { 'net.exe stop WinRM /y' }
@@ -169,8 +155,8 @@ $script:RemoteAccessScript = {
     }
 
     function Get-WinRMRestoreState([string]$Argument) {
-        # What WinRM was before Repère turned it on, read back from what a task of Get-WinRMRestoreArgument (this
-        # version's or an older one's) puts back. Only Disabled matters of the start mode.
+        # Read back from what a restore task (this version's or an older one's) puts back. Only Disabled matters of the
+        # start mode.
         [pscustomobject]@{
             StartMode = if ($Argument -match 'start= disabled') { 'Disabled' } else { 'Manual' }
             Running   = $Argument -notmatch 'net\.exe stop WinRM'
@@ -179,50 +165,55 @@ $script:RemoteAccessScript = {
     }
 
     function Test-WinRMRule($CimSession, [string]$Name) {
-        # Whether the computer's firewall has a rule by that name (netsh's name is the rule's DisplayName).
+        # netsh's name is the rule's DisplayName.
         [bool]@(Get-CimInstance -CimSession $CimSession -Namespace 'root\StandardCimv2' -ClassName MSFT_NetFirewallRule -Filter "DisplayName = '$Name'" -ErrorAction Stop).Count
     }
 
     function Test-WinRMRestoreTask($Task) {
-        # Whether a task that puts WinRM back is Repère's: in the root folder, run as a service account (SYSTEM, which
-        # only an administrator can register), with cmd.exe and the restore of the rule by its own name. Anyone may
-        # create a task by such a name in the root folder: one of a standard user's, run as themselves, would put
-        # nothing back, and what it says WinRM was before isn't to be believed.
+        # Anyone may create a task by such a name in the root folder, and what a standard user's says WinRM was isn't to
+        # be believed. Repère's run as a service account (SYSTEM), which only an administrator can register.
         $action = @($Task.Actions)[0]
         $Task.TaskPath -eq '\' -and $Task.Principal -and "$($Task.Principal.LogonType)" -in 'ServiceAccount', '5' -and $action -and
             "$($action.Execute)" -eq 'cmd.exe' -and "$($action.Arguments)".StartsWith("/c netsh.exe advfirewall firewall delete rule name=$($Task.TaskName) ")
     }
 
     function Get-WinRMRestoreTask($CimSession, [string]$Name) {
-        # The task by this technician's name that puts WinRM back, when it's Repère's (Test-WinRMRestoreTask): one of a
-        # standard user's is left out, and Repère registers its own over it. Get-ScheduledTask's name is a pattern
-        # (WQL's LIKE): that very name.
+        # A standard user's task by that name is left out, and Repère registers its own over it. Get-ScheduledTask's
+        # name is a pattern: that very name.
         Get-ScheduledTask -CimSession $CimSession -TaskName $Name -TaskPath '\' -ErrorAction Ignore |
             Where-Object { $_.TaskName -eq $Name -and (Test-WinRMRestoreTask $_) } | Select-Object -First 1
     }
 
     function Enable-TemporaryWinRM([string]$HostName, [string[]]$Addresses, [int]$Hours = 4) {
-        # Turns WinRM on until Restore-TemporaryWinRM, or $Hours, or the computer's next start, then waits for it to
-        # answer. Returns when the computer puts it back on its own (local time).
+        # On until Restore-TemporaryWinRM, or $Hours, or the computer's next start. Returns when the computer puts it
+        # back on its own (local time).
         $session = New-RemoteCimSession $HostName -DcomOnly
         $name = Get-WinRMRuleName
-        # Turning it on that gave no exit code: its task didn't end in time, or the connection was lost while it ran, or
-        # a step after it failed (#316). What it changed isn't known.
+        # No exit code: the task didn't end in time, or the connection was lost, or a step after it failed (#316). What
+        # it changed isn't known.
         $unknown = $null
         try {
             $restore = @{ CimSession = $session; TaskName = $name; TaskPath = '\' }
             $existing = Get-WinRMRestoreTask $session $name
             $state = Get-WinRMState $session
             if ($existing) {
-                # Turned on by this technician already (a terminal this Repère lost track of), or tried and failed, its
-                # task staying: that task puts back what it found, and only what's missing is done now.
-                $until = @($existing.Triggers | ForEach-Object { $_.StartBoundary } | Where-Object { $_ } | ForEach-Object { ([datetimeoffset]$_).LocalDateTime })[0]
+                # Turned on by this technician already, or tried and failed: its task puts back what it found, and only
+                # what's missing is done now. Its time is only ever moved later, before the rest, so it can't strike
+                # meanwhile; what it runs, and as whom, isn't touched. Not moved: it keeps the time it had.
+                $until = $existing.Triggers | ForEach-Object { $_.StartBoundary } | Where-Object { $_ } | ForEach-Object { ([datetimeoffset]$_).LocalDateTime } | Select-Object -First 1
+                $extended = (Get-Date).AddHours($Hours)
+                if ($until -and $extended -gt $until) {
+                    try {
+                        $null = Set-ScheduledTask @restore -Trigger (New-ScheduledTaskTrigger -Once -At $extended), (New-ScheduledTaskTrigger -AtStartup) -ErrorAction Stop
+                        $until = $extended
+                    }
+                    catch { Write-Verbose "Restore task's time not moved: $_" }
+                }
             }
             else {
-                # Turned on by other technicians (or an older Repère, whose task is plain Repere-WinRM): what WinRM is now
-                # is their doing, and what to put back once the last of them is done is what their tasks found. Repère
-                # only turns things on, so whatever one of them found off was off. Only Repère's own tasks are read
-                # (Test-WinRMRestoreTask): one planted under such a name would have this SYSTEM task turn WinRM off.
+                # Turned on by other technicians: what to put back once the last of them is done is what their tasks
+                # found. Repère only turns things on, so whatever one of them found off was off. Only Repère's own tasks
+                # are read: one planted under such a name would have this SYSTEM task turn WinRM off.
                 $found = @($state) + @(Get-ScheduledTask -CimSession $session -TaskName 'Repere-WinRM*' -TaskPath '\' -ErrorAction Ignore |
                     Where-Object { Test-WinRMRestoreTask $_ } | ForEach-Object { Get-WinRMRestoreState @($_.Actions)[0].Arguments })
                 $before = [pscustomobject]@{
@@ -230,7 +221,8 @@ $script:RemoteAccessScript = {
                     Running   = $found.Running -notcontains $false
                     Listener  = $found.Listener -notcontains $false
                 }
-                # Registered first, so that it can put back what the next step changes even when that step fails halfway.
+                # Registered first, so that it can put back what the next step changes even when that step fails
+                # halfway.
                 $until = (Get-Date).AddHours($Hours)
                 $later = New-ScheduledTaskTrigger -Once -At $until
                 $boot = New-ScheduledTaskTrigger -AtStartup
@@ -260,9 +252,8 @@ $script:RemoteAccessScript = {
             if (-not $open) { Start-Sleep -Milliseconds 500 }
         }
         if (-not $open -and $unknown) {
-            # Without an exit code, WinRM's port says whether it was turned on: open, it was, and Repère goes on as below.
-            # Closed, what it may have changed is put back now, as for a failure; not when its task was there before
-            # (what turned WinRM on then may still use it): that task does it at its time.
+            # WinRM's port then says whether it was turned on. Closed, what it may have changed is put back now, unless
+            # its task was there before: what turned WinRM on then may still use it.
             $why = $unknown.Exception.Message.Trim().TrimEnd('.')
             $restored = $false
             if (-not $existing) {
@@ -272,7 +263,6 @@ $script:RemoteAccessScript = {
             $message = if ($restored) { (Tr '{0}. WinRM a peut-être été activé en partie : il a été remis comme avant.') -f $why }
                        elseif ($until) { (Tr "{0}. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers {1}, ou à son prochain démarrage.") -f $why, $until.ToString('HH:mm') }
                        else { (Tr "{0}. WinRM a peut-être été activé : l'ordinateur le remettra comme avant de lui-même, au plus tard à son prochain démarrage.") -f $why }
-            # The cause kept with it, for its codes (Get-ErrorKind).
             throw [System.Exception]::new($message, $unknown.Exception)
         }
         if (-not $open) {
@@ -280,15 +270,14 @@ $script:RemoteAccessScript = {
             Restore-TemporaryWinRM $HostName
             throw (Tr 'WinRM a été activé mais ne répond pas : un autre pare-feu bloque sans doute le port 5985. Il a été remis comme avant.')
         }
-        # The port accepting a connection only says the firewall lets it through: what needs WinRM (the terminal's
-        # Enter-PSSession) opens once WinRM itself answers this account, 20 tries a second apart. After that, it opens
-        # all the same, and says what Windows says.
+        # The port only says the firewall lets a connection through: Enter-PSSession needs WinRM itself to answer this
+        # account. After 20 tries it opens all the same, and says what Windows says.
         for ($i = 0; $i -lt 20 -and -not (Test-RemoteWinRM $HostName); $i++) { Start-Sleep -Seconds 1 }
         $until
     }
 
     function Test-RemoteWinRM([string]$HostName) {
-        # Whether WinRM answers a request with the technician's account, as Enter-PSSession and New-CimSession reach it.
+        # With the technician's account, as Enter-PSSession and New-CimSession reach it.
         try {
             $null = Test-WSMan -ComputerName $HostName -Authentication Default -ErrorAction Stop
             $true
@@ -297,10 +286,8 @@ $script:RemoteAccessScript = {
     }
 
     function Restore-TemporaryWinRM([string]$HostName, [switch]$NoWait) {
-        # Runs the technician's task on the computer now, and waits for it to end. Nothing to do when it's gone already
-        # (it ran on its own). The task's exit code says nothing (its steps run whatever the others do), so its rule is
-        # checked after: when it's still there, the task stayed, and the computer tries again at its time or next start.
-        # -NoWait (Repère closing): started, and left to end on its own.
+        # The task's exit code says nothing (its steps run whatever the others do), so its rule is checked after: still
+        # there, the task stayed, and the computer tries again later. -NoWait (Repère closing): left to end on its own.
         $session = New-RemoteCimSession $HostName -DcomOnly
         try {
             $name = Get-WinRMRuleName
@@ -326,13 +313,12 @@ $script:RemoteAccessScript = {
     }
 
     function Get-LocalAddress {
-        # This computer's addresses, which the firewall rule lets in: the computer sees the connection come from one
-        # of them (a VPN's included).
+        # The computer sees the connection come from one of them (a VPN's included).
         @(Get-NetIPAddress -AddressState Preferred -ErrorAction Stop | ForEach-Object { $_.IPAddress } |
             Where-Object { -not [System.Net.IPAddress]::IsLoopback([System.Net.IPAddress]::Parse($_)) } | Select-Object -Unique)
     }
 }.ToString()
 . ([scriptblock]::Create($script:RemoteAccessScript))
 
-# For a background runspace, which has none of the script's functions: Tr, then these.
+# For a background runspace, which has none of the script's functions.
 $script:RemoteAccessScript = $script:LanguageScript + [Environment]::NewLine + $script:RemoteAccessScript

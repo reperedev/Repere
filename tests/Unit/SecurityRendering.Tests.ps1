@@ -34,8 +34,8 @@ BeforeAll {
 }
 
 Describe 'ConvertTo-XamlValue: a value that starts with a carriage return' {
-    # XAML drops the leading CR (&#13;) before it looks for a markup extension, so « CR{…} » is one: the {} escape is
-    # only written when the first character is {.
+    # XAML drops the leading CR (&#13;) before it looks for a markup extension, so « CR{…} » would be one: it needs the
+    # {} escape as much as « {…} ».
     It 'Keeps « CR{x:Type Button} » as text, not a markup extension' {
         $value = ConvertTo-XamlValue "`r{x:Type Button}"
         $block = [System.Windows.Markup.XamlReader]::Parse("<TextBlock $script:Ns Tag=`"$value`"/>")
@@ -61,9 +61,8 @@ Describe 'ConvertTo-XamlValue: a value that starts with a carriage return' {
 }
 
 Describe 'Remove-BitLockerKey: the warning about a disk''s newest key' {
-    # Its text is escaped with SecurityElement.Escape, not ConvertTo-XamlValue, then goes through Expand-Icon: a
-    # computer's name (its cn, chosen by whoever created it) with {{icon:…}} in it becomes an icon's XAML inside the
-    # attribute, and the confirmation can't be built.
+    # The text goes through Expand-Icon: a computer's name (its cn, chosen by whoever created it) with {{icon:…}} in it
+    # would become an icon's XAML inside the attribute, and the confirmation couldn't be built.
     It 'Asks to confirm the deletion of a key of a computer named PC{{icon:key}}' {
         $script:Dialog = $null
         $row = [pscustomobject]@{ Selected = $true; Latest = $true; ComputerName = 'PC{{icon:key}}'; DateLabel = '2026-11-01'; KeyId = 'ABCD1234'; Password = '111111-222222'; Readable = $true }
@@ -90,7 +89,7 @@ Describe 'Remove-BitLockerKey: the warning about a disk''s newest key' {
 }
 
 Describe 'Export-SpecsReport: a Documents folder with brackets in its path' {
-    # Set-Content -Path reads [FR] as a wildcard: the export fails (or would write where the pattern matches).
+    # Set-Content -Path would read [FR] as a wildcard, and the export would fail (or write where the pattern matches).
     It 'Writes the .json and .txt under « Documents [FR] »' {
         $folder = Join-Path $TestDrive 'Documents [FR]\PCSpecs'
         Mock Join-Path -ParameterFilter { $ChildPath -eq 'PCSpecs' } -MockWith { $folder }.GetNewClosure()
@@ -107,8 +106,8 @@ Describe 'Export-SpecsReport: a Documents folder with brackets in its path' {
 }
 
 Describe 'Export-GroupCompare: a user whose login is a column''s header' {
-    # The users' labels are the CSV's headers, in a hash literal with « Groupe » and « Domaine »: a login « groupe »
-    # (keys ignore case) is a duplicate key, and the export fails.
+    # The users' labels are the CSV's headers, beside « Groupe » and « Domaine »: a login « groupe » must not be taken
+    # for a duplicate key (keys ignore case).
     It 'Exports the comparison of « groupe » and jbertrand' {
         $script:Dialog = $null
         $path = Join-Path $TestDrive 'compare.csv'

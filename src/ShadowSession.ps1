@@ -1,23 +1,18 @@
 ﻿# Prendre la main…: joins the session of the person at the computer (mstsc /shadow), instead of opening a new one as
-# Bureau à distance does. The sessions are listed with quser, in the background; the user picks one, and whether to
-# control it or only watch. Utilisateurs connectés… lists the same sessions, for each selected computer, without
-# joining any. Dot-sourced by the main script, after Theme.ps1.
-#
-# On the domain, this needs the GPO « Définir les règles de contrôle à distance des sessions utilisateur des services
-# Bureau à distance », AllowRemoteRPC = 1 on the computers, the « Remote Desktop - Shadow (TCP-In) » firewall rule,
-# and being an administrator of the computer (see docs/en/administration.md, Take control).
+# Bureau à distance does. Utilisateurs connectés… lists the same sessions (quser), for each selected computer, without
+# joining any. On the domain, it needs a GPO, AllowRemoteRPC = 1, a firewall rule and administrator rights: see
+# docs/en/administration.md, Take control.
 
-# Lists the computer's sessions: quser's text, its output and errors together. quser writes in the console's code
-# page. With the fake AD, its module's quser answers for the fake computers. A quser that hasn't answered within
-# $TimeoutSeconds (0: no limit) is stopped, and comes back TimedOut: one waiting on RPC would otherwise run on, long
-# after Repère has said the computer doesn't answer.
+# quser's output and errors together. One that hasn't answered within $TimeoutSeconds (0: no limit) is stopped: waiting
+# on RPC, it would otherwise run on long after Repère has said the computer doesn't answer.
 $script:SessionQueryScript = {
     param([string]$HostName, [string]$FakeModule, [int]$TimeoutSeconds)
     if ($FakeModule) {
         Import-Module $FakeModule
         return [pscustomobject]@{ Text = (quser "/server:$HostName" 2>&1 | Out-String); TimedOut = $false }
     }
-    $start = [System.Diagnostics.ProcessStartInfo]::new('quser.exe')
+    # By its full path, as Get-WindowsProgram gives it.
+    $start = [System.Diagnostics.ProcessStartInfo]::new([System.IO.Path]::Combine([Environment]::SystemDirectory, 'quser.exe'))
     $start.ArgumentList.Add("/server:$HostName")
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -31,7 +26,7 @@ $script:SessionQueryScript = {
         $errors = $process.StandardError.ReadToEndAsync()
         $output = $process.StandardOutput.ReadToEndAsync()
         if ($TimeoutSeconds -gt 0 -and -not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $process.Kill() } catch { Write-Verbose "quser déjà terminé : $_" }
+            try { $process.Kill() } catch { Write-Verbose "quser already ended: $_" }
             return [pscustomobject]@{ Text = ''; TimedOut = $true }
         }
         $process.WaitForExit()
@@ -41,24 +36,20 @@ $script:SessionQueryScript = {
 }.ToString()
 
 function ConvertFrom-QuserOutput([string[]]$Lines) {
-    # quser's lines, as sessions: UserName, SessionName (console, rdp-tcp#3, or empty for a disconnected one), Id,
-    # Active, State (as quser says it, in Windows' language: Active, Actif, Aktiv, Disc, Déco), StateText (in Repère's),
-    # Idle and LogonTime. The header and the error lines don't match: their third column isn't a number. A logon name
-    # can hold single spaces (« Jean Dupont »): the columns are at least two spaces apart, so the name is read up to
-    # the first gap of two. A name that fills its column (20 characters) leaves one space only: it is then taken as
-    # one word.
+    # The state is in Windows' language (Active, Actif, Aktiv, Disc, Déco). The header and the error lines don't match:
+    # their third column isn't a number. A logon name can hold single spaces (« Jean Dupont »), so it's read up to the
+    # first gap of two; one that fills its column (20 characters) leaves a single space, and is then taken as one word.
     $columns = '(?:(?<session>\S+)\s+)?(?<id>\d+)\s+(?<state>\S+)\s+(?<idle>\S+)\s+(?<logon>\S.*?)\s*$'
     foreach ($line in $Lines) {
         if ($line -notmatch "^\s?>?(?<user>\S+(?: \S+)*)\s{2,}$columns" -and $line -notmatch "^\s?>?(?<user>\S+)\s+$columns") { continue }
-        # Kept apart: the next -match replaces $Matches.
+        # The next -match replaces $Matches.
         $parts = $Matches.Clone()
         [pscustomobject]@{
             UserName    = $parts.user
             # By key: a disconnected session has no name, nor its group in $Matches.
             SessionName = "$($parts['session'])"
             Id          = [int]$parts.id
-            # Active is what has a screen to join: a session with a name. quser's state is translated (Active, Actif,
-            # Aktiv, Attivo, Actief…), a disconnected session has no name in any language.
+            # A session with a name has a screen to join: in any language, a disconnected one has none.
             Active      = [bool]"$($parts['session'])"
             State       = $parts.state
             StateText   = if ($parts['session']) { Tr 'Active' } else { Tr 'Déconnectée' }
@@ -69,10 +60,8 @@ function ConvertFrom-QuserOutput([string[]]$Lines) {
 }
 
 function Get-SessionQueryProblem([string]$Text) {
-    # Why quser listed no session: nobody is logged on (Problem is $false), or what to check. quser says only text, in
-    # Windows' language, and the same exit code for all: its errors are known by the codes that text holds in every
-    # language (« Error 0x000006BA enumerating sessionnames », « Error [1722]: … »). Nobody logged on has no code, so it's
-    # known by its text alone, in English or French; and so are the errors, as a last resort, without their code.
+    # quser gives the same exit code for everything: its errors are known by the codes its text holds in every language,
+    # else by the text. Nobody logged on (Problem is $false) has no code: by its text alone, in English or French.
     switch -Regex ($Text) {
         '0x00000005|\[5\]' { return @{ Problem = $true; Message = Tr "Accès refusé : il faut être administrateur de l'ordinateur." } }
         '0x000006BA|\[1722\]' {
@@ -89,8 +78,8 @@ function Get-SessionQueryProblem([string]$Text) {
 }
 
 function Select-ShadowSession($Sessions) {
-    # The session selected when the dialog opens: the first active one, in quser's order. $null selects none.
-    @($Sessions | Where-Object Active)[0]
+    # $null selects none.
+    $Sessions | Where-Object Active | Select-Object -First 1
 }
 
 $script:ShadowDialogXaml = @'
@@ -119,7 +108,7 @@ $script:ShadowDialogXaml = @'
     <TextBlock x:Name="shadow_problem" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}" Visibility="Collapsed"/>
     <CheckBox x:Name="shadow_control" Margin="0,14,0,0" IsChecked="True" Content="Contrôler la souris et le clavier (sinon, voir seulement)"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-      <Button x:Name="shadow_ok" Style="{StaticResource Btn.Primary}" MinWidth="110" IsDefault="True">
+      <Button x:Name="shadow_ok" AutomationProperties.Name="Prendre la main" Style="{StaticResource Btn.Primary}" MinWidth="110" IsDefault="True">
         <StackPanel Orientation="Horizontal">{{icon:screenshare}}<TextBlock Text="Prendre la main" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="dialog_cancel" MinWidth="90" Margin="8,0,0,0" IsCancel="True" Content="Annuler"/>
@@ -129,7 +118,6 @@ $script:ShadowDialogXaml = @'
 '@
 
 function Update-ShadowDialog($State) {
-    # A disconnected session has no screen to show: it can't be joined.
     $session = $State.Grid.SelectedItem
     $problem = if (-not $session) { Tr 'Choisissez une session.' }
                elseif (-not $session.Active) { (Tr "La session de {0} est déconnectée : il n'y a pas d'écran à voir. Elle peut être rejointe une fois que la personne se reconnecte.") -f $session.UserName }
@@ -174,9 +162,7 @@ function Show-ShadowDialog($Computer, $Sessions, $Owner, $Icon) {
 }
 
 function Start-ShadowSession($Computer, [string]$FakeModule) {
-    # Lists the sessions in the background (an unreachable computer takes a while to fail), then the dialog, then
-    # mstsc /shadow. The window stays usable meanwhile.
-    # quser is stopped at its time; the whole is given a little more, to hear it.
+    # The whole is given a little more than quser, to hear its timeout.
     $parameters = @{ HostName = $Computer.HostName; FakeModule = $FakeModule; TimeoutSeconds = (Get-SessionQueryTimeout) }
     Start-BackgroundAction $script:SessionQueryScript $parameters ((Get-SessionQueryTimeout) + 5) {
         param($output, $failure, $computer)
@@ -184,8 +170,8 @@ function Start-ShadowSession($Computer, [string]$FakeModule) {
         $title = Tr 'Prendre la main'
         $answer = @($output)[-1]
         if (-not $failure -and $answer -and $answer.TimedOut) { $failure = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f (Get-SessionQueryTimeout) }
-        # No answer in time: a toast, as Vérifier en ligne says it. An RPC error stays a dialog below: the computer may
-        # be on and only refuse to list its sessions (AllowRemoteRPC), which is worth reading.
+        # An RPC error stays a dialog below: the computer may be on and only refuse to list its sessions
+        # (AllowRemoteRPC).
         if ($failure -and (Test-RemoteUnreachable $failure)) {
             Show-UnreachableNotice $title $name $failure
             return
@@ -210,11 +196,10 @@ function Start-ShadowSession($Computer, [string]$FakeModule) {
     } $Computer
 }
 
-# Utilisateurs connectés…: the same quser on each computer, 16 at a time. Each computer's text comes back by its Id.
-# Each has $Timeout seconds of its own: one that doesn't answer comes back TimedOut, and doesn't hold up the others.
-# quser.exe is stopped at $Timeout (SessionQueryScript); the query is waited for a little longer, to hear it.
+# Each computer has $Timeout seconds of its own, so one that doesn't answer doesn't hold up the others; its query is
+# waited for a little longer, to hear its timeout.
 $script:ConnectedUserScript = {
-    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout)
+    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout, [string]$StopShell)
     $Computers | ForEach-Object -ThrottleLimit 16 -Parallel {
         $computer = $_
         $shell = [powershell]::Create()
@@ -226,20 +211,18 @@ $script:ConnectedUserScript = {
             [pscustomobject]@{ Id = $computer.Id; Text = "$($answer.Text)".Trim(); TimedOut = [bool]$answer.TimedOut }
         }
         else {
-            # The fake AD's quser, which isn't a process to stop: left to end on its own.
-            $null = $shell.BeginStop($null, $null)
+            # The fake AD's quser isn't a process to stop: left to end on its own.
+            & ([scriptblock]::Create($using:StopShell)) $shell
             [pscustomobject]@{ Id = $computer.Id; Text = ''; TimedOut = $true }
         }
     }
 }.ToString()
-# How long each computer has to answer Utilisateurs connectés…. $env:REPERE_SESSION_TIMEOUT, for the UI tests, sets
-# another, with the fake AD only (Get-TestHook).
 function Get-SessionQueryTimeout {
     [int]((Get-TestHook SESSION_TIMEOUT) ?? 25)
 }
 
 function Format-SessionIdle([string]$Idle) {
-    # quser's idle time, readable: 12 (minutes), 1:05 (hours and minutes), 2+03:10 (days). Otherwise as quser says it.
+    # 12 (minutes), 1:05 (hours and minutes), 2+03:10 (days). Otherwise as quser says it.
     switch -Regex ($Idle) {
         '^(\d+)$' { return '{0} min' -f [int]$Matches[1] }
         '^(\d+):(\d+)$' { return '{0} h {1} min' -f [int]$Matches[1], [int]$Matches[2] }
@@ -249,7 +232,7 @@ function Format-SessionIdle([string]$Idle) {
 }
 
 function Format-SessionAbout($Session) {
-    # What the report says of a session, after its user: « active, console, inactive depuis 12 min, ouverte le … ».
+    # « active, console, inactive depuis 12 min, ouverte le … ».
     $state = if ($Session.Active) { Tr 'active' } elseif (-not $Session.SessionName) { Tr 'déconnectée' } else { $Session.State }
     @(
         $state
@@ -260,9 +243,8 @@ function Format-SessionAbout($Session) {
 }
 
 function Format-ConnectedUser([string]$Name, [string]$Text, [int]$TimedOutAfter) {
-    # A computer's line in the report, from its quser text: « ✔ ORD-01 : accueil (active, console, …) · jebertrand
-    # (déconnectée, …) », « ORD-08 : Personne n'a de session… » (no mark), or « ✖ ORD-06 : Accès refusé… ».
-    # $TimedOutAfter: the seconds it was given, when it didn't answer within them.
+    # « ✔ ORD-01 : accueil (active, console, …) · jebertrand (déconnectée, …) », « ORD-08 : Personne n'a de session… »
+    # (no mark), or « ✖ ORD-06 : Accès refusé… ». $TimedOutAfter: the seconds it was given, when it didn't answer.
     if ($TimedOutAfter) { return (Tr '✖ {0} : {1}') -f $Name, ((Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f $TimedOutAfter) }
     $sessions = @(ConvertFrom-QuserOutput ($Text -split '\r?\n'))
     if (-not $sessions.Count) {
@@ -275,9 +257,7 @@ function Format-ConnectedUser([string]$Name, [string]$Text, [int]$TimedOutAfter)
 }
 
 function New-ConnectedUserList($Entries) {
-    # The report's rows, as New-ReportList draws them ($Entries: each a Computer, its Line and its Sessions, in the
-    # order shown), where each user signed in is a link to their Propriétés, and a computer with an active session
-    # offers Prendre la main….
+    # $Entries: each a Computer, its Line and its Sessions, in the order shown.
     $card = New-ReportList @($Entries | ForEach-Object Line)
     $details = @(Find-ReportDetail $card)
     for ($i = 0; $i -lt [Math]::Min($Entries.Count, $details.Count); $i++) {
@@ -310,15 +290,13 @@ function New-ConnectedUserList($Entries) {
 }
 
 function Register-SessionLink($Link) {
-    # A link of the report clicked: followed once the click has returned, since what it opens waits (a modal window), and
-    # a click through UI Automation would wait with it.
+    # Followed once the click has returned: what it opens is a modal window, and a click through UI Automation would
+    # wait with it.
     $script:SessionLinkClicked = $Link
     $null = $Link.Dispatcher.BeginInvoke([Action]{ Invoke-SessionLink })
 }
 
 function Invoke-SessionLink {
-    # A user's link opens their Propriétés over the report; Prendre la main… closes the report, then lists the
-    # computer's sessions over the main window.
     $link = $script:SessionLinkClicked
     $script:SessionLinkClicked = $null
     if (-not $link) { return }
@@ -333,7 +311,7 @@ function Invoke-SessionLink {
 $script:SessionLinkClicked = $null
 
 function Find-ReportDetail($Element) {
-    # The detail text of each row of a report (New-ReportList), in order: the third column of each row's grid.
+    # The third column of each row's grid (New-ReportList).
     foreach ($child in [System.Windows.LogicalTreeHelper]::GetChildren($Element)) {
         if ($child -is [System.Windows.Controls.TextBlock] -and [System.Windows.Controls.Grid]::GetColumn($child) -eq 2) { $child }
         elseif ($child -is [System.Windows.DependencyObject]) { Find-ReportDetail $child }
@@ -341,8 +319,7 @@ function Find-ReportDetail($Element) {
 }
 
 function Open-SessionUser([string]$Login, [string]$Domain, $Owner) {
-    # A user signed in on a computer: their Propriétés, from the computer's domain first, then the forest's others, read
-    # in the background (the report waits meanwhile). A local account of the computer is in none.
+    # In the computer's domain first, then the forest's others. A local account of the computer is in none.
     if ($Owner.Cursor -eq [System.Windows.Input.Cursors]::Wait) { return }
     $Owner.Cursor = [System.Windows.Input.Cursors]::Wait
     $filter = "(&(objectCategory=person)(objectClass=user)(sAMAccountName=$(Get-LdapText $Login)))"
@@ -357,26 +334,22 @@ function Open-SessionUser([string]$Login, [string]$Domain, $Owner) {
                 Show-UserDetail $row $report $script:windowIcon
                 return
             }
-            # Not found: a local account, unless a domain couldn't be read.
             $message = if ($problem) { (Tr '✖ {0} : propriétés non lues ({1})') -f $context.Login, $problem }
                        else { (Tr "{0} n'est un compte d'aucun domaine de la forêt : sans doute un compte local de l'ordinateur.") -f $context.Login }
             Show-Dialog -Title (Tr 'Utilisateurs connectés') -Icon 'info' -Owner $report -Message $message
         }
     }
     catch {
-        # Not started: the report doesn't wait for it.
         $Owner.ClearValue([System.Windows.FrameworkElement]::CursorProperty)
         Show-Dialog -Title (Tr 'Utilisateurs connectés') -Icon 'info' -Owner $Owner -Message ((Tr '✖ {0} : propriétés non lues ({1})') -f $Login, $_.Exception.Message)
     }
 }
 
 function Show-ConnectedUser($Computers, [string]$FakeModule) {
-    # Who has a session on each computer, read in the background (an unreachable computer takes a while to fail), then
-    # one dialog: the computers with sessions first, then those nobody is logged on, then those that couldn't be read.
     $inputs = for ($i = 0; $i -lt $Computers.Count; $i++) { [pscustomobject]@{ Id = $i; HostName = $Computers[$i].HostName } }
     # Each computer has its own time: the whole lasts at most that, per 16, and a little more.
     $timeout = ((Get-SessionQueryTimeout) + 10) * [math]::Ceiling($Computers.Count / 16)
-    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout) }
+    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout); StopShell = ${function:Stop-Shell}.ToString() }
     Start-BackgroundAction $script:ConnectedUserScript $parameters $timeout {
         param($output, $failure, $computers)
         $title = Tr 'Utilisateurs connectés'

@@ -1,41 +1,30 @@
 ﻿# Prochain nom…: the next free name of a series of computers, in AD and, when Paramètres knows the site, in SCCM.
-# The format is shown rather than written: one field takes a real name or a pattern (ConvertTo-NameFormat), or a click
-# picks a series AD already has (Get-NameSeriesChoice), and each block of the format can then be clicked to fix it or
-# make it vary. A format is a list of blocks, never a text: the generator only reads that list, so a block clicked fixed
-# stays so in the recent formats.
-#
-# A block is a hashtable: Kind (Text, Digits, Letters), Length, Text (as typed, '' for # and @), Varies, and Locked
-# when a click can't change it (separators, # and @). A series (New-NameSeries) is a format made ready to count: its
-# varying characters are the digits of one number in a mixed base, the rightmost moving fastest like an odometer, so
-# even ORD-AAAA-#### is never enumerated (Get-NextName).
-#
-# prochainnom.json keeps the recent formats and the options. Nothing is reserved or written: AD and SCCM are only read.
-# Dot-sourced by the main script, after SettingsWindow.ps1, Background.ps1 and Sccm.ps1; the action bar's button, the results' right-click
-# menu and Ctrl+N open the window (ComputerActions.ps1).
-#
-# Control names double as UI Automation ids for tests\Test-RepereUI.ps1.
+# Nothing is reserved or written. A format is a list of blocks, never a text, so a block clicked fixed stays so in the
+# recent formats. A block is a hashtable: Kind (Text, Digits, Letters), Length, Text (as typed, '' for # and @), Varies,
+# and Locked when a click can't change it (separators, # and @). A series (New-NameSeries) is a format made ready to
+# count: its varying characters are the digits of one number in a mixed base, the rightmost moving fastest like an
+# odometer, so even ORD-AAAA-#### is never enumerated.
 
 $script:NextNameSettingPath = Get-SettingPath 'prochainnom.json'
-# The recent formats kept, the names asked for at most, and how long a name can be (Windows' NetBIOS limit).
 $script:NextNameRecentLimit = 8
 $script:NextNameCountLimit = 50
-# Up to this many domains are ticked in the window; past it, in a list of their own.
+# Up to this many domains are ticked in the window; past it, in a popup.
 $script:NextNameDomainsInPlace = 3
-# How many times in a row SCCM may be asked for the next names, all the last ones it had, before Prochain nom… stops.
+# How many times in a row SCCM may be asked for the next names, all the last ones being taken there, before Prochain
+# nom… stops.
 $script:NextNameSccmRounds = 10
 $script:NameLengthLimit = 15
-# The window's height at the usual text size: a format's series, blocks, three names and SCCM's line, without scrolling.
+# At the usual text size: a format's series, blocks, three names and SCCM's line, without scrolling.
 $script:NextNameHeight = 680
-# The window's state while it's open: its controls (Root), the format (Blocks), the last read and those under way.
 $script:NextNameDialog = $null
-# After Configurer…, the way back once Paramètres closes (Resume-NextNameDialog): the owner, the icon and the format.
+# After Configurer…, the way back once Paramètres closes.
 $script:NextNameReturn = $null
 $script:NextNameReturnHooked = $false
 
 function ConvertTo-NameFormat([string]$Text) {
-    # What's typed, as blocks, in capitals (AD ignores case): runs of digits, letters, separators, # and @. # and @ vary,
-    # and so do AA or XXX alone in their block, how people write « letters here ». Other letters are fixed, so LAPTOP or
-    # LABO need no escape. With nothing varying yet, the text is a real name: its last group of digits counts.
+    # In capitals: AD ignores case. AA or XXX alone in their block vary, as # and @ do: it's how people write « letters
+    # here ». Other letters are fixed, so LAPTOP or LABO need no escape. With nothing varying yet, the text is a real
+    # name: its last group of digits counts.
     $blocks = @(foreach ($run in [regex]::Matches($Text.Trim().ToUpperInvariant(), '#+|@+|[0-9]+|[A-Z]+|[^0-9A-Z#@]+')) {
             $value = $run.Value
             if ($value[0] -eq '#') { @{ Kind = 'Digits'; Length = $value.Length; Text = ''; Varies = $true; Locked = $true } }
@@ -52,8 +41,7 @@ function ConvertTo-NameFormat([string]$Text) {
 }
 
 function Get-NameFormatText($Blocks) {
-    # A format as text: ORD-@@@-####, or with its fixed text. To read only: ConvertTo-NameFormat wouldn't give back a
-    # block clicked fixed.
+    # To read only: ConvertTo-NameFormat wouldn't give back a block clicked fixed.
     -join @(foreach ($block in @($Blocks)) {
             if (-not $block.Varies) { $block.Text }
             elseif ($block.Kind -eq 'Digits') { '#' * $block.Length }
@@ -70,14 +58,12 @@ function Get-NameFormatStart($Blocks) {
 }
 
 function Get-NameAlphabet([string]$Kind, [string]$Exclude) {
-    # The characters a varying block of this kind can use, less those excluded.
     $all = if ($Kind -eq 'Digits') { '0123456789' } else { 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' }
     $excluded = $Exclude.ToUpperInvariant()
     -join @($all.ToCharArray() | Where-Object { $excluded.IndexOf($_) -lt 0 })
 }
 
 function Get-NameFormatProblem($Blocks, [string]$Exclude = '') {
-    # What makes this format unusable, in words; nothing when it's fine.
     $format = @($Blocks)
     $length = 0
     foreach ($block in $format) { $length += $block.Length }
@@ -93,11 +79,10 @@ function Get-NameFormatProblem($Blocks, [string]$Exclude = '') {
 }
 
 function New-NameSeries($Blocks, [string]$Exclude = '') {
-    # A format ready to count: Regex (the names of the series), Slots (each varying character's Offset, Alphabet and
-    # Base, left to right), Template (the name, its varying characters blank), Space (how many numbers) and Count (how
-    # many names). The last group of digits is never all zeros, ORD-0000 being no one's first name: Step is the place of
-    # that group in the number and Size how many values it has, 0 without such a group. Not when Exclure leaves it only
-    # 0: all zeros is then its one value, and ORD-0 a name like any other, or no number would be one.
+    # Slots: each varying character, left to right. Template: the name, its varying characters blank. Space: how many
+    # numbers; Count: how many names, the last group of digits never being all zeros (ORD-0000 is no one's first name).
+    # Step is the place of that group in the number and Size how many values it has, 0 without such a group, or when
+    # Exclure leaves it only 0: all zeros is then its one value.
     $pattern = [System.Text.StringBuilder]::new('^')
     $slots = [System.Collections.Generic.List[object]]::new()
     $template = [System.Text.StringBuilder]::new()
@@ -131,15 +116,52 @@ function New-NameSeries($Blocks, [string]$Exclude = '') {
 }
 
 function Get-NameSeriesNumber($Series, [string]$Name) {
-    # A name of the series, as its number.
     $number = [bigint]0
     $upper = $Name.ToUpperInvariant()
     foreach ($slot in $Series.Slots) { $number = $number * $slot.Base + $slot.Alphabet.IndexOf($upper[$slot.Offset]) }
     $number
 }
 
+function Get-NameSeriesTaken($Series, [string[]]$Name) {
+    # What $Name takes of the series. Numbers: theirs; Count: how many are one of its names (an all-zero one matches the
+    # Regex, but isn't); Max: the highest, -1 without any. With no function called for each name: 20,000 took seconds, on
+    # the window's thread.
+    $numbers = [System.Collections.Generic.HashSet[bigint]]::new()
+    $count = 0
+    $max = [bigint]-1
+    $small = $Series.Space -le [long]::MaxValue
+    if ($small) {
+        $step, $size = [long]$Series.Step, [long]$Series.Size
+        # Neighbouring digits are read at once.
+        $parts = [System.Collections.Generic.List[object]]::new()
+        foreach ($slot in $Series.Slots) {
+            $digits = $slot.Alphabet -ceq '0123456789'
+            $last = if ($parts.Count) { $parts[$parts.Count - 1] }
+            if ($digits -and $last -and $last.Digits -and $last.Offset + $last.Length -eq $slot.Offset) { $last.Length++; $last.Base *= 10 }
+            else { $parts.Add(@{ Offset = $slot.Offset; Length = 1; Base = [long]$slot.Base; Digits = $digits; Alphabet = $slot.Alphabet }) }
+        }
+    }
+    foreach ($each in $Name -match $Series.Regex) {
+        if ($small) {
+            $number = [long]0
+            foreach ($part in $parts) {
+                $value = if ($part.Digits) { [long]::Parse($each.Substring($part.Offset, $part.Length)) } else { $part.Alphabet.IndexOf([char]::ToUpperInvariant($each[$part.Offset])) }
+                $number = $number * $part.Base + $value
+            }
+            if (-not $numbers.Add($number)) { continue }
+            if (-not $size -or (($number - $number % $step) / $step) % $size) { $count++ }
+        }
+        else {
+            $number = Get-NameSeriesNumber $Series $each
+            if (-not $numbers.Add($number)) { continue }
+            if (Test-NameSeriesNumber $Series $number) { $count++ }
+        }
+        if ($number -gt $max) { $max = $number }
+    }
+    @{ Numbers = $numbers; Count = $count; Max = [bigint]$max }
+}
+
 function Get-NameSeriesName($Series, [bigint]$Number) {
-    # A number below the series' Space, as its name.
     $name = $Series.Template.ToCharArray()
     for ($i = $Series.Slots.Length - 1; $i -ge 0; $i--) {
         $slot = $Series.Slots[$i]
@@ -151,21 +173,19 @@ function Get-NameSeriesName($Series, [bigint]$Number) {
 }
 
 function Test-NameSeriesNumber($Series, [bigint]$Number) {
-    # Whether a number is a name: its last group of digits isn't all zeros.
+    # Its last group of digits isn't all zeros.
     -not $Series.Size -or -not [bigint]::Remainder([bigint]::Divide($Number, $Series.Step), $Series.Size).IsZero
 }
 
 function Get-NameSeriesValid($Series, [bigint]$Number) {
-    # $Number when it's a name, otherwise the next one that is: past the zeros, the characters after them at their first.
-    # With the rule on, the counter has two digits at least to choose from and that one always is; should it not be,
-    # Space, past the series, so that no caller hands out a name that isn't one.
+    # $Number when it's a name, otherwise the next one that is. Space (past the series) when there's none.
     if (Test-NameSeriesNumber $Series $Number) { return $Number }
     $next = $Number - [bigint]::Remainder($Number, $Series.Step) + $Series.Step
     if (Test-NameSeriesNumber $Series $next) { $next } else { $Series.Space }
 }
 
 function Get-NameSeriesRandom($Series, [System.Random]$Random) {
-    # A number below the series' Space. Eight more bytes than it needs, so the remainder's bias doesn't matter.
+    # Eight more bytes than it needs, so the remainder's bias doesn't matter.
     $bytes = [byte[]]::new($Series.Space.GetByteCount() + 9)
     $Random.NextBytes($bytes)
     $bytes[-1] = 0
@@ -173,10 +193,10 @@ function Get-NameSeriesRandom($Series, [System.Random]$Random) {
 }
 
 function Get-NextName {
-    # The free names of a series, $Count at most: Names, and Taken, how many of $TakenName are in the series (a name in
-    # two domains once). In order, after the highest taken or, with -FillGaps, the lowest free; from $From, a name of the
-    # series, when given. With $Random, at random among the free ones. Without varying block, the only name, if it's
-    # free. $Skip: names taken elsewhere (SCCM's), never given, but which don't move where the series goes on from.
+    # The free names of a series, $Count at most: Names, and Taken, how many of $TakenName are in the series. In order,
+    # after the highest taken or, with -FillGaps, the lowest free, from $From; with $Random, at random. $Skip: names
+    # taken elsewhere (SCCM's), never given, but which don't move where the series goes on from. $Kept: what's worked out
+    # of $TakenName, for the next call with the same names and series.
     param(
         [Parameter(Mandatory)] $Series,
         [string[]]$TakenName = @(),
@@ -184,16 +204,16 @@ function Get-NextName {
         [int]$Count = 1,
         [switch]$FillGaps,
         [string]$From,
-        [System.Random]$Random
+        [System.Random]$Random,
+        [hashtable]$Kept = @{}
     )
-    $taken = [System.Collections.Generic.HashSet[bigint]]::new()
-    # The taken that are names: an all-zero one matches the Regex, but isn't one of the series' Count.
-    $takenNames = 0
-    foreach ($name in $TakenName) {
-        if (-not $Series.Regex.IsMatch($name)) { continue }
-        $used = Get-NameSeriesNumber $Series $name
-        if ($taken.Add($used) -and (Test-NameSeriesNumber $Series $used)) { $takenNames++ }
+    # The Regex says all of the series: its fixed text, its alphabets and their lengths.
+    if (-not $Kept['Taken'] -or $Kept.TakenOf -cne "$($Series.Regex)") {
+        $Kept.Taken = Get-NameSeriesTaken $Series $TakenName
+        $Kept.TakenOf = "$($Series.Regex)"
     }
+    $taken = $Kept.Taken.Numbers
+    $takenNames = $Kept.Taken.Count
     $skipped = [System.Collections.Generic.HashSet[bigint]]::new()
     foreach ($name in $Skip) { if ($Series.Regex.IsMatch($name)) { $null = $skipped.Add((Get-NameSeriesNumber $Series $name)) } }
     $names = [System.Collections.Generic.List[string]]::new()
@@ -203,8 +223,8 @@ function Get-NextName {
     elseif ($Random) {
         # Count, not Space: the all-zero numbers are drawn too, and never kept.
         if ($Series.Count -le 2 * $takenNames + 1024) {
-            # Small, or mostly taken: drawing could take long. All the names in a random order, then the free ones: the
-            # same order whatever is skipped, so that a name SCCM has only gives way to the next one.
+            # Small, or mostly taken: drawing could take long. All the names in a random order, the same whatever is
+            # skipped, so that a name SCCM has only gives way to the next one.
             $all = @(for ($number = [bigint]0; $number -lt $Series.Space; $number += 1) { if (Test-NameSeriesNumber $Series $number) { $number } })
             for ($i = $all.Count - 1; $i -gt 0; $i--) {
                 $j = $Random.Next($i + 1)
@@ -216,27 +236,22 @@ function Get-NextName {
             }
         }
         else {
-            # More than half the names are free, and names are half the numbers at least: a quarter of the draws or more
-            # hit. Still, never more draws than this, on the UI thread; out of luck, the rest are the lowest free ones.
+            # A quarter of the draws or more hit. Still, never more draws than this, on the window's thread; out of
+            # luck, the rest are the lowest free ones.
+            $drawn = [System.Collections.Generic.HashSet[bigint]]::new()
             for ($draw = 0; $names.Count -lt $Count -and $draw -lt 50 * $Count; $draw++) {
                 $number = Get-NameSeriesRandom $Series $Random
-                if ((Test-NameSeriesNumber $Series $number) -and -not $skipped.Contains($number) -and $taken.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
+                if ((Test-NameSeriesNumber $Series $number) -and -not $skipped.Contains($number) -and -not $taken.Contains($number) -and $drawn.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
             }
             for ($number = Get-NameSeriesValid $Series ([bigint]0); $names.Count -lt $Count -and $number -lt $Series.Space; $number = Get-NameSeriesValid $Series ($number + 1)) {
-                if (-not $skipped.Contains($number) -and $taken.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
+                if (-not $skipped.Contains($number) -and -not $taken.Contains($number) -and $drawn.Add($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
             }
-            # What was drawn isn't what AD has: Taken says the series' names.
-            return @{ Names = $names.ToArray(); Taken = $taken.Count - $names.Count }
         }
     }
     else {
         $number = Get-NameSeriesValid $Series ([bigint]0)
         if ($From) { $number = Get-NameSeriesValid $Series (Get-NameSeriesNumber $Series $From) }
-        if (-not $FillGaps) {
-            foreach ($used in $taken) {
-                if ($used -ge $number) { $number = Get-NameSeriesValid $Series ($used + 1) }
-            }
-        }
+        if (-not $FillGaps -and $Kept.Taken.Max -ge $number) { $number = Get-NameSeriesValid $Series ($Kept.Taken.Max + 1) }
         while ($names.Count -lt $Count -and $number -lt $Series.Space) {
             if (-not $taken.Contains($number) -and -not $skipped.Contains($number)) { $names.Add((Get-NameSeriesName $Series $number)) }
             $number = Get-NameSeriesValid $Series ($number + 1)
@@ -246,34 +261,47 @@ function Get-NextName {
 }
 
 function Get-NameTypedStart([string]$Text) {
-    # What's typed before any # or @, in capitals: the series to offer start with it.
     ($Text.Trim() -replace '[#@].*$', '').ToUpperInvariant()
 }
 
-function Get-NameSeriesChoice([string]$Start, [string[]]$Name, [int]$Limit = 6) {
-    # The series these names follow that start with $Start, the most used first: each its Format (ORD-####), Count (its
-    # names, as « déjà pris » counts them) and Accounts (its computers: a name in two domains is two). A name without
-    # digits is no series.
-    $names = @{}
-    $accounts = @{}
-    foreach ($item in $Name) {
-        if ($item -notmatch '\d' -or -not $item.StartsWith($Start, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        $upper = $item.ToUpperInvariant()
-        $format = [regex]::Replace($upper, '\d', '#')
-        if (-not $names.ContainsKey($format)) { $names[$format] = [System.Collections.Generic.HashSet[string]]::new() }
-        $null = $names[$format].Add($upper)
-        $accounts[$format] = 1 + [int]$accounts[$format]
+function Get-NameSeriesUse([string[]]$Name) {
+    # The names that have digits, by format. Names: each once; All: one a computer.
+    $formats = @{}
+    $uppers = @(foreach ($item in $Name -match '\d') { $item.ToUpperInvariant() })
+    $shapes = @($uppers -replace '\d', '#')
+    for ($i = 0; $i -lt $uppers.Count; $i++) {
+        $use = $formats[$shapes[$i]]
+        if (-not $use) { $use = $formats[$shapes[$i]] = @{ Names = [System.Collections.Generic.HashSet[string]]::new(); All = [System.Collections.Generic.List[string]]::new() } }
+        $null = $use.Names.Add($uppers[$i])
+        $use.All.Add($uppers[$i])
     }
-    $names.GetEnumerator() | Sort-Object @{ Expression = { $_.Value.Count }; Descending = $true }, Name | Select-Object -First $Limit |
-        ForEach-Object { [pscustomobject]@{ Format = $_.Name; Count = $_.Value.Count; Accounts = $accounts[$_.Name] } }
+    $formats
+}
+
+function Get-NameSeriesChoice([string]$Start, [string[]]$Name, [int]$Limit = 6, [hashtable]$Kept = @{}) {
+    # The most used first. Count: its names, as « déjà pris » counts them; Accounts: its computers, a name in two
+    # domains being two. $Kept: as Get-NextName's.
+    if (-not $Kept['Use']) { $Kept.Use = Get-NameSeriesUse $Name }
+    $upperStart = $Start.ToUpperInvariant()
+    $shape = $upperStart -replace '\d', '#'
+    $choices = foreach ($entry in $Kept.Use.GetEnumerator()) {
+        if (-not $entry.Key.StartsWith($shape, [System.StringComparison]::Ordinal)) { continue }
+        $count, $accounts = $entry.Value.Names.Count, $entry.Value.All.Count
+        if ($shape -cne $upperStart) {
+            # Digits typed: only the names that have the same.
+            $count = @($entry.Value.Names | Where-Object { $_.StartsWith($upperStart, [System.StringComparison]::Ordinal) }).Count
+            $accounts = @($entry.Value.All | Where-Object { $_.StartsWith($upperStart, [System.StringComparison]::Ordinal) }).Count
+            if (-not $count) { continue }
+        }
+        [pscustomobject]@{ Format = $entry.Key; Count = $count; Accounts = $accounts }
+    }
+    $choices | Sort-Object @{ Expression = 'Count'; Descending = $true }, Format | Select-Object -First $Limit
 }
 
 function Read-NextNameSetting {
-    # The options as prochainnom.json keeps them; what's missing or not offered keeps its default.
     $setting = @{ Recent = @(); Random = $false; FillGaps = $false; Count = 3; Exclude = ''; Sccm = $true; Domains = @() }
     $saved = Read-JsonSetting $script:NextNameSettingPath Recent, Random, FillGaps, Count, Exclude, Sccm, Domains
     if (-not $saved) { return $setting }
-    # The domains ticked last time; whether they're still offered is the window's to say (Get-NextNameDomainChoice).
     $setting.Domains = @($saved.Domains | Where-Object { $_ -is [string] -and $_ })
     $setting.Random = $saved.Random -eq $true
     $setting.FillGaps = $saved.FillGaps -eq $true
@@ -289,13 +317,12 @@ function Read-NextNameSetting {
 }
 
 function ConvertFrom-SavedNameFormat($Saved) {
-    # A format as the file keeps it, or nothing when a block isn't one Repère would have made.
+    # $null when a block isn't one Repère would have made.
     $blocks = @(foreach ($block in @($Saved)) {
             $read = $block | Select-Object Kind, Length, Text, Varies, Locked
             if ($read.Kind -notin 'Text', 'Digits', 'Letters' -or $read.Length -isnot [ValueType] -or [int]$read.Length -lt 1) { return }
-            # Its text as ConvertTo-NameFormat makes it: what its kind can hold, as long as the block (none for a block
-            # that varies, typed as # or @). The file is anyone's who can write %APPDATA%: a quote in it would reach AD's
-            # -Filter (Get-NextNameRead) as the series' start.
+            # The file is anyone's who can write %APPDATA%: a quote in it would reach AD's -Filter as the series' start.
+            # So a block's text is only what its kind can hold, as long as the block.
             $text = [string]$read.Text
             $allowed = switch ($read.Kind) { 'Digits' { '^[0-9]*$' } 'Letters' { '^[A-Za-z]*$' } 'Text' { '^[-_]+$' } }
             $varies = $read.Varies -eq $true
@@ -306,14 +333,13 @@ function ConvertFrom-SavedNameFormat($Saved) {
 }
 
 function Add-RecentNameFormat($Blocks, $Recent) {
-    # The recent formats with this one first: once, however it's written, and no more than the limit.
     $text = Get-NameFormatText $Blocks
     $others = @($Recent | Where-Object { (Get-NameFormatText $_) -ne $text })
     @(, @($Blocks)) + @($others | ForEach-Object { , @($_) }) | Select-Object -First $script:NextNameRecentLimit
 }
 
 function Get-FailedDomainText($Failed) {
-    # The domains that didn't answer, those with the same reason together: a network down is one reason, not one a domain.
+    # Those with the same reason together: a network down is one reason, not one a domain.
     @($Failed | Group-Object { $_.Reason } | ForEach-Object {
             $domains = @($_.Group | ForEach-Object { $_.Domain }) -join ', '
             (Tr '{0} ({1})') -f $domains, $_.Name
@@ -321,14 +347,12 @@ function Get-FailedDomainText($Failed) {
 }
 
 function Get-NextNameRead([string]$Start, [string[]]$Domains) {
-    # On a search runspace: the names that start with $Start in each domain, in the same list since a name is taken in
-    # any of them, and the domains that didn't answer (Failed). SCCM is asked apart, for the names given only
-    # (Start-NextNameSccmCheck).
+    # On a search runspace. All the domains in one list: a name is taken in any of them.
     $names = [System.Collections.Generic.List[string]]::new()
     $failed = [System.Collections.Generic.List[hashtable]]::new()
     foreach ($domain in $Domains) {
         try {
-            # $Start is a format's fixed text (letters, digits, - and _): its quote doubled all the same.
+            # Letters, digits, - and _ only; its quote doubled all the same.
             foreach ($computer in Get-ADComputer -Filter "Name -like '$($Start.Replace("'", "''"))*'" -Server $domain -ErrorAction Stop) { $names.Add($computer.Name) }
         }
         catch { $failed.Add(@{ Domain = $domain; Reason = ConvertTo-FrenchError $_.Exception.Message }) }
@@ -339,7 +363,6 @@ function Get-NextNameRead([string]$Start, [string[]]$Domains) {
 $script:NextNameXaml = @'
 <DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
            Background="{DynamicResource R.Bg}" TextElement.Foreground="{DynamicResource R.Text}">
-  <!-- Also the window's title bar (Set-WindowChrome), its buttons at the end. -->
   <Border x:Name="title_bar" DockPanel.Dock="Top" Background="{DynamicResource R.Chrome}" BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="16,12,0,12">
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -396,8 +419,7 @@ $script:NextNameXaml = @'
 
       <WrapPanel x:Name="next_domains" Margin="0,12,0,0"/>
       <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-        <!-- Past a few domains: the button says how many are ticked, and they're ticked in its popup. -->
-        <Button x:Name="next_domains_button" Margin="0,0,14,0" Visibility="Collapsed" ToolTip="Les domaines où chercher">
+        <Button x:Name="next_domains_button" AutomationProperties.Name="{Binding Text, ElementName=next_domains_text}" Margin="0,0,14,0" Visibility="Collapsed" ToolTip="Les domaines où chercher">
           <StackPanel Orientation="Horizontal">
             <TextBlock x:Name="next_domains_text" VerticalAlignment="Center"/>
             <Border Margin="8,0,0,0" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource R.Muted}">{{icon:chevron:12}}</Border>
@@ -407,7 +429,7 @@ $script:NextNameXaml = @'
           <Border Style="{StaticResource Card}" Padding="12" MinWidth="260" Margin="0,4,10,10">
             <Border.Effect><DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.25"/></Border.Effect>
             <StackPanel>
-              <!-- Hides the domains that don't contain it, without unticking them; Tous and Aucun then apply to those shown. -->
+              <!-- Tous and Aucun apply to the domains it shows. -->
               <Border Style="{StaticResource Field}" Height="{DynamicResource R.BarHeight}" Margin="0,0,0,8">
                 <Grid>
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -481,8 +503,6 @@ $script:NextNameXaml = @'
 '@
 
 function Show-NextNameBlock {
-    # The blocks as Repère understood them: those that vary colored, digits filled and letters outlined. A letter or
-    # digit block is a button that switches it.
     $state = $script:NextNameDialog
     $panel = $state.Root.FindName('next_blocks')
     $panel.Children.Clear()
@@ -519,8 +539,7 @@ function Show-NextNameBlock {
                 $current = $script:NextNameDialog
                 $chosen = $current.Blocks[[int]$button.DataContext]
                 $chosen.Varies = -not $chosen.Varies
-                # The field says the format the blocks now stand for, so it doesn't contradict them, and an edit goes
-                # on from it. Without being read again: that would undo a block clicked fixed when nothing else varies.
+                # Not read again: that would undo a block clicked fixed when nothing else varies.
                 $field = $current.Root.FindName('next_format')
                 $current.Updating = $true
                 $field.Text = Get-NameFormatText $current.Blocks
@@ -535,19 +554,17 @@ function Show-NextNameBlock {
     }
 }
 
-function Show-NextNameSeries([string[]]$Name) {
-    # The series AD has that start with what's typed, a click choosing one.
+function Show-NextNameSeries([string[]]$Name, [hashtable]$Kept = @{}) {
     $state = $script:NextNameDialog
     $panel = $state.Root.FindName('next_series')
     $panel.Children.Clear()
-    $choices = @(Get-NameSeriesChoice (Get-NameTypedStart $state.Root.FindName('next_format').Text) $Name)
+    $choices = @(Get-NameSeriesChoice (Get-NameTypedStart $state.Root.FindName('next_format').Text) $Name -Kept $Kept)
     $state.Root.FindName('next_series_panel').Visibility = ConvertTo-Visibility ($choices.Count -gt 0)
     $i = 0
     foreach ($choice in $choices) {
         # A text block: as a button's content, a _ would be an access key.
         $text = [System.Windows.Controls.TextBlock]@{ Text = "$($choice.Format)  ·  $($choice.Count)"; FontFamily = 'Consolas' }
         $button = [System.Windows.Controls.Button]@{ Content = $text; Name = "next_series_$i"; Margin = '0,0,4,4'; DataContext = $choice.Format }
-        # The number is of names, as « déjà pris » below: the same name in two domains is two computers, said here.
         if ($choice.Accounts -gt $choice.Count) { $button.ToolTip = [string]::Format((Get-TextCulture), (Tr '{0:N0} ordinateurs : des noms sont dans plusieurs domaines'), $choice.Accounts) }
         [System.Windows.Automation.AutomationProperties]::SetName($button, $text.Text)
         $button.Add_Click({ param($clicked) $script:NextNameDialog.Root.FindName('next_format').Text = [string]$clicked.DataContext })
@@ -557,13 +574,11 @@ function Show-NextNameSeries([string[]]$Name) {
 }
 
 function Get-NextNameDomain {
-    # The domains ticked.
     $state = $script:NextNameDialog
     @($state.DomainBoxes | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.DataContext })
 }
 
 function Show-NextNameDomainCount {
-    # What the domains' button says: all of them, or how many of how many.
     $state = $script:NextNameDialog
     $total = $state.DomainBoxes.Count
     $ticked = @(Get-NextNameDomain).Count
@@ -571,10 +586,8 @@ function Show-NextNameDomainCount {
 }
 
 function Get-NextNameDomainChoice([string[]]$Domain, [string[]]$Saved, [string]$Preferred) {
-    # The domains ticked as the window opens, in $Domain's spelling: those ticked last time that are still offered (a
-    # domain gone from the forest, or left out with -Domains, is dropped). With none of them, $Preferred alone when it's
-    # offered (the Ordinateurs page's domain, or the user's own), otherwise the first: searching every domain of a big
-    # forest is slow, and rarely what's wanted.
+    # In $Domain's spelling: those ticked last time that are still offered; with none of them, $Preferred alone,
+    # otherwise the first. Searching every domain of a big forest is slow, and rarely what's wanted.
     $kept = @($Domain | Where-Object { $_ -and $Saved -contains $_ })
     if ($kept.Count) { return $kept }
     $offered = @($Domain | Where-Object { $_ -and $_ -eq $Preferred })
@@ -583,17 +596,15 @@ function Get-NextNameDomainChoice([string[]]$Domain, [string[]]$Saved, [string]$
 }
 
 function Test-NextNameDomainShown([string]$Domain, [string]$Filter) {
-    # Whether the filter box shows this domain: it contains what's typed, whatever its case.
     $text = $Filter.Trim()
     -not $text -or $Domain.IndexOf($text, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
 }
 
 function Set-NextNameDomainFilter {
-    # The filter box changed: the domains that don't match are hidden, still ticked or not as they were.
     $state = $script:NextNameDialog
     $root = $state.Root
     $filter = [string]$root.FindName('next_domains_filter').Text
-    # The list keeps the height it had, so the popup doesn't shrink under the pointer as the domains are filtered.
+    # So the popup doesn't shrink under the pointer as the domains are filtered.
     $scroll = $root.FindName('next_domains_scroll')
     if ($filter -and -not $scroll.MinHeight) { $scroll.MinHeight = $scroll.ActualHeight }
     foreach ($box in $state.DomainBoxes) { $box.Visibility = ConvertTo-Visibility (Test-NextNameDomainShown ([string]$box.DataContext) $filter) }
@@ -601,7 +612,6 @@ function Set-NextNameDomainFilter {
 }
 
 function Update-NextNameDomainChoice {
-    # A domain ticked or unticked: the button says so, the choice is saved for next time, and the names read again.
     $state = $script:NextNameDialog
     if ($state.Updating) { return }
     Show-NextNameDomainCount
@@ -610,7 +620,7 @@ function Update-NextNameDomainChoice {
 }
 
 function Set-NextNameDomain([bool]$Ticked) {
-    # Tous or Aucun: one read for all the boxes the filter shows; those it hides keep their tick.
+    # One read for all the boxes the filter shows; those it hides keep their tick.
     $state = $script:NextNameDialog
     $state.Updating = $true
     foreach ($box in $state.DomainBoxes) { if ($box.Visibility -eq 'Visible') { $box.IsChecked = $Ticked } }
@@ -619,12 +629,11 @@ function Set-NextNameDomain([bool]$Ticked) {
 }
 
 function Update-NextNameRead {
-    # Something the result depends on changed: the result at once when the last read covers it, otherwise a read, a
-    # moment after the last key.
+    # The result at once when the last read covers it, otherwise a read, a moment after the last key.
     $state = $script:NextNameDialog
     if ($state.Updating) { return }
     $state.Timer.Stop()
-    # A draw of its own, kept while SCCM is asked about it.
+    # Kept while SCCM is asked about it.
     $state.Seed = $state.Random.Next()
     $exclude = $state.Root.FindName('next_exclude').Text
     $domains = @(Get-NextNameDomain)
@@ -644,17 +653,17 @@ function Update-NextNameRead {
 }
 
 function Stop-NextNameRead($State) {
-    # A change made the read under way useless: ReadId tells its OnDone so, and it's stopped, so that a slow DC doesn't
-    # keep a search runspace, which the main window's searches wait for, nor SCCM one of its own, until it answers.
+    # ReadId tells its OnDone it's useless. Stopped, so that a slow DC doesn't keep a search runspace, which the main
+    # window's searches wait for.
     $State.ReadId++
     Stop-BackgroundRead $State
 }
 
 function Start-NextNameRead {
-    # The read Update-NextNameRead asked for. A later change makes its answer useless: ReadId says so.
     $state = $script:NextNameDialog
+    if (-not $state) { return }
     $state.Timer.Stop()
-    if (-not $state -or $state.Closed) { return }
+    if ($state.Closed) { return }
     $wanted = $state.Wanted
     Stop-NextNameRead $state
     Start-BackgroundRead -Command 'Get-NextNameRead' -Arguments @($wanted.Start, $wanted.Domains) `
@@ -667,15 +676,14 @@ function Start-NextNameRead {
             Show-NextNameResult -Problem $(if ($problem) { ConvertTo-FrenchError $problem } else { Tr 'AD n''a rien renvoyé' })
             return
         }
-        $state.Read = @{ Key = $context.Wanted.Key; Start = $context.Wanted.Start; Names = @($read.Names); Failed = @($read.Failed) }
+        $state.Read = @{ Key = $context.Wanted.Key; Start = $context.Wanted.Start; Names = [string[]]@($read.Names); Failed = @($read.Failed); Kept = @{} }
         Show-NextNameResult
     }
 }
 
 function Reset-NextNameSccm($State) {
-    # What SCCM said of names, forgotten (Rechercher, or its box ticked again), and its check under way let go of:
-    # Taken, the names SCCM has, Free, those it doesn't (with the account's access), Reason when it couldn't be asked,
-    # Rounds, how many times in a row it was asked for the names given.
+    # Taken: the names SCCM has; Free: those it doesn't (with the account's access); Reason: why it couldn't be asked;
+    # Rounds: how many times in a row it was asked for the names given.
     if ($State.SccmCheck) { Stop-BackgroundRead $State.SccmCheck }
     $State.SccmCheck = $null
     $State.SccmNames = @{
@@ -686,17 +694,14 @@ function Reset-NextNameSccm($State) {
 }
 
 function Start-NextNameSccmCheck($State, [string[]]$Name) {
-    # Asks SCCM which of these names it has, by their names, so that no answer comes near its limit of rows. What it says
-    # is kept until Rechercher (SccmNames), whatever changes meanwhile: a name SCCM has stays one. One check at a time,
-    # which a change doesn't stop; once it's answered, the names shown are worked out again, and the next is asked if
-    # they still need it.
+    # By their names, so that no answer comes near its limit of rows. What it says is kept until Rechercher. One check
+    # at a time, which a change doesn't stop: once it's answered, the names shown are worked out again.
     if ($State.SccmCheck -or -not $Name.Count) { return }
     $context = @{ Dialog = $State; Known = $State.SccmNames; Name = $Name }
     $State.SccmCheck = $context
     Start-BackgroundRead -Command 'Get-SccmName' -Arguments @($State.Sccm, $Name) `
         -Functions (Get-SccmReadFunction) -Variables (Get-SccmReadVariable) -Timeout (Get-SccmReadTimeout) -Sccm -Context $context -OnDone {
         param($context, $read, $problem)
-        # It may have run out of time, or been stopped.
         Start-SccmStopSweep
         $state = $context.Dialog
         if ([object]::ReferenceEquals($state.SccmCheck, $context)) { $state.SccmCheck = $null }
@@ -714,8 +719,7 @@ function Start-NextNameSccmCheck($State, [string[]]$Name) {
 }
 
 function Start-NextNameSearch {
-    # Rechercher: a new read now, even when the last one covers this format, for a computer added since, and SCCM asked
-    # again.
+    # A new read even when the last one covers this format, for a computer added since.
     $state = $script:NextNameDialog
     $state.Read = $null
     Reset-NextNameSccm $state
@@ -724,7 +728,7 @@ function Start-NextNameSearch {
 }
 
 function Get-NextNameCount {
-    # How many names are asked for, or 0 when what's typed can't be: Combien says so.
+    # 0 when what's typed can't be.
     $count = 0
     $state = $script:NextNameDialog
     if ([int]::TryParse($state.Root.FindName('next_how_many').Text, [ref]$count) -and $count -ge 1 -and $count -le $script:NextNameCountLimit) { return $count }
@@ -732,8 +736,6 @@ function Get-NextNameCount {
 }
 
 function Show-NextNameResult {
-    # The names for this format from the last read, or why there are none, and what SCCM said. Also the series offered,
-    # which come from the same read.
     param([switch]$Reading, [string]$Problem = '')
     $state = $script:NextNameDialog
     $root = $state.Root
@@ -767,16 +769,16 @@ function Show-NextNameResult {
     }
     else {
         $series = New-NameSeries $state.Blocks $exclude
-        # SCCM is asked only about the names to give (Start-NextNameSccmCheck): one it has is skipped, without moving
-        # where the series goes on from, and what it hasn't said yet holds the names back.
+        # A name SCCM has is skipped, without moving where the series goes on from; what it hasn't said yet holds the
+        # names back.
         $sccm = if ($root.FindName('next_sccm_check').IsChecked) { $state.Sccm }
         $known = $state.SccmNames
         $from = $root.FindName('next_from').Text.Trim()
         if ($from -and -not $random -and $varies -and -not $series.Regex.IsMatch($from)) { $Problem = Tr 'Commencer à : ce nom ne suit pas le modèle.' }
         else {
             $count = Get-NextNameCount
-            # With SCCM, the next ones too, asked with them: should it have some, one answer is most often enough.
-            $options = @{ Series = $series; TakenName = @($read.Names); Count = $(if ($sccm) { [math]::Max($count, $script:SccmBatchSize) } else { $count }) }
+            # With SCCM, the next ones too: should it have some, one answer is most often enough.
+            $options = @{ Series = $series; TakenName = $read.Names; Kept = $read.Kept; Count = $(if ($sccm) { [math]::Max($count, $script:SccmBatchSize) } else { $count }) }
             if ($sccm) { $options.Skip = @($known.Taken) }
             # The same draw from one answer of SCCM to the next: only the names it has give way.
             if ($random) { $options.Random = [System.Random]::new($state.Seed) }
@@ -810,23 +812,22 @@ function Show-NextNameResult {
                 }
                 else {
                     $root.FindName('next_name').Text = $series.Template
-                    $inAd = @($read.Names | Where-Object { $series.Regex.IsMatch($_) }).Count -gt 0
-                    & $set 'next_count_text' $(if ($inAd) { Tr 'Déjà pris dans l''AD.' } else { Tr 'Libre dans l''AD.' })
+                    & $set 'next_count_text' $(if ($found.Taken) { Tr 'Déjà pris dans l''AD.' } else { Tr 'Libre dans l''AD.' })
                 }
                 Show-NextNameSccm $sccm $known $series $shown $varies
             }
         }
         if ($read.Failed.Count) { & $set 'next_domain_note' ((Tr 'Non vérifié dans : {0}') -f (Get-FailedDomainText $read.Failed)) }
     }
-    if ($covered) { Show-NextNameSeries @($read.Names) } else { Show-NextNameSeries @() }
+    if ($covered) { Show-NextNameSeries $read.Names $read.Kept } else { Show-NextNameSeries @() }
     & $set 'next_problem' $Problem
     $state.Names = @($names)
     $root.FindName('next_copy').IsEnabled = $names.Count -gt 0
 }
 
 function Show-NextNameSccm($Sccm, $Known, $Series, [string[]]$Name, [bool]$Varies) {
-    # What SCCM said of the names given, in its three cases, which never read alike: in SCCM, free there (with the
-    # account's access: SCCM doesn't say what it hides), and couldn't be asked. The names it has were skipped.
+    # Three cases that never read alike: in SCCM, free there (with the account's access: SCCM doesn't say what it
+    # hides), and couldn't be asked.
     if (-not $Sccm) { return }
     $block = $script:NextNameDialog.Root.FindName('next_sccm_result')
     $block.Visibility = 'Visible'
@@ -843,7 +844,7 @@ function Show-NextNameSccm($Sccm, $Known, $Series, [string[]]$Name, [bool]$Varie
 }
 
 function Save-NextNameSetting {
-    # The options as they're set, and the recent formats. What can't be read keeps what was saved.
+    # What can't be read keeps what was saved.
     $state = $script:NextNameDialog
     $root = $state.Root
     $count = Get-NextNameCount
@@ -858,7 +859,6 @@ function Save-NextNameSetting {
 }
 
 function Update-NextNameRecent {
-    # The recent formats' menu, each with its blocks as they were.
     $state = $script:NextNameDialog
     $menu = $state.Root.FindName('next_recent_menu')
     $menu.Items.Clear()
@@ -872,7 +872,7 @@ function Update-NextNameRecent {
 }
 
 function Set-NextNameFormat($Blocks) {
-    # A saved format in the field: its blocks are the ones used, not what the field's text would give.
+    # Its blocks are the ones used, not what the field's text would give.
     $state = $script:NextNameDialog
     $state.Updating = $true
     $state.Root.FindName('next_format').Text = Get-NameFormatText $Blocks
@@ -883,18 +883,16 @@ function Set-NextNameFormat($Blocks) {
 }
 
 function Copy-NextName {
-    # The first name; the format joins the recent ones, used at last.
     $state = $script:NextNameDialog
     if (-not $state.Names.Count) { return }
-    Set-Clipboard -Value $state.Names[0]
+    if (-not (Set-ClipboardText $state.Names[0])) { $state.Root.FindName('next_status').Text = Tr 'Copie impossible'; return }
     $state.Root.FindName('next_status').Text = (Tr '{0} copié.') -f $state.Names[0]
     $state.Recent = @(Add-RecentNameFormat $state.Blocks $state.Recent)
     Update-NextNameRecent
 }
 
 function Resume-NextNameDialog {
-    # Paramètres hidden after Configurer…: Prochain nom again, on the format it had. Not when Repère is closing, nor
-    # when Prochain nom was opened again meanwhile (that dropped the way back).
+    # Not when Repère is closing, nor when Prochain nom was opened again meanwhile (that dropped the way back).
     $back = $script:NextNameReturn
     if (-not $back -or $script:Settings.Exiting) { $script:NextNameReturn = $null; return }
     # Once Paramètres is hidden, not within its own change of visibility.
@@ -905,10 +903,8 @@ function Resume-NextNameDialog {
 }
 
 function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [string]$Name) {
-    # $Blocks: the format to open on, when coming back from Paramètres. $Name: a computer's, typed in the field as the
-    # user would, so it becomes its series (ORD-0143, ORD-####); it joins the recent formats only once used, like any.
-    # Without either, the last format used. $PageDomain: the computer's domain or the Ordinateurs page's, ticked the
-    # first time when no choice was saved (Get-NextNameDomainChoice).
+    # $Blocks: the format to open on, when coming back from Paramètres. $Name: a computer's, read as if typed. Without
+    # either, the last format used. $PageDomain: ticked the first time, when no choice was saved.
     $script:NextNameReturn = $null
     $root = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $script:NextNameXaml))
     $dialog = [System.Windows.Window]::new()
@@ -917,10 +913,8 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
     $dialog.Owner = $Owner
     $dialog.Width = 620
     $dialog.MinWidth = 560
-    # A height of its own, not its content's: the series, the blocks, the names and SCCM's line appear as a format is
-    # typed, and the buttons would move under the pointer between two clicks. Room for all of them (Options scroll
-    # into view), within the screen; at a larger text, more. Opened low on the screen, or on a smaller one, it's moved
-    # up or shortened to stay above the taskbar (Set-WindowChrome, Set-WindowInWorkArea).
+    # A height of its own, not its content's: the names and the blocks appear as a format is typed, and the buttons
+    # would move under the pointer between two clicks.
     $area = [System.Windows.SystemParameters]::WorkArea
     $dialog.Height = [Math]::Min($script:NextNameHeight * $script:UiScale.ScaleY, $area.Height - 40)
     $dialog.MinHeight = [Math]::Min(400, $dialog.Height)
@@ -942,7 +936,6 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
     $state = $script:NextNameDialog
     Reset-NextNameSccm $state
 
-    # A few domains are ticked in place; more would fill the window: they go in the button's popup.
     $domainCount = @($script:domainList).Count
     $listed = $domainCount -gt $script:NextNameDomainsInPlace
     $domainPanel = $root.FindName($(if ($listed) { 'next_domains_list' } else { 'next_domains' }))
@@ -964,14 +957,13 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
     Show-NextNameDomainCount
     $popup = $root.FindName('next_domains_popup')
     $popup.Child.LayoutTransform = $script:UiScale
-    # A click on the button opens the popup, or closes it (the click outside it has already, a moment before).
+    # When it's open, the click outside it has closed it a moment before.
     $root.FindName('next_domains_button').Add_Click({
         $current = $script:NextNameDialog
         if (([datetime]::Now - $current.DomainsClosedAt).TotalMilliseconds -lt 250) { return }
         $current.Root.FindName('next_domains_popup').IsOpen = $true
     })
-    # Opened, the filter box has the focus, so a few letters find a domain. Closed, the filter is emptied: reopened, the
-    # list shows every domain, none ticked out of sight.
+    # The filter is emptied as it closes: reopened, no domain is ticked out of sight.
     $popup.Add_Opened({
         $null = $script:NextNameDialog.Root.Dispatcher.BeginInvoke([Action]{
             $current = $script:NextNameDialog
@@ -987,7 +979,6 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
     })
     $filterBox = $root.FindName('next_domains_filter')
     $filterBox.Add_TextChanged({ Set-NextNameDomainFilter })
-    # ↓ goes from the filter box to the first domain it shows; Tab to Tous, as the boxes come next.
     $filterBox.Add_PreviewKeyDown({
         $e = $args[1]
         if ($e.Key -ne 'Down') { return }
@@ -999,8 +990,8 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
         $box.Text = ''
         $null = $box.Focus()
     })
-    # Échap empties the filter first, then closes the popup, never the window: on the window, since the focus often
-    # stays there, and it sees the key before the popup's controls do.
+    # Échap empties the filter first, then closes the popup, never the window. On the window, since the focus often
+    # stays there.
     $dialog.Add_PreviewKeyDown({
         $e = $args[1]
         $parts = $script:NextNameDialog.Root
@@ -1021,7 +1012,7 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
         $script:NextNameDialog.OpenSettings = $true
         $script:NextNameDialog.Dialog.Close()
     })
-    # Ticked again: asked again, should it have failed.
+    # Asked again, should it have failed.
     $check.Add_Checked({ Reset-NextNameSccm $script:NextNameDialog; Update-NextNameRead })
     $check.Add_Unchecked({ Update-NextNameRead })
     $root.FindName('next_order').SelectedIndex = [int]$setting.Random
@@ -1057,11 +1048,11 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
     $root.FindName('next_search').Add_Click({ Start-NextNameSearch })
     $root.FindName('next_copy').Add_Click({ Copy-NextName })
 
-    # Open on the last format used: most people have one scheme, and its next name is what they came for.
+    # Most people have one scheme, and its next name is what they came for.
     $state.Updating = $false
     if ($Blocks) { Set-NextNameFormat $Blocks }
     elseif ($Name) {
-        # Not Set-NextNameFormat: the field's own reading of a real name, as when it's typed.
+        # Not Set-NextNameFormat: the field's own reading of a real name.
         $root.FindName('next_format').Text = $Name
     }
     elseif ($state.Recent.Count) { Set-NextNameFormat $state.Recent[0] }
@@ -1084,7 +1075,6 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
         $script:NextNameDialog = $null
     }
     if ($state.OpenSettings) {
-        # Configurer…: Paramètres › SCCM, then back here once it's closed, with the site it may now have.
         Show-SettingsWindow 'sccm'
         $script:NextNameReturn = @{ Owner = $Owner; Icon = $Icon; Blocks = @(foreach ($block in $state.Blocks) { $block.Clone() }) }
         if (-not $script:NextNameReturnHooked) {

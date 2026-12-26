@@ -1,9 +1,7 @@
-﻿# Groupes…: the AD groups a computer belongs to, in a window of their own. Its direct groups (memberOf), its primary
-# group (usually Ordinateurs du domaine, which memberOf leaves out), and the security groups it belongs to through
-# other groups (tokenGroups). Viewing only. Dot-sourced by the main script, after Theme.ps1.
+﻿# Groupes…: the AD groups a computer belongs to, in a window of their own, read only. How the groups of any object are
+# read (Get-ObjectGroup), and which domains aren't answering (Get-DomainDown), for the other windows too.
 
-# A group's type and scope as the lists show them, in this run's language: only shown, sorted and filtered, never
-# compared (GroupCategory and GroupScope are).
+# In this run's language, only to show: never compared (GroupCategory and GroupScope are).
 $script:GroupTypes = @{ Security = (Tr 'Sécurité'); Distribution = (Tr 'Distribution') }
 $script:GroupScopes = @{ Global = (Tr 'Globale'); DomainLocal = (Tr 'Domaine local'); Universal = (Tr 'Universelle') }
 
@@ -12,42 +10,51 @@ function Get-DomainOfDN([string]$DistinguishedName) {
     (@($DistinguishedName -split '(?<!\\),' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) })) -join '.'
 }
 
-function Get-ComputerGroup($Computer) {
-    $object = Get-ADComputer -Server $Computer.Domain -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop
-    Get-ObjectGroup $object $Computer.Domain (Read-TokenGroup { Get-ADComputer -Server $Computer.Domain -Identity $Computer.DistinguishedName -Properties tokenGroups -ErrorAction Stop })
+function Get-ComputerGroup($Computer, [string]$Server) {
+    # $Server: the DC the computer's changes go to, so a group just added shows; any DC of its domain without, or when
+    # it doesn't answer.
+    if (-not $Server) { $Server = $Computer.Domain }
+    $object = try { Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop }
+              catch {
+                  if ($Server -eq $Computer.Domain -or -not (Test-ServerDown $_)) { throw }
+                  # Kept as down, so the next reads don't wait for it.
+                  $other = Set-PdcDown $Computer.Domain $Server $_.Exception.Message
+                  $Server = if ($other) { $other } else { Get-DomainFallback $Computer.Domain $Server }
+                  Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop
+              }
+    Get-ObjectGroup $object $Computer.Domain (Read-TokenGroup { Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties tokenGroups -ErrorAction Stop })
 }
 
 function Read-TokenGroup([scriptblock]$Read) {
-    # tokenGroups on its own, after the rest: a hardened domain can refuse it to whoever reads, and that then only leaves
-    # out the inherited groups (Problem says why) instead of the whole object.
+    # On its own, after the rest: a hardened domain can refuse tokenGroups to whoever reads, and that then only leaves
+    # out the inherited groups instead of the whole object.
     try { @{ Sids = @((& $Read).tokenGroups | Where-Object { $_ } | ForEach-Object { [string]$_ }); Problem = $null } }
     catch { @{ Sids = @(); Problem = $_.Exception.Message } }
 }
 
-# Each domain's SID, read once a session (Get-DomainOfSid): shared with the reads' runspaces, hence synchronized.
+# Read once a session. Synchronized: shared with the reads' runspaces.
 $script:DomainSidMap = [hashtable]::Synchronized(@{})
-# The domains found not answering (Set-DomainDown), by name: until when they aren't asked again (UTC), and why. Shared
-# with the reads' runspaces, hence synchronized: one domain down then costs one wait, not one per read and per group.
+# By name: until when they aren't asked again (UTC), and why. Synchronized: shared with the reads' runspaces, so one
+# domain down costs one wait, not one per read and per group.
 $script:DomainDown = [hashtable]::Synchronized(@{})
 
 function Get-DomainDown([string]$Domain) {
-    # Why $Domain isn't asked (it didn't answer a few minutes ago), and until when; nothing when it is to be asked.
+    # Why $Domain isn't asked, and until when; nothing when it is to be asked.
     $entry = if ($script:DomainDown) { $script:DomainDown[$Domain] }
     if ($entry -and $entry.Until -gt [datetime]::UtcNow) { (Tr '{0} (nouvel essai après {1})') -f $entry.Problem, $entry.Until.ToLocalTime().ToString('HH:mm') }
 }
 
 function Set-DomainDown([string]$Domain, $ErrorRecord) {
-    # $Domain kept as down for 3 minutes when $ErrorRecord says its DCs didn't answer (Test-ServerDown); any other error
-    # (access, an object not found) says nothing of the domain.
+    # For 3 minutes, when its DCs didn't answer; any other error (access, an object not found) says nothing of the
+    # domain.
     if ($script:DomainDown -and (Test-ServerDown $ErrorRecord)) {
         $script:DomainDown[$Domain] = @{ Until = [datetime]::UtcNow.AddMinutes(3); Problem = $ErrorRecord.Exception.Message }
     }
 }
 
 function Get-DomainOfSid([string]$Sid, [string]$Default) {
-    # The domain a group's SID is of: the one whose SID starts it (without its last part). $Default when none (a SID of
-    # another forest, or of a domain that can't be read). A domain whose SID couldn't be read is asked again a few
-    # minutes later, not before (nor while it's kept as down).
+    # The domain whose SID starts it. $Default when none: a SID of another forest, or of a domain that can't be read,
+    # which is asked again a few minutes later, not before.
     foreach ($domain in @($script:domainList)) {
         $known = $script:DomainSidMap["domain:$domain"]
         if ($known -is [bool] -or ($known -is [datetime] -and $known -gt [datetime]::UtcNow) -or (Get-DomainDown $domain)) { continue }
@@ -58,7 +65,7 @@ function Get-DomainOfSid([string]$Sid, [string]$Default) {
         catch {
             $script:DomainSidMap["domain:$domain"] = [datetime]::UtcNow.AddMinutes(3)
             Set-DomainDown $domain $_
-            Write-Verbose "SID de $domain non lu : $_"
+            Write-Verbose "SID of $domain not read: $_"
         }
     }
     $prefix = $Sid.Substring(0, [Math]::Max(0, $Sid.LastIndexOf('-')))
@@ -66,15 +73,10 @@ function Get-DomainOfSid([string]$Sid, [string]$Default) {
 }
 
 function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
-    # The groups of a computer, user or group read with MemberOf, PrimaryGroup and tokenGroups, each with its Name, Type, Scope,
-    # Membership (Directe, Principale or Héritée: a key, compared and sorted on, in French in every language; Tr says
-    # it), Domain, Description and DistinguishedName, read in the domain that
-    # holds each group. A group that can't be read is listed by its DN or SID, with the reason in its description (as
-    # the lists show it), rather than left out. A group's MemberOf and PrimaryGroup are read the same way (it
-    # has no primary group, nor tokenGroups when not asked for: a property missing is read as none, strict mode or
-    # not). The groups are read 50 at a time, not one by one. $Inherited: the tokenGroups read on their own
-    # (Read-TokenGroup), or those of $Object; their groups are read in the domain each is of, and one row says why they
-    # couldn't be read.
+    # The groups of a computer, user or group read with MemberOf and PrimaryGroup. Membership (Directe, Principale or
+    # Héritée) is a key, in French in every language: Tr says it. A group that can't be read is listed by its DN or SID,
+    # with the reason in its description, rather than left out. $Inherited: the tokenGroups read on their own
+    # (Read-TokenGroup), or those of $Object.
     $seen = @{}
     $row = {
         param($Group, [string]$Membership)
@@ -89,7 +91,7 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
             DistinguishedName = [string]$Group.DistinguishedName
         }
     }
-    # A domain kept as down (Get-DomainDown) isn't asked: its groups are listed with why.
+    # A domain kept as down isn't asked: its groups are listed with why.
     $read = {
         param([string]$Identity, [string]$Server, [string]$Membership)
         $why = Get-DomainDown $Server
@@ -102,8 +104,7 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
         }
         [pscustomobject]@{ Name = $Identity; Type = ''; Scope = ''; Membership = $Membership; Domain = $Server; Description = (Tr 'non lu : {0}') -f (ConvertTo-FrenchError $why); DistinguishedName = $Identity }
     }
-    # Many groups at once: up to 50 per search, by DN or by SID (an OR of them), each in its server; those a search
-    # doesn't return are read one by one, so the reason they can't be is said.
+    # Up to 50 per search. Those a search doesn't return are read one by one, so the reason they can't be is said.
     $readMany = {
         param([string[]]$Keys, [string]$Attribute, [string]$Membership, [scriptblock]$ServerOf)
         $byServer = [ordered]@{}
@@ -127,7 +128,7 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
                     }
                     catch {
                         Set-DomainDown $server $_
-                        Write-Verbose "Groupes lus un par un ($server) : $_"
+                        Write-Verbose "Groups read one by one ($server): $_"
                     }
                 }
                 foreach ($key in $chunk) { if (-not $found.ContainsKey($key)) { & $read $key $server $Membership } }
@@ -139,9 +140,9 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
         $primary = $object.PSObject.Properties['PrimaryGroup']
         if ($primary -and $primary.Value) { & $read $primary.Value (Get-DomainOfDN $primary.Value) 'Principale' }
     )
-    # The groups of the forest's other domains that list it: a DC knows only its own domain's member lists, so MemberOf
-    # leaves out a domain local group of another domain, and a universal one when the DC isn't a global catalog. One
-    # search per other domain (none with a single domain); a domain that can't be searched is said in a row, once.
+    # A DC knows only its own domain's member lists, so MemberOf leaves out a domain local group of another domain, and
+    # a universal one when the DC isn't a global catalog: each other domain is searched. One that can't be is said in a
+    # row, once.
     $listed = @{}
     foreach ($group in $groups) { $listed[[string]$group.DistinguishedName] = $true }
     $others = @($script:domainList | Where-Object { $_ -and $_ -ne $Domain })
@@ -167,21 +168,19 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
         }
         & $notSearched $other $why 'Directe'
     })
-    # tokenGroups: every security group, nested ones included. Those not already listed come through other groups. A
-    # group's Propriétés doesn't read it: none then.
+    # tokenGroups: every security group, nested ones included. Those not already listed come through other groups.
     $tokens = $object.PSObject.Properties['tokenGroups']
     $sids = if ($Inherited) { $Inherited.Sids } elseif ($tokens) { @($tokens.Value | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() }
     $unseen = @($sids | Where-Object { -not $seen.ContainsKey($_) })
-    # (Not $inherited: that's $Inherited, names ignoring case.)
+    # Not $inherited: that's $Inherited, names ignoring case.
     $throughOthers = @(& $readMany $unseen 'objectSid' 'Héritée' { param($sid) Get-DomainOfSid $sid $Domain })
     if ($Inherited -and $Inherited.Problem) {
         $throughOthers += [pscustomobject]@{ Name = (Tr 'Groupes hérités'); Type = ''; Scope = ''; Membership = 'Héritée'; Domain = $Domain; Description = (Tr 'non lus : {0}') -f (ConvertTo-FrenchError $Inherited.Problem); DistinguishedName = '' }
     }
-    # The security groups of the other domains that hold one of its groups (AGDLP: a user in a global group, that group
-    # in a domain local group of another domain): tokenGroups leaves out another domain's domain local groups, and only
-    # that domain's DCs know their member lists. Each other domain is asked for the groups found, 50 per search, then
-    # for those it finds, until none is new; a group asked about once isn't again, as nesting can loop. Not for a
-    # group's own groups (asked without tokenGroups): direct only. A distribution group gives no access: left out.
+    # AGDLP: a user in a global group, that group in a domain local group of another domain. tokenGroups leaves out
+    # another domain's domain local groups, and only that domain's DCs know their member lists. Each other domain is
+    # asked for the groups found, then for those it finds, until none is new; a group asked about once isn't again, as
+    # nesting can loop. A distribution group gives no access: left out.
     if ($others.Count -and ($Inherited -or $tokens)) {
         foreach ($group in @($groups) + @($throughOthers)) { if ($group.DistinguishedName) { $listed[[string]$group.DistinguishedName] = $true } }
         $asked = @{}
@@ -236,7 +235,7 @@ $script:GroupsDialogXaml = @'
       </Border>
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-      <Button x:Name="groups_copy" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
+      <Button x:Name="groups_copy" AutomationProperties.Name="Copier" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Fermer"/>
@@ -262,17 +261,19 @@ $script:GroupsDialogXaml = @'
 '@
 
 function Read-ComputerGroup($Computer) {
-    # On a search runspace: the computer's groups, as one object (a read gives back the last one written).
-    @{ Groups = @(Get-ComputerGroup $Computer) }
+    # On a search runspace, as one object: a read gives back the last one written. Cache: for the window's $DomainCache
+    # (Merge-DomainCache).
+    @{ Groups = @(Get-ComputerGroup $Computer (Get-UserServer $Computer.Domain)); Cache = $script:DomainCache }
 }
 
 function Show-GroupsDialog($Computer, $Owner, $Icon) {
-    # Reads the groups first, in the background: a slow domain doesn't freeze the window, and an error is reported like
-    # the other actions instead of an empty window.
+    # Read first, so an error is reported like the other actions instead of an empty window.
+    $sent = $script:DomainCache.Clone()
     Start-WindowRead -Kind 'Groups' -Target (Get-WindowReadTarget @($Computer)) -Owner $Owner -Command 'Read-ComputerGroup' -Arguments @(ConvertTo-ReadComputer $Computer) `
-        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown' `
-        -Variables (Get-DetailReadVariable) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon } -OnDone {
+        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown', 'Get-UserServer', 'Get-PdcFallback', 'Get-DomainFallback', 'Set-PdcDown' `
+        -Variables ((Get-DetailReadVariable) + @{ DomainCache = $sent.Clone() }) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon; Sent = $sent } -OnDone {
         param($context, $read, $problem)
+        if ($read) { Merge-DomainCache $context.Sent $read.Cache }
         if ($problem -or -not $read) {
             $reason = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
             Show-ActionReport @((Tr '✖ {0} : groupes non lus ({1})') -f $context.Computer.ComputerName, $reason) -Title (Tr 'Groupes')
@@ -283,7 +284,6 @@ function Show-GroupsDialog($Computer, $Owner, $Icon) {
 }
 
 function Show-GroupsWindow($Computer, $Groups, $Owner, $Icon) {
-    # The groups read (Show-GroupsDialog), in their window.
     $root = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $script:GroupsDialogXaml))
     $dialog = [System.Windows.Window]::new()
     $dialog.Title = (Tr 'Groupes de {0}') -f $Computer.ComputerName
@@ -300,12 +300,12 @@ function Show-GroupsWindow($Computer, $Groups, $Owner, $Icon) {
 
     $count = @{ Directe = @($groups | Where-Object Membership -eq 'Directe').Count; 'Héritée' = @($groups | Where-Object Membership -eq 'Héritée').Count }
     $root.FindName('groups_title').Text = (Tr 'Groupes de {0}') -f $Computer.ComputerName
-    # Each count with its own singular and plural (in English; French keeps its « (s) »).
+    # Each with its own singular and plural in English; French keeps its « (s) ».
     $direct = if ($count.Directe -eq 1) { Tr '1 groupe(s) direct(s)' } else { (Tr '{0} groupe(s) direct(s)') -f $count.Directe }
     $inherited = if ($count.'Héritée' -eq 1) { Tr '1 groupe(s) de sécurité hérité(s)' } else { (Tr '{0} groupe(s) de sécurité hérité(s)') -f $count.'Héritée' }
     $root.FindName('groups_summary').Text = (Tr "{0}, le groupe principal et {1} par d'autres groupes. Lecture seule.") -f $direct, $inherited
 
-    # Each row with its membership as shown (MembershipText): Membership stays the key.
+    # Membership stays the key.
     $rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new()
     foreach ($group in $groups) { $rows.Add(($group | Add-Member -NotePropertyName MembershipText -NotePropertyValue (Tr $group.Membership) -Force -PassThru)) }
     $grid = $root.FindName('groups_grid')
@@ -333,9 +333,8 @@ function Show-GroupsWindow($Computer, $Groups, $Owner, $Icon) {
 }
 
 function Copy-GroupsWindow($State, [System.Windows.Controls.Button]$Button) {
-    # Copier: the groups shown, with a header line, separated by tabs: pasted in Excel, each value lands in its column,
-    # and a description that starts with = stays text (Format-RowLine, #251).
-    # The button says whether it copied (#248): another program can hold the clipboard, and nothing then is.
+    # Separated by tabs: pasted in Excel, each value lands in its column, and a description that starts with = stays
+    # text (#251). Another program can hold the clipboard, and nothing is then copied: said (#248).
     $lines = @((@((Tr 'Groupe'), (Tr 'Type'), (Tr 'Étendue'), (Tr 'Appartenance'), (Tr 'Domaine'), (Tr 'Description')) -join "`t")) + @(foreach ($row in $State.View) {
         Format-RowLine @($row.Name, $row.Type, $row.Scope, $row.MembershipText, $row.Domain, $row.Description)
     })

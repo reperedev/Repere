@@ -199,7 +199,7 @@ The password stays hidden until you click the eye, and can be copied without bei
 | add to a group, or remove from one | right-click › **Active Directory** › **Add to a group…** or **Remove from a group…** |
 | delete from AD | Del. The BitLocker keys go with the computer: copy them first if needed. |
 
-Repère asks you to confirm before it disables or deletes. Above 25 computers, you have to type how many there are. Repère never disables, moves or deletes a domain controller, or the computer it's running on.
+Repère asks you to confirm before it disables or deletes, or enables several computers. Above 25 computers, you have to type how many there are. Repère never disables, moves or deletes a domain controller, or the computer it's running on.
 
 ### Move to another OU
 

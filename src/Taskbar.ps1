@@ -1,27 +1,19 @@
-﻿# Repère in the taskbar as itself, not as PowerShell. Repère runs in pwsh.exe, so Windows groups its windows with
-# PowerShell's, under pwsh's icon, and a pin would start a bare PowerShell. An AppUserModelID of its own, set before any
-# window opens (Set-RepereAppId), gives it its own button with its own icon; and its main window tells Windows what a pin
-# starts (Set-RepereRelaunch): Repère, with the options it was started with, under its name and compass.ico. Every other
-# window that has a button of its own (Propriétés, Spécifications) is told the same as it loads, or it would show
-# PowerShell's icon (Register-RepereTaskbarWindows).
+﻿# Repère runs in pwsh.exe, so Windows would group its windows with PowerShell's, under its icon, and a pin would start a
+# bare PowerShell. An AppUserModelID of its own, set before any window opens, gives it its own button, and its windows
+# tell Windows what a pin starts (Set-RepereRelaunch).
 #
-# Both are Windows calls that PowerShell can't make by itself. Add-Type would compile them, a quarter to half a second
-# at every start: Reflection.Emit defines them in a few milliseconds instead. Neither ever stops Repère: without them,
-# it's grouped with PowerShell, as before.
+# Add-Type would compile these Windows calls, a quarter to half a second at every start: Reflection.Emit defines them in
+# a few milliseconds. Neither ever stops Repère: without them, it's grouped with PowerShell.
 
-# What groups Repère's windows, and the shortcuts that start it.
 $script:RepereAppId = 'Repere.App'
-# The Windows calls' types, defined at the first Get-RepereNativeType. Set here so that reading it before then is no
-# error under strict mode, where a variable never set is one.
+# Set here for strict mode, where reading a variable never set is an error.
 $script:RepereNative = $null
-# What every window with a taskbar button is given (Command and IconPath, as Set-RepereRelaunch has them), and whether
-# Register-RepereTaskbarWindows has run: it registers once for the whole application.
+# What every window with a taskbar button is given.
 $script:RepereRelaunch = $null
 $script:RepereTaskbarWindowsRegistered = $false
 
 function Get-RepereNativeType {
-    # The Windows calls, defined once: Shell, the static methods of shell32.dll; PropertyStore, the COM interface
-    # IPropertyStore, its methods in the order of their slots, every pointer as an IntPtr.
+    # PropertyStore is the COM interface IPropertyStore: its methods in the order of their slots.
     if ($script:RepereNative) { return $script:RepereNative }
     $assembly = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly([System.Reflection.AssemblyName]::new('RepereNative'), 'Run')
     $module = $assembly.DefineDynamicModule('RepereNative')
@@ -51,19 +43,17 @@ function Get-RepereNativeType {
 }
 
 function Set-RepereAppId {
-    # Before the first window: a window opened earlier stays grouped with PowerShell.
+    # A window opened earlier stays grouped with PowerShell.
     try {
         $result = (Get-RepereNativeType).Shell::SetCurrentProcessExplicitAppUserModelID($script:RepereAppId)
-        if ($result) { Write-Verbose ('AppUserModelID non défini : 0x{0:X8}' -f $result) }
+        if ($result) { Write-Verbose ('AppUserModelID not set: 0x{0:X8}' -f $result) }
     }
-    catch { Write-Verbose "AppUserModelID non défini : $_" }
+    catch { Write-Verbose "AppUserModelID not set: $_" }
 }
 
 function Get-RepereTaskbarIcon([string]$IconPath, [string]$Folder = (Join-Path $env:LOCALAPPDATA 'Repere')) {
-    # The icon the taskbar shows, as a copy named after its contents (compass-<hash>.ico). Windows keeps the icons it
-    # has read by their path and doesn't read a file again when it changes: a new icon under the same name would show
-    # the old one, even after Repère restarts. A new icon is a new name, read afresh. Copied once per icon; the copies
-    # of older icons stay, as a pin made back then may still point to them. Without a copy, the icon itself.
+    # A copy of the icon named after its contents: Windows keeps the icons it has read by their path, so a new icon
+    # under the same name would show the old one. The copies of older icons stay: a pin may still point to them.
     try {
         $hash = (Get-FileHash -LiteralPath $IconPath -Algorithm SHA256 -ErrorAction Stop).Hash.Substring(0, 12).ToLowerInvariant()
         $copy = Join-Path $Folder "compass-$hash.ico"
@@ -74,26 +64,23 @@ function Get-RepereTaskbarIcon([string]$IconPath, [string]$Folder = (Join-Path $
         $copy
     }
     catch {
-        Write-Verbose "Icône de la barre des tâches non copiée : $_"
+        Write-Verbose "Taskbar icon not copied: $_"
         $IconPath
     }
 }
 
 function Get-RepereRelaunchCommand([string]$PwshPath, [string]$ScriptPath, [System.Collections.IDictionary]$Options, [string[]]$Without = @()) {
-    # What a pin starts: Repère as Repère.cmd starts it, without a console (conhost --headless) and with the execution
-    # policy bypassed (a marked script would be refused, unseen, with no console), and the options it was started with
-    # ($Options: the script's bound parameters, as PowerShell has them), but those named in $Without.
+    # Repère as Repère.cmd starts it, without a console, with the options it was started with. The execution policy is
+    # bypassed: a marked script would be refused, unseen.
     $arguments = foreach ($name in 'FakeAD', 'ExtraFakeComputers', 'Domains', 'MoveRoots', 'Language', 'NoUpdateCheck') {
-        # By its keys: $PSBoundParameters, a Dictionary, has no Contains of its own.
+        # $PSBoundParameters, a Dictionary, has no Contains of its own.
         if ($Options.Keys -notcontains $name -or $Without -contains $name) { continue }
         $value = $Options[$name]
         if ($value -is [System.Management.Automation.SwitchParameter]) { if ($value.IsPresent) { "-$name" } ; continue }
-        # The lists as the script reads them back: domains between commas, OUs between semicolons.
         $text = if ($name -eq 'MoveRoots') { @($value) -join ';' } elseif ($name -eq 'Domains') { @($value) -join ',' } else { [string]$value }
         if ($text) { "-$name `"$($text.Replace('"', ''))`"" }
     }
-    # The Store's PowerShell runs from a folder named after its version, gone at its next update: its alias instead,
-    # which follows it.
+    # The Store's PowerShell runs from a folder named after its version, gone at its next update: its alias instead.
     $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'
     if ($PwshPath -like '*\WindowsApps\*' -and (Test-Path -LiteralPath $alias)) { $PwshPath = $alias }
     $command = "`"$env:windir\System32\conhost.exe`" --headless `"$PwshPath`" -NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
@@ -101,32 +88,31 @@ function Get-RepereRelaunchCommand([string]$PwshPath, [string]$ScriptPath, [Syst
 }
 
 function Get-RepereRestartStart([string]$PwshPath, [string]$ScriptPath, [System.Collections.IDictionary]$Options) {
-    # What Redémarrer Repère (Paramètres › Apparence, after a language change) starts once this Repère is closed: the
-    # program and its arguments, as a pin of the taskbar button starts them, with every option this run was given
-    # (-FakeAD, -Domains, -MoveRoots…) except -Language: the language was just chosen in Paramètres, and -Language
-    # would put the old one back.
+    # What Redémarrer Repère starts. Without -Language, which would put back the language just changed in Paramètres.
     $command = Get-RepereRelaunchCommand $PwshPath $ScriptPath $Options -Without 'Language'
     $program = "$env:windir\System32\conhost.exe"
     @{ FilePath = $program; Arguments = $command.Substring("`"$program`" ".Length) }
 }
 
-# Set by Request-RepereRestart; read by the main script where its window returns.
+function Get-WindowsProgram([string]$Name) {
+    # Its full path: started by its name alone, a program of that name in the current folder can come before Windows'.
+    $folder = if ($Name -eq 'explorer.exe') { [Environment]::GetFolderPath('Windows') } else { [Environment]::SystemDirectory }
+    [System.IO.Path]::Combine($folder, $Name)
+}
+
 $script:RestartRequested = $false
 
 function Request-RepereRestart {
-    # Closes the main window the way its close button does (it saves the settings and puts WinRM back, Closing); the
-    # script starts Repère again once its window is gone ($script:RestartRequested, read where ShowDialog returns).
-    # A close that is cancelled or fails leaves the window open and no restart asked: a later close is a close.
+    # Restarted by the main script, where ShowDialog returns. A close that's cancelled or fails leaves no restart asked:
+    # a later close is a close.
     $script:RestartRequested = $true
     try { $script:win.Close() }
-    catch { Write-Verbose "Fermeture de Repère impossible : $_" }
+    catch { Write-Verbose "Couldn't close Repère: $_" }
     if ($script:win.IsVisible) { $script:RestartRequested = $false }
 }
 
 function Set-RepereRelaunch([System.Windows.Window]$Window, [string]$Command, [string]$IconPath) {
-    # A pin of $Window starts $Command, named Repère, with $IconPath's icon. Windows reads the three together from the
-    # window's property store, under the AppUserModelID that Set-RepereAppId gave the process, set on the window too.
-    # The windows opened after this one, that have a button of their own, are given the same.
+    # Windows reads these from the window's property store. The windows opened after this one are given the same.
     $script:RepereRelaunch = @{ Command = $Command; IconPath = $IconPath }
     Register-RepereTaskbarWindows
     $handle = [System.Windows.Interop.WindowInteropHelper]::new($Window).EnsureHandle()
@@ -137,10 +123,10 @@ function Set-RepereRelaunch([System.Windows.Window]$Window, [string]$Command, [s
     if ($result -or $pointer -eq [IntPtr]::Zero) { throw ('SHGetPropertyStoreForWindow : 0x{0:X8}' -f $result) }
     $store = [System.Runtime.InteropServices.Marshal]::GetTypedObjectForIUnknown($pointer, $native.PropertyStore)
     [void][System.Runtime.InteropServices.Marshal]::Release($pointer)
-    # PKEY_AppUserModel_*: the format {9F4C2855-…} and each property's number. Each value a PROPVARIANT of type
-    # VT_LPWSTR (31): its type in its first two bytes, the string's address 8 bytes in; IPropertyStore copies it.
+    # PKEY_AppUserModel_*: the format {9F4C2855-…} and each property's number. Each value is a PROPVARIANT of type
+    # VT_LPWSTR (31): its type in its first two bytes, the string's address 8 bytes in.
     $format = [guid]'9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3'
-    # By number, in a list: an ordered hashtable would read an integer key as a position.
+    # In a list: an ordered hashtable would read an integer key as a position.
     $values = @(@(5, $script:RepereAppId), @(2, $Command), @(4, (Tr 'Repère')), @(3, "$IconPath,0"))
     $key = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(20)
     $variant = [System.Runtime.InteropServices.Marshal]::AllocHGlobal(24)
@@ -170,17 +156,14 @@ function Set-RepereRelaunch([System.Windows.Window]$Window, [string]$Command, [s
 }
 
 function Set-RepereTaskbarWindow([System.Windows.Window]$Window) {
-    # A window with a button of its own in the taskbar (Propriétés, Spécifications) is given what the main window was
-    # (Set-RepereRelaunch): its button then has Repère's icon and groups with Repère's. A dialog without a button
-    # doesn't need it. Nothing is given before the main window's: a pin then has nothing to start.
+    # So that Propriétés and Caractéristiques don't show PowerShell's icon.
     if (-not $script:RepereRelaunch -or -not $Window.ShowInTaskbar) { return }
     try { Set-RepereRelaunch $Window $script:RepereRelaunch.Command $script:RepereRelaunch.IconPath }
-    catch { Write-Verbose "Épinglage non configuré pour $($Window.Title) : $_" }
+    catch { Write-Verbose "Pinning not set up for $($Window.Title): $_" }
 }
 
 function Register-RepereTaskbarWindows {
-    # Registered once for the whole application, as the windows load: windows built anywhere follow, with nothing in
-    # their own files.
+    # Once for the whole application: windows built anywhere follow, with nothing in their own files.
     if ($script:RepereTaskbarWindowsRegistered) { return }
     $script:RepereTaskbarWindowsRegistered = $true
     $follow = { param($window) Set-RepereTaskbarWindow $window }

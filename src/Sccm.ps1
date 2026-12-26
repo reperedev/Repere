@@ -1,20 +1,12 @@
-﻿# SCCM (Configuration Manager), only ever read: the one file that knows how it's reached. Prochain nom… (NextName.ps1),
-# Caractéristiques when the computer can't be read (SpecsWindow.ps1, ComputerActions.ps1) and Paramètres › SCCM › Tester
-# ask it through the functions below; none of them holds a query of its own.
-#
-# The site is reached through the console's PowerShell module, in a runspace of its own ($SccmLink) kept from one read to
-# the next: the module takes seconds to load, its cmdlets only run from the site's drive, a location the search runspaces
-# mustn't keep, and a site that doesn't answer can be left behind. One query at a time (Invoke-SccmRead).
-#
-# Four answers, never confused (Select-SccmDevice): Found, NotFound, Ambiguous, NotChecked with its reason. SCCM can show
-# an account only some devices, and then answers with fewer rows, not with an error: what's found is certain, and what
-# isn't is only « introuvable (avec vos accès) ».
-#
-# Only WQL (Invoke-CMWmiQuery): the console's other cmdlets stop at its limit of results, 1000 by default, with only a
-# warning, which WQL doesn't (checked on a real site, 2026-11-26).
-#
-# Everything that asks SCCM runs on SCCM's own runspaces (Start-BackgroundRead -Sccm, Get-SccmReadPool), given
-# Get-SccmReadFunction and Get-SccmReadVariable. Dot-sourced by the main script, after Background.ps1.
+﻿# SCCM (Configuration Manager), only ever read: the one file that knows how it's reached; no other holds a query of its
+# own. The site is reached through the console's PowerShell module, in a runspace of its own ($SccmLink) kept from one
+# read to the next: the module takes seconds to load, its cmdlets only run from the site's drive, a location the search
+# runspaces mustn't keep, and a site that doesn't answer can be left behind. One query at a time (Invoke-SccmRead). Four
+# answers, never confused (Select-SccmDevice): Found, NotFound, Ambiguous, NotChecked with its reason. SCCM can show an
+# account only some devices, and then answers with fewer rows, not with an error: what isn't found is only « introuvable
+# (avec vos accès) ». Only WQL (Invoke-CMWmiQuery): the console's other cmdlets stop at its limit of results, 1000 by
+# default, with only a warning (checked on a real site, 2026-11-26). Everything that asks SCCM runs on SCCM's own
+# runspaces (Start-BackgroundRead -Sccm, Get-SccmReadPool).
 
 # How long SCCM has to answer, in seconds: the first time, the module loading with it, then a query alone.
 $script:SccmTimeoutSeconds = 60
@@ -42,10 +34,10 @@ $script:SccmLink = [hashtable]::Synchronized(@{
     Gate = [System.Threading.SemaphoreSlim]::new(1, 1); Runspace = $null; Ready = $false; Site = ''; Server = ''; Module = ''
     RestUntil = [datetime]::MinValue; RestReason = ''; Refusals = 0; OpenedAt = [datetime]::MinValue; Renew = $false
 })
-# What's let go of: each a runspace to close, with the module it loaded, and for a read that ran out of time or was
-# stopped (Invoke-SccmRead) its shell and the handle of its stop. Both can take as long as SCCM does, so the read doesn't
-# wait for them, and the timer disposes of them once they're done (Clear-SccmStopping). SCCM's runspaces add to this
-# same queue, up to a moment after their read is given up on: the timer goes on that many ticks with nothing to do.
+# What's let go of: each a runspace to close, and for a read that ran out of time or was stopped, its shell and its
+# handle. Both can take as long as SCCM does, so the read doesn't wait for them: the timer disposes of them once they're
+# done (Clear-SccmStopping). SCCM's runspaces add to this same queue up to a moment after their read is
+# given up on: the timer goes on that many ticks with nothing to do.
 $script:SccmStopping = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
 $script:SccmStopTicks = 0
 $script:SccmStopTimer = [System.Windows.Threading.DispatcherTimer]::new()
@@ -99,8 +91,8 @@ $script:SccmLinkScript = {
         $global:RepereSccmServer = if ($root) { $root } else { $Server }
     }
     function Read-SccmRow([string]$Class, [string[]]$Column, [string]$Where) {
-        # A query's rows as plain objects with these columns, $null for one the site doesn't have or can't give. A site
-        # that refuses the columns by their names is asked for all it has: an inventory class has those it collects.
+        # $null for a column the site doesn't have or can't give. A site that refuses the columns by their names is
+        # asked for all it has: an inventory class has those it collects.
         $rows = $null
         try { $rows = @(Invoke-CMWmiQuery -Query "SELECT $($Column -join ', ') FROM $Class WHERE $Where" -WarningAction SilentlyContinue) }
         catch {
@@ -121,13 +113,11 @@ $script:SccmLinkScript = {
 }
 
 function Get-SccmReadFunction {
-    # The functions a read needs on SCCM's runspaces to ask it, as Start-BackgroundRead's -Functions.
-    'Invoke-SccmRead', 'New-SccmRunspace', 'Close-SccmRunspace', 'Get-SccmFailureReason', 'Test-SccmRefusal', 'Get-SccmDeadline', 'Get-SccmDomain', 'Test-SccmText', 'Get-ErrorKind', 'ConvertTo-SccmText', 'Get-SccmName', 'Find-SccmDevice', 'Select-SccmDevice',
+    'Invoke-SccmRead', 'New-SccmRunspace', 'Close-SccmRunspace', 'Stop-Shell', 'Get-SccmFailureReason', 'Test-SccmRefusal', 'Get-SccmDeadline', 'Get-SccmDomain', 'Test-SccmText', 'Get-ErrorKind', 'ConvertTo-SccmText', 'Get-SccmName', 'Find-SccmDevice', 'Select-SccmDevice',
     'Read-SccmBatch', 'Get-SccmInventory', 'Get-SccmSpec', 'Get-SccmSummary', 'Get-SccmTest', 'Test-SccmServer'
 }
 
 function Get-SccmReadVariable {
-    # And its variables, as Start-BackgroundRead's -Variables.
     @{
         SccmTimeoutSeconds = $script:SccmTimeoutSeconds; SccmQuerySeconds = $script:SccmQuerySeconds; SccmTotalSeconds = $script:SccmTotalSeconds; SccmRestSeconds = $script:SccmRestSeconds; SccmBatchSize = $script:SccmBatchSize
         SccmRenewMinutes = $script:SccmRenewMinutes; ReadTimeout = $script:ReadTimeout
@@ -139,24 +129,21 @@ function Get-SccmReadVariable {
 }
 
 function Get-SccmReadTimeout {
-    # The time limit of a read that may ask SCCM, for Start-BackgroundRead: the reads' own, then SCCM's and a margin, so
-    # that SCCM's own limit, which says what it's about, comes first.
+    # Past SCCM's own limit, which says what it's about and so has to come first.
     $script:ReadTimeout + $script:SccmTotalSeconds + 10
 }
 
 function Get-SccmDeadline {
-    # When a question asked now has to end.
     [datetime]::UtcNow.AddSeconds($script:SccmTotalSeconds)
 }
 
 function Invoke-SccmRead {
     # Runs $Read (a script, as a text) in the link's runspace: Checked is $true with its Output and the Server that
     # answered, or $false with the Reason why SCCM couldn't be asked, and Lost when what follows would fail the same.
-    # $Seconds: the most it may take, by default SccmQuerySeconds, or SccmTimeoutSeconds when the module has to load; never
-    # past $Until, the end of the question it's a part of. -Automatic: a read nobody clicked for, which leaves alone for a
-    # while a site that didn't answer. -MayRefuse: a query the site may well refuse (a class it doesn't collect), which
-    # isn't counted among the refusals that make the link look dead. -Vital: a query that has to work, whose refusal
-    # means the link is dead.
+    # $Until: the end of the question it's a part of. -Automatic: a read nobody clicked for, which leaves alone for a
+    # while a site that didn't answer. -MayRefuse: a query the site may well refuse (a class it doesn't collect), not
+    # counted among the refusals that make the link look dead. -Vital: a query that has to work, whose refusal means the
+    # link is dead.
     param($Sccm, [string]$Read, [hashtable]$With = @{}, [int]$Seconds, [datetime]$Until = (Get-SccmDeadline), [switch]$Automatic, [switch]$MayRefuse, [switch]$Vital)
     $link = $script:SccmLink
     $result = @{ Checked = $false; Reason = ''; Output = @(); Server = ''; Lost = $false }
@@ -176,7 +163,6 @@ function Invoke-SccmRead {
                     return $result
                 }
             }
-            # Another site, or none yet.
             if ($link.Site -ne $Sccm.Site -or $link.Server -ne $Sccm.Server -or $link.Module -ne "$script:FakeSccmModule") {
                 Close-SccmRunspace $link
                 $link.Site, $link.Server, $link.Module = $Sccm.Site, $Sccm.Server, "$script:FakeSccmModule"
@@ -245,10 +231,10 @@ function Invoke-SccmRead {
                 }
                 catch {
                     $result.Reason = Get-SccmFailureReason $_ $Sccm
-                    # Only a query that's refused leaves the link as it was, even the first one, once the site is open
-                    # ($SccmLinkScript). After any other error (a server that stopped answering, a site that couldn't be
-                    # opened, a link that died as the computer slept), or too many refusals in a row, which may be such
-                    # an error in another's clothes, the next read opens the site again.
+                    # Only a query that's refused leaves the link as it was. After any other error (a server that
+                    # stopped answering, a site that couldn't be opened, a link that died as the computer slept), or too
+                    # many refusals in a row, which may be such an error in another's clothes, the next read opens the
+                    # site again.
                     $failure = $_
                     # A runspace that broke can't say anything any more.
                     $link.Ready = try { [bool]$runspace.SessionStateProxy.GetVariable('RepereSccmServer') } catch { $false }
@@ -269,12 +255,9 @@ function Invoke-SccmRead {
             # window's timer once it has, never before (nothing then runs on it). A read that was only stopped, not out
             # of time, gets a second to let go: the runspace and its module then serve the next one.
             if ($handle -and -not $handle.IsCompleted) {
-                $stop = $shell.BeginStop($null, $null)
-                if ($timedOut -or -not $link.Ready -or -not $stop.AsyncWaitHandle.WaitOne(1000)) { Close-SccmRunspace $link $shell $stop }
-                else {
-                    try { $shell.EndStop($stop) } catch { Write-Verbose "Lecture SCCM arrêtée : $_" }
-                    $shell.Dispose()
-                }
+                Stop-Shell $shell
+                if ($timedOut -or -not $link.Ready -or -not $handle.AsyncWaitHandle.WaitOne(1000)) { Close-SccmRunspace $link $shell $handle }
+                else { $shell.Dispose() }
             }
             elseif ($shell) {
                 if (-not $keep) { Close-SccmRunspace $link }
@@ -286,24 +269,23 @@ function Invoke-SccmRead {
 }
 
 function New-SccmRunspace {
-    # The link's runspace, not opened yet: one thread for all its reads, as in the console's own window.
+    # One thread for all its reads, as in the console's own window.
     $runspace = [runspacefactory]::CreateRunspace()
     $runspace.ThreadOptions = 'ReuseThread'
     $runspace
 }
 
-function Close-SccmRunspace($Link, $Shell, $Stop) {
-    # Lets go of the link's runspace: the timer closes it (Clear-SccmStopping), as the module may take its time to leave,
-    # and once what it runs, if anything ($Shell), has stopped.
+function Close-SccmRunspace($Link, $Shell, $Handle) {
+    # The timer closes it (Clear-SccmStopping): the module may take its time to leave.
     $runspace = $Link.Runspace
     $Link.Runspace = $null
     $Link.Ready = $false
-    if ($runspace -and $null -ne $script:SccmStopping) { $script:SccmStopping.Enqueue(@{ Shell = $Shell; Stop = $Stop; Runspace = $runspace; Since = [datetime]::UtcNow }) }
+    if ($runspace -and $null -ne $script:SccmStopping) { $script:SccmStopping.Enqueue(@{ Shell = $Shell; Handle = $Handle; Runspace = $runspace; Since = [datetime]::UtcNow }) }
 }
 
 function Test-SccmRefusal($Failure) {
     # Whether an error is about the query asked (the site refuses it, or the account's access does) rather than about
-    # reaching the site: the console's own error for a query, or access denied, without an RPC code inside.
+    # reaching the site.
     $kinds = @(Get-ErrorKind $Failure)
     if ($kinds -contains 'RpcUnavailable') { return $false }
     $refused = $kinds -contains 'AccessDenied'
@@ -321,15 +303,13 @@ function Test-SccmRefusal($Failure) {
 }
 
 function Get-SccmFailureReason($Failure, $Sccm) {
-    # Why SCCM couldn't be asked, in words, from the error of a read (EndInvoke's). The module's own error: an error it
-    # writes stops the script (ErrorActionPreference), and comes wrapped in PowerShell's « La commande en cours
-    # d'exécution s'est arrêtée, car… : », which says nothing more (#329).
+    # In words. The module's own error: an error it writes stops the script (ErrorActionPreference), and comes wrapped
+    # in PowerShell's « La commande en cours d'exécution s'est arrêtée, car… : », which says nothing more (#329).
     $inner = if ($Failure.Exception.InnerException) { $Failure.Exception.InnerException } else { $Failure.Exception }
     $message = if ($inner -is [System.Management.Automation.ActionPreferenceStopException] -and $inner.ErrorRecord) { $inner.ErrorRecord.Exception.Message } else { $inner.Message }
     $message = "$message".Trim() -replace '^(?:The running command stopped because|La commande en cours d.ex.cution s.est arr.t.e)[^:]*:\s*'
-    # A site not found, or a server that doesn't answer: by the error's codes (Get-ErrorKind), whatever Windows'
-    # language, then by its text in English or French. The module not found is Repère's own text ($SccmLinkScript), the
-    # same in every language. The console's version has no code of its own Repère knows: its text only.
+    # By the error's codes first (Get-ErrorKind), whatever Windows' language, then by its text in English or French. The
+    # console's version has no code of its own Repère knows: its text only.
     $kinds = @(Get-ErrorKind $Failure)
     if ($message -match 'ConfigurationManager module not found') { return Tr 'la console Configuration Manager n''est pas installée sur cet ordinateur' }
     # The site was upgraded, not this console: its cmdlets could harm the site, so SCCM stays not checked.
@@ -347,8 +327,7 @@ function Get-SccmFailureReason($Failure, $Sccm) {
 }
 
 function Clear-SccmStopping {
-    # The timer's tick: what has stopped is closed, what has closed is disposed of, and the rest waits for the next tick;
-    # the timer stops once nothing is left for a while. What hasn't stopped or closed after SccmStopMinutes (a call that
+    # The timer stops once nothing is left for a while. What hasn't stopped or closed after SccmStopMinutes (a call that
     # never returns) is left to the process's end, which is all that can stop it. On the window's thread, so nothing it
     # does throws or waits.
     $queue = $script:SccmStopping
@@ -356,14 +335,13 @@ function Clear-SccmStopping {
         $entry = $null
         if (-not $queue.TryDequeue([ref]$entry)) { break }
         $stale = $entry['Since'] -and [datetime]::UtcNow -ge ([datetime]$entry['Since']).AddMinutes($script:SccmStopMinutes)
-        if ($entry.Stop -and -not $entry.Stop.IsCompleted) {
-            if ($stale) { Write-Verbose 'Lecture SCCM toujours en cours : laissée à la fin de Repère' } else { $queue.Enqueue($entry) }
+        if ($entry.Handle -and -not $entry.Handle.IsCompleted) {
+            if ($stale) { Write-Verbose 'SCCM read still running: left until Repère closes' } else { $queue.Enqueue($entry) }
             continue
         }
         if ($entry.Shell) {
-            try { $entry.Shell.EndStop($entry.Stop) } catch { Write-Verbose "Lecture SCCM arrêtée : $_" }
-            try { $entry.Shell.Dispose() } catch { Write-Verbose "Lecture SCCM non libérée : $_" }
-            $entry.Shell = $entry.Stop = $null
+            try { $entry.Shell.Dispose() } catch { Write-Verbose "SCCM read not disposed of: $_" }
+            $entry.Shell = $entry.Handle = $null
         }
         try {
             $state = "$($entry.Runspace.RunspaceStateInfo.State)"
@@ -371,7 +349,7 @@ function Clear-SccmStopping {
             if ($state -notin 'Opened', 'Closing') { $entry.Runspace.Dispose() }
             elseif (-not $stale) { $queue.Enqueue($entry) }
         }
-        catch { Write-Verbose "Runspace SCCM non libéré : $_" }
+        catch { Write-Verbose "SCCM runspace not disposed of: $_" }
     }
     if ($queue.Count) { return }
     $script:SccmStopTicks--
@@ -379,8 +357,8 @@ function Clear-SccmStopping {
 }
 
 function Start-SccmStopSweep {
-    # A read that may have asked SCCM has ended (its OnDone), or been given up on: what it lets go of is closed, now or
-    # in the moment it takes to.
+    # After a read that may have asked SCCM, or was given up on: what it let go of is closed, now or in the moment it
+    # takes to.
     $script:SccmStopTicks = 10
     $script:SccmStopTimer.Start()
 }
@@ -392,15 +370,14 @@ function ConvertTo-SccmText([string]$Text) {
 }
 
 function Test-SccmText([string]$Text, [switch]$Serial) {
-    # Whether a name, or a serial number, is one Repère asks SCCM for: letters, digits, - _ and . (a serial number also
-    # spaces and / : # +), never a quote or a backslash, which only escaping would keep from changing the query.
+    # Letters, digits, - _ and . (a serial number also spaces and / : # +), never a quote or a backslash, which only
+    # escaping would keep from changing the query.
     if ($Serial) { $Text -match '^[\p{L}\p{N} _./:#+-]{1,64}$' } else { $Text -match '^[\p{L}\p{N}_.-]{1,64}$' }
 }
 
 function Get-SccmName($Sccm, [string[]]$Name, [datetime]$Until = (Get-SccmDeadline)) {
-    # Which of these names SCCM has a record of, whatever its state (Prochain nom…): Checked is $true with those Names, as
-    # given, or $false with the Reason why they couldn't be asked. Never an empty list for a check that failed. By their
-    # exact names, a few at a time: the series' own is never read whole.
+    # Which of these names SCCM has a record of, whatever its state (Prochain nom…). Never an empty list for a check
+    # that failed. By their exact names, a few at a time: the series' own is never read whole.
     $find = Find-SccmDevice $Sccm -Name $Name -Until $Until
     $check = @{ Checked = $find.Checked; Reason = $find.Reason; Names = @() }
     if ($find.Checked -and @($find.Skipped).Count) { $check.Checked = $false; $check.Reason = Tr 'Repère ne cherche pas dans SCCM un nom avec ces caractères' }
@@ -412,9 +389,8 @@ function Get-SccmName($Sccm, [string[]]$Name, [datetime]$Until = (Get-SccmDeadli
 }
 
 function Read-SccmBatch {
-    # The rows of $Class whose $Field is one of $Value (texts already in quotes, or numbers), SccmBatchSize values at a
-    # time: Checked with its Rows and the Server that answered, or the Reason why not. A part that fails fails the whole,
-    # as what wasn't read would look missing.
+    # $Value: texts already in quotes, or numbers, asked SccmBatchSize at a time. A part that fails fails the whole, as
+    # what wasn't read would look missing.
     param($Sccm, [object[]]$Value, [string]$Field, [string]$Class, [string[]]$Column, [datetime]$Until = (Get-SccmDeadline), [switch]$Automatic)
     $result = @{ Checked = $true; Reason = ''; Rows = @(); Server = '' }
     $rows = [System.Collections.Generic.List[object]]::new()
@@ -433,9 +409,8 @@ Read-SccmRow $Class $Column $Where
 }
 
 function Find-SccmDevice {
-    # The records SCCM has of computers, by name or by serial number: Checked with its Devices (Read-SccmRow's, with
-    # SccmDeviceColumns) and the Server that answered, or the Reason why not. A name can have several, or none the
-    # account can see: Select-SccmDevice says which. Skipped: the names not asked for (Test-SccmText).
+    # By name or by serial number. A name can have several records, or none the account can see: Select-SccmDevice says
+    # which. Skipped: the names not asked for (Test-SccmText).
     param($Sccm, [string[]]$Name = @(), [string]$Serial, [datetime]$Until = (Get-SccmDeadline), [switch]$Automatic)
     $result = @{ Checked = $true; Reason = ''; Devices = @(); Server = ''; Skipped = @($Name | Where-Object { $_ -and -not (Test-SccmText $_) }) }
     $wanted = @($Name | Where-Object { $_ -and (Test-SccmText $_) } | Select-Object -Unique | ForEach-Object { "'$(ConvertTo-SccmText $_)'" })
@@ -467,12 +442,11 @@ Read-SccmRow 'SMS_G_System_PC_BIOS' @('ResourceID') $Where
 }
 
 function Select-SccmDevice($Find, [string]$Name, [string]$Sid, [string]$Domain) {
-    # Which of Find-SccmDevice's records is this computer: its Answer (Found, NotFound, Ambiguous, NotChecked), the
-    # Device (the latest of the candidates when there are several), all the Candidates, and the Reason of a NotChecked.
-    # $Domain: the DNS name. Records SCCM itself calls obsolete or decommissioned only count when there's no other. Then a
-    # record with the computer's SID is it; otherwise, the one with its name, and its domain when both are known. Never a
-    # guess: a record with another SID (a computer of that name since rejoined, or another one), or whose short domain
-    # name may not be this domain's, is only a candidate. Only a DNS domain that's another rules a record out.
+    # Which of Find-SccmDevice's records is this computer: its Answer (Found, NotFound, Ambiguous, NotChecked), and the
+    # Device, the latest of the Candidates when there are several. Records SCCM itself calls obsolete or decommissioned
+    # only count when there's no other. Never a guess: a record with another SID (a computer of that name since
+    # rejoined, or another one), or whose short domain name may not be this domain's, is only a candidate. Only a DNS
+    # domain that's another rules a record out. $Domain: the DNS name.
     $answer = @{ Answer = 'NotChecked'; Device = $null; Candidates = @(); Reason = $Find.Reason }
     if (-not $Find.Checked) { return $answer }
     if ($Name -in @($Find['Skipped'])) { $answer.Reason = Tr 'Repère ne cherche pas dans SCCM un nom avec ces caractères'; return $answer }
@@ -500,9 +474,8 @@ function Select-SccmDevice($Find, [string]$Name, [string]$Sid, [string]$Domain) 
 }
 
 function Get-SccmInventory {
-    # A device's inventory, by section (SccmSections): each Read with its Rows, or not with the Reason. A class the site
-    # doesn't collect, or doesn't show this account, fails alone; once SCCM stops answering, or the time is up, the rest
-    # isn't tried, and what was read is kept.
+    # By section (SccmSections). A class the site doesn't collect, or doesn't show this account, fails alone; once SCCM
+    # stops answering, or the time is up, the rest isn't tried, and what was read is kept.
     param($Sccm, [int64]$ResourceId, [string[]]$Section = @($script:SccmSections.Keys), [datetime]$Until = (Get-SccmDeadline), [switch]$Automatic)
     $result = [ordered]@{}
     $lost = ''
@@ -531,17 +504,13 @@ Read-SccmRow $Class $Column "ResourceID = $Id"
 }
 
 function Get-SccmSpec($Sccm, [string]$Name, [string]$Domain, [string]$Sid) {
-    # Caractéristiques from SCCM, for a computer that couldn't be read: which record is it (Select-SccmDevice's Answer,
-    # and its Reason when NotChecked), then that record's inventory (Get-SccmInventory's), when there's one. Ambiguous
-    # says how many records there are (Count) and reads the latest that has an inventory: the latest can be one SCCM
-    # only discovered, never inventoried. At most SccmSpecTries of them, while there's time; Latest: whether the one read
-    # (Device) is the latest, and when it isn't, LatestSkipped says what the newer ones were: Empty (all read, nothing in
-    # them) or Unread (sections of one at least failed); HasRows: whether the one read has rows, as it may have only
-    # sections that failed. NoInventory: none of those read has one, their content sections (SccmContentSections) read
-    # and empty, as SCCM keeps a computer it discovered but never had a client on; Inventory is then $null and Reason says so, and
-    # whether records were left unread. A content section that failed isn't empty: that inventory is kept, for its
-    # error to be seen, unless a later record has rows; one of which nothing was read only when it's the latest, as
-    # there's nothing else to show. $Domain: the DNS name of the computer's domain.
+    # Caractéristiques from SCCM, for a computer that couldn't be read: which record is it (Select-SccmDevice's Answer),
+    # then the inventory of the latest that has one: the latest can be one SCCM only discovered, never inventoried.
+    # Latest: whether the one read (Device) is the latest; when it isn't, LatestSkipped says what the newer ones were:
+    # Empty, or Unread (sections of one at least failed). NoInventory: none of those read has one, and Reason says
+    # whether records were left unread. A content section (SccmContentSections) that failed isn't empty: that inventory
+    # is kept, for its error to be seen, unless a later record has rows; one of which nothing was read only when it's
+    # the latest, as there's nothing else to show. $Domain: the DNS name of the computer's domain.
     $until = Get-SccmDeadline
     $find = Find-SccmDevice $Sccm -Name $Name -Until $until
     $answer = Select-SccmDevice $find $Name -Sid $Sid -Domain $Domain
@@ -550,7 +519,6 @@ function Get-SccmSpec($Sccm, [string]$Name, [string]$Domain, [string]$Sid) {
     $failed = $null
     # Stopped: why records were left, Time (no time for a whole inventory) or Unread (nothing of the last was read).
     $tried, $empty, $stopped, $skipped, $took = 0, 0, '', '', 0
-    # At least the first, whatever SccmSpecTries says.
     foreach ($device in @($answer.Candidates | Select-Object -First ([math]::Max(1, [int]$script:SccmSpecTries)))) {
         # The first is read whatever the time: Get-SccmInventory then says it's up. Another only with time for a whole
         # inventory, as long as the first took and never less than a query's own time: a query cut shorter would time
@@ -584,8 +552,7 @@ function Get-SccmSpec($Sccm, [string]$Name, [string]$Domain, [string]$Sid) {
         return $result
     }
     $result.Answer = 'NoInventory'
-    # The latest ones, read and empty: those tried, or once stopped, those before the one that stopped it. The others,
-    # older, left: past SccmSpecTries, SCCM too slow for another (Time), or no longer answering (Unread).
+    # The latest ones, read and empty: those tried, or once stopped, those before the one that stopped it.
     $read = if ($stopped) { $empty } else { $tried }
     $latest = if ($read -eq 1) { Tr "la fiche SCCM la plus récente n'a pas d'inventaire" } else { (Tr "les {0} fiches SCCM les plus récentes n'ont pas d'inventaire") -f $read }
     $result.Reason = if ($result.Count -le 1) { Tr "SCCM n'a pas d'inventaire de cet ordinateur" }
@@ -597,8 +564,7 @@ function Get-SccmSpec($Sccm, [string]$Name, [string]$Domain, [string]$Sid) {
 }
 
 function Get-SccmSummary {
-    # The state of devices already found: Checked with its Devices (SccmSummaryColumns), or the Reason why not. By
-    # ResourceID only: whether this class keeps to what the account may see isn't sure, but Find-SccmDevice's does.
+    # By ResourceID only: whether this class keeps to what the account may see isn't sure, but Find-SccmDevice's does.
     param($Sccm, [int64[]]$ResourceId, [datetime]$Until = (Get-SccmDeadline), [switch]$Automatic)
     $result = @{ Checked = $true; Reason = ''; Devices = @() }
     if (-not $ResourceId.Count) { return $result }
@@ -609,12 +575,12 @@ function Get-SccmSummary {
 }
 
 function Test-SccmServer([string]$Server, [string]$Other) {
-    # Whether two names are one server's, with or without its domain.
+    # With or without its domain.
     $Server -eq $Other -or (($Server.Contains('.') -xor $Other.Contains('.')) -and ($Server -split '\.')[0] -eq ($Other -split '\.')[0])
 }
 
 function Get-SccmDomain {
-    # The DNS name of this computer's AD domain, '' out of one: not its DNS suffix, which may be another name.
+    # '' out of a domain. Not the computer's DNS suffix, which may be another name.
     try {
         $system = Get-CimInstance Win32_ComputerSystem -Property Domain, PartOfDomain -ErrorAction Stop
         if ($system.PartOfDomain) { return [string]$system.Domain }
@@ -624,12 +590,11 @@ function Get-SccmDomain {
 }
 
 function Get-SccmTest($Sccm, [string]$ComputerName = $env:COMPUTERNAME, [string]$Domain = (Get-SccmDomain)) {
-    # Paramètres › SCCM › Tester: whether the site answers (Checked, or the Reason), by which Server (OtherServer when
-    # it's not the one asked for), and whether this computer's inventory can be read: Inventory is Readable, Empty,
-    # Failed (InventoryReason), Ambiguous when SCCM has several records that may be it, Obsolete when it has only one
-    # that SCCM itself calls obsolete or decommissioned, or NoDevice when the account
-    # doesn't see it, which says nothing of the rest. The site is opened afresh, so that a console older than the site
-    # is said now.
+    # Paramètres › SCCM › Tester: whether the site answers, by which Server (OtherServer when it's not the one asked
+    # for), and whether this computer's inventory can be read. Inventory: Readable, Empty, Failed (InventoryReason),
+    # Ambiguous (several records that may be it), Obsolete (only one, that SCCM itself calls so), or NoDevice when the
+    # account doesn't see it, which says nothing of the rest. The site is opened afresh, so that a console older than
+    # the site is said now.
     $test = @{ Checked = $false; Reason = ''; Server = ''; OtherServer = $false; Inventory = ''; InventoryReason = '' }
     $until = Get-SccmDeadline
     $script:SccmLink.Renew = $true
@@ -651,7 +616,6 @@ function Get-SccmTest($Sccm, [string]$ComputerName = $env:COMPUTERNAME, [string]
 }
 
 function Format-SccmTest($Test, $Sccm) {
-    # Get-SccmTest's answer, as Paramètres says it.
     if (-not $Test.Checked) { return (Tr 'Vérification SCCM impossible : {0}.') -f $Test.Reason }
     $site = if ($Test.OtherServer) { (Tr 'Le site {0} répond, mais par {1} plutôt que le serveur indiqué.') -f $Sccm.Site, $Test.Server } else { (Tr 'Le site {0} répond.') -f $Sccm.Site }
     $inventory = switch ($Test.Inventory) {
@@ -666,8 +630,7 @@ function Format-SccmTest($Test, $Sccm) {
 }
 
 function Read-SccmSetting {
-    # The site saved in Paramètres, as the reads take it, or $null without one; with how often it inventories computers
-    # (InventoryDays), SccmInventoryDays unless a valid number is saved.
+    # The site saved in Paramètres, as the reads take it, or nothing without one.
     $saved = Read-JsonSetting $script:SettingsPath SccmSite, SccmServer, SccmInventoryDays
     if (-not $saved -or -not $saved.SccmSite -or -not $saved.SccmServer) { return }
     if (Get-SccmSettingProblem $saved.SccmSite $saved.SccmServer) { return }
@@ -679,21 +642,20 @@ function Read-SccmSetting {
 }
 
 function Get-SccmDaysProblem([string]$Days) {
-    # What's wrong with how often the site inventories computers, as typed in Paramètres: nothing when it's a number of
-    # days from 1 to 90, or nothing typed (SccmInventoryDays).
+    # Nothing when it's a number of days from 1 to 90, or nothing typed (SccmInventoryDays).
     $number = 0
     if (-not $Days.Trim()) { return }
     if (-not [int]::TryParse($Days.Trim(), [ref]$number) -or $number -lt 1 -or $number -gt 90) { Tr 'Un nombre de jours, de 1 à 90.' }
 }
 
 function Get-SccmSettingProblem([string]$Site, [string]$Server) {
-    # What's wrong with a site code and server, in words (the site's first); nothing when they're fine.
+    # In words, the site's first; nothing when they're fine.
     $problem = Get-SccmFieldProblem $Site $Server
     if ($problem.Site) { $problem.Site } elseif ($problem.Server) { $problem.Server }
 }
 
 function Get-SccmFieldProblem([string]$Site, [string]$Server) {
-    # What's wrong with each: Site and Server, $null for one that's fine. Paramètres says each under its box.
+    # $null for one that's fine: Paramètres says each under its box.
     @{
         Site   = if ($Site -notmatch '^[A-Za-z0-9]{3}$') { Tr 'Le code du site a 3 lettres ou chiffres, ex. P01.' }
         Server = if ($Server -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]*$') { Tr 'Le serveur est un nom, ex. sccm.exemple.local.' }

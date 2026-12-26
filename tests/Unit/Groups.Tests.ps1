@@ -371,7 +371,6 @@ Describe 'Get-ObjectGroup' {
         @(Read-FakeADLog | Where-Object Server -eq 'nord.demo.local') | Should -BeNullOrEmpty
         $rows.Count | Should -Be 1
         $rows[0].Description | Should -BeLike 'groupes de ce domaine non lus : Le serveur ne répond pas* (nouvel essai après *:*)'
-        # Once that time has passed, asked again.
         $script:DomainDown['nord.demo.local'].Until = [datetime]::UtcNow.AddSeconds(-1)
         $env:REPERE_FAKEAD_UNREACHABLE = $null
         Clear-FakeADLog
@@ -497,7 +496,6 @@ Describe 'Get-DomainOfSid' {
         Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1201' 'demo.local' | Should -BeExactly 'demo.local'
         $null = Get-DomainOfSid 'S-1-5-21-4444-5555-6666-1202' 'demo.local'
         @(Get-LoggedQuery 'Get-ADDomain' | Where-Object Server -eq 'nord.demo.local').Count | Should -Be 1
-        # Back, and the time passed: found.
         $env:REPERE_FAKEAD_UNREACHABLE = $null
         $script:DomainSidMap['domain:nord.demo.local'] = [datetime]::UtcNow.AddSeconds(-1)
         $script:DomainDown.Clear()
@@ -580,6 +578,38 @@ Describe 'The add dialogs, searched at each pause in the typing' {
         foreach ($rid in 544, 548, 549, 550, 551, 552) { Test-AdminGroupSid "S-1-5-32-$rid" | Should -BeTrue }
         # Utilisateurs et Invités du domaine, Éditeurs de certificats, Utilisateurs du Bureau à distance, a group made by hand.
         foreach ($sid in 'S-1-5-21-1-2-3-513', 'S-1-5-21-1-2-3-514', 'S-1-5-21-1-2-3-517', 'S-1-5-32-555', 'S-1-5-21-1-2-3-1512', '') { Test-AdminGroupSid $sid | Should -BeFalse }
+    }
+
+    It 'Groupes… reads a computer on the DC its changes go to, and another when it does not answer' {
+        $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'groupes.log'
+        $computer = @{ Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local' }
+        $script:DomainCache = @{}
+        try {
+            $read = Read-ComputerGroup $computer
+            @($read.Groups).Count | Should -BeGreaterThan 0
+            @(Read-FakeADLog | Where-Object Command -eq 'Get-ADComputer' | ForEach-Object Server | Sort-Object -Unique) | Should -Be @('dc1.demo.local')
+            $read.Cache['demo.local'].Pdc | Should -BeExactly 'dc1.demo.local'
+
+            $env:REPERE_FAKEAD_UNREACHABLE = 'dc1.demo.local'
+            $read2 = Read-ComputerGroup $computer
+            @($read2.Groups).Count | Should -Be @($read.Groups).Count
+            # Kept as down: the next opening doesn't wait for it.
+            $read2.Cache['demo.local'].Fallback | Should -BeExactly 'dc2.demo.local'
+            Get-UserServer 'demo.local' | Should -BeExactly 'dc2.demo.local'
+        }
+        finally {
+            $env:REPERE_FAKEAD_LOG = $null
+            $env:REPERE_FAKEAD_UNREACHABLE = $null
+            $script:DomainCache = @{}
+            $script:DomainDown.Clear()
+        }
+    }
+
+    It 'Gives Get-AdminGroupName to every runspace that gets Test-AdminGroupSid, which calls it' {
+        $lists = @(Get-ChildItem -LiteralPath $script:RepereSource -Filter '*.ps1' | Select-String -SimpleMatch "'Test-AdminGroupSid'")
+        $lists.Count | Should -BeGreaterThan 0
+        @($lists | Where-Object Line -NotLike "*'Get-AdminGroupName'*" | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) | Should -BeNullOrEmpty
+        Get-UserRemovalReadFunction | Should -Contain 'Get-AdminGroupName'
     }
 
     It 'Ajouter à un groupe marks an administration group without adminCount by its RID, and DnsAdmins by its name (#233)' {
@@ -922,5 +952,20 @@ Describe 'Domain local groups of other domains, reached through nesting (AGDLP)'
         $row = { param($login) $user = Get-TestUser $login; [pscustomobject]@{ Name = $user.Name; Login = $login; Domain = 'demo.local'; DistinguishedName = $user.DistinguishedName } }
         $read = Read-UserGroupCompare (& $row 'jbertrand') (& $row 'jebertrand')
         (Compare-UserGroup $read.A $read.B | Where-Object Name -eq 'DL-Imprimantes-Nord').Side | Should -BeExactly 'A'
+    }
+}
+
+Describe 'Get-GroupMemberReport: a change to a group''s members that partly failed' {
+    It 'Gives the failures, then those <What>' -ForEach @(
+        @{ What = 'added'; Result = @{ Added = @('Luc Lefebvre'); Failed = @('✖ X : refusé') } }
+        @{ What = 'removed'; Result = @{ Removed = @('Luc Lefebvre'); Failed = @('✖ X : refusé') } }
+    ) {
+        Get-GroupMemberReport $Result | Should -Be @('✖ X : refusé', '✔ Luc Lefebvre')
+    }
+
+    It 'Is shown in a list that scrolls, not in the text of a dialog, on the page and in Propriétés' {
+        foreach ($file in 'GroupPage.ps1', 'GroupDetails.ps1') {
+            (Get-RepereScriptAst (Join-Path $script:RepereSource $file)).Extent.Text | Should -Not -Match '-Message \(\$result\.Failed'
+        }
     }
 }

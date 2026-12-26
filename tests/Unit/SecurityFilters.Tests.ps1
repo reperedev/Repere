@@ -20,10 +20,8 @@ BeforeAll {
 }
 
 Describe 'a typed backslash in a -like clause is escaped as Get-ADFilterText escapes it, at every site' {
-    # Get-ADFilterText (SearchPage.ps1) and the fake AD (Test-FakeADLike) both say AD's -Filter passes a -like value's
-    # backslashes to LDAP as they are: so a raw \ typed becomes an LDAP escape (\OR: not hex, an invalid filter). The
-    # description search escapes it; these sites only double the quote. Asserted against Get-ADFilterText itself, so the
-    # test holds whichever way a real DC proves the escaping to be, once all sites share the one function.
+    # AD's -Filter passes a -like value's backslashes to LDAP as they are: a raw \ typed would become an LDAP escape
+    # (\OR: not hex, an invalid filter). Checked against Get-ADFilterText itself, whatever its escaping.
     BeforeEach {
         $env:REPERE_FAKEAD_LOG = Join-Path $TestDrive 'fakead.log'
         Clear-FakeADLog
@@ -57,9 +55,8 @@ Describe 'a typed backslash in a -like clause is escaped as Get-ADFilterText esc
 }
 
 Describe 'a format read from prochainnom.json is checked as a typed one, so no quote reaches the -Filter' {
-    # Read-NextNameSetting -> ConvertFrom-SavedNameFormat -> Get-NameFormatProblem checks only the Text blocks' text: a
-    # Letters or Digits block keeps any Text, and Get-NameFormatStart puts it into Get-NextNameRead's
-    # "Name -like '$Start*'" unescaped. Attacker: anyone who can write %APPDATA%\Repere\prochainnom.json.
+    # A Letters or Digits block's Text goes into Prochain nom's "Name -like '$Start*'" as it is, so one read from the
+    # file is checked like a typed one. Attacker: anyone who can write %APPDATA%\Repere\prochainnom.json.
     BeforeAll {
         $script:SavedNextNamePath = $script:NextNameSettingPath
         $script:NextNameSettingPath = Join-Path $TestDrive 'prochainnom.json'
@@ -82,7 +79,7 @@ Describe 'a format read from prochainnom.json is checked as a typed one, so no q
 
     It 'Asks AD for the names of the series only, not for every computer of the domain' {
         $recent = @((Read-NextNameSetting).Recent)
-        # Unfixed: the format loads, and its start widens the query.
+        # Were the format let through, its start would widen the query.
         $blocks = if ($recent.Count) { $recent[0] } else { @(ConvertTo-NameFormat 'ORD-####') }
         $read = Get-NextNameRead (Get-NameFormatStart $blocks) @('demo.local') $null
         $all = @(Get-ADComputer -Server demo.local -Filter "Name -like '*'").Count

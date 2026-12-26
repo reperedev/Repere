@@ -1,25 +1,20 @@
-﻿# The OU trees: Déplacer vers… and Chercher dans une OU (ComputerActions.ps1's Show-MoveDialog and Show-OuPicker), and
-# Paramètres › Déplacer vers (SettingsWindow.ps1). A domain's OUs are read in the background (Start-BackgroundRead), within
-# a time limit, and kept for the session: a tree shows them at once from there, and reads them again meanwhile, so that
-# an OU made since appears without restarting Repère. A tree that closes, or shows another domain, stops its read. Their
-# filter boxes narrow the tree as the typing pauses. Dot-sourced by the main script, after Background.ps1.
+﻿# What the OU trees share (Déplacer vers…, Chercher dans une OU, Paramètres › Déplacer vers). A domain's OUs are read in
+# the background and kept for the session: a tree shows them at once from there, and reads them again meanwhile, so that
+# an OU made since appears without restarting Repère.
 
-# Each domain's OUs, as last read (Read-DomainOU): DomainDN, Computers (its default computers container), OUs (Name,
-# DistinguishedName), and Key, what a tree shows of them as one string (Get-OuListKey).
+# Per domain: DomainDN, Computers (its default computers container), OUs, and Key (Get-OuListKey).
 $script:ouCache = @{}
 
-# How long a domain's OUs may take, in seconds: a read's time (Background.ps1's $ReadTimeout: a DC found down, and the
-# one asked in its place), and as long again for a large domain's thousands of OUs, which come in pages.
+# A read's time, and as long again for a large domain's thousands of OUs, which come in pages.
 $script:OuReadTimeout = 2 * $script:ReadTimeout
 
-# How long a filter box waits for the typing to pause before it narrows the tree again.
 $script:OuFilterDelay = [timespan]::FromMilliseconds(250)
 
-# Whether each OU was open before a filter opened or closed it. Weak: a tree built again leaves nothing behind.
+# Weak: a tree built again leaves nothing behind.
 $script:ouOpenBeforeFilter = [System.Runtime.CompilerServices.ConditionalWeakTable[object, object]]::new()
 
 function Read-DomainOU([string]$Domain) {
-    # On a search runspace (Start-OuLoad): the domain's OUs and its default computers container. AD's error is thrown.
+    # Runs on a search runspace.
     $domainInfo = Get-ADDomain -Server $Domain -ErrorAction Stop
     [pscustomobject]@{
         DomainDN  = [string]$domainInfo.DistinguishedName
@@ -29,24 +24,22 @@ function Read-DomainOU([string]$Domain) {
 }
 
 function Get-OuListKey($Info) {
-    # What a tree shows of a domain's OUs, as one string: two reads that give the same one need no new tree.
+    # Two reads that give the same key need no new tree.
     $ous = @($Info.OUs | ForEach-Object { "$($_.DistinguishedName)|$($_.Name)" } | Sort-Object)
     (@([string]$Info.DomainDN, [string]$Info.Computers) + $ous) -join "`n"
 }
 
 function Start-OuLoad($Tree, [string]$Domain, [scriptblock]$OnDone, [int]$Timeout = $script:OuReadTimeout) {
-    # Reads $Domain's OUs for $Tree (a tree's state: a hashtable, whose OuLoad is the read under way and OuKey the Key of
-    # the OUs it shows), stopping the read it had under way. Then, on the window's thread, & $OnDone $Tree $Domain
-    # $Problem $Changed. $Problem: why they couldn't be read (AD's error, in French when it has a translation, or no
-    # answer in time), else $null, and the OUs are in $script:ouCache[$Domain]. $Changed: whether they differ from those
-    # the tree shows (OuKey). A read stopped since (Stop-OuLoad, or a new one) calls nothing.
+    # Reads $Domain's OUs for $Tree (a hashtable: OuLoad is the read under way, OuKey the Key of the OUs it shows), then
+    # calls & $OnDone $Tree $Domain $Problem $Changed, with the OUs in $script:ouCache[$Domain]. $Changed: whether they
+    # differ from those the tree shows. A read stopped since calls nothing.
     Stop-OuLoad $Tree
     $load = @{ Tree = $Tree; Domain = $Domain; OnDone = $OnDone }
     $Tree.OuLoad = $load
     Start-BackgroundRead -Command 'Read-DomainOU' -Arguments @($Domain) -Timeout $Timeout -Context $load -OnDone {
         param($load, $info, $problem)
         if (-not $problem -and -not $info) { $problem = Tr 'AD n''a rien renvoyé' }
-        # Kept whichever tree asked for them, even one that no longer wants them: the newest OUs of the domain.
+        # Kept even when the tree no longer wants them: the newest OUs of the domain.
         if (-not $problem) {
             $info | Add-Member -NotePropertyName Key -NotePropertyValue (Get-OuListKey $info) -Force
             $script:ouCache[$load.Domain] = $info
@@ -60,8 +53,7 @@ function Start-OuLoad($Tree, [string]$Domain, [scriptblock]$OnDone, [int]$Timeou
 }
 
 function Stop-OuLoad($Tree) {
-    # The read of OUs $Tree has under way, no longer wanted (the tree closed, or shows another domain): stopped, so a DC
-    # that doesn't answer doesn't keep a search runspace until its time limit. Its OnDone isn't called.
+    # Stopped, so a DC that doesn't answer doesn't keep a search runspace until its time limit.
     $load = $Tree['OuLoad']
     $Tree.OuLoad = $null
     if ($load) { Stop-BackgroundRead $load }
@@ -73,10 +65,10 @@ function Test-OuSelectedWithin($Item) {
 }
 
 function Set-OuFilter($Items, [string]$Text) {
-    # Shows the OUs whose name contains the text, and their parents, opened. Returns whether any of them matched. By the
-    # name each item reads as: the header of Paramètres' tree is a check box. Each item remembers whether it was open, for
-    # when the text is erased. The OU selected is the destination, and closing a branch around it selects the branch: an
-    # OU the filter hides is unselected first (children before parents), and erasing the text leaves its parents open.
+    # Shows the OUs whose name contains the text, and their parents, opened. Returns whether any matched. By the name
+    # each item reads as: the header of Paramètres' tree is a check box. The selected OU is the destination, and closing
+    # a branch around it selects the branch: an OU the filter hides is unselected first, and erasing the text leaves its
+    # parents open.
     $any = $false
     foreach ($item in $Items) {
         $childMatch = Set-OuFilter $item.Items $Text
@@ -99,8 +91,7 @@ function Set-OuFilter($Items, [string]$Text) {
 }
 
 function Get-OuOpened([hashtable]$Items) {
-    # The DNs of the OUs a tree has opened ($Items: its items by DN), as the user left them: before a filter opened or
-    # closed them. A tree built again with OUs read since opens them again.
+    # The DNs of the OUs opened, as the user left them before a filter.
     @(foreach ($dn in $Items.Keys) {
         $item = $Items[$dn]
         $open = $null
@@ -110,9 +101,8 @@ function Get-OuOpened([hashtable]$Items) {
 }
 
 function Register-OuFilter([System.Windows.Controls.TextBox]$Box, [scriptblock]$OnFilter) {
-    # A tree's filter box: & $OnFilter narrows the tree to its text. The first key does at once; those typed right after
-    # it, once the typing pauses for $OuFilterDelay: each pass goes through every OU of the tree, thousands in a large
-    # domain, and every key made the window wait for one.
+    # The first key filters at once, those typed right after it once the typing pauses: each pass goes through every OU
+    # of the tree, thousands in a large domain.
     $timer = [System.Windows.Threading.DispatcherTimer]::new()
     $timer.Interval = $script:OuFilterDelay
     $timer.Tag = @{ OnFilter = $OnFilter; Pending = $false }
@@ -127,7 +117,6 @@ function Register-OuFilter([System.Windows.Controls.TextBox]$Box, [scriptblock]$
     $Box.Add_TextChanged({
         param($box)
         $timer = $box.Resources['Repere.OuFilter']
-        # Typing goes on: the pause counts from this key.
         if ($timer.IsEnabled) {
             $timer.Tag.Pending = $true
             $timer.Stop()
@@ -140,8 +129,7 @@ function Register-OuFilter([System.Windows.Controls.TextBox]$Box, [scriptblock]$
 }
 
 function Sync-OuFilter([System.Windows.Controls.TextBox]$Box) {
-    # The filter box's text, applied now when it's still waiting for the typing to pause: before the OU chosen is used,
-    # as the filter may hide it.
+    # To call before the OU chosen is used: the filter may hide it.
     $timer = $Box.Resources['Repere.OuFilter']
     if (-not $timer -or -not $timer.Tag.Pending) { return }
     $timer.Stop()

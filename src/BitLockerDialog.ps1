@@ -1,13 +1,10 @@
-﻿# Clés BitLocker…: the recovery keys stored in AD for the selected computers, in a window of their own, to read, copy,
-# and delete those no longer needed (a key left by an earlier installation of Windows, or by a disk replaced since).
-# Only AD's copy is deleted: the disk keeps its key. Dot-sourced by the main script, after Theme.ps1.
+﻿# Clés BitLocker…: the recovery keys stored in AD for the selected computers, to read, copy, and delete those no longer
+# needed (a key left by an earlier installation of Windows, or by a disk replaced since). Only AD's copy is deleted: the
+# disk keeps its key.
 
-# The window: a header like Caractéristiques', the keys in a card per disk (built by Update-BitLockerBody), and the
-# ticked keys' actions at the bottom.
 $script:BitLockerDialogXaml = @'
 <DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
            Background="{DynamicResource R.Bg}" TextElement.Foreground="{DynamicResource R.Text}">
-  <!-- Also the window's title bar (Set-WindowChrome), its buttons at the end. -->
   <Border x:Name="title_bar" DockPanel.Dock="Top" Background="{DynamicResource R.Chrome}" BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="16,12,0,12">
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -21,7 +18,7 @@ $script:BitLockerDialogXaml = @'
           <TextBlock x:Name="bitlocker_summary" Style="{StaticResource Txt.Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
       </DockPanel>
-      <Button x:Name="bitlocker_copy" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0"
+      <Button x:Name="bitlocker_copy" AutomationProperties.Name="Copier" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0"
               ToolTip="Les clés cochées, ou toutes, colonnes séparées par des tabulations (à coller dans Excel)">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
@@ -34,7 +31,7 @@ $script:BitLockerDialogXaml = @'
       <Button x:Name="bitlocker_select_old" Content="Sélectionner les anciennes" ToolTip="Coche toutes les clés sauf la plus récente de chaque disque"/>
       <TextBlock x:Name="bitlocker_selection" Grid.Column="1" Style="{StaticResource Txt.Muted}" FontSize="12" Margin="14,0,14,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <StackPanel Grid.Column="2" Orientation="Horizontal">
-        <Button x:Name="bitlocker_delete" Style="{StaticResource Btn.Danger}" IsEnabled="False" ToolTip="Supprimer de l'AD les clés cochées (Suppr)">
+        <Button x:Name="bitlocker_delete" AutomationProperties.Name="{Binding Text, ElementName=bitlocker_delete_label}" Style="{StaticResource Btn.Danger}" IsEnabled="False" ToolTip="Supprimer de l'AD les clés cochées (Suppr)">
           <StackPanel Orientation="Horizontal">{{icon:trash}}<TextBlock x:Name="bitlocker_delete_label" Text="Supprimer…" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Fermer"/>
@@ -48,9 +45,8 @@ $script:BitLockerDialogXaml = @'
 '@
 
 function ConvertTo-BitLockerKeyId([string]$Text) {
-    # A key ID as typed from BitLocker's recovery screen (6F1C2E7A, 6F1C2E7A-0B9D-…, with braces or spaces), as the
-    # start of the one in AD's objects' names: upper case, hyphens where a GUID has them. $null when it isn't the start
-    # of a key ID, or is shorter than the 8 characters the screen shows at least.
+    # From BitLocker's recovery screen (6F1C2E7A, 6F1C2E7A-0B9D-…, with braces or spaces), as the start of the one in
+    # AD's objects' names. The screen shows 8 characters at least. $null when it isn't the start of a key ID.
     $hex = ($Text -replace '[\s{}-]', '').ToUpperInvariant()
     if ($hex -notmatch '^[0-9A-F]{8,32}$') { return $null }
     $parts = foreach ($span in @(@(0, 8), @(8, 4), @(12, 4), @(16, 4), @(20, 12))) {
@@ -60,9 +56,7 @@ function ConvertTo-BitLockerKeyId([string]$Text) {
 }
 
 function Get-BitLockerBodyXaml($State) {
-    # The keys, a card per disk: its keys newest first, each with a box to tick, its date, a badge (the newest of the
-    # disk, probably the one it uses, or an older one), its ID and its recovery password, hidden, with its eye and a
-    # button to copy it.
+    # A card per disk, its keys newest first.
     $x = { param($value) ConvertTo-XamlValue $value }
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add(@'
@@ -88,7 +82,7 @@ function Get-BitLockerBodyXaml($State) {
 '@)
     }
     $several = @($State.Rows | ForEach-Object ComputerDN | Select-Object -Unique).Count -gt 1
-    # The disks as Update-BitLockerStatus numbered them: a key without a volume is a card of its own.
+    # A key without a volume is a card of its own (Update-BitLockerStatus).
     foreach ($disk in @($State.Rows | Group-Object { "$($_.ComputerDN)|$($_.DiskNumber)" })) {
         $first = $disk.Group[0]
         $title = if ($first.DiskCount -gt 1) { (Tr 'Disque {0}') -f $first.DiskNumber } else { Tr 'Disque' }
@@ -123,12 +117,10 @@ function Get-BitLockerBodyXaml($State) {
             else {
                 '<Border CornerRadius="5" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center" BorderThickness="1" Background="{DynamicResource R.Control}" BorderBrush="{DynamicResource R.Border}"><TextBlock Text="Ancienne" FontSize="11.5" Foreground="{DynamicResource R.Muted}"/></Border>'
             }
-            # The key the last search looked for by its ID (ID de clé BitLocker).
+            # The key the last search looked for (ID de clé BitLocker).
             if ($State.Sought -and $row.KeyId.StartsWith($State.Sought, [System.StringComparison]::OrdinalIgnoreCase)) {
                 $badge += '<Border CornerRadius="5" Padding="7,1" Margin="6,0,0,0" VerticalAlignment="Center" Background="{DynamicResource R.WarnBg}"><TextBlock Text="ID cherché" FontSize="11.5" FontWeight="{DynamicResource R.FontWeightStrong}" Foreground="{DynamicResource R.WarnText}"/></Border>'
             }
-            # The recovery password hidden until its eye shows it, as Mot de passe LAPS' (Set-BitLockerPasswordShown), and
-            # copied without being shown.
             $password = if ($row.Readable) {
                 @"
           <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
@@ -150,8 +142,8 @@ function Get-BitLockerBodyXaml($State) {
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <CheckBox x:Name="bitlocker_key_$i" VerticalAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="$(& $x $row.Summary)">
-            <!-- The recovery password takes its full width: at a large text size, the badges go under the date and the ID
-                 trims, whole in its tooltip, rather than being cut. -->
+            <!-- At a large text size, the badges go under the date and the ID trims, rather than the recovery password
+                 being cut. -->
             <StackPanel Margin="4,0,0,0">
               <WrapPanel>
                 <TextBlock Text="$(& $x $row.DateLabel)" FontWeight="{DynamicResource R.FontWeightStrong}" VerticalAlignment="Center" Margin="0,0,0,2"/>
@@ -173,12 +165,10 @@ $password
 }
 
 function Update-BitLockerStatus($Rows) {
-    # The newest key of each disk (each volume) is probably the one the disk uses; the others are older ones. A key
-    # whose volume AD doesn't say is a disk of its own: keys like that may be those of different disks (C: and D:, the
-    # old ones of Windows Vista, some saved by a script), and one taken for another's older key would be ticked by
-    # Sélectionner les anciennes, though its disk still uses it. So is a key whose name isn't a date (When is
-    # MinValue): nothing says it's older than the others, so it's never one to tick. Each computer's disks are
-    # numbered newest first, those keys last.
+    # The newest key of each volume is probably the one the disk uses. A key whose volume AD doesn't say is a disk of
+    # its own: taken for another's older key, it would be ticked by Sélectionner les anciennes though its disk may still
+    # use it. So is a key whose name isn't a date (MinValue): nothing says it's older than the others. Each computer's
+    # disks are numbered newest first, those keys last.
     foreach ($computer in @($Rows | Group-Object ComputerDN)) {
         $disks = @($computer.Group | Group-Object { if ($_.VolumeId -and $_.When -ne [datetimeoffset]::MinValue) { $_.VolumeId } else { $_.DistinguishedName } } |
             Sort-Object { ($_.Group | Sort-Object When -Descending)[0].When } -Descending)
@@ -189,19 +179,18 @@ function Update-BitLockerStatus($Rows) {
                 $row.DiskNumber = $n + 1
                 $row.DiskCount = $disks.Count
                 $status = if ($row.Latest) { Tr 'La plus récente' } else { Tr 'Ancienne' }
-                # The key's box as Narrator reads it: never its recovery password, which the window hides.
+                # What Narrator reads: never the recovery password, which the window hides.
                 $row.Summary = "$($row.ComputerName) | $($row.DateLabel) | $status | $($row.KeyId)"
             }
         }
     }
-    # Shown in that order: by computer, then disk, newest key first.
     $order = @($Rows | Sort-Object ComputerOrder, DiskNumber, @{ Expression = 'When'; Descending = $true })
     $Rows.Clear()
     foreach ($row in $order) { $Rows.Add($row) }
 }
 
 function Update-BitLockerBody($State) {
-    # Builds the cards again (after a deletion), and wires their boxes, eyes and copy buttons: the passwords hidden.
+    # The passwords are hidden again.
     Update-BitLockerStatus $State.Rows
     $body = [System.Windows.Markup.XamlReader]::Parse((Get-BitLockerBodyXaml $State))
     $State.Body.Content = $body
@@ -246,15 +235,13 @@ function Update-BitLockerBody($State) {
 }
 
 function Set-BitLockerRowLook($Body, [int]$Index, [bool]$Selected) {
-    # A ticked key's row takes the selection's color.
     $row = $Body.FindName("bitlocker_row_$Index")
     if ($Selected) { $row.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'R.Selection') }
     else { $row.Background = [System.Windows.Media.Brushes]::Transparent }
 }
 
 function Set-BitLockerPasswordShown($State, [int]$Index, [bool]$Shown) {
-    # A key's recovery password, shown or hidden by its eye. Hidden: a dot for each digit, in Consolas, so the row keeps
-    # its width; read by Narrator as hidden, not as dots.
+    # Hidden: a dot for each digit, in Consolas, so the row keeps its width; Narrator reads it as hidden, not as dots.
     $body = $State.Body.Content
     $block = $body.FindName("bitlocker_password_$Index")
     $password = [string]$State.Rows[$Index].Password
@@ -279,7 +266,6 @@ function Set-BitLockerKeySelected($Box, [bool]$Selected) {
 }
 
 function Update-BitLockerFooter($State) {
-    # The buttons and the count, as the ticked keys say. Supprimer waits while keys are being deleted.
     $count = @($State.Rows | Where-Object Selected).Count
     $State.Delete.IsEnabled = $count -gt 0 -and -not $State['Removing']
     $State.DeleteLabel.Text = switch ($count) { 0 { Tr 'Supprimer…' } 1 { Tr 'Supprimer la clé…' } default { (Tr 'Supprimer {0} clés…') -f $count } }
@@ -288,10 +274,8 @@ function Update-BitLockerFooter($State) {
 }
 
 function New-BitLockerCopyRow([string]$Label, [scriptblock]$OnCopy, $Context) {
-    # A confirmation's label for the BitLocker keys it deletes, as Show-Dialog's -Content over its -Details (which then
-    # has no label of its own), with Copier les clés by it: the details show no recovery password, and & $OnCopy $button
-    # $Context copies them (Copy-BitLockerKeyText). Under the label, what the copy did (Set-BitLockerCopyStatus). Its
-    # styles by DynamicResource: no window's resources are needed to build it.
+    # A confirmation's label over its -Details, which show no recovery password, with Copier les clés by it: & $OnCopy
+    # $button $Context copies them. Its styles by DynamicResource: no window's resources are needed to build it.
     $row = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
 <Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="0,14,0,0">
   <StackPanel Margin="0,0,0,-8">
@@ -317,8 +301,7 @@ function New-BitLockerCopyRow([string]$Label, [scriptblock]$OnCopy, $Context) {
 }
 
 function Set-BitLockerCopyStatus([System.Windows.Controls.Button]$Button, [bool]$Copied, [string]$Text, [switch]$Warn) {
-    # What Copier les clés did: on the button (Show-CopyFeedback), and in words under the label; in amber with -Warn,
-    # when the copy lacks keys' passwords or a computer's keys, to be seen before they're deleted.
+    # In amber (-Warn) when the copy lacks passwords or a computer's keys: to be seen before they're deleted.
     Show-CopyFeedback $Button $Copied
     $status = $Button.CommandParameter.Status
     $status.Text = $Text
@@ -328,10 +311,8 @@ function Set-BitLockerCopyStatus([System.Windows.Controls.Button]$Button, [bool]
 }
 
 function Copy-BitLockerKeyText([System.Windows.Controls.Button]$Button, [string]$Text, [int]$Count, [int]$NoPassword, [int]$Unread) {
-    # Copier les clés' keys to the clipboard as a secret (Set-SecretClipboard): out of its history, cleared after a
-    # minute. Then Set-BitLockerCopyStatus: how many, and what they lack, in amber: the keys AD gave without their
-    # recovery password ($NoPassword: this account may not read it), the computers whose keys weren't read ($Unread).
-    # No key at all: nothing is copied.
+    # As a secret: out of the clipboard's history, cleared after a minute. $NoPassword: keys whose recovery password
+    # this account may not read; $Unread: computers whose keys weren't read.
     $copied = $Count -and (Set-SecretClipboard $Text)
     if ($Count -and -not $copied) {
         Set-BitLockerCopyStatus $Button $false (Tr 'Non copié : le presse-papiers est occupé par un autre programme')
@@ -346,13 +327,11 @@ function Copy-BitLockerKeyText([System.Windows.Controls.Button]$Button, [string]
 }
 
 function Remove-BitLockerKey($State) {
-    # Confirms, then deletes the ticked keys from AD, one at a time; a key that can't be deleted stays listed.
     $keys = @($State.Rows | Where-Object Selected)
     if (-not $keys.Count -or $State['Removing']) { return }
     $question = if ($keys.Count -eq 1) { Tr "Supprimer cette clé BitLocker de l'AD ?" } else { (Tr "Supprimer ces {0} clés BitLocker de l'AD ?") -f $keys.Count }
     $message = Tr "Seule la copie enregistrée dans l'AD est supprimée : le disque garde sa clé. Si elle protège encore un disque, elle ne pourra plus être retrouvée ici le jour où il faudra le déverrouiller. Cette action est définitive."
     $readAs = "$question`n`n$message"
-    # A disk's newest key among them: said in an amber strip, as it's probably the one the disk uses.
     $newest = @($keys | Where-Object Latest | ForEach-Object ComputerName | Select-Object -Unique)
     $warning = $null
     if ($newest.Count) {
@@ -364,8 +343,6 @@ function Remove-BitLockerKey($State) {
 </Border>
 "@))
     }
-    # The keys by their date and ID, their passwords hidden as in the window: Copier les clés copies them, and says in
-    # amber how many went without their password, as Supprimer de l'AD's copy does.
     $details = ($keys | ForEach-Object { "$($_.ComputerName)  $($_.DateLabel)  ID $($_.KeyId)" }) -join "`n"
     $copyRow = New-BitLockerCopyRow (Tr 'Clés supprimées (à copier avant au besoin)') -Context $keys -OnCopy {
         param($button, $keys)
@@ -386,12 +363,11 @@ function Remove-BitLockerKey($State) {
 }
 
 function Start-BitLockerRemoval($State, $Keys) {
-    # The keys deleted in the background (Remove-BitLockerKeyList, Start-ADWrite): the window usable meanwhile, its
-    # pointer saying it runs, Supprimer waiting (Update-BitLockerFooter). The keys' passwords stay on this thread: the
-    # runspace gets each key's DN and domain only. Then Complete-BitLockerRemoval.
+    # The passwords stay on this thread: the runspace gets each key's DN and domain only.
     $Keys = @($Keys)
     $State.Removing = $true
     Update-BitLockerFooter $State
+    $problem = Tr 'suppression déjà en cours'
     try {
         $started = Start-ADWrite -Keys @($Keys | ForEach-Object { "BitLocker|$($_.Domain)|$($_.DistinguishedName)" }) -Command 'Remove-BitLockerKeyList' `
             -Arguments @(, @($Keys | ForEach-Object { [pscustomobject]@{ Domain = [string]$_.Domain; DistinguishedName = [string]$_.DistinguishedName } })) `
@@ -400,16 +376,16 @@ function Start-BitLockerRemoval($State, $Keys) {
             Complete-BitLockerRemoval $write.State $write.Keys $outcome
         }
     }
-    catch { $started = $false; Write-Host ((Tr 'Clés BitLocker non supprimées : {0}') -f $_) }
+    catch { $started = $false; $problem = $_.Exception.Message }
     if (-not $started) {
         $State.Removing = $false
         Update-BitLockerFooter $State
+        Show-Dialog -Title (Tr 'Supprimer des clés BitLocker') -Icon 'xcircle' -Tone 'danger' -Message ((Tr 'Clés BitLocker non supprimées : {0}') -f $problem) -Owner $State.Window
     }
 }
 
 function Remove-BitLockerKeyList($Keys) {
-    # On a search runspace: each key deleted from AD, one at a time, in its domain. Each one's Problem as it goes
-    # (Add-WriteProgress, by index), $null once deleted.
+    # On a search runspace, one at a time.
     $Keys = @($Keys)
     for ($i = 0; $i -lt $Keys.Count; $i++) {
         $key = $Keys[$i]
@@ -423,9 +399,8 @@ function Remove-BitLockerKeyList($Keys) {
 }
 
 function Complete-BitLockerRemoval($State, $Keys, $Outcome) {
-    # The keys deleted leave the list; one that can't be deleted stays listed, as does one perhaps deleted (the DC
-    # didn't answer in time: Get-WriteAnswer), which its line says to check. Then the report, over the window, or the
-    # main one once it has closed.
+    # A key not deleted stays listed, as does one perhaps deleted (the DC didn't answer in time), which its line says to
+    # check.
     $State.Removing = $false
     $report = for ($i = 0; $i -lt $Keys.Count; $i++) {
         $key = $Keys[$i]
@@ -444,9 +419,8 @@ function Complete-BitLockerRemoval($State, $Keys, $Outcome) {
 }
 
 function Show-BitLockerDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
-    # Reads every computer's keys in the background, then the window. $Detail: the computer's Propriétés it was asked
-    # from, which the window opens over, or the main one once it has closed meanwhile (Get-DetailOwner): a closed window
-    # can't own another, and the keys would be lost.
+    # $Detail: the Propriétés it was asked from. A closed window can't own another, and the keys would be lost: over the
+    # main one then.
     Start-WindowRead -Kind 'BitLocker' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Read-BitLockerRow' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) -Functions 'Get-BitLockerKey' -Timeout (Get-ReadTimeout @($Computers).Count) `
         -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
         param($context, $read, $problem)
@@ -461,8 +435,7 @@ function Show-BitLockerDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
 }
 
 function Read-BitLockerRow($Computers) {
-    # On a search runspace: the keys of every computer as the window's rows; Missing, the names of the computers
-    # without a key; Failed, a line for each whose keys couldn't be read.
+    # On a search runspace. Missing: the computers without a key. Failed: a line for each whose keys couldn't be read.
     $rows = [System.Collections.Generic.List[object]]::new()
     $failed = [System.Collections.Generic.List[string]]::new()
     $missing = [System.Collections.Generic.List[string]]::new()
@@ -505,8 +478,7 @@ function Read-BitLockerRow($Computers) {
 }
 
 function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {
-    # The keys Read-BitLockerRow read. Without any key to list, no window: a toast says there's none, or, when some
-    # couldn't be read, the report of an action that failed says which and why.
+    # Without any key to list, no window: a toast, or a report when some couldn't be read.
     $rows = $Read.Rows
     $missing = @($Read.Missing)
     if (-not $rows.Count) {
@@ -519,7 +491,6 @@ function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {
     $dialog = [System.Windows.Window]::new()
     $dialog.Title = Tr 'Clés BitLocker'
     $dialog.Icon = $Icon
-    # Over the main window without $Owner.
     $dialog.Owner = if ($Owner) { $Owner } else { $script:win }
     $dialog.Width = 900
     $dialog.MinWidth = 760
@@ -531,7 +502,6 @@ function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {
     Set-WindowChrome $dialog -TitleBar $root.FindName('title_bar') -ButtonHost $root.FindName('caption_buttons')
     Register-WindowHeightCap $dialog
 
-    # Above the keys: the computers without one on a single line, then each whose keys couldn't be read.
     $notes = @(if ($missing.Count) { (Tr 'Clé BitLocker manquante : {0}') -f ($missing -join ', ') }) + @($Read.Failed)
     $state = @{
         Window = $dialog; Rows = $rows; Notes = $notes; Names = @($Computers | ForEach-Object ComputerName); Sought = $script:BitLockerKeySought
@@ -544,7 +514,6 @@ function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {
 
     $state.SelectOld.Add_Click({
         param($button)
-        # Ticks the old keys and only them: each box's Checked or Unchecked updates its row.
         $state = [System.Windows.Window]::GetWindow($button).Tag
         for ($i = 0; $i -lt $state.Rows.Count; $i++) {
             $state.Body.Content.FindName("bitlocker_key_$i").IsChecked = -not $state.Rows[$i].Latest
@@ -553,8 +522,7 @@ function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {
     $state.Delete.Add_Click({ param($button) Remove-BitLockerKey ([System.Windows.Window]::GetWindow($button).Tag) })
     $root.FindName('bitlocker_copy').Add_Click({
         param($button)
-        # The keys ticked, or all of them, with a header line, separated by tabs: pasted in Excel, each value lands in
-        # its column, as text (Format-RowLine).
+        # Separated by tabs: pasted in Excel, each value lands in its column, as text (Format-RowLine).
         $state = [System.Windows.Window]::GetWindow($button).Tag
         $keys = @($state.Rows | Where-Object Selected)
         if (-not $keys.Count) { $keys = @($state.Rows) }
@@ -568,7 +536,6 @@ function Show-BitLockerWindow($Computers, $Read, $Owner, $Icon) {
         $state.Selection.Text = if (-not $copied) { Tr 'Non copié : le presse-papiers est occupé par un autre programme' }
                                 elseif ($keys.Count -eq 1) { Tr '1 clé copiée' } else { (Tr '{0} clés copiées') -f $keys.Count }
     })
-    # Suppr deletes the ticked keys, as it removes the selected computers in the main window.
     $dialog.Add_PreviewKeyDown({
         param($window, $e)
         if ($e.Key -eq [System.Windows.Input.Key]::Delete -and $window.Tag.Delete.IsEnabled) {

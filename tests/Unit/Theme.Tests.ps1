@@ -158,6 +158,22 @@ Describe 'Read-Appearance: the width of the DHCP page''s list of servers' {
     }
 }
 
+Describe 'Save-Appearance: what a newer Repère saved' {
+    It 'Is kept, while a setting back to its default goes' {
+        $saved = $script:AppearancePath
+        $script:AppearancePath = Join-Path $TestDrive 'plus-recent.json'
+        try {
+            Set-Content -LiteralPath $script:AppearancePath -Encoding utf8 -Value '{"Theme":"Clair","Density":"Compacte","DhcpRailWidth":380,"Accent":"Bleu","Contrast":{"Level":2}}'
+            Save-Appearance
+            $file = Get-Content -LiteralPath $script:AppearancePath -Raw | ConvertFrom-Json
+            $file.Contrast.Level | Should -Be 2
+            $file.Theme | Should -BeExactly $script:Appearance.Theme
+            foreach ($name in 'Density', 'DhcpRailWidth', 'Accent') { $file.PSObject.Properties[$name] | Should -BeNullOrEmpty -Because $name }
+        }
+        finally { $script:AppearancePath = $saved }
+    }
+}
+
 Describe 'Read-Appearance: the themes of one''s own' {
     BeforeEach {
         $script:Appearance.CustomThemes.Clear()

@@ -1,11 +1,9 @@
-﻿# Mot de passe LAPS…: the local administrator password of the selected computers, in a window of their own, a card per
-# computer. The password is hidden until shown, and can be copied without being shown. Nothing is kept: it only lives
-# in the window. Dot-sourced by the main script, after Theme.ps1 (Get-LapsPassword is ComputerActions.ps1's).
+﻿# Mot de passe LAPS…: the local administrator password of the selected computers, a card per computer. The password is
+# hidden until shown, and can be copied without being shown. Nothing is kept: it only lives in the window.
 
 $script:LapsDialogXaml = @'
 <DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
            Background="{DynamicResource R.Bg}" TextElement.Foreground="{DynamicResource R.Text}">
-  <!-- Also the window's title bar (Set-WindowChrome), its buttons at the end. -->
   <Border x:Name="title_bar" DockPanel.Dock="Top" Background="{DynamicResource R.Chrome}" BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="16,12,0,12">
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -19,7 +17,7 @@ $script:LapsDialogXaml = @'
           <TextBlock Style="{StaticResource Txt.Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Text="Administrateur local (LAPS)"/>
         </StackPanel>
       </DockPanel>
-      <Button x:Name="laps_copy_all" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0" ToolTip="Tout, en texte : ordinateurs, comptes, expirations et mots de passe">
+      <Button x:Name="laps_copy_all" AutomationProperties.Name="Copier" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0" ToolTip="Tout, en texte : ordinateurs, comptes, expirations et mots de passe">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <StackPanel x:Name="caption_buttons" Grid.Column="2" Orientation="Horizontal" Margin="12,-12,0,-12"/>
@@ -40,11 +38,10 @@ $script:LapsDialogXaml = @'
 '@
 
 function Format-LapsDate($Date) {
-    # An expiration as it's shown, or $null without one. AD keeps it as a FILETIME, Get-LapsADPassword as a date. Also
-    # a computer's Propriétés › Sécurité (ComputerDetails.ps1).
+    # $null without one. AD keeps it as a FILETIME, Get-LapsADPassword gives a date.
     if ($null -eq $Date -or "$Date" -eq '' -or "$Date" -eq '0') { return }
     if ($Date -isnot [datetime]) {
-        # AD's « never » is past what a date can hold: none, and the password still reads.
+        # AD's « never » is past what a date can hold.
         try { $Date = [datetime]::FromFileTime([long]"$Date") } catch { return }
     }
     elseif ($Date.Kind -eq 'Utc') { $Date = $Date.ToLocalTime() }
@@ -53,8 +50,7 @@ function Format-LapsDate($Date) {
 }
 
 function Get-LapsEntry($Computer) {
-    # A computer's LAPS password, and its text as Copier gives it: its name and kind, the account, then the password or
-    # why it can't be shown, AD's English errors in French. ReadAs: that text as UI Automation reads the card.
+    # Text: as Copier gives it. ReadAs: as UI Automation reads the card, without the password, which the card hides.
     try {
         $laps = Get-LapsPassword $Computer.DistinguishedName $Computer.Domain
         if ($laps.Problem) { $laps.Problem = ConvertTo-FrenchError $laps.Problem }
@@ -66,7 +62,6 @@ function Get-LapsEntry($Computer) {
         if ($laps.Expires) { $title += ", $($laps.Expires)" }
         $lines = @($title)
         if ($laps.Account) { $lines += '  ' + ((Tr 'Compte : {0}') -f $laps.Account) }
-        # What UI Automation reads of the card leaves the password out: the card hides it.
         $readAs = $lines -join "`n"
         if (-not $laps.Password) { $readAs += "`n  " + ((Tr 'Mot de passe : {0}') -f $laps.Problem) }
         $lines += if ($laps.Password) { '  ' + (Tr 'Mot de passe :') + "`n    $($laps.Password)" } else { '  ' + ((Tr 'Mot de passe : {0}') -f $laps.Problem) }
@@ -80,15 +75,12 @@ function Get-LapsEntry($Computer) {
 }
 
 function Get-LapsCardXaml($Entry, [int]$Index) {
-    # A computer's card: its name, a badge for the kind of LAPS and the expiration, then the account and the password.
-    # Its name reads as ReadAs for UI Automation, its line breaks written so XML keeps them.
     $x = { param($value) ConvertTo-XamlValue $value }
     $laps = $Entry.Laps
     $badge = ''
     $expires = ''
     $rows = ''
     if ($laps) {
-        # The kind and the expiration are Get-LapsPassword's text (ComputerActions.ps1), in this run's language.
         $tone = if ($laps.Kind -eq (Tr 'Windows LAPS (chiffré)')) { 'R.WarnBg', 'R.WarnText' } elseif ($laps.Kind -eq 'Windows LAPS') { 'R.Selection', 'R.AccentText' } else { 'R.Control', 'R.Muted' }
         $badge = "<Border CornerRadius=`"5`" Padding=`"7,1`" Margin=`"10,0,0,0`" VerticalAlignment=`"Center`" Background=`"{DynamicResource $($tone[0])}`"><TextBlock Text=`"$(& $x $laps.Kind)`" FontSize=`"11.5`" FontWeight=`"{DynamicResource R.FontWeightStrong}`" Foreground=`"{DynamicResource $($tone[1])}`"/></Border>"
         if ($laps.Expires) {
@@ -146,8 +138,8 @@ $rows
 }
 
 function Set-LapsPasswordShown($State, [int]$Index, [bool]$Shown) {
-    # Hidden: a row of dots, the same length whatever the password. Shown: in Consolas, its digits in the accent color
-    # and its symbols in amber, so 0 and O, or 1, l and I, read apart when it's dictated.
+    # Hidden: the same number of dots whatever the password. Shown: digits and symbols in their own colors, so 0 and O,
+    # or 1, l and I, read apart when it's dictated.
     $block = $State.Cards[$Index].FindName("laps_password_$Index")
     $block.Inlines.Clear()
     if (-not $Shown) {
@@ -167,14 +159,13 @@ function Set-LapsPasswordShown($State, [int]$Index, [bool]$Shown) {
 }
 
 function Get-LapsEntryList($Computers) {
-    # On a search runspace: each computer's entry, in their order.
+    # On a search runspace.
     @{ Entries = @(foreach ($computer in $Computers) { Get-LapsEntry $computer }) }
 }
 
 function Show-LapsDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
-    # Reads every computer's password in the background (nothing is written to AD), then the window. $Detail: the
-    # computer's Propriétés it was asked from, which the window opens over, or the main one once it has closed
-    # meanwhile (Get-DetailOwner): a closed window can't own another, and the password would be lost.
+    # $Detail: the Propriétés it was asked from. A closed window can't own another, and the password would be lost: over
+    # the main one then.
     Start-WindowRead -Kind 'Laps' -Target (Get-WindowReadTarget $Computers) -Owner $Owner -Command 'Get-LapsEntryList' -Arguments @(, @(ConvertTo-ReadComputer $Computers)) `
         -Functions 'Get-LapsEntry', 'Get-LapsPassword', 'Format-LapsDate' -Variables @{ hasLapsCommand = $hasLapsCommand } -Timeout (Get-ReadTimeout @($Computers).Count) `
         -Context @{ Computers = $Computers; Owner = $Owner; Icon = $Icon; Detail = $Detail } -OnDone {
@@ -185,8 +176,7 @@ function Show-LapsDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
             Show-ActionReport @($context.Computers | ForEach-Object { (Tr '✖ {0} : {1}') -f $_.ComputerName, $reason }) -Title (Tr 'Mot de passe LAPS') -Owner $owner
             return
         }
-        # No LAPS at all on any of them: nothing for a window to show. A toast says so, or the report of an action
-        # that failed says which couldn't be read.
+        # No LAPS on any of them: no window, but a toast, or a report when some couldn't be read.
         $entries = @($read.Entries)
         if (-not @($entries | Where-Object Laps).Count) {
             $lines = @(foreach ($entry in $entries) { if ($entry.Error) { "✖ $($entry.Text)" } else { $entry.Text } })
@@ -198,7 +188,6 @@ function Show-LapsDialog($Computers, $Owner, $Icon, [hashtable]$Detail) {
 }
 
 function Show-LapsWindow($LapsEntries, $Owner, $Icon) {
-    # A card per computer's entry (Get-LapsEntry), over $Owner, or the main window without one.
     $entries = @($LapsEntries)
     $root = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $script:LapsDialogXaml))
     $dialog = [System.Windows.Window]::new()
@@ -217,7 +206,6 @@ function Show-LapsWindow($LapsEntries, $Owner, $Icon) {
 
     $root.FindName('laps_title').Text = if ($entries.Count -eq 1) { $entries[0].Name } else { (Tr '{0} ordinateurs') -f $entries.Count }
     $state = @{ Entries = $entries; Cards = @{}; Status = $root.FindName('laps_status') }
-    # The footer says the password isn't kept only when there's one to keep: none of them may be readable.
     if (-not @($entries | Where-Object { $_.Laps -and $_.Laps.Password }).Count) { $state.Status.Text = '' }
     $dialog.Tag = $state
     $body = $root.FindName('laps_body')

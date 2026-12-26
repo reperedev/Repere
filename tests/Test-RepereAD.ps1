@@ -11,9 +11,9 @@
 # a user's or a computer's groups, a group's members, and the pickers' choices.
 #
 # Nothing secret is shown or saved: no password (the one -ResetPassword sets is random and never printed), no LAPS
-# password, no BitLocker key: only whether one exists and can be read. Names and paths of AD objects are shown: remove what you don't want to share before
-# pasting the report. The record Repère saves of the throwaway account before deleting it goes to a temporary folder,
-# removed at the end.
+# password, no BitLocker key, only whether one exists and can be read. Names and paths of AD objects are shown: remove
+# what you don't want to share before pasting the report. The record Repère saves of the throwaway account before
+# deleting it goes to a temporary folder, removed at the end.
 #
 #   .\tests\Test-RepereAD.ps1 -User jbertrand -Group GG-Accueil
 #   .\tests\Test-RepereAD.ps1 -User jbertrand -Group GG-Accueil -Write -TestUser test.repere -TestGroup GG-Test-Repere
@@ -26,7 +26,6 @@ param(
     [string]$Group = 'Utilisateurs du domaine',
     # A computer to read its groups, LAPS and BitLocker (its name); the computer running the script by default.
     [string]$Computer = $env:COMPUTERNAME,
-    # The domain searched; the user's by default.
     [string]$Domain,
     # Changes, on these only: a test account (login) and a test group (name), made for the purpose.
     [switch]$Write,
@@ -146,7 +145,7 @@ function Get-GroupProblem($Groups) {
 # groups, members and the pickers' choices, with what they call.
 Import-RepereCode -FunctionName 'Tr', 'Get-TextCulture', 'Format-TextDate', 'ConvertTo-FrenchError', 'Get-LdapText', 'Get-ADFilterText', 'Get-DomainOfDN',
         'Get-DnName', 'Get-PageFilter', 'Add-ListEntry', 'ConvertTo-UserEntryList', 'ConvertTo-GroupEntryList', 'Format-Age', 'Get-OUPath', 'Test-ServerDown',
-        'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown', 'Get-DomainOfSid', 'Read-TokenGroup', 'Get-ObjectGroup', 'Get-ComputerGroup', 'Test-AdminGroupSid',
+        'Get-DomainFallback', 'Get-DomainDown', 'Set-DomainDown', 'Get-DomainOfSid', 'Read-TokenGroup', 'Get-ObjectGroup', 'Get-ComputerGroup', 'Test-AdminGroupSid', 'Get-AdminGroupName',
         'Test-PrivilegedGroup', 'Get-UserGroupChoice', 'Get-GroupMemberChoice', 'Get-GlobalCatalog', 'Read-GroupMember', 'Read-GroupDetail', 'Get-BitLockerKey' `
     -VariableName 'FrenchErrorList', 'FrenchErrors', 'UserNameMatch', 'UserSearchTypes', 'UserPage', 'GroupSearchTypes', 'GroupSearchScript', 'GroupPage',
         'GroupTypes', 'GroupScopes', 'DomainSidMap', 'DomainDown', 'MemberKinds', 'MemberListMax', 'MemberForeignMax', 'GlobalCatalog'
@@ -160,7 +159,6 @@ Write-Line "Vérification de Repère sur l'AD — $(Get-Date -Format 'yyyy-MM-dd
 Write-Line "Lecture seule : $(-not $Write)" 'Cyan'
 Write-Line ''
 
-# The forest, the domain and its PDC.
 $state = @{ Domains = @(); Pdc = $null; User = $null; Group = $null; Computer = $null }
 Invoke-Step 'Get-ADForest : les domaines de la forêt' {
     $forest = Get-ADForest

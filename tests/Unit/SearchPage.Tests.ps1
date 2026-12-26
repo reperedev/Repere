@@ -548,6 +548,63 @@ Describe 'Ordinateurs › OU dont le nom commence par: the OUs each search looks
             @($search.Answer.Rows.ComputerName) -join ',' | Should -BeExactly 'ORD-04'
         }
     }
+
+    Context 'Adresse IP with a slow DNS' {
+        BeforeAll {
+            function Search-SlowDns([int]$Seconds) {
+                # The three computers of the OUs named Communs…, looked up one by one: 10.0.1.14 has no PTR record.
+                $script:DnsClock = New-SearchClock
+                & $script:DomainSearch -Domain 'demo.local' -Filter "Name -like 'ORD*'" -SearchBase '' -OUName 'Communs' -NamedOUs $null -CreatedBefore $null -Address '10.0.1.14' -KeyId '' `
+                    -HasPrefix $true -RowBuilder '' -SpecsPath $script:SpecsCollectorPath -Today (Get-Date) -TextProperties @() -Limit 0 -SortBy 'ComputerName' -Clock $script:DnsClock -DnsTimeout $Seconds
+            }
+        }
+
+        It 'Counts the domain controller''s time from after the DNS lookups' {
+            $script:StartedByDns = $null
+            Mock Resolve-DnsName { $script:StartedByDns = [bool]$script:DnsClock.Started; throw 'no answer' } -ParameterFilter { $Type -eq 'PTR' }
+            $null = Search-SlowDns 60
+            $script:StartedByDns | Should -BeFalse
+            $script:DnsClock.Started | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Stops the lookups at their time limit, and says the DNS is slow' {
+            Mock Resolve-DnsName { if ($Type -ne 'PTR') { Start-Sleep -Milliseconds 1100 }; throw 'no answer' }
+            $answer = Search-SlowDns 1
+            $answer.Error | Should -BeExactly 'DNS trop lent : 1 ordinateurs vérifiés sur 3 en 1 secondes. Précisez le nom.'
+            $answer.Rows | Should -HaveCount 0
+        }
+
+        It 'Says the list is incomplete when a computer was found before the time limit' {
+            Mock Resolve-DnsName {
+                if ($Type -eq 'PTR') { throw 'no answer' }
+                Start-Sleep -Milliseconds 1100
+                [pscustomobject]@{ IPAddress = '10.0.1.14' }
+            }
+            $answer = Search-SlowDns 1
+            $answer.Error | Should -BeNullOrEmpty
+            $answer.Rows | Should -HaveCount 1
+
+            # Complete-Search alone, from its source, with what it calls of the window left out.
+            $definition = $computerPage.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Complete-Search' }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+            foreach ($name in 'Set-Searching', 'Show-ResultRow', 'Set-ResultCount', 'Update-ComputerNotFound', 'Get-SearchTimingTable', 'Show-SearchResult', 'Show-SearchTime', 'Show-SearchError', 'Format-AdvancedSearch', 'Get-TextProperty') {
+                . ([scriptblock]::Create("function $name {}"))
+            }
+            $script:searchTimer = [pscustomobject]@{} | Add-Member ScriptMethod Stop {} -PassThru
+            $script:resultsScope = [pscustomobject]@{ Text = '' }
+            $script:results = @{ Rows = @() }
+            $shell = [powershell]::Create().AddScript({ param($answer) $answer }).AddArgument($answer)
+            $script:search.Current = @{
+                Jobs = @(@{ Domain = 'demo.local'; Shell = $shell; Handle = $shell.BeginInvoke(); Cancelled = $false; TimedOut = $false })
+                Domains = @('demo.local'); Request = @{}; OUName = ''; Changes = @{}; Limit = 0; Today = (Get-Date).Date; Advanced = $null; Address = '10.0.1.14'
+                Names = @(); TextProperties = @(); SortBy = 'ComputerName'; Prefix = 'ORD'; Typed = $null; Watch = [System.Diagnostics.Stopwatch]::StartNew()
+            }
+            Complete-Search
+            $script:results.Failed | Should -BeFalse
+            $script:results.ErrorText | Should -BeExactly '(DNS trop lent, liste incomplète : demo.local)'
+            $script:results.ErrorDetails | Should -BeExactly 'demo.local : DNS trop lent : 1 ordinateurs vérifiés sur 3 en 1 secondes. Précisez le nom.'
+        }
+    }
 }
 
 Describe 'The empty grid says why it is empty' {
@@ -757,5 +814,20 @@ Describe 'Get-ADFilterText: a text typed, in a -like clause of -Filter' {
         $all = @(Get-ADComputer -Server demo.local -Filter "Description -like '*'" -Properties Description)
         $all.Count | Should -BeGreaterThan 0
         @(Get-ADComputer -Server demo.local -Filter "Description -like '*$(Get-ADFilterText '*')*'").Count | Should -Be @($all | Where-Object { "$($_.Description)".Contains('*') }).Count
+    }
+}
+
+Describe 'Copies when another program holds the clipboard' {
+    It 'Say « Copie impossible », never what was to be copied' {
+        function Show-ActionNotice([string]$Title, [string]$Text) { $script:Said.Add("$Title : $Text") }
+        $script:Said = [System.Collections.Generic.List[string]]::new()
+        Mock Set-ClipboardText { $false }
+        Mock Get-PageSelection { , @([pscustomobject]@{ Name = 'Julie Bertrand' }) }
+        Copy-PageNotFound @{ NotFound = @('lperrin') }
+        Copy-PageText @{ Copied = @{ Name = 'noms' } } 'Name'
+        $script:Said | Should -BeExactly (@('Copie impossible : ✖ le presse-papiers est occupé par un autre programme') * 2)
+        Mock Set-ClipboardText { $true }
+        Copy-PageText @{ Copied = @{ Name = 'noms' } } 'Name'
+        $script:Said[-1] | Should -BeExactly 'Copié dans le presse-papiers : ✔ Julie Bertrand'
     }
 }

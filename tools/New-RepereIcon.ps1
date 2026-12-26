@@ -8,7 +8,6 @@
 #   .\tools\New-RepereIcon.ps1
 [CmdletBinding()]
 param(
-    # Where compass.png and compass.ico go.
     [string]$OutDir = (Join-Path $PSScriptRoot '..\src')
 )
 
@@ -64,7 +63,6 @@ function Get-WobblyGeometry([System.Windows.Point[]]$Point, [double]$Amount, [Sy
 }
 
 function New-IconBitmap([int]$Size) {
-    # The icon at $Size pixels, drawn on a 1024 grid.
     $small = $Size -le 24
     $random = [System.Random]::new(7)
     $ink = '#2B1A6E'
