@@ -324,7 +324,77 @@ Describe "Groupes' filter (#322)" {
         # The row still opens its group: its button holds it, and a double-click finds that button by the row's name.
         $row = $list.FindName('user_group_row_4')
         $row.FindName(($row.Name -replace '_row_', '_open_')).CommandParameter | Should -Be $groups[4]
-        $row.ContextMenu.Items[0].Tag | Should -Be $groups[4]
+        # One menu for the whole list: its item opens what the row it opened on does.
+        $menu = $row.ContextMenu
+        [object]::ReferenceEquals($menu, $list.FindName('user_group_row_7').ContextMenu) | Should -BeTrue
+        function Show-GroupDetail { }
+        Mock Show-GroupDetail { $script:Opened = $Row.Name }
+        # An application that isn't told otherwise ends with its last window, and can't be made twice.
+        $app.ShutdownMode = 'OnExplicitShutdown'
+        $window = [System.Windows.Window]@{ Content = $list }
+        $press = [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent)
+        foreach ($at in 4, 7) {
+            $menu.PlacementTarget = $list.FindName("user_group_row_$at")
+            $menu.Items[0].RaiseEvent($press)
+            $script:Opened | Should -BeExactly $groups[$at].Name
+        }
+        $list.FindName('user_group_open_2').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+        $script:Opened | Should -BeExactly 'Atelier-3'
+        # A double-click on the row; a single one opens nothing.
+        foreach ($count in 1, 2) {
+            $script:Opened = $null
+            $click = [System.Windows.Input.MouseButtonEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+            $click.RoutedEvent = [System.Windows.UIElement]::MouseLeftButtonDownEvent
+            [System.Windows.Input.MouseButtonEventArgs].GetField('_count', [System.Reflection.BindingFlags]'NonPublic, Instance').SetValue($click, $count)
+            $list.FindName('user_group_row_9').RaiseEvent($click)
+            $script:Opened | Should -BeExactly $(if ($count -eq 2) { 'Atelier-10' })
+        }
+        $window.Close()
+    }
+
+    It 'Gives each row the menu WPF opens on it: the shared menu knows which row' {
+        # What WPF sets as it opens a menu, with the mouse or the keyboard, without showing it.
+        $flags = [System.Reflection.BindingFlags]'NonPublic, Static'
+        $owner = [System.Windows.FrameworkElement].Assembly.GetType('System.Windows.Controls.PopupControlService').GetField('OwnerProperty', $flags).GetValue($null)
+        $menu = [System.Windows.Controls.ContextMenu]::new()
+        $rows = @(1..3 | ForEach-Object { [System.Windows.Controls.Border]@{ ContextMenu = $menu } })
+        foreach ($i in 0, 2, 1) {
+            $menu.SetValue($owner, $rows[$i])
+            [object]::ReferenceEquals($menu.PlacementTarget, $rows[$i]) | Should -BeTrue
+            $menu.ClearValue($owner)
+        }
+    }
+
+    It 'Colors the ticked row only, and gives AD''s text as it is' {
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+        $app.Resources['R.Selection'] = [System.Windows.Media.Brushes]::Red
+        $names = '{Binding Path=X}', '<b>"&{{icon:x}}', 'Directe'
+        $groups = @($names | ForEach-Object { [pscustomobject]@{ Name = $_; Type = 'Sécurité'; Scope = 'Globale'; Membership = 'Directe'; Domain = 'nord.demo.local'; Description = "{0} $_"; DistinguishedName = "CN=$_" } })
+        $groups += [pscustomobject]@{ Name = 'S-1-5'; Type = ''; Scope = ''; Membership = 'Héritée'; Domain = 'demo.local'; Description = 'non lu : x'; DistinguishedName = 'S-1-5' }
+        $items = @(Get-DetailGroupItem $groups 'demo.local')
+        $items[3].Detail | Should -BeExactly ' · non lu : x'
+        $xaml = "<StackPanel xmlns=`"http://schemas.microsoft.com/winfx/2006/xaml/presentation`" xmlns:x=`"http://schemas.microsoft.com/winfx/2006/xaml`">$(Get-DetailListXaml $items 'user_group' 'À retirer')</StackPanel>"
+        $list = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon $xaml))
+        for ($i = 0; $i -lt 3; $i++) {
+            $list.FindName("user_group_$i").Text | Should -BeExactly $names[$i]
+            $list.FindName("user_group_row_$i").Tag | Should -BeExactly "$($names[$i]) Sécurité, Globale, nord.demo.local · {0} $($names[$i])"
+            [System.Windows.Automation.AutomationProperties]::GetName($list.FindName("user_group_pick_$i")) | Should -BeExactly "Choisir $($names[$i])"
+            $list.FindName("user_group_open_$i").ToolTip | Should -BeExactly "Propriétés de $($names[$i]) (ou double-clic)"
+        }
+        # A group that couldn't be read has neither box nor button.
+        $list.FindName('user_group_pick_3') | Should -BeNullOrEmpty
+        $list.FindName('user_group_open_3') | Should -BeNullOrEmpty
+        $list.FindName('user_group_pick_1').IsChecked = $true
+        $app.ShutdownMode = 'OnExplicitShutdown'
+        $window = [System.Windows.Window]@{ Content = $list; Left = -20000; Top = -20000; ShowActivated = $false; ShowInTaskbar = $false; WindowStartupLocation = 'Manual' }
+        $window.Show()
+        [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::ContextIdle)
+        "$($list.FindName('user_group_row_1').Background)" | Should -BeExactly "$([System.Windows.Media.Brushes]::Red)"
+        "$($list.FindName('user_group_row_0').Background)" | Should -BeExactly "$([System.Windows.Media.Brushes]::Transparent)"
+        $app.Resources.Remove('R.Selection')
+        $window.Close()
     }
 }
 
@@ -1071,5 +1141,127 @@ Describe 'Confirm-GroupMemberAdd: a group that could not be read' {
         Confirm-GroupMemberAdd $dialog @{ Names = @(); Unread = @('CN=GG-A'); Problem = '' }
         $script:Asked[0].Privileged | Should -BeTrue
         $script:Asked[0].Unread | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'A Propriétés that closes: the one it was opened from is read again only when a change was started' {
+    BeforeAll {
+        $app = [System.Windows.Application]::Current
+        if (-not $app) { $app = [System.Windows.Application]::new() }
+        $app.ShutdownMode = 'OnExplicitShutdown'
+        if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+        # Off the screen and never activated.
+        $text = (Get-Item function:Show-DetailWindow).Definition
+        $anchor = '    $window.Show()'
+        ($text.Length - $text.Replace($anchor, '').Length) | Should -Be $anchor.Length
+        . ([scriptblock]::Create("function Show-DetailWindow {$($text.Replace($anchor, '    $window.ShowActivated = $false; $window.ShowInTaskbar = $false; $window.WindowStartupLocation = "Manual"; $window.Left = -20000; $window.Top = -20000; $window.Show()'))}"))
+        function Update-TestDetail($State) { $script:Reread.Add($State.Row.Name) }
+        function Open-TestDetail([string]$Name, $Opener) {
+            $row = [pscustomobject]@{ Name = $Name; Domain = 'demo.local'; DistinguishedName = "CN=$Name" }
+            Show-DetailWindow @{ Row = $row; Detail = $null; Update = 'Update-TestDetail' } 'group_detail' $Name $Opener $null
+            $script:DetailWindows["group_detail|demo.local|CN=$Name"]
+        }
+        function Start-TestWrite($Window) { Start-ADWrite -Keys "Test|$([guid]::NewGuid())" -Command 'Get-Date' -OnDone { } -Window $Window }
+    }
+    BeforeEach {
+        $script:Reread = [System.Collections.Generic.List[string]]::new()
+        $script:Settings = @{ Exiting = $false }
+        $script:win = $null
+        Mock Start-BackgroundRead { }
+        $script:A = Open-TestDetail 'A'
+        $script:B = Open-TestDetail 'B' $script:A
+        $script:C = Open-TestDetail 'C' $script:B
+        $script:Reread.Clear()
+    }
+    AfterEach {
+        foreach ($window in @($script:DetailWindows.Values)) { $window.Close() }
+        $script:ADWrites.Clear()
+    }
+
+    It 'Reads nothing again when nothing was changed' {
+        $script:C.Close()
+        $script:B.Close()
+        $script:Reread | Should -HaveCount 0
+    }
+
+    It 'Reads each opener again as each closes, for a change still running in the last' {
+        Start-TestWrite $script:C | Should -BeTrue
+        $script:C.Close()
+        $script:Reread | Should -Be @('B')
+        $script:B.Close()
+        $script:Reread | Should -Be @('B', 'A')
+    }
+
+    It 'Reads the first again when the one between closes before the last' {
+        $null = Start-TestWrite $script:C
+        $script:B.Close()
+        $script:Reread | Should -Be @('A')
+    }
+
+    It 'Leaves what was opened from the window changed: only its openers follow' {
+        $null = Start-TestWrite $script:B
+        $script:C.Close()
+        $script:Reread | Should -HaveCount 0
+        $script:B.Close()
+        $script:Reread | Should -Be @('A')
+    }
+
+    It 'Counts a change started from a dialog over the window, and one through a window that is no Propriétés' {
+        $dialog = [System.Windows.Window]@{ Owner = $script:B }
+        $null = Start-TestWrite $dialog
+        $script:B.Tag['Changed'] | Should -BeTrue
+        $script:A.Tag['Changed'] | Should -BeTrue
+        $script:C.Tag['Changed'] | Should -BeNullOrEmpty
+        # Comparer les groupes, over C, then a group opened from it.
+        $compare = [System.Windows.Window]@{ Owner = $script:C; Tag = @{ Filter = '' } }
+        $group = Open-TestDetail 'D' $compare
+        $null = Start-TestWrite $group
+        $script:C.Tag['Changed'] | Should -BeTrue
+        $dialog.Close(); $compare.Close()
+    }
+
+    It 'Marks none for a change from the main window, unless it changes what the window shows' {
+        $null = Start-TestWrite $null
+        $script:C.Tag['Changed'] | Should -BeNullOrEmpty
+        Update-OpenGroupDetail @($script:C.Tag.Row)
+        $script:Reread.Clear()
+        $script:C.Close()
+        $script:Reread | Should -Be @('B')
+    }
+
+    It 'Marks nothing when the same change is already running' {
+        $null = $script:ADWrites.Add('Busy')
+        Start-ADWrite -Keys 'Busy' -Command 'Get-Date' -OnDone { } -Window $script:C | Should -BeFalse
+        $script:C.Tag['Changed'] | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Every change says which window it was started from' {
+    # Without it, the Propriétés it was opened from would go on showing old data (Set-DetailChanged).
+    It 'Gives Start-ADWrite its -Window, except for the changes the pages make' {
+        $without = foreach ($file in Get-ChildItem -LiteralPath $script:RepereSource -Filter '*.ps1' -File) {
+            $ast = Get-RepereScriptAst $file.FullName
+            foreach ($call in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Start-ADWrite' }, $true)) {
+                if ($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Window' }) { continue }
+                $parent = $call.Parent
+                while ($parent -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $parent = $parent.Parent }
+                $parent.Name
+            }
+        }
+        # Start-ComputerWrite, which a computer's Propriétés uses too, calls Set-DetailChanged itself.
+        $without | Sort-Object | Should -Be @('Start-ComputerWrite', 'Start-SelectionGroupChange', 'Start-UserAccountWrite')
+        $actions = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        $write = $actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-ComputerWrite' }, $true)
+        . ([scriptblock]::Create($write.Extent.Text))
+        function ConvertTo-ReadComputer($Computers) { $Computers }
+        Mock Start-ADWrite { $true }
+        $script:search = @{ Dialogs = 0 }
+        $script:ComputerNotLeaf = @{}
+        $script:Self = @{}
+        $window = [System.Windows.Window]@{ Tag = @{ Update = 'x' } }
+        $computer = [pscustomobject]@{ ComputerName = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01' }
+        Start-ComputerWrite 'Disable' @($computer) $false 'Désactiver' { } -Detail @{ Window = $window }
+        $window.Tag['Changed'] | Should -BeTrue
+        $window.Close()
     }
 }
