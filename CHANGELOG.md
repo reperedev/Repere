@@ -3,69 +3,43 @@
 ## 0.17.0 — à venir
 
 ### DHCP
-- **Une page DHCP (Ctrl+4) dit quel ordinateur a une adresse IP, et à quel point une étendue est pleine** : les serveurs DHCP autorisés dans l'AD, leurs étendues avec leur taux d'utilisation, et les baux et les réservations de l'étendue choisie.
-  - Vous ajoutez les serveurs à lire (**Ajouter ou retirer des serveurs…**) : un site qui en a beaucoup n'est pas lu en entier d'un coup, et un serveur non ajouté n'est jamais interrogé. Quand l'AD n'en autorise qu'un ou deux, ils sont tous lus. Deux serveurs en basculement ne font qu'une entrée. Le choix est gardé dans `parametres.json`.
-  - Une étendue dit combien de ses adresses sont utilisées et libres, avec une barre rouge à partir de 90 %, l'état de son basculement quand il n'est pas normal, et sa description.
-  - Sélectionner un bail ou une réservation montre la passerelle et les serveurs DNS que son étendue donne aux appareils.
-  - La liste des serveurs s'élargit en glissant son bord droit, et garde sa largeur d'une fois à l'autre.
-  - Les serveurs que l'AD autorise sous une adresse IP ou un nom court sont comptés sous la liste des serveurs et sous celle d'**Ajouter ou retirer des serveurs…** (**Tout afficher** les nomme) : Repère ne les interroge jamais. Le dépannage dit comment les autoriser sous leur FQDN.
-  - Un clic sur un serveur replie ses étendues, et Repère s'en souvient.
-  - Quand la liste des serveurs défile, le serveur dont vous parcourez les étendues reste affiché en haut.
-  - **Ouvrir l'ordinateur**, ou un double-clic, cherche dans l'AD l'ordinateur de ce nom et ouvre ses **Propriétés**. **Copier**, **Exporter**, **Colonnes**, **Filtres** et **Filtrer les résultats** marchent comme sur les autres pages.
-- **Une adresse IP complète dit quel appareil l'a** : la réponse s'affiche au-dessus de l'étendue (l'appareil, son adresse MAC, la fin du bail), et sa ligne est sélectionnée parmi les autres.
-  - Sans bail, elle dit si l'adresse est réservée, refusée par un appareil, ou hors de la plage de l'étendue. « Aucun bail » ne veut pas dire « libre » : un appareil réglé avec une adresse fixe n'est pas dans DHCP.
-  - La réponse n'attend pas la lecture d'une grande étendue, et une lecture de plus d'une minute est revérifiée auprès du serveur.
-- **Une recherche trouve une étendue par son nom ou son serveur** : dans l'étendue, **Filtrer les résultats** trouve un bail par son nom, son adresse IP ou son adresse MAC (avec ou sans séparateurs).
-  - Quand la recherche ne trouve rien, un bouton cherche le texte dans l'étendue affichée.
-  - Le temps de lecture d'une étendue suit le nombre de baux, comme celui d'une recherche sur les autres pages ; son info-bulle dit quand le serveur a répondu.
-- **La vue Adresses aide à trouver une adresse libre** : chaque adresse de l'étendue en un carré, selon ce qu'elle est (bail, réservation, exclue, libre…), avec **Première adresse libre** puis **Adresse libre suivante**.
-  - **Libre** veut dire ni bail ni réservation : un appareil à adresse fixe peut l'occuper. Vérifiez avec un ping, puis la table ARP, avant de l'utiliser.
-  - Une adresse cherchée y est aussi choisie ; les flèches passent d'un carré à l'autre et Ctrl+C copie l'adresse.
-  - Une étendue plus grande qu'un /22 montre d'abord une tuile par /24.
-- **Les Propriétés d'un ordinateur ont une carte Réseau (DHCP)** : son bail (serveur, étendue, expiration, réservation), trouvé par l'adresse que le DNS donne à son nom. Il n'est lu que si vous cliquez **Lire le bail** : ouvrir les **Propriétés** ne demande rien aux serveurs DHCP. **Voir dans DHCP** cherche cette adresse sur la page ; si le bail est à un autre nom, la carte le dit : l'enregistrement DNS est sans doute ancien.
-- **Repère ne fait que lire, et seulement quand vous le demandez** : rien en arrière-plan ni à intervalles réguliers, et ce qui est lu est gardé jusqu'à ce que vous le relisiez, avec **Actualiser** (F5) pour l'étendue affichée ou **Tout actualiser** (Ctrl+F5) pour tous les serveurs ajoutés. **Expire** et « lu il y a 5 min » avancent avec l'heure sans rien relire.
-  - Jusqu'à huit serveurs sont lus en même temps, une lecture à la fois pour chacun : un serveur qui ne répond pas ne bloque pas les autres.
-- **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
-
-### Ordinateurs, Utilisateurs et Groupes
-- **Annuler une lecture ne peut plus fermer Repère** : très rarement, une lecture arrêtée juste au moment où elle finissait le fermait sans message.
-- **Une nouvelle recherche garde le tri choisi dans Utilisateurs et Groupes** : le clic sur un en-tête de colonne était oublié dès que la liste changeait.
-- **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection, et l'export d'une longue liste est plus rapide aussi.
-- **Fermer des Propriétés ne relit plus pour rien la fenêtre d'où elles ont été ouvertes** : elle n'est relue que si une modification y a été lancée.
-- **Activer demande une confirmation pour plusieurs comptes** : au-delà de 25, Activer, Désactiver et le retrait de membres d'un groupe demandent d'en taper le nombre.
-- **Fermer Repère pendant une modification de l'AD demande d'abord confirmation** : elle pouvait s'arrêter en route, sans compte rendu.
-- **Une même modification ne peut plus être lancée deux fois en même temps** : si le contrôleur de domaine cesse de répondre, seules les lignes incertaines sont à vérifier.
-- **Le compte rendu d'une modification montre toutes les lignes, avec Copier** : il s'arrêtait à 15, et un identifiant avec une espace en cachait la raison. Une longue liste d'échecs défile.
-- **Copier dit « Copie impossible » quand un autre programme occupe le presse-papiers** : Repère disait « Copié » sans avoir rien copié.
-- **Un réglage qui n'a pas pu être enregistré est signalé** : certains étaient annoncés comme enregistrés.
-- **Ajouter des membres et les autres changements de groupe ne figent plus la fenêtre** : et la confirmation d'un groupe privilégié est demandée même quand Repère n'a pas pu le vérifier.
-- **Une suppression qui échoue en route dit ce qui est déjà supprimé** : le nombre d'objets enfants, clés BitLocker comprises. La fiche de l'utilisateur est alors conservée.
-- **Les lecteurs d'écran nomment les lignes, les cellules et les boutons** : les onglets y changent aussi de page.
-- **Une valeur qui commence par un saut de ligne est protégée dans les copies et les exports** : comme celles qu'Excel prendrait pour une formule.
+- **Une nouvelle page DHCP (Ctrl+4)** : voyez quel appareil a une adresse IP et si une étendue est presque pleine, et trouvez une adresse libre. Les **Propriétés** d'un ordinateur peuvent aussi montrer son bail.
+  - Il faut les outils RSAT du serveur DHCP et être membre du groupe Utilisateurs DHCP de chaque serveur. Repère ne modifie rien dans le DHCP.
 
 ### Ordinateurs
-- **Prendre la main… dit l'état d'une session dans la langue de Repère** : « Active » ou « Déconnectée », au lieu de l'abréviation de Windows (« Déco », « Disc »).
-- **Caractéristiques s'affiche plus vite** : Repère ne demande plus à Windows que les valeurs affichées, lit les parties lentes en même temps que les autres, et garde la connexion de sa vérification au lieu de se reconnecter.
-  - Le filtre des logiciels attend une pause dans la frappe.
-- **La liste des logiciels de Caractéristiques est plus grande** : elle suit la hauteur de la fenêtre, au lieu d'en montrer toujours neuf. Au bout de la liste, la molette fait défiler la page.
-- **Les Propriétés d'un ordinateur s'affichent plus vite et interrogent moins l'AD** : Repère regroupe ses requêtes, et ne relit pas les groupes après le changement d'un autre champ.
-  - Quand rien n'a changé, Actualiser laisse en place les groupes cochés, le filtre et le défilement.
-- **Les Propriétés d'un ordinateur recomptent ses clés BitLocker après une suppression** : elles gardaient l'ancien nombre jusqu'à la lecture suivante.
-- **Une modification sans réponse à temps n'est plus annoncée comme faite** : les Propriétés disaient « Désactivé. » quand le contrôleur de domaine n'avait pas répondu.
-- **Supprimer de l'AD… dit si la corbeille AD est activée** : comme pour un utilisateur.
-- **Adresse IP ne prend plus un DNS lent pour un contrôleur de domaine qui ne répond pas** : la recherche s'arrête après 60 secondes et dit si la liste est incomplète.
-- **Prochain nom… répond plus vite quand des milliers de noms sont pris** : les noms lus ne sont plus relus à chaque changement du format.
-- **Exporter est environ deux fois plus rapide** sur des milliers d'ordinateurs.
-- **Groupes… montre tout de suite un groupe qui vient d'être ajouté** : il est lu là où la modification est faite.
-- **Activer WinRM de nouveau repousse l'heure où il est remis comme avant** : un terminal ouvert vers la fin pouvait le perdre.
+- **Propriétés et Caractéristiques s'affichent plus vite**.
+- **Exporter est environ deux fois plus rapide** avec des milliers d'ordinateurs.
+- **Prochain nom… répond plus vite** quand des milliers de noms sont pris.
+- **La liste des logiciels est plus grande** : elle suit la hauteur de la fenêtre Caractéristiques.
+- **Supprimer de l'AD… dit si la corbeille AD est activée**, avant que vous confirmiez.
 
 ### Utilisateurs
-- **Les fiches des utilisateurs supprimés de l'AD ne sont plus gardées sans limite** : elles contiennent des données personnelles, et Repère efface celles de plus d'un an chaque fois qu'il supprime des utilisateurs.
-- **Supprimer un membre de DnsAdmins le signale comme privilégié** : comme les autres groupes d'administration.
-- **Un mot de passe réinitialisé ne garde plus l'ancienne date d'expiration** : ni dans le tri, ni dans Exporter.
+- **Les fiches des utilisateurs supprimés sont effacées après un an** : elles contiennent des données personnelles. Repère fait ce ménage chaque fois que vous supprimez des utilisateurs.
+
+### Ordinateurs, Utilisateurs et Groupes
+- **Repère demande avant de se fermer pendant une modification de l'AD**.
+- **Activer plusieurs comptes demande une confirmation**. Au-delà de 25, activer, désactiver ou retirer des membres d'un groupe demande d'en taper le nombre.
+- **Une suppression interrompue dit ce qui est déjà supprimé**.
+- **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection.
+- **Les lecteurs d'écran nomment les lignes, les cellules et les boutons**.
+
+### Corrections
+- **Repère ne dit plus « fait » sans en être sûr** : il vous prévient quand le contrôleur de domaine n'a pas répondu, quand un réglage n'est pas enregistré ou quand la copie a échoué.
+- **Une même modification ne peut plus être lancée deux fois en même temps**.
+- **Le compte rendu d'une modification montre toutes les lignes**, avec un bouton **Copier** : il s'arrêtait à 15.
+- **Les changements de groupe ne figent plus la fenêtre**. Si Repère ne peut pas vérifier qu'un groupe est privilégié, il demande quand même confirmation.
+- **Groupes… montre tout de suite un groupe que vous venez d'ajouter**.
+- **Supprimer un membre de DnsAdmins vous avertit** que le compte est privilégié.
+- **La date d'expiration est la bonne après une réinitialisation du mot de passe**, dans le tri comme dans Exporter.
+- **Une nouvelle recherche garde votre tri** dans Utilisateurs et Groupes.
+- **Adresse IP s'arrête après 60 secondes** quand le DNS est lent, et dit si la liste est incomplète.
+- **Réactiver WinRM le garde activé plus longtemps** : un terminal ouvert vers la fin n'est plus coupé.
+- **Prendre la main… dit « Active » ou « Déconnectée »** au lieu de l'abréviation de Windows.
+- **Les copies et les exports sont mieux protégés** contre les valeurs qu'Excel prendrait pour une formule.
+- **Annuler une lecture ne ferme plus Repère** : c'était très rare.
 
 ### Documentation
-- **Le guide est réécrit autour de ce que vous voulez faire** : une page par sujet, des images numérotées, une liste d'astuces, et le dépannage par message exact. L'administration et une page de référence gardent le détail.
+- **Le guide est réécrit autour de ce que vous voulez faire** : une page par sujet, des images numérotées, des astuces et le dépannage par message.
 
 ## 0.16.1 — 2026-12-07
 
