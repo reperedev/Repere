@@ -17,7 +17,9 @@ function Get-ComputerGroup($Computer, [string]$Server) {
     $object = try { Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop }
               catch {
                   if ($Server -eq $Computer.Domain -or -not (Test-ServerDown $_)) { throw }
-                  $Server = Get-DomainFallback $Computer.Domain $Server
+                  # Kept as down, so the next reads don't wait for it.
+                  $other = Set-PdcDown $Computer.Domain $Server $_.Exception.Message
+                  $Server = if ($other) { $other } else { Get-DomainFallback $Computer.Domain $Server }
                   Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop
               }
     Get-ObjectGroup $object $Computer.Domain (Read-TokenGroup { Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties tokenGroups -ErrorAction Stop })
@@ -268,7 +270,7 @@ function Show-GroupsDialog($Computer, $Owner, $Icon) {
     # Read first, so an error is reported like the other actions instead of an empty window.
     $sent = $script:DomainCache.Clone()
     Start-WindowRead -Kind 'Groups' -Target (Get-WindowReadTarget @($Computer)) -Owner $Owner -Command 'Read-ComputerGroup' -Arguments @(ConvertTo-ReadComputer $Computer) `
-        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown', 'Get-UserServer', 'Get-PdcFallback', 'Get-DomainFallback' `
+        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown', 'Get-UserServer', 'Get-PdcFallback', 'Get-DomainFallback', 'Set-PdcDown' `
         -Variables ((Get-DetailReadVariable) + @{ DomainCache = $sent.Clone() }) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon; Sent = $sent } -OnDone {
         param($context, $read, $problem)
         if ($read) { Merge-DomainCache $context.Sent $read.Cache }

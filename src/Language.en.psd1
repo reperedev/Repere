@@ -595,6 +595,9 @@
         @('✖ {0} : clé {1} non supprimée ({2})', '✖ {0}: key {1} not deleted ({2})'),
         @('Clés BitLocker non supprimées : {0}', 'BitLocker keys not deleted: {0}'),
         @('suppression déjà en cours', 'deletion already in progress'),
+        @('une modification est déjà en cours, celle-ci n''est pas faite', 'a change is already in progress, this one isn''t made'),
+        @('Les clés BitLocker ne reviennent pas avec l''ordinateur.', 'The BitLocker keys don''t come back with the computer.'),
+        @('Compte rendu', 'Report'),
         @('⚠ {0} : clé {1} peut-être supprimée ({2}), vérifiez', '⚠ {0}: key {1} may have been deleted ({2}), check'),
         @('Clés BitLocker', 'BitLocker keys'),
         @('Aucune clé BitLocker pour {0} ordinateurs', 'No BitLocker key for {0} computers'),
@@ -1463,6 +1466,7 @@
         @('Non lu : {0}', 'Not read: {0}'),
         @('rien n''a été renvoyé', 'nothing came back'),
         # ComputerPage.ps1
+        @('DNS trop lent, liste incomplète : {0}', 'DNS too slow, list incomplete: {0}'),
         @('DNS trop lent : {0} ordinateurs vérifiés sur {1} en {2} secondes. Précisez le nom.', 'DNS too slow: {0} computers checked out of {1} in {2} seconds. Enter a more precise name.'),
         @('Adresse IP (ex. 10.0.1.14)', 'IP address (e.g. 10.0.1.14)'),
         @('ID de la clé, au moins 8 caractères (ex. 6F1C2E7A)', 'Key ID, at least 8 characters (e.g. 6F1C2E7A)'),

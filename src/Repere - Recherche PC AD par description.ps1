@@ -1426,7 +1426,7 @@ function New-ReportList([string[]]$Lines) {
     $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
 <StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Border Style="{DynamicResource Card}" ClipToBounds="True">
-    <ItemsControl x:Name="report_lines" Focusable="False" VirtualizingPanel.ScrollUnit="Pixel">
+    <ItemsControl x:Name="report_lines" AutomationProperties.Name="Compte rendu" Focusable="False" VirtualizingPanel.ScrollUnit="Pixel">
       <ItemsControl.Template>
         <ControlTemplate TargetType="ItemsControl">
           <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
@@ -1472,6 +1472,8 @@ function New-ReportList([string[]]$Lines) {
             $nameBlock.MaxWidth = [double]::PositiveInfinity
             [System.Windows.Controls.Grid]::SetColumnSpan($nameBlock, 2)
         }
+        # A screen reader would say the row's type.
+        [System.Windows.Automation.AutomationProperties]::SetName($row, $line)
         $null = $list.Items.Add($row)
     }
     $copy = $content.FindName('report_copy')

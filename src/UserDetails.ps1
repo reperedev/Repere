@@ -1481,7 +1481,7 @@ function Complete-UserGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
     }
     if ($lines) {
         $title = if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }
-        Show-Dialog -Title $title -Message (@($lines) -join "`n") -Owner (Get-DetailOwner $State)
+        Show-ActionReport (@($lines) + @($done | ForEach-Object { "✔ $_" })) $title -Owner (Get-DetailOwner $State)
     }
 }
 
@@ -2175,6 +2175,11 @@ function Get-WriteLine([string]$Name, $Answer, [int]$Timeout) {
     if ($Answer.Unsure) { return (Tr '⚠ {0} : {1}') -f $Name, (Get-WriteUnsureText $Timeout) }
     if ($Answer.Problem) { return (Tr '✖ {0} : {1}') -f $Name, $Answer.Problem }
     "✔ $Name"
+}
+
+function Get-WriteBusyLine([string]$Name) {
+    # An object left out of a change, as another is changing the same thing.
+    (Tr '✖ {0} : {1}') -f $Name, (Tr "une modification est déjà en cours, celle-ci n'est pas faite")
 }
 
 function Get-UserWriteKey([string]$Action, $Row) {

@@ -639,6 +639,7 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
         $reads = $script:BackgroundReadList.Count
         Start-UserAccountWrite 'Unlock' @($script:Marc)
         $script:BackgroundReadList.Count | Should -Be $reads
+        $script:Shown[-1] | Should -BeExactly "Report: Déverrouiller | ✖ mdurand : une modification est déjà en cours, celle-ci n'est pas faite"
         $script:Marc.IsLocked | Should -BeTrue
         Wait-Read
         $script:Marc.IsLocked | Should -BeFalse

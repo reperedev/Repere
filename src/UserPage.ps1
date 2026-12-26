@@ -700,16 +700,21 @@ function Invoke-UserUnlock {
 }
 
 function Start-UserAccountWrite([string]$Action, $Rows) {
-    # An account already being changed so is left out.
-    $Rows = @($Rows | Where-Object { -not (Test-ADWriteBusy (Get-UserWriteKey $Action $_)) })
-    if (-not $Rows.Count) { return }
+    # An account already being changed so is left out, and said (Get-WriteBusyLine).
+    $busy = @($Rows | Where-Object { Test-ADWriteBusy (Get-UserWriteKey $Action $_) })
+    $Rows = @($Rows | Where-Object { $busy -notcontains $_ })
+    $said = @($busy | ForEach-Object { Get-WriteBusyLine $_.Login })
     $title = switch ($Action) { 'Unlock' { Tr 'Déverrouiller' } 'Enable' { Tr 'Activer' } default { Tr 'Désactiver' } }
+    if (-not $Rows.Count) {
+        if ($said) { Show-ActionReport $said $title }
+        return
+    }
     $keys = @($Rows | ForEach-Object { Get-UserWriteKey $Action $_ })
     # Its own owner in the bar: another write of the same action, under way meanwhile, keeps its « en cours… » once this
     # one is over.
     $owner = '{0} {1}' -f $title, ($keys -join ' ')
     $started = Start-ADWrite -Keys $keys -Command 'Invoke-UserAccountWrite' -Arguments @($Action, @(ConvertTo-WriteUser $Rows)) `
-        -Count $Rows.Count -Context @{ Action = $Action; Rows = $Rows; Title = $title; Owner = $owner } -OnDone {
+        -Count $Rows.Count -Context @{ Action = $Action; Rows = $Rows; Title = $title; Owner = $owner; Lines = $said } -OnDone {
         param($write, $outcome)
         Complete-UserAccountWrite $write $outcome
     }
@@ -739,7 +744,7 @@ function Complete-UserAccountWrite($Write, $Outcome) {
     Update-OpenUserDetail $Write.Rows
     Hide-ActionNotice -Owner $Write.Owner
     $done = switch ($Write.Action) { 'Unlock' { (Tr 'Déverrouillé'), (Tr 'Déverrouillés') } 'Enable' { (Tr 'Activé'), (Tr 'Activés') } default { (Tr 'Désactivé'), (Tr 'Désactivés') } }
-    Show-ActionReport @($report) $Write.Title -Many (Tr '✔ {0} utilisateurs') -Outcome $done
+    Show-ActionReport (@($Write['Lines'] | Where-Object { $_ }) + @($report)) $Write.Title -Many (Tr '✔ {0} utilisateurs') -Outcome $done
 }
 
 function Invoke-UserEnable {

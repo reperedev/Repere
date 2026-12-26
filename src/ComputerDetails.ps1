@@ -505,7 +505,9 @@ function Complete-ComputerGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
         if ($done.Count) { $State.NoticeAfterRead = $(if ($Add) { Tr '{0} ajouté à {1}.' } else { Tr '{0} retiré de {1}.' }) -f $name, (Join-FrenchList $done) }
         Update-ComputerDetail $State
     }
-    if ($lines) { Show-Dialog -Title $(if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }) -Message (@($lines) -join "`n") -Owner (Get-DetailOwner $State) }
+    if ($lines) {
+        Show-ActionReport (@($lines) + @($done | ForEach-Object { "✔ $_" })) $(if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }) -Owner (Get-DetailOwner $State)
+    }
 }
 
 function Get-ComputerAsMember($Row, [string]$Group, [hashtable]$Account) {
