@@ -34,6 +34,7 @@
 - **La date d'expiration est la bonne après une réinitialisation du mot de passe**, dans le tri comme dans Exporter.
 - **Une nouvelle recherche garde votre tri** dans Utilisateurs et Groupes.
 - **Adresse IP s'arrête après 60 secondes** quand le DNS est lent, et dit si la liste est incomplète.
+- **PowerShell à distance propose de réactiver WinRM quand l'ordinateur l'a désactivé** : un nouveau terminal s'ouvrait sur une erreur.
 - **Réactiver WinRM le garde activé plus longtemps** : un terminal ouvert vers la fin n'est plus coupé.
 - **Prendre la main… dit « Active » ou « Déconnectée »** au lieu de l'abréviation de Windows.
 - **Les copies et les exports sont mieux protégés** contre les valeurs qu'Excel prendrait pour une formule.
