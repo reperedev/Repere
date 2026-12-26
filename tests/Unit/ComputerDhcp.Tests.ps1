@@ -460,13 +460,30 @@ Describe 'What the card shows' {
     }
 
 
-    It 'left out, with no card and no line: <Case>' -ForEach @(
-        @{ Case = 'AD authorizes no server'; Parameters = @{ ServerCount = 0; CheckedCount = 0 } }
-        @{ Case = 'every server is unchecked in the DHCP tab'; Parameters = @{ CheckedCount = 0 } }
-        @{ Case = 'the servers couldn''t be listed'; Parameters = @{ ListProblem = 'accès refusé' } }
-        @{ Case = 'the module isn''t installed, said by the list''s read'; Parameters = @{ ListProblem = 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP' } }
+    It 'a read that found no server to ask says why, as it was asked for: <Case>' -ForEach @(
+        @{ Case = 'AD authorizes no server'; Parameters = @{ ServerCount = 0; CheckedCount = 0 }; Line = 'Aucun serveur DHCP n''est autorisé dans l''AD.'; Tone = '' }
+        @{ Case = 'no server is added on the DHCP page'; Parameters = @{ CheckedCount = 0 }; Line = 'Aucun serveur ajouté sur la page DHCP.'; Tone = '' }
+        @{ Case = 'the servers couldn''t be listed'; Parameters = @{ ListProblem = 'accès refusé' }; Line = 'Non lu : accès refusé'; Tone = 'warn' }
     ) {
-        Get-TestCard (New-TestResult @Parameters) | Should -BeNullOrEmpty
+        $card = Get-TestCard (New-TestResult -Address '' @Parameters)
+        $card.Line | Should -BeExactly $Line
+        $card.Tone | Should -BeExactly $Tone
+        $card.Rows.Count | Should -Be 0
+        $card.Address | Should -BeNullOrEmpty
+    }
+
+    It 'before the read is asked for: its button only, nothing said and nothing to look for' {
+        $card = Get-ComputerDhcpCard @{ Result = $null; Problem = ''; Idle = $true } 'ORD-01'
+        $card.Idle | Should -BeTrue
+        $card.Reading | Should -BeFalse
+        $card.Line | Should -BeNullOrEmpty
+        $card.Address | Should -BeNullOrEmpty
+        $body = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDhcpBodyXaml $card -Standalone))
+        $body.FindName('computer_detail_dhcp_read').Content | Should -BeExactly 'Lire le bail'
+        $body.Children.Count | Should -Be 1
+        # Once asked, the button is gone.
+        $reading = Get-ComputerDhcpCard @{ Result = $null; Problem = '' } 'ORD-01'
+        ([System.Windows.Markup.XamlReader]::Parse((Get-ComputerDhcpBodyXaml $reading -Standalone))).FindName('computer_detail_dhcp_read') | Should -BeNullOrEmpty
     }
 
     It 'left out when there is no read at all (no module here, or no server in the list kept)' {
@@ -587,7 +604,8 @@ Describe 'The card in the window, filled in place' {
 
     It 'a card that turns out to be left out goes, and comes back with the next read' {
         $state = New-TestWindowState
-        Complete-ComputerDhcpRead @{ State = $state; Seconds = 30 } (New-TestResult -ServerCount 0 -CheckedCount 0) $null $false
+        $state.Dhcp = $null
+        Update-ComputerDhcpCard $state
         $state.Body.Content.FindName('computer_detail_dhcp_card').Visibility | Should -Be 'Collapsed'
         $state.Body.Content.FindName('computer_detail_dhcp_open').IsEnabled | Should -BeFalse
         $state.Dhcp = @{ Result = $null; Problem = '' }
@@ -628,6 +646,26 @@ Describe 'The card in the window, filled in place' {
         $result.ServerList = [pscustomobject]@{ Servers = New-TestServer; Problem = ''; ReadAt = $script:Now }
         Complete-ComputerDhcpRead @{ State = $state; Seconds = 30 } $result $null $false
         @((Get-DhcpServerListCache).Servers).Count | Should -Be 4
+    }
+
+    It 'a click on Lire le bail starts the read once, wherever the card was built' {
+        Mock Start-ComputerDhcpRead { $script:ReadFor = $State }
+        $state = New-TestWindowState
+        $state.Dhcp = @{ Result = $null; Problem = ''; Idle = $true }
+        $window = [System.Windows.Window]::new()
+        $window.Tag = $state
+        $click = [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+        # Built with the body, as Update-ComputerDetail does.
+        $state.Body.Content = [System.Windows.Markup.XamlReader]::Parse((Get-ComputerDetailXaml $script:Detail (Get-ComputerDhcpCardOf $state)))
+        $window.Content = $state.Body
+        Register-ComputerDhcpRead $state.Body.Content
+        $script:ReadFor = $null
+        $state.Body.Content.FindName('computer_detail_dhcp_read').RaiseEvent($click)
+        [object]::ReferenceEquals($script:ReadFor, $state) | Should -BeTrue
+        # Filled in place.
+        Update-ComputerDhcpCard $state
+        $state.Body.Content.FindName('computer_detail_dhcp_content').Content.FindName('computer_detail_dhcp_read').RaiseEvent($click)
+        Should -Invoke Start-ComputerDhcpRead -Times 2 -Exactly
     }
 
     It 'Voir dans DHCP does nothing without an address' {
@@ -693,12 +731,12 @@ Describe 'Copier' {
         (Get-ComputerDetailText $none) | Should -Match '(?m)^  Pas de nom DNS pour cet ordinateur'
     }
 
-    It 'is as it was without the card: while it reads, when it is left out, and in a window that has no DHCP state' {
+    It 'is as it was without the card: before its read is asked for, while it reads, when it is left out, and in a window that has no DHCP state' {
         $bare = Get-ComputerDetailText @{ Row = $script:Detail.Row; Detail = $script:Detail }
         $bare | Should -Not -Match 'DHCP'
         (Get-ComputerDetailText @{ Row = $script:Detail.Row; Detail = $script:Detail; Dhcp = @{ Result = $null; Problem = '' } }) | Should -Be $bare
         (Get-ComputerDetailText @{ Row = $script:Detail.Row; Detail = $script:Detail; Dhcp = $null }) | Should -Be $bare
-        (Get-ComputerDetailText @{ Row = $script:Detail.Row; Detail = $script:Detail; Dhcp = @{ Result = (New-TestResult -ServerCount 0); Problem = '' } }) | Should -Be $bare
+        (Get-ComputerDetailText @{ Row = $script:Detail.Row; Detail = $script:Detail; Dhcp = @{ Result = $null; Problem = ''; Idle = $true } }) | Should -Be $bare
     }
 }
 
@@ -713,16 +751,51 @@ Describe 'How long the read may take' {
     }
 }
 
-Describe 'The window starts the read, and Actualiser and F5 start it again (Refresh)' {
+Describe 'Opening the window reads nothing of DHCP; once the lease was read, Actualiser and F5 read it again (Refresh)' {
     BeforeEach {
+        Reset-ComputerDhcp
         $script:Started = 0
         Mock Start-DetailRead { }
         Mock Start-ComputerDhcpRead { $script:Started++; $State.DhcpStarted = $true }
     }
 
-    It 'once as the window opens, not for a change made from the window, again for Actualiser and F5' {
+    AfterEach { Reset-ComputerDhcp }
+
+    It 'opened, or read again before the lease was asked for: the card has its button, and neither AD''s list, the DNS nor a server is asked' {
+        Mock Start-BackgroundRead { throw 'Nothing is to be read.' }
         $state = New-TestState
         Update-ComputerDetail $state $null
+        (Get-ComputerDhcpCardOf $state).Idle | Should -BeTrue
+        $state.Refresh = $true
+        Update-ComputerDetail $state $null
+        $state.Refresh | Should -BeFalse
+        (Get-ComputerDhcpCardOf $state).Idle | Should -BeTrue
+        $script:Started | Should -Be 0
+        Get-DhcpCall | Should -BeNullOrEmpty
+    }
+
+    It 'left out as the window opens when what is known says there is nothing to ask: <Case>' -ForEach @(
+        @{ Case = 'no DhcpServer module'; Module = $false; List = $null; Added = $true }
+        @{ Case = 'no server authorized'; Module = $true; List = @{ Servers = @(); Problem = '' }; Added = $true }
+        @{ Case = 'a list that couldn''t be read'; Module = $true; List = @{ Servers = @(); Problem = 'accès refusé' }; Added = $true }
+        @{ Case = 'no server added'; Module = $true; List = @{ Servers = $null; Problem = '' }; Added = $false }
+    ) {
+        if (-not $Module) { $env:REPERE_FAKEAD_DHCP_NOMODULE = '1' }
+        if (-not $Added) { Mock Get-DhcpServerChoice { @() } }
+        if ($List) { Set-DhcpServerListCache ([pscustomobject]@{ Servers = @(if ($Added) { $List.Servers } else { New-TestServer }); Problem = $List.Problem; ReadAt = [datetime]::Now }) }
+        $state = New-TestState
+        $script:useFakeAD = $true
+        Update-ComputerDetail $state $null
+        $script:useFakeAD = $false
+        Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
+    }
+
+    It 'once it was read: not for a change made from the window, again for Actualiser and F5' {
+        $state = New-TestState
+        Update-ComputerDetail $state $null
+        $script:Started | Should -Be 0
+        # Lire le bail.
+        Start-ComputerDhcpRead $state
         $script:Started | Should -Be 1
         Should -Invoke Start-DetailRead -Times 1 -Exactly
         $state.NoticeAfterRead = 'Description enregistrée.'
@@ -873,17 +946,17 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
     It 'no server added in the DHCP tab: none asked' {
         Mock Get-DhcpServerChoice { @() }
         $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
-        # The card is left out, as with no server in AD, and neither the servers nor the DNS were asked.
-        Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
+        # The card says so, and neither the servers nor the DNS were asked.
+        (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly 'Aucun serveur ajouté sur la page DHCP.'
         $state.Dhcp.Result.CheckedCount | Should -Be 0
         $state.Dhcp.Result.Address | Should -BeNullOrEmpty
         Get-AskedServer | Should -BeNullOrEmpty
     }
-    It 'no server added, with the list kept: left out at once, without a read nor « Lecture… » first' {
+    It 'no server added, with the list kept: left out as the window opens, without a read nor « Lecture… » first' {
         $null = Save-DhcpServerRead
         Mock Get-DhcpServerChoice { @() }
         $state = New-TestState 'ORD-01' 'ord-01.demo.local'
-        Start-ComputerDhcpRead $state
+        Set-ComputerDhcpIdle $state
         $state.Dhcp | Should -BeNullOrEmpty
         $state.DhcpReading | Should -BeFalse -Because 'no job was started'
         Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
@@ -946,36 +1019,41 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
         (Get-CardRow (Get-ComputerDhcpCardOf $state) 'server')[1] | Should -BeExactly 'DHCP-02'
     }
 
-    It 'no DhcpServer module: the card is left out, and nothing is read' {
+    It 'no DhcpServer module: the card says so, as it was asked for, and nothing is read' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
         $state = New-TestState 'ORD-01' 'ord-01.demo.local'
         $script:useFakeAD = $true
         Start-ComputerDhcpRead $state
         $script:useFakeAD = $false
         $state.DhcpReading | Should -BeFalse
-        $state.Dhcp | Should -BeNullOrEmpty
-        Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
+        (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly 'Non lu : Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
         $script:BackgroundReadList.Count | Should -Be 0
         Get-DhcpCall | Should -BeNullOrEmpty
     }
 
-    It 'a module that goes missing during the read, as the list read finds it: left out too' {
+    It 'a module that goes missing during the read, as the list read finds it: the card says so' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
         $result = Read-ComputerDhcp 'ord-01.demo.local' $null @() @()
         $result.ListProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
         $result.Address | Should -BeNullOrEmpty
-        Get-ComputerDhcpCard @{ Result = $result; Problem = '' } 'ORD-01' | Should -BeNullOrEmpty
+        (Get-ComputerDhcpCard @{ Result = $result; Problem = '' } 'ORD-01').Line | Should -BeExactly 'Non lu : Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP'
     }
 
-    It 'no server in AD, or a list that couldn''t be read, when the list is kept: left out without a read' {
+    It 'a list kept since the window opened that leaves nothing to ask: the card stays and says why, and nothing is asked: <Case>' -ForEach @(
         # Read a moment ago: one that couldn't be read is read again only after a while (the next test).
-        foreach ($list in ([pscustomobject]@{ Servers = @(); Problem = ''; ReadAt = [datetime]::Now }), ([pscustomobject]@{ Servers = @(); Problem = 'accès refusé'; ReadAt = [datetime]::Now })) {
-            Set-DhcpServerListCache $list
-            $state = New-TestState
-            Start-ComputerDhcpRead $state
-            $state.DhcpReading | Should -BeFalse
-            Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty
-        }
+        @{ Case = 'no server in AD'; Listed = $false; Problem = ''; Line = 'Aucun serveur DHCP n''est autorisé dans l''AD.' }
+        @{ Case = 'not read'; Listed = $false; Problem = 'accès refusé'; Line = 'Non lu : accès refusé' }
+        @{ Case = 'no server added'; Listed = $true; Problem = ''; Line = 'Aucun serveur ajouté sur la page DHCP.' }
+    ) {
+        Mock Get-DhcpServerChoice { @() }
+        Set-DhcpServerListCache ([pscustomobject]@{ Servers = @(if ($Listed) { New-TestServer }); Problem = $Problem; ReadAt = [datetime]::Now })
+        # Lire le bail, then F5.
+        $state = Invoke-ComputerDhcpRead 'ORD-01' 'ord-01.demo.local'
+        (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly $Line
+        $state.Refresh = $true
+        Start-ComputerDhcpRead $state
+        Wait-ComputerDhcp $state
+        (Get-ComputerDhcpCardOf $state).Line | Should -BeExactly $Line
         Get-DhcpCall | Should -BeNullOrEmpty
     }
 

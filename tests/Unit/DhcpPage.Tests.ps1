@@ -81,7 +81,7 @@ BeforeAll {
         $page.Answer = ''; $page.AnswerScope = ''; $page.Find = $null; $page.AnswerSince = [datetime]::MinValue; $page.SelectAddress = ''; $page.SelectTried = @(); $page.AnswerKept = $null; $page.AnswerSaid = ''
         $page.Queue = New-DhcpQueue; $page.Epoch = 0; $page.Plan = @{}; $page.Refreshing = @{}; $page.InQueue = $false; $page.QueueAgain = $false; $page.ViewAgain = $false; $page.RowScope = @{}
         $page.ReadVersion = 0; $page.Model = $null; $page.ModelKey = ''; $page.ScopeIndex = $null; $page.Merged = @{}; $page.RailDrawn = $null; $page.RailSpare = $null; $page.RailKey = ''; $page.RailBlocks = @{}; $page.RailOrder = @(); $page.RailItems = @{}; $page.RailState = @{}; $page.RailFocus = $null
-        $page.ViewAt = [long]0; $page.Timing = $null
+        $page.ViewAt = [long]0; $page.Timing = $null; $page.OptionAsked.Clear()
         $page.Map = $null; $page.MapAt = $null; $page.MapBlock = $null; $page.MapTile = $null; $page.MapTileClicked = $false; $page.MapScope = ''; $page.MapAnswered = $false; $page.MapKeys = $false; $page.MapFocused = $false
         foreach ($timer in $page.ViewTimer, $page.ScopeTimer, $page.ClockTimer) { if ($timer) { $timer.Stop() } }
         $page.ClockTurn = 0
@@ -1845,7 +1845,7 @@ Describe 'The page built offscreen' {
 
     It 'Has the controls the window, the keys and the UI tests name' -ForEach @(
         'dhcp_main', 'dhcp_message', 'dhcp_message_text', 'dhcp_message_refresh', 'dhcp_query', 'dhcp_query_clear', 'dhcp_find_note', 'dhcp_find_filter', 'dhcp_find_filter_text', 'dhcp_rail', 'dhcp_rail_footer', 'dhcp_refresh',
-        'dhcp_title', 'dhcp_refresh_scope', 'dhcp_subtitle', 'dhcp_selection', 'dhcp_usage', 'dhcp_usage_text', 'dhcp_usage_free', 'dhcp_usage_bar', 'dhcp_usage_fill', 'dhcp_usage_rest',
+        'dhcp_title', 'dhcp_refresh_scope', 'dhcp_subtitle', 'dhcp_options', 'dhcp_selection', 'dhcp_usage', 'dhcp_usage_text', 'dhcp_usage_free', 'dhcp_usage_bar', 'dhcp_usage_fill', 'dhcp_usage_rest',
         'dhcp_mode_leases', 'dhcp_mode_reservations', 'dhcp_mode_addresses', 'dhcp_filter_box', 'dhcp_map', 'dhcp_map_text', 'dhcp_map_free', 'dhcp_map_cells', 'dhcp_map_labels', 'dhcp_map_legend', 'dhcp_map_scroll',
         'dhcp_map_menu_open', 'dhcp_map_menu_group_copy', 'dhcp_map_menu_copy_ip', 'dhcp_map_menu_copy_mac', 'dhcp_map_menu_copy_name', 'dhcp_open', 'dhcp_copy', 'dhcp_export', 'dhcp_columns', 'dhcpr_columns', 'dhcp_column_filters', 'dhcpr_column_filters',
         'dhcp_filter', 'dhcp_grid', 'dhcpr_grid', 'dhcp_empty', 'dhcp_empty_text', 'dhcp_count', 'dhcp_time', 'dhcpr_time',
@@ -2224,7 +2224,7 @@ Describe 'The page end to end, on the fake servers' {
         Get-RailScope | Should -Contain 'Nord – Postes'
         $script:DhcpPage.Selected | Should -Be 'dhcp-01.demo.local|10.0.1.0'
         $script:Root.FindName('dhcp_title').Text | Should -Be 'Postes'
-        $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^10\.0\.1\.0/24 · 10\.0\.1\.\d+ – 10\.0\.1\.\d+ · bail : 8 jours · DHCP-01 ⇄ DHCP-02$'
+        $script:Root.FindName('dhcp_subtitle').Text | Should -Match '^10\.0\.1\.0/24 · 10\.0\.1\.\d+ – 10\.0\.1\.\d+ · bail : 8 jours · DHCP-01 ⇄ DHCP-02 · Ordinateurs du siège$'
         $script:Root.FindName('dhcp_main').Visibility | Should -Be 'Visible'
     }
 
@@ -2615,12 +2615,12 @@ Describe 'The page end to end, on the fake servers' {
         Enter-DhcpPage
         Wait-DhcpPage
         $subtitle = $script:Root.FindName('dhcp_subtitle')
-        $subtitle.Text | Should -Match "^${Said}10\.0\.1\.0/24 · .+ · bail : 8 jours · DHCP-01 ⇄ DHCP-02$"
+        $subtitle.Text | Should -Match "^${Said}10\.0\.1\.0/24 · .+ · bail : 8 jours · DHCP-01 ⇄ DHCP-02 · Ordinateurs du siège$"
         $subtitle.ToolTip | Should -BeExactly $subtitle.Text
         # A scope of a server without failover says nothing of it.
         Select-DhcpScope 'dhcp-nord.nord.demo.local|10.0.2.0'
         Wait-DhcpPage
-        $subtitle.Text | Should -Match '^10\.0\.2\.0/24 · .+ · DHCP-NORD$'
+        $subtitle.Text | Should -Match '^10\.0\.2\.0/24 · .+ · DHCP-NORD · Ordinateurs de Nord$'
     }
 
     It 'Clicking a scope during a search shows it without the filter, and keeps the search' {
@@ -3089,6 +3089,7 @@ Describe 'The page end to end, on the fake servers' {
 
     It 'Says how many rows are selected as their count is said, thousands apart, in French and in English' {
         $script:CopyRows = [object[]]::new(65000)
+        $script:CopyRows[0] = [pscustomobject]@{ IPAddress = '10.0.1.11' }
         Mock Get-DhcpPageSelection { , $script:CopyRows }
         Update-DhcpAction
         $text = $script:Root.FindName('dhcp_selection').Text
@@ -4230,11 +4231,14 @@ Describe 'The page end to end, on the fake servers' {
             $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01'
             Set-TestSearch '10.0.8.11'
             Wait-DhcpPage
+            # The gateway and DNS last, as its row is selected: of the partner too, not of the one that didn't answer.
             Get-TestLog | Should -Be @(
                 'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.8.11'
                 'Get-DhcpServerv4Lease -ComputerName dhcp-02.demo.local -IPAddress 10.0.8.11'
                 'Get-DhcpServerv4Lease -ComputerName dhcp-02.demo.local -AllLeases -ScopeId 10.0.8.0'
-                'Get-DhcpServerv4Reservation -ComputerName dhcp-02.demo.local -ScopeId 10.0.8.0')
+                'Get-DhcpServerv4Reservation -ComputerName dhcp-02.demo.local -ScopeId 10.0.8.0'
+                'Get-DhcpServerv4OptionValue -ComputerName dhcp-02.demo.local -ScopeId 10.0.8.0'
+                'Get-DhcpServerv4OptionValue -ComputerName dhcp-02.demo.local')
             $read = Get-DhcpScopeCache 'dhcp-01.demo.local' '10.0.8.0'
             $read.Problem | Should -BeExactly ''
             $read.From | Should -BeExactly 'dhcp-02.demo.local'
@@ -4581,7 +4585,7 @@ Describe 'The page end to end, on the fake servers' {
             $page.ReadVersion++
             Update-DhcpView
             $script:said = [System.Collections.Generic.List[string]]::new()
-            Mock Send-DhcpAnswerEvent { $script:said.Add($Element.Text) }
+            Mock Send-DhcpAnswerEvent { if ($Element.Name -eq 'dhcp_answer_title') { $script:said.Add($Element.Text) } }
             Set-TestSearch '10.0.1.14'
             (Get-TestCard).Detail | Should -BeExactly 'Lecture…'
             Wait-DhcpPage
@@ -4592,21 +4596,21 @@ Describe 'The page end to end, on the fake servers' {
             $page.Queue.Wanted.Count | Should -Be 0
         }
 
-        It 'Reads no more than the address when the rows on show still say the same' {
+        It 'Reads no more than the address, and the gateway and DNS once for the scope, when the rows on show still say the same' {
             $page = $script:DhcpPage
             $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
             $read.ReadAt = [datetime]::Now.AddHours(-3)
             $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log"
             Search-TestAddress '10.0.1.14'
             $log = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG)
-            $log.Count | Should -Be 1
             $log[0] | Should -BeLike 'Get-DhcpServerv4Lease * -IPAddress 10.0.1.14'
+            @($log | Select-Object -Skip 1 | ForEach-Object { ($_ -split ' ')[0] }) | Should -Be 'Get-DhcpServerv4OptionValue', 'Get-DhcpServerv4OptionValue' -Because 'its row is selected'
             (Get-TestCard).Detail | Should -Not -BeLike '* lu *' -Because 'the server has just said it'
             Get-TestSelected | Should -Be '10.0.1.14'
             # Within the minute, what was read is recent enough.
             $read.ReadAt = [datetime]::Now.AddSeconds(-30)
             Search-TestAddress '10.0.1.15'
-            @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG).Count | Should -Be 1
+            @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG).Count | Should -Be $log.Count
             $page.Queue.Wanted.Count | Should -Be 0
         }
 
@@ -4636,7 +4640,7 @@ Describe 'The page end to end, on the fake servers' {
             Mock Send-DhcpAnswerEvent {}
             Search-TestAddress '10.0.8.20'
             (Get-TestCard).Title | Should -BeExactly '10.0.8.20 : réservée pour IMP-ARCHIVE'
-            Should -Invoke Send-DhcpAnswerEvent -Times 1 -Exactly
+            Should -Invoke Send-DhcpAnswerEvent -Times 1 -Exactly -ParameterFilter { $Element.Name -eq 'dhcp_answer_title' }
         }
 
         It 'Shows no card for an address no scope holds' {
@@ -4772,7 +4776,7 @@ Describe 'The page end to end, on the fake servers' {
             Wait-DhcpPage
             Should -Invoke Send-DhcpAnswerEvent -Times 1 -Exactly -ParameterFilter { $Element.Name -eq 'dhcp_answer_title' }
             Search-TestAddress '10.0.1.14'
-            Should -Invoke Send-DhcpAnswerEvent -Times 2 -Exactly
+            Should -Invoke Send-DhcpAnswerEvent -Times 2 -Exactly -ParameterFilter { $Element.Name -eq 'dhcp_answer_title' }
             $card = Get-TestCard
             [System.Windows.Automation.AutomationProperties]::GetName($title) | Should -BeExactly "$($card.Title) · $($card.Detail)"
             Update-DhcpClock ([datetime]::Now.AddHours(1))
@@ -4782,11 +4786,11 @@ Describe 'The page end to end, on the fake servers' {
             Wait-DhcpPage
             Invoke-DhcpRefresh
             Wait-DhcpPage
-            Should -Invoke Send-DhcpAnswerEvent -Times 2 -Exactly -Because 'the same answer, read again'
+            Should -Invoke Send-DhcpAnswerEvent -Times 2 -Exactly -ParameterFilter { $Element.Name -eq 'dhcp_answer_title' } -Because 'the same answer, read again'
             Close-TestCard
             Set-TestSearch ''
             Search-TestAddress '10.0.1.14'
-            Should -Invoke Send-DhcpAnswerEvent -Times 3 -Exactly -Because 'searched anew'
+            Should -Invoke Send-DhcpAnswerEvent -Times 3 -Exactly -ParameterFilter { $Element.Name -eq 'dhcp_answer_title' } -Because 'searched anew'
         }
 
         It 'Words the answer again on every call of the clock, a long list''s too' {
@@ -4912,6 +4916,133 @@ Describe 'The page end to end, on the fake servers' {
             Mock Get-DhcpAnswerState {}
             Update-DhcpAnswer
             Should -Invoke Get-DhcpAnswerState -Times 0 -Exactly
+        }
+    }
+
+    Context 'Passerelle et DNS' {
+        BeforeAll {
+            function Start-TestLog { $env:REPERE_FAKEAD_DHCP_LOG = Join-Path $TestDrive "$([guid]::NewGuid()).log" }
+            function Get-TestOptionCall { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -ErrorAction Ignore | Where-Object { $_ -like 'Get-DhcpServerv4OptionValue *' }) }
+            function Get-TestOptionShown { $script:Root.FindName('dhcp_options').Text }
+            function Select-TestRow([string]$Grid = 'dhcp') { $script:Root.FindName("${Grid}_grid").SelectedIndex = 0 }
+        }
+        BeforeEach {
+            Start-TestLog
+            Enter-DhcpPage
+            Wait-DhcpPage
+        }
+
+        It 'Asks nothing until a lease is selected, then says them, with no row moved' {
+            Get-TestOptionShown | Should -BeExactly ''
+            $line = $script:Root.FindName('dhcp_options')
+            $line.Visibility | Should -Be 'Visible' -Because 'its room is kept'
+            Get-TestOptionCall | Should -BeNullOrEmpty
+            Select-TestRow
+            Get-TestOptionShown | Should -BeExactly 'Passerelle et DNS : lecture…'
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeExactly 'Passerelle : 10.0.1.1 · DNS : 10.0.0.10, 10.0.0.11'
+            $line.ToolTip | Should -BeExactly $line.Text
+            @(Get-TestOptionCall).Count | Should -Be 2
+        }
+
+        It 'Asks once for all the rows of a scope, leases, reservations and squares' {
+            Select-TestRow
+            Wait-DhcpPage
+            Start-TestLog
+            $script:Root.FindName('dhcp_grid').SelectedIndex = 1
+            Set-DhcpMode 'Reservations'
+            Select-TestRow 'dhcpr'
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeLike 'Passerelle : 10.0.1.1 *'
+            Get-TestOptionCall | Should -BeNullOrEmpty
+        }
+
+        It 'A reservation selected asks for them too' {
+            Set-DhcpMode 'Reservations'
+            Get-TestOptionCall | Should -BeNullOrEmpty
+            Select-TestRow 'dhcpr'
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeLike 'Passerelle : 10.0.1.1 *'
+        }
+
+        It 'Another scope asks nothing until one of its rows is selected, and the first one keeps its line' {
+            Select-TestRow
+            Wait-DhcpPage
+            Start-TestLog
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeExactly ''
+            Get-TestOptionCall | Should -BeNullOrEmpty
+            Select-TestRow
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeExactly 'Passerelle : 10.0.4.1 · DNS : 9.9.9.9, 149.112.112.112'
+            Start-TestLog
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.1.0'
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeLike 'Passerelle : 10.0.1.1 *'
+            Get-TestOptionCall | Should -BeNullOrEmpty
+        }
+
+        It 'F5 and Tout actualiser read them again once asked for, not before' {
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            Get-TestOptionCall | Should -BeNullOrEmpty
+            Select-TestRow
+            Wait-DhcpPage
+            foreach ($refresh in 'Invoke-DhcpScopeRefresh', 'Invoke-DhcpRefresh') {
+                Start-TestLog
+                & $refresh
+                Wait-DhcpPage
+                @(Get-TestOptionCall).Count | Should -Be 2 -Because $refresh
+                Get-TestOptionShown | Should -BeLike 'Passerelle : 10.0.1.1 *' -Because $refresh
+            }
+        }
+
+        It 'Asks the failover partner when the server doesn''t answer' {
+            # As if the rows came from the server they're kept under, whichever of the two answered first.
+            $read = Get-DhcpScopeRead (Get-DhcpSelectedScope)
+            $read.PSObject.Properties.Remove('From')
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = $read.Server
+            Select-TestRow
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeExactly 'Passerelle : 10.0.1.1 · DNS : 10.0.0.10, 10.0.0.11'
+            @(Get-TestOptionCall)[0] | Should -BeLike "*$($read.Server)*"
+            @(Get-TestOptionCall)[-1] | Should -Not -BeLike "*$($read.Server)*"
+        }
+
+        It 'Says why they couldn''t be read, and F5 asks again' {
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01,dhcp-02'
+            Select-TestRow
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeExactly 'Passerelle et DNS non lus : le serveur ne répond pas'
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = $null
+            Invoke-DhcpScopeRefresh
+            Wait-DhcpPage
+            Get-TestOptionShown | Should -BeLike 'Passerelle : 10.0.1.1 *'
+        }
+
+        It 'Tells a screen reader what was read, or why it wasn''t, once and not « lecture… »' {
+            $script:said = [System.Collections.Generic.List[string]]::new()
+            Mock Send-DhcpAnswerEvent { if ($Element.Name -eq 'dhcp_options') { $script:said.Add($Element.Text) } }
+            Select-TestRow
+            Get-TestOptionShown | Should -BeExactly 'Passerelle et DNS : lecture…'
+            $script:said.Count | Should -Be 0
+            Wait-DhcpPage
+            $script:said | Should -Be 'Passerelle : 10.0.1.1 · DNS : 10.0.0.10, 10.0.0.11'
+            Update-DhcpView
+            $script:said.Count | Should -Be 1 -Because 'the page drawn again says nothing new'
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01,dhcp-02'
+            Select-DhcpScope 'dhcp-01.demo.local|10.0.4.0'
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = $null
+            Wait-DhcpPage
+            $env:REPERE_FAKEAD_DHCP_UNREACHABLE = 'dhcp-01,dhcp-02'
+            Select-TestRow
+            Wait-DhcpPage
+            $script:said[-1] | Should -BeExactly 'Passerelle et DNS non lus : le serveur ne répond pas'
+        }
+
+        It 'Says « aucune » and « aucun » for what is set nowhere' {
+            Get-DhcpOptionText ([pscustomobject]@{ Gateway = @(); Dns = @(); Problem = '' }) | Should -BeExactly 'Passerelle : aucune · DNS : aucun'
         }
     }
 
@@ -6222,6 +6353,8 @@ Describe 'The page end to end, on the fake servers' {
             $other = Get-TestLease '10.0.1.20'
             $null = $grid.SelectedItems.Add($row)
             $null = $grid.SelectedItems.Add($other)
+            # The scope's gateway and DNS, asked for as a row is selected, are in before the clock turns.
+            Wait-DhcpPage
             Set-DhcpGridScroll $grid 1
             $script:Root.UpdateLayout()
             Get-DhcpGridScroll $grid | Should -Be 1

@@ -3900,13 +3900,14 @@ function Test-ComputerDetail {
         finally { Close-UserDetail $details }
     }
 
-    Invoke-Check 'Propriétés of ORD-01 has the Réseau (DHCP) card: its lease, read apart from AD, and Voir dans DHCP once it has an address' {
+    Invoke-Check 'Propriétés of ORD-01 has the Réseau (DHCP) card: its lease, read only by Lire le bail, and Voir dans DHCP once it has an address' {
         param($problems)
         $details = Open-ComputerDetail 'ORD-01'
         try {
-            # The AD cards are there (Wait-DetailRead) whether or not the DHCP read ended: it has its own job.
-            # Its button, there with the card: the card itself is a panel, which WPF leaves out of UI Automation.
+            # Its link, there with the card: the card itself is a panel, which WPF leaves out of UI Automation.
             if (-not (Get-DialogPart $details 'computer_detail_dhcp_open')) { throw 'Propriétés has no Réseau (DHCP) card.' }
+            if ((Get-DialogPart $details 'computer_detail_dhcp_open').Current.IsEnabled) { $problems.Add('Voir dans DHCP is on before the lease is read') }
+            Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_read')
             $said = @{ Text = '' }
             $null = Wait-Until { $said.Text = [string](Get-DialogPart $details 'computer_detail_dhcp_ip').Current.Name; $said.Text } 10 150
             if ($said.Text -ne '10.0.1.11 · bail actif') { $problems.Add("the address reads '$($said.Text)'") }
@@ -7076,7 +7077,7 @@ function Test-GroupPage {
         Close-UserDetail $details
     }
 
-    Invoke-Check 'Groupes: a group in Membre de opens in its own window, one already open comes to the front, the window it was opened from reads itself again when it closes, and a user among the members opens too' {
+    Invoke-Check 'Groupes: a group in Membre de opens in its own window, one already open comes to the front, the window it was opened from is not read again when it closes with nothing changed, and a user among the members opens too' {
         param($problems)
         $details = Open-GroupDetail 'Nom contient' 'accueil' 'GG-Accueil'
         $queriesBefore = @(Get-LoggedQuery).Count
@@ -7092,12 +7093,13 @@ function Test-GroupPage {
         $count = @(Get-AppWindow | Where-Object { $_.Current.Name -eq 'Propriétés de GG-Accueil' }).Count
         if ($count -ne 1) { $problems.Add("GG-Accueil opened again: $count windows") }
         Close-OwnedWindow $parent
-        # Whose members were read, and where, in order: the window opening, then the one it was opened from once it
-        # closed. Each in its own domain, on its PDC, where its changes go (#256; a domain local group's members of other
-        # domains come from its member list).
+        Start-Sleep -Milliseconds 600
+        # Whose members were read, and where: only the window opening, as nothing was changed in it (UserDetails.ps1,
+        # Set-DetailChanged). In its own domain, on its PDC, where its changes go (#256; a domain local group's members of
+        # other domains come from its member list).
         $read = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -eq 'Get-ADObject' -and $_.LDAPFilter -match '^\(&\(memberOf=CN=([^,]+),' } |
             ForEach-Object { "$($Matches[1]) on $($_.Server)" }) -join ', '
-        if ($read -ne 'DL-Partage-Accueil on dc1.demo.local, GG-Accueil on dc1.demo.local') { $problems.Add("members read for: $read") }
+        if ($read -ne 'DL-Partage-Accueil on dc1.demo.local') { $problems.Add("members read for: $read") }
         if (@(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object { $_.Command -eq 'Get-ADGroup' -and $_.Properties -match 'tokenGroups' }).Count) { $problems.Add("a group's tokenGroups was read") }
 
         # A user among the members opens in the user's Propriétés, though the Utilisateurs page was never shown.
@@ -7418,7 +7420,7 @@ function Test-DhcpPage {
         $title = (Find-Control 'dhcp_title').Current.Name
         if ($title -ne 'Postes') { $problems.Add("the first scope isn't chosen: the title says '$title'") }
         $subtitle = (Find-Control 'dhcp_subtitle').Current.Name
-        if ($subtitle -notlike '10.0.1.0/24 · *DHCP-01 ⇄ DHCP-02') { $problems.Add("the subtitle says '$subtitle'") }
+        if ($subtitle -notlike '10.0.1.0/24 · *DHCP-01 ⇄ DHCP-02 · Ordinateurs du siège') { $problems.Add("the subtitle says '$subtitle'") }
         if ($ScreenshotDirectory) { Save-Screenshot 'dhcp' }
     }
 
@@ -7611,13 +7613,17 @@ function Test-DhcpPage {
         Select-DhcpRow 'ORD-01'
         $said = (Find-Control 'dhcp_selection').Current.Name
         if ($said -ne 'ORD-01 sélectionné') { $problems.Add("before F5, the selection says '$said'") }
-        # Each call to the fake DhcpServer module is a line of its log: three new ones, all for Postes.
+        # The gateway and DNS servers the selection asks for are read before F5: its calls are then all that's new.
+        if (-not (Wait-Until { (Find-Control 'dhcp_options').Current.Name -like 'Passerelle : *' } 10 150)) { $problems.Add('the gateway and DNS were not read') }
+        # Each call to the fake DhcpServer module is a line of its log: five new ones, all for Postes but the last, the
+        # server's own options, for the DNS servers Postes takes from it.
         $before = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count
         Send-Key 0x74
-        $null = Wait-Until { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count -ge $before + 3 -and (Find-Control 'dhcp_refresh_scope').Current.IsEnabled } 10 200
+        $null = Wait-Until { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count -ge $before + 5 -and (Find-Control 'dhcp_refresh_scope').Current.IsEnabled } 10 200
         $calls = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8 | Select-Object -Skip $before)
         $commands = @($calls | ForEach-Object { ($_ -split ' ')[0] }) -join ', '
-        if ($commands -ne 'Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation' -or @($calls | Where-Object { $_ -notmatch ' -ScopeId 10\.0\.1\.0$' }).Count) {
+        $expected = 'Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation, Get-DhcpServerv4OptionValue, Get-DhcpServerv4OptionValue'
+        if ($commands -ne $expected -or @($calls | Select-Object -First 4 | Where-Object { $_ -notmatch ' -ScopeId 10\.0\.1\.0$' }).Count) {
             $problems.Add("F5 calls: $($calls -join ' // ')")
         }
         $title = (Find-Control 'dhcp_title').Current.Name
@@ -7732,6 +7738,7 @@ function Test-DhcpAnswer {
         Invoke-PrefixSearch 'ORD-0'
         $details = Open-ComputerDetail 'ORD-01'
         try {
+            Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_read')
             $null = Wait-Until { (Get-DialogPart $details 'computer_detail_dhcp_open').Current.IsEnabled } 15 150
             Invoke-Element (Get-DialogPart $details 'computer_detail_dhcp_open')
             $null = Wait-Until { Find-ShownControl 'dhcp_query' } 5 150
@@ -7744,6 +7751,9 @@ function Test-DhcpAnswer {
             $null = Wait-Until { (Find-Control 'dhcp_selection').Current.Name -eq 'ORD-01 sélectionné' } 10 150
             $selected = (Find-Control 'dhcp_selection').Current.Name
             if ($selected -ne 'ORD-01 sélectionné') { $problems.Add("the selection says '$selected'") }
+            $null = Wait-Until { (Find-Control 'dhcp_options').Current.Name -like 'Passerelle : *' } 10 150
+            $options = (Find-Control 'dhcp_options').Current.Name
+            if ($options -ne 'Passerelle : 10.0.1.1 · DNS : 10.0.0.10, 10.0.0.11') { $problems.Add("the gateway and DNS say '$options'") }
         }
         finally { Close-UserDetail $details }
         (Find-Control 'dhcp_query').SetFocus()

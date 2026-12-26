@@ -104,42 +104,75 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
         }
         [pscustomobject]@{ Name = $Identity; Type = ''; Scope = ''; Membership = $Membership; Domain = $Server; Description = (Tr 'non lu : {0}') -f (ConvertTo-FrenchError $why); DistinguishedName = $Identity }
     }
-    # Up to 50 per search. Those a search doesn't return are read one by one, so the reason they can't be is said.
+    # What the searches returned, by DN and by SID, the keys they were asked for, and the domain that isn't searched again.
+    $found = @{}
+    $sought = @{}
+    $refusing = ''
+    $searchIn = {
+        # Whether $Server could be searched.
+        param([string]$Server, [string[]]$Clauses)
+        if (Get-DomainDown $Server) { return $false }
+        try {
+            foreach ($group in @(Get-ADGroup -Server $Server -LDAPFilter "(|$(-join $Clauses))" -Properties Description -ErrorAction Stop)) {
+                $found[[string]$group.DistinguishedName] = $group
+                $found[[string]$group.SID] = $group
+            }
+            $true
+        }
+        catch {
+            Set-DomainDown $Server $_
+            Write-Verbose "Groups read one by one ($Server): $_"
+            $false
+        }
+    }
+    $clause = { param([string]$Attribute, [string]$Key) "($Attribute=$(Get-LdapText $Key))" }
+    # $Wanted: a Key (DN or SID), Server and Membership each. Up to 50 per search. Those a search doesn't return are read
+    # one by one, so the reason they can't be is said; the primary group left alone is at once, one query either way.
     $readMany = {
-        param([string[]]$Keys, [string]$Attribute, [string]$Membership, [scriptblock]$ServerOf)
+        param([object[]]$Wanted, [string]$Attribute)
         $byServer = [ordered]@{}
-        foreach ($key in $Keys) {
-            $server = & $ServerOf $key
-            if (-not $byServer.Contains($server)) { $byServer[$server] = [System.Collections.Generic.List[string]]::new() }
-            $byServer[$server].Add($key)
+        foreach ($entry in $Wanted) {
+            if (-not $byServer.Contains($entry.Server)) { $byServer[$entry.Server] = [System.Collections.Generic.List[object]]::new() }
+            $byServer[$entry.Server].Add($entry)
         }
         foreach ($server in $byServer.Keys) {
-            $serverKeys = @($byServer[$server])
-            for ($start = 0; $start -lt $serverKeys.Count; $start += 50) {
-                $chunk = @($serverKeys[$start..([Math]::Min($start + 49, $serverKeys.Count - 1))])
-                $found = @{}
-                if (-not (Get-DomainDown $server)) {
-                    try {
-                        $filter = "(|$(-join ($chunk | ForEach-Object { "($Attribute=$(Get-LdapText $_))" })))"
-                        foreach ($group in @(Get-ADGroup -Server $server -LDAPFilter $filter -Properties Description -ErrorAction Stop)) {
-                            $found[$(if ($Attribute -eq 'objectSid') { [string]$group.SID } else { [string]$group.DistinguishedName })] = $true
-                            & $row $group $Membership
-                        }
-                    }
-                    catch {
-                        Set-DomainDown $server $_
-                        Write-Verbose "Groups read one by one ($server): $_"
-                    }
-                }
-                foreach ($key in $chunk) { if (-not $found.ContainsKey($key)) { & $read $key $server $Membership } }
+            $toSearch = @($byServer[$server] | Where-Object { $server -ne $refusing -and -not $sought.ContainsKey($_.Key) })
+            for ($start = 0; $start -lt $toSearch.Count; $start += 50) {
+                $chunk = @($toSearch[$start..([Math]::Min($start + 49, $toSearch.Count - 1))])
+                if ($chunk.Count -gt 1 -or $chunk[0].Membership -ne 'Principale') { $null = & $searchIn $server @($chunk | ForEach-Object { & $clause $Attribute $_.Key }) }
+            }
+            foreach ($entry in $byServer[$server]) {
+                if ($found.ContainsKey($entry.Key)) { & $row $found[$entry.Key] $entry.Membership } else { & $read $entry.Key $server $entry.Membership }
             }
         }
     }
-    $groups = @(
-        & $readMany @($object.MemberOf | Where-Object { $_ } | ForEach-Object { [string]$_ }) 'distinguishedName' 'Directe' { param($dn) Get-DomainOfDN $dn }
-        $primary = $object.PSObject.Properties['PrimaryGroup']
-        if ($primary -and $primary.Value) { & $read $primary.Value (Get-DomainOfDN $primary.Value) 'Principale' }
+    $primary = $object.PSObject.Properties['PrimaryGroup']
+    $named = @(
+        foreach ($dn in $object.MemberOf) { if ($dn) { @{ Key = [string]$dn; Server = Get-DomainOfDN $dn; Membership = 'Directe' } } }
+        if ($primary -and $primary.Value) { @{ Key = [string]$primary.Value; Server = Get-DomainOfDN $primary.Value; Membership = 'Principale' } }
     )
+    # tokenGroups: every security group, nested ones included.
+    $tokens = $object.PSObject.Properties['tokenGroups']
+    $sids = if ($Inherited) { $Inherited.Sids } elseif ($tokens) { @($tokens.Value | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() }
+    # A SID that starts as the object's own, or a built-in group's, is of its domain: known without asking.
+    $objectSid = $object.PSObject.Properties['SID']
+    $ownPrefix = if ($objectSid -and $objectSid.Value) { [string]$objectSid.Value -replace '-[^-]*$' }
+    $isOwn = { param([string]$Sid) $ownPrefix -and ($Sid -replace '-[^-]*$') -in $ownPrefix, 'S-1-5-32' }
+    # The direct, primary and inherited groups of its domain in one search, when they fit: a direct group is then named
+    # twice, by its DN and by its SID, not known yet to be the same one. Not when that saves nothing: no direct or primary
+    # group, or the primary one and its own SID.
+    $ownNamed = @($named | Where-Object { $_.Server -eq $Domain })
+    $ownDirect = @($ownNamed | Where-Object { $_.Membership -eq 'Directe' }).Count
+    $ownSids = @($sids | Where-Object { & $isOwn $_ })
+    if ($ownNamed.Count -and $ownSids.Count -and $ownDirect + $ownSids.Count -gt 1 -and $ownNamed.Count + $ownSids.Count -le 50) {
+        $done = & $searchIn $Domain (@($ownNamed | ForEach-Object { & $clause 'distinguishedName' $_.Key }) + @($ownSids | ForEach-Object { & $clause 'objectSid' $_ }))
+        foreach ($entry in $ownNamed) { $sought[$entry.Key] = $true }
+        # Failed, it stands for the search of the direct groups, and the inherited ones still have theirs; without a direct
+        # one, it stands for theirs.
+        if ($done) { foreach ($key in $ownSids) { $sought[$key] = $true } }
+        elseif (-not $ownDirect) { $refusing = $Domain }
+    }
+    $groups = @(& $readMany $named 'distinguishedName')
     # A DC knows only its own domain's member lists, so MemberOf leaves out a domain local group of another domain, and
     # a universal one when the DC isn't a global catalog: each other domain is searched. One that can't be is said in a
     # row, once.
@@ -168,12 +201,12 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
         }
         & $notSearched $other $why 'Directe'
     })
-    # tokenGroups: every security group, nested ones included. Those not already listed come through other groups.
-    $tokens = $object.PSObject.Properties['tokenGroups']
-    $sids = if ($Inherited) { $Inherited.Sids } elseif ($tokens) { @($tokens.Value | Where-Object { $_ } | ForEach-Object { [string]$_ }) } else { @() }
+    # Of tokenGroups, those not already listed come through other groups.
     $unseen = @($sids | Where-Object { -not $seen.ContainsKey($_) })
     # Not $inherited: that's $Inherited, names ignoring case.
-    $throughOthers = @(& $readMany $unseen 'objectSid' 'Héritée' { param($sid) Get-DomainOfSid $sid $Domain })
+    $throughOthers = @(& $readMany @(foreach ($key in $unseen) {
+        @{ Key = $key; Server = $(if (& $isOwn $key) { $Domain } else { Get-DomainOfSid $key $Domain }); Membership = 'Héritée' }
+    }) 'objectSid')
     if ($Inherited -and $Inherited.Problem) {
         $throughOthers += [pscustomobject]@{ Name = (Tr 'Groupes hérités'); Type = ''; Scope = ''; Membership = 'Héritée'; Domain = $Domain; Description = (Tr 'non lus : {0}') -f (ConvertTo-FrenchError $Inherited.Problem); DistinguishedName = '' }
     }

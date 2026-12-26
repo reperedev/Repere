@@ -28,9 +28,9 @@
         'src/QuickAccess.ps1'                              = @{ Unit = 'QuickAccess'; UI = 'Actions' }
         'src/OuTree.ps1'                                   = @{ Unit = 'OuTree', 'MoveTarget'; UI = 'Actions', 'Settings', 'MoveRootsLong', 'SpecsDelay', 'Advanced', 'Unreachable' }
         'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'ComputerDhcp', 'DhcpReadOnly', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail', 'DhcpPage' }
-        'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
-        'src/LapsDialog.ps1'                               = @{ Unit = 'Laps'; UI = 'Actions', 'Parallel', 'CopyButton' }
-        'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard'; UI = 'Actions', 'ComputerDetail' }
+        'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering', 'ComputerDetails'; UI = 'BitLocker', 'CopyButton' }
+        'src/LapsDialog.ps1'                               = @{ Unit = 'Laps', 'ComputerDetails', 'SecuritySecrets'; UI = 'Actions', 'Parallel', 'CopyButton', 'ComputerDetail' }
+        'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard', 'ComputerDetails'; UI = 'Actions', 'ComputerDetail' }
         'src/SelectionGroups.ps1'                          = @{ Unit = 'SelectionGroups'; UI = 'Actions', 'UserPage' }
         'src/RestartDialog.ps1'                            = @{ Unit = 'Restart'; UI = 'Restart', 'SettingsSave' }
         'src/RemoteAccess.ps1'                             = @{ Unit = 'RemoteAccess', 'SecurityRemote'; UI = 'Remote', 'WinRMError', 'Specs' }
@@ -51,7 +51,7 @@
 
         # Utilisateurs and Groupes.
         'src/UserPage.ps1'                                 = @{ Unit = 'ScreenReader', 'UserPage', 'UserPassword', 'ConfirmMany', 'Timeouts', 'UserDetails', 'SecuritySecrets', 'ADFidelity', 'UserRemoval'; UI = 'UserPage', 'UserRemoval', 'UnusedBox' }
-        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'ComputerDetail' }
+        'src/UserDetails.ps1'                              = @{ Unit = 'UserDetails', 'UserPassword', 'Timeouts', 'Groups', 'ComputerWrite', 'SecurityRendering', 'SecurityFilters', 'UserRemoval'; UI = 'UserDetail', 'UserRemoval', 'UserPage', 'GroupPage', 'ComputerDetail' }
         'src/UserRemoval.ps1'                              = @{ Unit = 'UserRemoval', 'Timeouts', 'ADFidelity'; UI = 'UserRemoval', 'UserPage', 'UserDetail' }
         'src/GroupCompare.ps1'                             = @{ Unit = 'GroupCompare', 'SecurityRendering'; UI = 'UserPage' }
         'src/GroupPage.ps1'                                = @{ Unit = 'ScreenReader', 'Groups'; UI = 'GroupPage' }
