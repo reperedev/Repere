@@ -148,7 +148,7 @@ Describe 'The tasks'' dates, whatever the technician''s culture' {
         $until = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
         try {
             # Turned on already: the time comes from the task's trigger, as the computer gives it.
-            $again = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 4
+            $again = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 1
             [math]::Abs(($again - $until).TotalSeconds) | Should -BeLessThan 1
         }
         finally { Restore-TemporaryWinRM 'ord-04.demo.local' }
@@ -246,10 +246,37 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     It 'Turned on already by Repère: only lets these addresses in, and keeps the task that puts it back' {
         $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
         Clear-FakeADLog
-        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 4
+        $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.6') 1
         Get-TaskCall | Should -Be 'Register-ScheduledTask Repere-WinRM-on', 'Start-ScheduledTask Repere-WinRM-on', 'Remove-CimInstance Repere-WinRM-on'
         @(Read-FakeADLog | Where-Object Command -eq 'Register-ScheduledTask')[0].Arguments | Should -BeLike '/c netsh.exe advfirewall firewall add rule * remoteip=10.0.0.6'
         Restore-TemporaryWinRM 'ord-04.demo.local'
+    }
+
+    It 'Turned on again: moves the time of the task that puts it back later, never earlier, and nothing else of it' {
+        $first = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 2
+        $session = New-RemoteCimSession 'ord-04.demo.local' -DcomOnly
+        try {
+            $before = (Get-ScheduledTask -CimSession $session -TaskName $script:Rule).PSObject.Copy()
+            Clear-FakeADLog
+            $later = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
+            ($later - $first).TotalHours | Should -BeGreaterThan 1.9
+            # Before the task that turns WinRM on, so the old time can't strike meanwhile.
+            (Get-TaskCall)[0] | Should -Be "Set-ScheduledTask $script:Rule"
+            $task = Get-ScheduledTask -CimSession $session -TaskName $script:Rule
+            $task.Triggers.Kind | Should -Be @('Once', 'Boot')
+            [math]::Abs((([datetimeoffset]$task.Triggers[0].StartBoundary).LocalDateTime - $later).TotalSeconds) | Should -BeLessThan 2
+            $task.Actions[0].Arguments | Should -BeExactly $before.Actions[0].Arguments
+            $task.Principal.UserId | Should -BeExactly 'S-1-5-18'
+
+            Clear-FakeADLog
+            [math]::Abs(((Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 1) - $later).TotalSeconds) | Should -BeLessThan 2
+            Get-TaskCall | Should -Not -Contain "Set-ScheduledTask $script:Rule"
+
+            # It can't be moved: WinRM is turned on all the same, until the time the task has.
+            Mock Set-ScheduledTask { throw 'Access is denied' }
+            [math]::Abs(((Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 8) - $later).TotalSeconds) | Should -BeLessThan 2
+        }
+        finally { Restore-TemporaryWinRM 'ord-04.demo.local' }
     }
 
     It 'Puts back what it changed when turning WinRM on fails' {
@@ -305,7 +332,7 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
         Clear-FakeADLog
         try {
             $at = ([datetimeoffset]$later.StartBoundary).LocalDateTime.ToString('HH:mm')
-            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers $at, ou à son prochain démarrage."
+            { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 1 } | Should -Throw "la tâche planifiée n'a pas fini après 60 secondes. WinRM a peut-être été activé : l'ordinateur le remettra comme avant vers $at, ou à son prochain démarrage."
             Get-TaskCall | Should -BeNullOrEmpty
         }
         finally { Start-ScheduledTask -CimSession $session -TaskName $script:Rule }
@@ -718,9 +745,9 @@ Describe 'Repère closing puts WinRM back where only its windows used it (Comput
 
     It 'Is wired in the main window''s Closing' {
         $main = Get-RepereScriptAst $script:RepereMainScript
-        $closing = $main.Find({
+        $closing = $main.FindAll({
             param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '$win' -and "$($node.Member)" -eq 'Add_Closing' }, $true)
-        $closing.Arguments[0].Extent.Text | Should -Match '\bExit-WinRMLease\b'
+        @($closing | Where-Object { $_.Arguments[0].Extent.Text -match '\bExit-WinRMLease\b' }) | Should -HaveCount 1
     }
 }
 

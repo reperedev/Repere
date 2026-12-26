@@ -198,8 +198,17 @@ $script:RemoteAccessScript = {
             $state = Get-WinRMState $session
             if ($existing) {
                 # Turned on by this technician already, or tried and failed: its task puts back what it found, and only
-                # what's missing is done now.
-                $until = @($existing.Triggers | ForEach-Object { $_.StartBoundary } | Where-Object { $_ } | ForEach-Object { ([datetimeoffset]$_).LocalDateTime })[0]
+                # what's missing is done now. Its time is only ever moved later, before the rest, so it can't strike
+                # meanwhile; what it runs, and as whom, isn't touched. Not moved: it keeps the time it had.
+                $until = $existing.Triggers | ForEach-Object { $_.StartBoundary } | Where-Object { $_ } | ForEach-Object { ([datetimeoffset]$_).LocalDateTime } | Select-Object -First 1
+                $extended = (Get-Date).AddHours($Hours)
+                if ($until -and $extended -gt $until) {
+                    try {
+                        $null = Set-ScheduledTask @restore -Trigger (New-ScheduledTaskTrigger -Once -At $extended), (New-ScheduledTaskTrigger -AtStartup) -ErrorAction Stop
+                        $until = $extended
+                    }
+                    catch { Write-Verbose "Restore task's time not moved: $_" }
+                }
             }
             else {
                 # Turned on by other technicians: what to put back once the last of them is done is what their tasks

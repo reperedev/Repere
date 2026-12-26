@@ -1184,7 +1184,10 @@ Describe 'Why a server can''t be read' {
         $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
         Get-DhcpModuleProblem | Should -BeExactly ''
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        Get-DhcpModuleProblem | Should -BeExactly '' -Because 'the fake AD isn''t in use'
+        $script:useFakeAD = $true
         Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
+        $script:useFakeAD = $false
         $env:REPERE_FAKEAD_DHCP_NOMODULE = $null
         $script:fakeADModule = Join-Path $TestDrive 'FakeAD\FakeAD.psm1'
         Get-DhcpModuleProblem | Should -BeExactly 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
@@ -1287,7 +1290,9 @@ Describe 'Why a server can''t be read' {
         $script:fakeADModule = Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'
         Get-DhcpModuleProblem | Should -BeExactly ''
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        $script:useFakeAD = $true
         Get-DhcpModuleProblem | Should -Not -BeNullOrEmpty
+        $script:useFakeAD = $false
         $script:Scans | Should -Be 0
     }
 }
@@ -1566,9 +1571,9 @@ Describe 'The fake DhcpServer module' {
         $null = Get-DhcpServerInDC
         $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -ScopeId 10.0.8.0 -AllLeases
         $null = Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -IPAddress 10.0.1.11
-        try { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } catch { Write-Verbose "refusé : $_" }
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-03.demo.local -ErrorAction Stop } catch { Write-Verbose "refused: $_" }
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
-        try { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop } catch { Write-Verbose "absent : $_" }
+        try { Get-DhcpServerv4Scope -ComputerName dhcp-01.demo.local -ErrorAction Stop } catch { Write-Verbose "absent: $_" }
         @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG) | Should -Be @(
             'Get-DhcpServerInDC'
             'Get-DhcpServerv4Lease -ComputerName dhcp-01.demo.local -AllLeases -ScopeId 10.0.8.0'
@@ -2165,13 +2170,18 @@ Describe 'Which servers are read: the choice kept in parametres.json' {
     It 'Is none when what''s there isn''t a list of names: <Text>' -ForEach @(
         @{ Text = 'a name alone'; Json = '{ "DhcpAdded": "dhcp-01.demo.local" }' }
         @{ Text = 'numbers'; Json = '{ "DhcpAdded": [1, 2] }' }
-        @{ Text = 'a name and a number'; Json = '{ "DhcpAdded": ["dhcp-01.demo.local", 2] }' }
         @{ Text = 'an object'; Json = '{ "DhcpAdded": { "a": 1 } }' }
         @{ Text = 'null'; Json = '{ "DhcpAdded": null }' }
     ) {
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
         Set-Content -LiteralPath $script:SettingsPath -Value $Json -Encoding utf8
         @(Get-DhcpServerChoice).Count | Should -Be 0
+    }
+
+    It 'Leaves out only what isn''t a name' {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:SettingsPath)
+        Set-Content -LiteralPath $script:SettingsPath -Value '{ "DhcpAdded": ["dhcp-01.demo.local", 2, null, { "a": 1 }, "dhcp-03.demo.local"] }' -Encoding utf8
+        @(Get-DhcpServerChoice) | Should -Be 'dhcp-01.demo.local', 'dhcp-03.demo.local'
     }
 
     It 'Keeps the file''s other settings, as the language and the OUs are' {

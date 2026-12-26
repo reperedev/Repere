@@ -10,9 +10,19 @@ function Get-DomainOfDN([string]$DistinguishedName) {
     (@($DistinguishedName -split '(?<!\\),' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) })) -join '.'
 }
 
-function Get-ComputerGroup($Computer) {
-    $object = Get-ADComputer -Server $Computer.Domain -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop
-    Get-ObjectGroup $object $Computer.Domain (Read-TokenGroup { Get-ADComputer -Server $Computer.Domain -Identity $Computer.DistinguishedName -Properties tokenGroups -ErrorAction Stop })
+function Get-ComputerGroup($Computer, [string]$Server) {
+    # $Server: the DC the computer's changes go to, so a group just added shows; any DC of its domain without, or when
+    # it doesn't answer.
+    if (-not $Server) { $Server = $Computer.Domain }
+    $object = try { Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop }
+              catch {
+                  if ($Server -eq $Computer.Domain -or -not (Test-ServerDown $_)) { throw }
+                  # Kept as down, so the next reads don't wait for it.
+                  $other = Set-PdcDown $Computer.Domain $Server $_.Exception.Message
+                  $Server = if ($other) { $other } else { Get-DomainFallback $Computer.Domain $Server }
+                  Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties MemberOf, PrimaryGroup -ErrorAction Stop
+              }
+    Get-ObjectGroup $object $Computer.Domain (Read-TokenGroup { Get-ADComputer -Server $Server -Identity $Computer.DistinguishedName -Properties tokenGroups -ErrorAction Stop })
 }
 
 function Read-TokenGroup([scriptblock]$Read) {
@@ -55,7 +65,7 @@ function Get-DomainOfSid([string]$Sid, [string]$Default) {
         catch {
             $script:DomainSidMap["domain:$domain"] = [datetime]::UtcNow.AddMinutes(3)
             Set-DomainDown $domain $_
-            Write-Verbose "SID de $domain non lu : $_"
+            Write-Verbose "SID of $domain not read: $_"
         }
     }
     $prefix = $Sid.Substring(0, [Math]::Max(0, $Sid.LastIndexOf('-')))
@@ -118,7 +128,7 @@ function Get-ObjectGroup($Object, [string]$Domain, $Inherited) {
                     }
                     catch {
                         Set-DomainDown $server $_
-                        Write-Verbose "Groupes lus un par un ($server) : $_"
+                        Write-Verbose "Groups read one by one ($server): $_"
                     }
                 }
                 foreach ($key in $chunk) { if (-not $found.ContainsKey($key)) { & $read $key $server $Membership } }
@@ -225,7 +235,7 @@ $script:GroupsDialogXaml = @'
       </Border>
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-      <Button x:Name="groups_copy" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
+      <Button x:Name="groups_copy" AutomationProperties.Name="Copier" MinWidth="90" ToolTip="Une ligne par groupe, colonnes séparées par des tabulations (à coller dans Excel)">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Fermer"/>
@@ -251,16 +261,19 @@ $script:GroupsDialogXaml = @'
 '@
 
 function Read-ComputerGroup($Computer) {
-    # On a search runspace, as one object: a read gives back the last one written.
-    @{ Groups = @(Get-ComputerGroup $Computer) }
+    # On a search runspace, as one object: a read gives back the last one written. Cache: for the window's $DomainCache
+    # (Merge-DomainCache).
+    @{ Groups = @(Get-ComputerGroup $Computer (Get-UserServer $Computer.Domain)); Cache = $script:DomainCache }
 }
 
 function Show-GroupsDialog($Computer, $Owner, $Icon) {
     # Read first, so an error is reported like the other actions instead of an empty window.
+    $sent = $script:DomainCache.Clone()
     Start-WindowRead -Kind 'Groups' -Target (Get-WindowReadTarget @($Computer)) -Owner $Owner -Command 'Read-ComputerGroup' -Arguments @(ConvertTo-ReadComputer $Computer) `
-        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown' `
-        -Variables (Get-DetailReadVariable) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon } -OnDone {
+        -Functions 'Get-ComputerGroup', 'Get-ObjectGroup', 'Read-TokenGroup', 'Get-DomainOfSid', 'Get-DomainOfDN', 'Get-LdapText', 'Get-DomainDown', 'Set-DomainDown', 'Test-ServerDown', 'Get-UserServer', 'Get-PdcFallback', 'Get-DomainFallback', 'Set-PdcDown' `
+        -Variables ((Get-DetailReadVariable) + @{ DomainCache = $sent.Clone() }) -Context @{ Computer = $Computer; Owner = $Owner; Icon = $Icon; Sent = $sent } -OnDone {
         param($context, $read, $problem)
+        if ($read) { Merge-DomainCache $context.Sent $read.Cache }
         if ($problem -or -not $read) {
             $reason = if ($problem) { $problem } else { Tr 'AD n''a rien renvoyé' }
             Show-ActionReport @((Tr '✖ {0} : groupes non lus ({1})') -f $context.Computer.ComputerName, $reason) -Title (Tr 'Groupes')

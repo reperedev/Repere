@@ -18,7 +18,7 @@ $script:BitLockerDialogXaml = @'
           <TextBlock x:Name="bitlocker_summary" Style="{StaticResource Txt.Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
       </DockPanel>
-      <Button x:Name="bitlocker_copy" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0"
+      <Button x:Name="bitlocker_copy" AutomationProperties.Name="Copier" Grid.Column="1" VerticalAlignment="Center" Margin="16,0,0,0"
               ToolTip="Les clés cochées, ou toutes, colonnes séparées par des tabulations (à coller dans Excel)">
         <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
       </Button>
@@ -31,7 +31,7 @@ $script:BitLockerDialogXaml = @'
       <Button x:Name="bitlocker_select_old" Content="Sélectionner les anciennes" ToolTip="Coche toutes les clés sauf la plus récente de chaque disque"/>
       <TextBlock x:Name="bitlocker_selection" Grid.Column="1" Style="{StaticResource Txt.Muted}" FontSize="12" Margin="14,0,14,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       <StackPanel Grid.Column="2" Orientation="Horizontal">
-        <Button x:Name="bitlocker_delete" Style="{StaticResource Btn.Danger}" IsEnabled="False" ToolTip="Supprimer de l'AD les clés cochées (Suppr)">
+        <Button x:Name="bitlocker_delete" AutomationProperties.Name="{Binding Text, ElementName=bitlocker_delete_label}" Style="{StaticResource Btn.Danger}" IsEnabled="False" ToolTip="Supprimer de l'AD les clés cochées (Suppr)">
           <StackPanel Orientation="Horizontal">{{icon:trash}}<TextBlock x:Name="bitlocker_delete_label" Text="Supprimer…" Margin="8,0,0,0"/></StackPanel>
         </Button>
         <Button x:Name="dialog_cancel" Style="{StaticResource Btn.Primary}" MinWidth="90" Margin="8,0,0,0" IsDefault="True" IsCancel="True" Content="Fermer"/>
@@ -367,6 +367,7 @@ function Start-BitLockerRemoval($State, $Keys) {
     $Keys = @($Keys)
     $State.Removing = $true
     Update-BitLockerFooter $State
+    $problem = Tr 'suppression déjà en cours'
     try {
         $started = Start-ADWrite -Keys @($Keys | ForEach-Object { "BitLocker|$($_.Domain)|$($_.DistinguishedName)" }) -Command 'Remove-BitLockerKeyList' `
             -Arguments @(, @($Keys | ForEach-Object { [pscustomobject]@{ Domain = [string]$_.Domain; DistinguishedName = [string]$_.DistinguishedName } })) `
@@ -375,10 +376,11 @@ function Start-BitLockerRemoval($State, $Keys) {
             Complete-BitLockerRemoval $write.State $write.Keys $outcome
         }
     }
-    catch { $started = $false; Write-Host ((Tr 'Clés BitLocker non supprimées : {0}') -f $_) }
+    catch { $started = $false; $problem = $_.Exception.Message }
     if (-not $started) {
         $State.Removing = $false
         Update-BitLockerFooter $State
+        Show-Dialog -Title (Tr 'Supprimer des clés BitLocker') -Icon 'xcircle' -Tone 'danger' -Message ((Tr 'Clés BitLocker non supprimées : {0}') -f $problem) -Owner $State.Window
     }
 }
 

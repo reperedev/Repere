@@ -336,11 +336,11 @@ function Clear-SccmStopping {
         if (-not $queue.TryDequeue([ref]$entry)) { break }
         $stale = $entry['Since'] -and [datetime]::UtcNow -ge ([datetime]$entry['Since']).AddMinutes($script:SccmStopMinutes)
         if ($entry.Handle -and -not $entry.Handle.IsCompleted) {
-            if ($stale) { Write-Verbose 'Lecture SCCM toujours en cours : laissée à la fin de Repère' } else { $queue.Enqueue($entry) }
+            if ($stale) { Write-Verbose 'SCCM read still running: left until Repère closes' } else { $queue.Enqueue($entry) }
             continue
         }
         if ($entry.Shell) {
-            try { $entry.Shell.Dispose() } catch { Write-Verbose "Lecture SCCM non libérée : $_" }
+            try { $entry.Shell.Dispose() } catch { Write-Verbose "SCCM read not disposed of: $_" }
             $entry.Shell = $entry.Handle = $null
         }
         try {
@@ -349,7 +349,7 @@ function Clear-SccmStopping {
             if ($state -notin 'Opened', 'Closing') { $entry.Runspace.Dispose() }
             elseif (-not $stale) { $queue.Enqueue($entry) }
         }
-        catch { Write-Verbose "Runspace SCCM non libéré : $_" }
+        catch { Write-Verbose "SCCM runspace not disposed of: $_" }
     }
     if ($queue.Count) { return }
     $script:SccmStopTicks--

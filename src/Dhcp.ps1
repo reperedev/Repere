@@ -107,7 +107,7 @@ function Test-DhcpModuleFile([string]$ModulePath = $env:PSModulePath) {
         $module = [System.IO.Path]::Combine($folder, 'DhcpServer')
         if ([System.IO.File]::Exists([System.IO.Path]::Combine($module, 'DhcpServer.psd1'))) { return $true }
         if (-not [System.IO.Directory]::Exists($module)) { continue }
-        $versions = try { [System.IO.Directory]::GetDirectories($module) } catch { Write-Verbose "Dossier de module illisible : $_" }
+        $versions = try { [System.IO.Directory]::GetDirectories($module) } catch { Write-Verbose "Module folder unreadable: $_" }
         foreach ($version in $versions) {
             if (([System.IO.Path]::GetFileName($version) -as [version]) -and [System.IO.File]::Exists([System.IO.Path]::Combine($version, 'DhcpServer.psd1'))) { return $true }
         }
@@ -122,7 +122,7 @@ function Get-DhcpModuleProblem {
     $text = Tr 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
     $fake = Get-DhcpFakeModule
     if ($fake) {
-        if ($env:REPERE_FAKEAD_DHCP_NOMODULE -or -not (Test-Path -LiteralPath $fake)) { return $text }
+        if ((Get-TestHook FAKEAD_DHCP_NOMODULE) -or -not (Test-Path -LiteralPath $fake)) { return $text }
         return ''
     }
     if (-not $script:DhcpModuleFound -and ($Now - $script:DhcpModuleCheckedAt).TotalSeconds -ge $script:DhcpModuleRecheckSeconds) {
@@ -145,7 +145,7 @@ function Get-DhcpReadPool {
     # is disposed of for a new one.
     $pool = $script:DhcpReadPool
     if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
-    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de DHCP : $_" } }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "DHCP runspaces: $_" } }
     $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     $script:DhcpReadPool = [runspacefactory]::CreateRunspacePool(1, $script:DhcpReadRunspaces, $state, $Host)
     $null = $script:DhcpReadPool.BeginOpen($null, $null)
@@ -162,7 +162,7 @@ function Stop-DhcpBackgroundRead([switch]$Tab) {
         if (-not @($pools | Where-Object { $_ -and [object]::ReferenceEquals($_, $read.Pool) }).Count) { continue }
         if (-not $read.Handle) { $read.Stopped = $true; continue }
         if ($read.Handle.IsCompleted) { continue }
-        try { Stop-Shell $read.Shell } catch { Write-Verbose "Lecture DHCP non arrêtée : $_" }
+        try { Stop-Shell $read.Shell } catch { Write-Verbose "DHCP read not stopped: $_" }
     }
 }
 
@@ -1345,15 +1345,16 @@ function Get-DhcpServerListCache {
 function Get-DhcpServerChoice {
     # As parametres.json keeps them (DhcpAdded: DNS names, lower case). A server AD authorizes later isn't read until
     # it's added: a site with many servers isn't asked all at once. Empty when the file has none, can't be read or has
-    # something else than a list of names.
+    # something else than a list; what isn't a name in the list is left out.
     $saved = Read-JsonSetting $script:SettingsPath DhcpAdded
     if (-not $saved) { return @() }
     $value = $saved.DhcpAdded
-    if ($value -isnot [array] -or @($value | Where-Object { $_ -isnot [string] }).Count) { return @() }
+    if ($value -isnot [array]) { return @() }
     # A set, not Select-Object -Unique, which grows with the square of the names (13 s for 20,000, on the window's
     # thread).
     $seen = [System.Collections.Generic.HashSet[string]]::new()
     $names = foreach ($each in $value) {
+        if ($each -isnot [string]) { continue }
         $name = $each.Trim().TrimEnd('.').ToLowerInvariant()
         if ($name -and $seen.Add($name)) { $name }
     }

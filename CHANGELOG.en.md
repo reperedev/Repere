@@ -32,15 +32,34 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Cancelling a read can no longer close Repère**: very rarely, a read stopped just as it was ending closed it without a message.
 - **A new search keeps the sort you chose in Users and Groups**: the click on a column header was forgotten as soon as the list changed.
 - **Copy rows is about five times faster** on a large selection.
+- **Enable asks for confirmation for several accounts**: above 25, Enable, Disable and removing members from a group ask you to type how many.
+- **Closing Repère during a change in AD asks first**: it could stop partway, with no report.
+- **The same change can't be started twice at once**: if the domain controller stops answering, only the uncertain lines are left to check.
+- **The report of a change shows every line, with Copy**: it stopped at 15, and a login with a space hid the reason. A long list of failures scrolls.
+- **Copy says "Couldn't copy" when another program is using the clipboard**: Repère said "Copied" with nothing copied.
+- **A setting that couldn't be saved is reported**: some were announced as saved.
+- **Add members and the other group changes no longer freeze the window**: and the confirmation for a privileged group is asked even when Repère couldn't check it.
+- **A deletion that fails partway says what is already gone**: the number of child objects, BitLocker keys included. The user's record is then kept.
+- **Screen readers name the rows, the cells and the buttons**: the tabs change the page there too.
+- **A value that starts with a line break is protected in copies and exports**: like those Excel would take for a formula.
 
 ### Computers
 - **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").
 - **Specifications shows faster**: Repère only asks Windows for the values it shows, reads the slow parts at the same time as the others, and keeps its check's connection instead of connecting again.
   - The programs' filter waits for a pause in the typing.
 - **Specifications' list of programs is bigger**: it follows the window's height, instead of always showing nine. At the list's end, the mouse wheel scrolls the page.
+- **A change with no answer in time is no longer announced as done**: Properties said "Disabled." when the domain controller hadn't answered.
+- **Delete from AD… says whether the AD Recycle Bin is on**: as for a user.
+- **IP address no longer takes a slow DNS for a domain controller that doesn't answer**: the search stops after 60 seconds and says when the list is incomplete.
+- **Next name… answers faster when thousands of names are taken**: the names read are no longer gone through at each change of the format.
+- **Export is about twice as fast** with thousands of computers.
+- **Groups… shows a group just added right away**: it's read where the change is made.
+- **Turning WinRM on again pushes back the time it's put back as it was**: a terminal opened near the end could lose it.
 
 ### Users
 - **The records of the users deleted from AD are no longer kept without limit**: they hold personal data, and Repère deletes those over a year old each time it deletes users.
+- **Deleting a member of DnsAdmins flags it as privileged**: like the other administration groups.
+- **A password that was reset no longer keeps the old expiry date**: neither when sorting nor in Export.
 
 ### Documentation
 - **The guide is rewritten around what you want to do**: a page per subject, numbered pictures, a list of tips, and troubleshooting by exact message. The administration page and a reference page keep the details.

@@ -1958,7 +1958,9 @@ Describe 'The page built offscreen' {
 
     It 'Says why DHCP cannot be read, instead of the page, and reads nothing' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
+        $script:useFakeAD = $true
         Enter-DhcpPage
+        $script:useFakeAD = $false
         $script:Root.FindName('dhcp_message').Visibility | Should -Be 'Visible'
         $script:Root.FindName('dhcp_main').Visibility | Should -Be 'Collapsed'
         $script:Root.FindName('dhcp_message_text').Text | Should -Be 'Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.'
@@ -3013,24 +3015,28 @@ Describe 'The page end to end, on the fake servers' {
     }
 
     It 'Copies the address, the MAC and the name of the rows selected, one a line, and says so' {
+        # Not the real clipboard: another program may hold it, or copy in between (3 runs in 60 failed for it).
+        Mock Set-ClipboardText { $script:Copied = $Text; $true }
         Enter-DhcpPage
         Wait-DhcpPage
         $grid = $script:Root.FindName('dhcp_grid')
         $rows = @($script:DhcpPage.Leases.Rows | Select-Object -First 2)
         $grid.SelectedItem = $rows[0]
         Copy-DhcpText 'IPAddress'
-        (Get-Clipboard) | Should -Be $rows[0].IPAddress
+        $script:Copied | Should -Be $rows[0].IPAddress
         $script:Notices[-1] | Should -Be "✔ $($rows[0].IPAddress)"
         $grid.SelectedItems.Add($rows[1])
         Copy-DhcpText 'MAC'
-        @(Get-Clipboard) | Should -Be $rows[0].MAC, $rows[1].MAC
+        @($script:Copied -split [Environment]::NewLine) | Should -Be $rows[0].MAC, $rows[1].MAC
         $script:Notices[-1] | Should -Be '✔ 2 adresses MAC copiées'
         $script:Root.FindName('dhcp_selection').Text | Should -Be '2 lignes sélectionnées'
         Copy-PageRow $script:DhcpPage.Leases
-        @(Get-Clipboard).Count | Should -Be 2
+        @($script:Copied -split [Environment]::NewLine).Count | Should -Be 2
     }
 
     It 'Copies a name Excel would take for a formula behind an apostrophe, as Exporter writes it' {
+        # Not the real clipboard: another program may hold it, or copy in between (3 runs in 60 failed for it).
+        Mock Set-ClipboardText { $script:Copied = $Text; $true }
         Enter-DhcpPage
         Wait-DhcpPage
         $grid = $script:Root.FindName('dhcp_grid')
@@ -3038,23 +3044,23 @@ Describe 'The page end to end, on the fake servers' {
         $row.Name = '=HYPERLINK("http://exemple.test","ORD-01")'
         $grid.SelectedItem = $row
         Copy-DhcpText 'Name'
-        (Get-Clipboard) | Should -BeExactly '''=HYPERLINK("http://exemple.test","ORD-01")'
+        $script:Copied | Should -BeExactly '''=HYPERLINK("http://exemple.test","ORD-01")'
         Copy-DhcpText 'IPAddress'
-        (Get-Clipboard) | Should -BeExactly $row.IPAddress
+        $script:Copied | Should -BeExactly $row.IPAddress
         # A value with a line break is one line: its second line would be a cell of its own, and a formula.
         $row.MAC = "AB`r`n=cmd|' /C calc'!A0"
         Copy-DhcpText 'MAC'
-        @(Get-Clipboard) | Should -BeExactly "AB =cmd|' /C calc'!A0"
+        @($script:Copied -split [Environment]::NewLine) | Should -BeExactly "AB =cmd|' /C calc'!A0"
         $row.MAC = "`r`n=1+1"
         Copy-DhcpText 'MAC'
-        @(Get-Clipboard) | Should -BeExactly ' =1+1' -Because 'a leading space: Excel takes it as text'
+        @($script:Copied -split [Environment]::NewLine) | Should -BeExactly ' =1+1' -Because 'a leading space: Excel takes it as text'
     }
 
     It 'Copies many rows as it would each of them, in their order, without the ones that have none' {
         $names = 'ORD-01', '', $null, '=1+1', "a`r`n=2+2", "`tb`t`tc  `n d", '-3', '@x', "`r`n+4", '  e  ', "'f", 'ORD-01', 'é à', '+', "g`n"
         $rows = @(foreach ($i in 1..40) { foreach ($name in $names) { [pscustomobject]@{ IPAddress = "10.0.1.$i"; Name = $name; MAC = '' } } })
         Mock Get-DhcpPageSelection { , $script:CopyRows }
-        Mock Set-Clipboard { $script:Copied = $Value }
+        Mock Set-ClipboardText { $script:Copied = $Text; $true }
         $script:CopyRows = $rows
         Copy-DhcpText 'Name'
         $expected = foreach ($row in $rows) { if ("$($row.Name)") { (Protect-SpreadsheetText @("$($row.Name)" -replace '\s*[\r\n\t]+\s*', ' '))[0] } }
@@ -3066,7 +3072,19 @@ Describe 'The page end to end, on the fake servers' {
         $script:Copied | Should -BeExactly "'=1+1"
         $script:Notices[-1] | Should -BeLike '*✔ =1+1*'
         Copy-DhcpText 'MAC'
-        Should -Invoke Set-Clipboard -Times 2 -Exactly
+        Should -Invoke Set-ClipboardText -Times 2 -Exactly
+    }
+
+    It 'Says « Copie impossible » when another program holds the clipboard: an address, a row' {
+        function Show-ActionNotice([string]$Title, [string]$Text) { $script:Notices.Add("$Title : $Text") }
+        Enter-DhcpPage
+        Wait-DhcpPage
+        $script:Root.FindName('dhcp_grid').SelectedItem = @($script:DhcpPage.Leases.Rows)[0]
+        $script:Notices.Clear()
+        Mock Set-ClipboardText { $false }
+        Copy-DhcpText 'IPAddress'
+        Copy-PageRow $script:DhcpPage.Leases
+        $script:Notices | Should -BeExactly (@('Copie impossible : ✖ le presse-papiers est occupé par un autre programme') * 2)
     }
 
     It 'Says how many rows are selected as their count is said, thousands apart, in French and in English' {
@@ -5074,7 +5092,11 @@ Describe 'The page end to end, on the fake servers' {
 
         It 'Asks the failover partner when the scope''s server doesn''t answer for them' {
             $scope = Get-DhcpSelectedScope
-            (Get-DhcpScopeRead $scope).PSObject.Properties.Remove('From')
+            # Its rows from its own server: when the partner's list came in first, they were read from the partner, and so
+            # would the exclusions be.
+            $read = Get-DhcpScopeRead $scope
+            $read.PSObject.Properties.Remove('From')
+            $read.Server = $scope.Server
             $env:REPERE_FAKEAD_DHCP_UNREACHABLE = $scope.Server
             Start-TestLog
             Show-TestAddress
@@ -5458,14 +5480,14 @@ Describe 'The page end to end, on the fake servers' {
 
         It 'Offers no action in the tiles: no copy, no computer, no Ctrl+C' {
             Show-TestGrandSite 1500
-            Mock Set-Clipboard {}
+            Mock Set-ClipboardText { $true }
             $script:Root.FindName('dhcp_map_blocks').SelectedIndex = 3
             foreach ($name in 'dhcp_open', 'dhcp_copy', 'dhcp_map_menu_open', 'dhcp_map_menu_copy_ip') { $script:Root.FindName($name).IsEnabled | Should -BeFalse -Because $name }
             Mock Get-DhcpKeyModifier { [System.Windows.Input.ModifierKeys]::Control }
             Send-TestKey 'C' | Should -BeFalse
             Copy-DhcpText 'IPAddress'
             Open-DhcpComputer
-            Should -Invoke Set-Clipboard -Times 0 -Exactly
+            Should -Invoke Set-ClipboardText -Times 0 -Exactly
             $script:Opened.Count | Should -Be 0
         }
 
@@ -5886,23 +5908,23 @@ Describe 'The page end to end, on the fake servers' {
 
         It 'Copies the address of a free square with Ctrl+C and from its menu, and offers nothing else there' {
             Show-TestAddress
-            Mock Set-Clipboard {}
+            Mock Set-ClipboardText { $true }
             Mock Get-DhcpKeyModifier { [System.Windows.Input.ModifierKeys]::Control }
             Select-TestSquare '10.0.1.150'
             $e = [pscustomobject]@{ Key = [System.Windows.Input.Key]::C; Handled = $false }
             Invoke-DhcpMapKey $e
             $e.Handled | Should -BeTrue
-            Should -Invoke Set-Clipboard -Times 1 -Exactly -ParameterFilter { $Value -eq '10.0.1.150' }
+            Should -Invoke Set-ClipboardText -Times 1 -Exactly -ParameterFilter { $Text -eq '10.0.1.150' }
             $script:Notices | Should -Contain '✔ 10.0.1.150'
             $script:Root.FindName('dhcp_map_menu_copy_ip').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent))
-            Should -Invoke Set-Clipboard -Times 2 -Exactly
+            Should -Invoke Set-ClipboardText -Times 2 -Exactly
             foreach ($name in 'dhcp_map_menu_open', 'dhcp_map_menu_copy_mac', 'dhcp_map_menu_copy_name', 'dhcp_open') {
                 $script:Root.FindName($name).IsEnabled | Should -BeFalse -Because $name
             }
             foreach ($name in 'dhcp_map_menu_copy_ip', 'dhcp_copy') { $script:Root.FindName($name).IsEnabled | Should -BeTrue -Because $name }
             Open-DhcpComputer
             Copy-DhcpText 'MAC'
-            Should -Invoke Set-Clipboard -Times 2 -Exactly -Because 'a free address has no MAC'
+            Should -Invoke Set-ClipboardText -Times 2 -Exactly -Because 'a free address has no MAC'
             $script:Opened.Count | Should -Be 0
         }
 
@@ -7046,6 +7068,16 @@ Describe 'Actualiser and the queue, as the page keeps them' {
         $page.Queue.Servers['dhcp-big.demo.local'].Running | Should -BeNullOrEmpty
         $page.Queue.Wanted.Count | Should -Be 0
         $page.InQueue | Should -BeFalse
+    }
+
+    It 'Says an error thrown while a read that can''t start is handled, and frees its server' {
+        $null = Add-DhcpQueueItem $script:DhcpPage.Queue @{ Key = 'scope|a'; Kind = 'Scope'; Target = 'dhcp-01.demo.local'; Why = 'Plan' }
+        Mock Start-DhcpItemRead { throw 'pas de runspace' }
+        Mock Complete-DhcpRead { throw 'réponse perdue' }
+        Mock Write-Host { }
+        Invoke-DhcpQueue
+        $script:Notices | Should -Contain '✖ Le résultat n''a pas pu être affiché : réponse perdue'
+        @(Get-DhcpQueueBusy $script:DhcpPage.Queue).Count | Should -Be 0
     }
 
     It 'Invoke-DhcpQueue is free again after a start throws out of it' {

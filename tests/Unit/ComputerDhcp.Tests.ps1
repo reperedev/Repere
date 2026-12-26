@@ -483,7 +483,7 @@ Describe 'The card''s XAML' {
         $card = Get-ComputerDhcpCard @{ Result = $null; Problem = '' } 'ORD-01'
         $xaml = Get-ComputerDetailXaml $script:Detail $card
         foreach ($name in 'computer_detail_dhcp_card', 'computer_detail_dhcp_content', 'computer_detail_dhcp_state', 'user_section_reseau', 'user_section_body_reseau') { $xaml | Should -Match "x:Name=`"$name`"" }
-        $xaml | Should -Match 'x:Name="computer_detail_dhcp_open" Grid.Column="2" IsEnabled="False"'
+        $xaml | Should -Match 'x:Name="computer_detail_dhcp_open"[^>]* IsEnabled="False"'
         $xaml.IndexOf('user_section_connexion') | Should -BeLessThan $xaml.IndexOf('user_section_reseau')
         $xaml.IndexOf('user_section_reseau') | Should -BeLessThan $xaml.IndexOf('user_section_securite')
         $twice = @([regex]::Matches($xaml, 'x:Name="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name)
@@ -949,7 +949,9 @@ Describe 'The read, on the DHCP runspaces with the fake module and the fake DNS'
     It 'no DhcpServer module: the card is left out, and nothing is read' {
         $env:REPERE_FAKEAD_DHCP_NOMODULE = '1'
         $state = New-TestState 'ORD-01' 'ord-01.demo.local'
+        $script:useFakeAD = $true
         Start-ComputerDhcpRead $state
+        $script:useFakeAD = $false
         $state.DhcpReading | Should -BeFalse
         $state.Dhcp | Should -BeNullOrEmpty
         Get-ComputerDhcpCardOf $state | Should -BeNullOrEmpty

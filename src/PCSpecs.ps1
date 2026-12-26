@@ -554,7 +554,7 @@ function ConvertTo-PCDock($Devices, [scriptblock]$ReadDriver) {
                           else { $read.Version }
             }
         }
-        catch { Write-Verbose "Pilote de la station d'accueil : $_" }
+        catch { Write-Verbose "Dock driver: $_" }
     }
     [pscustomobject]@{
         Connected = $true
@@ -1138,7 +1138,7 @@ function Get-PCSpec {
                     $entries = @(Receive-PCSpecsLane $lanes.Software)
                     $result.SoftwareVia = 'WinRM'
                 }
-                catch { Write-Verbose "Logiciels lus par le registre à distance ($ComputerName) : $_" }
+                catch { Write-Verbose "Software read through the remote registry ($ComputerName): $_" }
             }
             if ($null -eq $entries) {
                 $result.SoftwareVia = 'Registry'
@@ -1601,7 +1601,7 @@ function Format-PCSpecReport($Specs, [string]$Section) {
     if (-not $Section -and $Specs.Errors.Count) {
         $null = $text.AppendLine().AppendLine((Tr '[Erreurs]'))
         foreach ($entry in $Specs.Errors.GetEnumerator()) {
-            $null = $text.AppendLine('  ' + ((Tr '{0} : {1}') -f $(if ($entry.Key -eq 'Connexion') { Tr 'Connexion' } else { $entry.Key }), $entry.Value))
+            $null = $text.AppendLine('  ' + ((Tr '{0} : {1}') -f $(if ($entry.Key -eq 'Connexion') { Tr 'Connexion' } else { $script:SpecsSections[$entry.Key].Title }), $entry.Value))
         }
     }
     $text.ToString()

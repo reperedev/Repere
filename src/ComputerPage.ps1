@@ -594,18 +594,15 @@ function Show-SearchError([string]$Text, [string]$Details) {
 # Searches one domain, in a background runspace. Returns what it found, or its error, as one object. $OUName: only the
 # OUs whose name starts so, with theirs; $NamedOUs are those when already known (Tout afficher). $Address: the computer
 # the DNS names for it; without such a name, each computer the name's box finds is looked up, 300 at most, and Need says
-# what the name's box lacks for that (Name, NarrowerName). $KeyId: the computers holding a BitLocker key whose ID starts
-# so.
+# what the name's box lacks for that (Name, NarrowerName). $DnsTimeout: seconds for all these lookups. $KeyId: the
+# computers holding a BitLocker key whose ID starts so.
 $domainSearchScript = {
     param([string]$Domain, [string]$Filter, [string]$SearchBase, [string]$OUName, $NamedOUs, $CreatedBefore, [string]$Address, [string]$KeyId, [bool]$HasPrefix,
-          [string]$RowBuilder, [string]$SpecsPath, [datetime]$Today, [string[]]$TextProperties, [int]$Limit, [string[]]$SortBy, $Clock)
+          [string]$RowBuilder, [string]$SpecsPath, [datetime]$Today, [string[]]$TextProperties, [int]$Limit, [string[]]$SortBy, $Clock, [int]$DnsTimeout = 60)
     try {
         # Loaded once per runspace. The row builder first: its Tr says the errors below.
         if (-not (Get-Command New-ResultRow -ErrorAction SilentlyContinue)) { . ([scriptblock]::Create($RowBuilder)) }
         if (-not (Get-Command Get-WindowsRelease -ErrorAction SilentlyContinue)) { . $SpecsPath }
-        # The time limit counts from here, until AD's first object, or the end of a query that found none. The DNS
-        # lookups don't count as an answer.
-        if ($Clock) { $Clock.Started = [datetime]::UtcNow }
         $heard = { process { if ($Clock -and -not $Clock.Answered) { $Clock.Answered = $true }; $_ } end { if ($Clock) { $Clock.Answered = $true } } }
         $hostNames = @()
         $hasAddress = {
@@ -618,7 +615,7 @@ $domainSearchScript = {
                 Resolve-DnsName -Name $Address -Type PTR -QuickTimeout -ErrorAction Stop |
                     Where-Object { $_.PSObject.Properties['NameHost'] -and $_.NameHost } | ForEach-Object { [string]$_.NameHost }
             }
-            catch { Write-Verbose "Pas de nom DNS pour $Address : $_" })
+            catch { Write-Verbose "No DNS name for ${Address}: $_" })
             # A PTR record can be old: only a name that still gives the address counts.
             $hostNames = @($hostNames | Where-Object { & $hasAddress $_ })
             $plainFilter = $Filter
@@ -629,6 +626,9 @@ $domainSearchScript = {
                 return [pscustomobject]@{ Domain = $Domain; NamedOUs = $NamedOUs; Rows = @(); Error = $null; Need = 'Name'; Truncated = $false; Timing = $null }
             }
         }
+        # The time limit counts from here, until AD's first object, or the end of a query that found none: not from before
+        # the DNS lookups, or a slow DNS would read as a silent domain controller.
+        if ($Clock) { $Clock.Started = [datetime]::UtcNow }
         if ($KeyId) {
             # A recovery key is an object under its computer, named "<date>{<key ID>}".
             $keys = @(Get-ADObject -Server $Domain -LDAPFilter "(&(objectClass=msFVE-RecoveryInformation)(name=*{$KeyId*))" -ErrorAction Stop | & $heard)
@@ -685,11 +685,24 @@ $domainSearchScript = {
         }
         $truncated = -not $dnsEach -and $Limit -gt 0 -and @($computers).Count -gt $Limit
         if ($truncated) { $computers = @($computers | Select-Object -First $Limit) }
+        $slow = $null
         if ($dnsEach) {
             if (@($computers).Count -gt 300) {
                 return [pscustomobject]@{ Domain = $Domain; NamedOUs = $NamedOUs; Rows = @(); Error = $null; Need = 'NarrowerName'; Truncated = $false; Timing = $null }
             }
-            $computers = @($computers | Where-Object { & $hasAddress $_.DNSHostName })
+            # One after the other: a runspace each would take longer than the lookups, but for a DNS that doesn't answer.
+            $lookups = [System.Diagnostics.Stopwatch]::StartNew()
+            $asked = @($computers)
+            $done = 0
+            $computers = @(foreach ($computer in $asked) {
+                if ($lookups.Elapsed.TotalSeconds -ge $DnsTimeout) { break }
+                if (& $hasAddress $computer.DNSHostName) { $computer }
+                $done++
+            })
+            if ($done -lt $asked.Count) {
+                $slow = (Tr 'DNS trop lent : {0} ordinateurs vérifiés sur {1} en {2} secondes. Précisez le nom.') -f $done, $asked.Count, $DnsTimeout
+                if (-not $computers.Count) { throw $slow }
+            }
         }
         $queryTime = $watch.ElapsedMilliseconds
         $cache = @{}
@@ -700,6 +713,7 @@ $domainSearchScript = {
             NamedOUs  = $NamedOUs
             Rows      = $rows
             Error     = $null
+            SlowDns   = $slow
             Truncated = $truncated
             Timing    = @{ Query = $queryTime; Rows = $watch.ElapsedMilliseconds - $queryTime; Count = $rows.Count }
         }
@@ -970,7 +984,7 @@ function Update-Search {
         $script:searchTimer.Stop()
         $script:search.Current = $null
         Set-Searching $false
-        Show-SearchError ((Tr 'Erreur: recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message)
+        Show-SearchError ((Tr 'Erreur : recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message)
         return
     }
     Start-DomainSearch
@@ -1065,6 +1079,7 @@ function Complete-Search {
     $errors = [ordered]@{}
     $cancelled = [System.Collections.Generic.List[string]]::new()
     $truncated = [System.Collections.Generic.List[string]]::new()
+    $slowDns = [ordered]@{}
     $needs = [System.Collections.Generic.List[string]]::new()
     $timedOut = [System.Collections.Generic.List[string]]::new()
     foreach ($job in $current.Jobs) {
@@ -1095,6 +1110,7 @@ function Complete-Search {
         }
         if ($current.OUName -and $null -ne $answer.NamedOUs) { $current.NamedOUs[$job.Domain] = @($answer.NamedOUs) }
         if ($answer.Truncated) { $truncated.Add($job.Domain) }
+        if ($answer.PSObject.Properties['SlowDns'] -and $answer.SlowDns) { $slowDns[$job.Domain] = $answer.SlowDns }
         if ($answer.PSObject.Properties['Need'] -and $answer.Need) { $needs.Add($answer.Need) }
         if ($answer.PSObject.Properties['Timing'] -and $answer.Timing) { $timings[$job.Domain] = $answer.Timing }
         $found.Add($answer.Rows)
@@ -1132,13 +1148,13 @@ function Complete-Search {
         if ($current.Address) { $script:resultsScope.Text += ', ' + ((Tr 'adresse {0}') -f $current.Address) }
         if (@($current.Names).Count) { $script:resultsScope.Text += ', ' + ((Tr 'liste de noms ({0})') -f @($current.Names).Count) }
         $rows = [System.Collections.ObjectModel.ObservableCollection[object]]::new()
-        $details = @(@($errors.Keys | ForEach-Object { (Tr '{0} : {1}') -f $_, $errors[$_] }) + @($cancelled | ForEach-Object { (Tr '{0} : recherche annulée') -f $_ })) -join "`n"
+        $details = @(@($errors.Keys | ForEach-Object { (Tr '{0} : {1}') -f $_, $errors[$_] }) + @($cancelled | ForEach-Object { (Tr '{0} : recherche annulée') -f $_ }) + @($slowDns.Keys | ForEach-Object { (Tr '{0} : {1}') -f $_, $slowDns[$_] })) -join "`n"
 
         if ($succeeded -le 0) {
             $script:results.Failed = $true
             Show-ResultRow $rows
             Update-ComputerNotFound
-            $message = if ($errors.Count -eq 1) { (Tr 'Erreur: {0}') -f @($errors.Values)[0] } else { Tr 'Erreur dans tous les domaines' }
+            $message = if ($errors.Count -eq 1) { (Tr 'Erreur : {0}') -f @($errors.Values)[0] } else { Tr 'Erreur dans tous les domaines' }
             if ($cancelled.Count) { $message += ' ' + ((Tr '(annulé : {0})') -f ($cancelled -join ', ')) }
             Show-SearchError $message $(if ($errors.Count -gt 1 -or $cancelled.Count) { $details })
             Show-SearchTime $current.Watch
@@ -1150,6 +1166,7 @@ function Complete-Search {
         if ($failed.Count) { $missing += (Tr 'erreur : {0}') -f ($failed -join ', ') }
         if ($timedOut.Count) { $missing += (Tr 'sans réponse : {0}') -f ($timedOut -join ', ') }
         if ($cancelled.Count) { $missing += (Tr 'annulé : {0}') -f ($cancelled -join ', ') }
+        if ($slowDns.Count) { $missing += (Tr 'DNS trop lent, liste incomplète : {0}') -f (@($slowDns.Keys) -join ', ') }
         if ($missing.Count) {
             $script:results.ErrorText = "($($missing -join (Tr ' ; ')))"
             $script:results.ErrorDetails = $details
@@ -1182,7 +1199,7 @@ function Complete-Search {
         $script:results.NotFound = @()
         Show-ResultRow ([System.Collections.ObjectModel.ObservableCollection[object]]::new())
         Update-ComputerNotFound
-        Show-SearchError ((Tr 'Erreur: {0}') -f $_.Exception.Message)
+        Show-SearchError ((Tr 'Erreur : {0}') -f $_.Exception.Message)
         Show-SearchTime $current.Watch
     }
 }
@@ -1368,10 +1385,6 @@ function Get-ComputerExportField($Columns) {
     Get-ExportField $Columns $fields @(@{ Header = (Tr 'Nom distinctif'); Value = 'DistinguishedName' })
 }
 
-function Get-ComputerExportRow($Rows) {
-    ConvertTo-ExportRow $Rows (Get-ComputerExportField $dataGrid.Columns)
-}
-
 function Get-ComputerExportName([datetime]$Date) {
     # The domain of the search whose rows are shown, none for several. The date in the Gregorian calendar whatever the
     # culture's (-f would write 2569 in th-TH), so exports sort by name.
@@ -1395,8 +1408,7 @@ function Export-ShownRow {
         $path = $dialog.FileName
     }
     try {
-        $lines = Get-ComputerExportRow $rows | Protect-CsvValue | ConvertTo-Csv -Delimiter (Get-Culture).TextInfo.ListSeparator -UseQuotes AsNeeded
-        Set-Content -LiteralPath $path -Value $lines -Encoding utf8BOM -ErrorAction Stop
+        Set-Content -LiteralPath $path -Value (ConvertTo-ExportCsv $rows (Get-ComputerExportField $dataGrid.Columns)) -Encoding utf8BOM -ErrorAction Stop
         $searchTime.Text = if ($rows.Count -eq 1) { Tr '· 1 ligne exportée' } else { (Tr '· {0} lignes exportées') -f $rows.Count }
         Set-SearchTimingTip $searchTime $null
         $searchTime.ToolTip = $path

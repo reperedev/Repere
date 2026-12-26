@@ -169,16 +169,16 @@ function Get-SpecsWindowXaml {
         </DockPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
           <Button x:Name="spec_cancel" Margin="0,0,8,0" Visibility="Collapsed" Content="Annuler" ToolTip="Arrêter la lecture (Échap)"/>
-          <Button x:Name="spec_refresh" ToolTip="Lire de nouveau (F5)">
+          <Button x:Name="spec_refresh" AutomationProperties.Name="Actualiser" ToolTip="Lire de nouveau (F5)">
             <StackPanel Orientation="Horizontal">{{icon:refresh}}<TextBlock Text="Actualiser" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="spec_copy" Margin="8,0,0,0" ToolTip="Copier le rapport (Ctrl+C)">
+          <Button x:Name="spec_copy" AutomationProperties.Name="Copier" Margin="8,0,0,0" ToolTip="Copier le rapport (Ctrl+C)">
             <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="spec_export" Margin="8,0,0,0" ToolTip="Enregistrer en JSON et en texte dans Documents\PCSpecs">
+          <Button x:Name="spec_export" AutomationProperties.Name="Exporter" Margin="8,0,0,0" ToolTip="Enregistrer en JSON et en texte dans Documents\PCSpecs">
             <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="spec_open_folder" Style="{StaticResource Btn.Ghost}" Margin="8,0,0,0" Visibility="Collapsed" ToolTip="Afficher le dernier export dans l'Explorateur">
+          <Button x:Name="spec_open_folder" AutomationProperties.Name="Ouvrir le dossier" Style="{StaticResource Btn.Ghost}" Margin="8,0,0,0" Visibility="Collapsed" ToolTip="Afficher le dernier export dans l'Explorateur">
             <StackPanel Orientation="Horizontal">{{icon:folder}}<TextBlock Text="Ouvrir le dossier" Margin="8,0,0,0"/></StackPanel>
           </Button>
         </StackPanel>
@@ -920,7 +920,7 @@ function Stop-SpecsReading($State, [switch]$Closing) {
 function Copy-SpecsReport($State, [string]$Section) {
     # Not during a reading: Last may be another one's.
     if (-not $State.Last -or $State.Job -or $State.SccmRead) { return }
-    Set-Clipboard -Value (Format-PCSpecReport $State.Last $Section)
+    if (-not (Set-ClipboardText (Format-PCSpecReport $State.Last $Section))) { $State.Controls['spec_status'].Text = Tr 'Copie impossible'; return }
     $what = if ($Section) { (Tr 'Section « {0} » copiée') -f $script:SpecsSections[$Section].Title } else { Tr 'Rapport copié' }
     $State.Controls['spec_status'].Text = "$what ($('{0:HH:mm:ss}' -f (Get-Date)))."
 }
@@ -1034,7 +1034,7 @@ function New-SpecsWindow($Computer, $Owner, $Icon, [string]$FakeModule, [string]
     $controls['spec_open_folder'].Add_Click({
         param($control)
         $file = (Get-SpecsState $control).LastExport
-        if ($file -and (Test-Path -LiteralPath $file)) { Start-Process explorer.exe -ArgumentList "/select,`"$file`"" }
+        if ($file -and (Test-Path -LiteralPath $file)) { Start-Process (Get-WindowsProgram 'explorer.exe') -ArgumentList "/select,`"$file`"" }
     })
     $controls['software_filter'].Add_TextChanged({
         param($box)
