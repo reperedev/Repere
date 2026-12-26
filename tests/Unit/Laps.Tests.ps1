@@ -127,6 +127,35 @@ Describe 'Get-LapsPassword without Get-LapsADPassword (an older Windows)' {
     }
 }
 
+Describe 'Get-LapsPassword asks only for the LAPS attributes' {
+    BeforeAll { $script:hasLapsCommand = $false }
+    AfterAll { $script:hasLapsCommand = $true }
+
+    It 'Never asks for every attribute' {
+        Mock Get-ADComputer { [pscustomobject]@{ Name = 'ORD-02' } }
+        (Get-LapsPassword 'CN=ORD-02,OU=Postes,DC=demo,DC=local' 'demo.local').Kind | Should -BeNullOrEmpty
+        Should -Invoke Get-ADComputer -Times 1 -Exactly
+        Should -Invoke Get-ADComputer -Times 1 -Exactly -ParameterFilter { "$Properties" -eq 'ms-Mcs-AdmPwd ms-Mcs-AdmPwdExpirationTime msLAPS-PasswordExpirationTime' }
+    }
+
+    It 'Asks again without those the schema does not have: legacy LAPS never installed' {
+        Mock Get-ADComputer {
+            if ("$Properties" -like '*ms-Mcs-*') { throw [System.ArgumentException]::new('One or more properties are invalid.', 'ms-Mcs-AdmPwd') }
+            [pscustomobject]@{ Name = 'ORD-01'; 'msLAPS-PasswordExpirationTime' = (Get-Date).AddDays(3).ToFileTime() }
+        }
+        $laps = Get-LapsPassword 'CN=ORD-01,OU=Postes,DC=demo,DC=local' 'demo.local'
+        $laps.Kind | Should -BeExactly 'Windows LAPS'
+        $laps.Expires | Should -BeLike 'expire le *'
+    }
+
+    It 'Says no LAPS when the schema has none of them, and still fails on any other error' {
+        Mock Get-ADComputer { if ("$Properties" -like '*LAPS*' -or "$Properties" -like '*ms-Mcs*') { throw [System.ArgumentException]::new('One or more properties are invalid.') }; [pscustomobject]@{ Name = 'ORD-01' } }
+        (Get-LapsPassword 'CN=ORD-01,OU=Postes,DC=demo,DC=local' 'demo.local').Kind | Should -BeNullOrEmpty
+        Mock Get-ADComputer { throw 'Access is denied' }
+        { Get-LapsPassword 'CN=ORD-01,OU=Postes,DC=demo,DC=local' 'demo.local' } | Should -Throw 'Access is denied'
+    }
+}
+
 Describe 'Format-LapsDate: when the password expires' {
     It 'Says a date to come, from a FILETIME as AD keeps it or a date as Get-LapsADPassword gives it' {
         $future = (Get-Date).AddDays(10)

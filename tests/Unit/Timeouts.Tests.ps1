@@ -639,6 +639,7 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
         $reads = $script:BackgroundReadList.Count
         Start-UserAccountWrite 'Unlock' @($script:Marc)
         $script:BackgroundReadList.Count | Should -Be $reads
+        $script:Shown[-1] | Should -BeExactly "Report: Déverrouiller | ✖ mdurand : une modification est déjà en cours, celle-ci n'est pas faite"
         $script:Marc.IsLocked | Should -BeTrue
         Wait-Read
         $script:Marc.IsLocked | Should -BeFalse
@@ -761,6 +762,174 @@ Describe "A user's changes in the background, on the DC its Propriétés reads f
     }
 }
 
+Describe 'The pickers stop a search that a newer one or their closing makes useless' {
+    BeforeAll { Start-TestPool }
+
+    AfterAll {
+        Clear-Stopped
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    AfterEach {
+        $env:REPERE_FAKEAD_SLOW = $null
+        Clear-Stopped
+    }
+
+    It '<Find>' -ForEach @(
+        @{ Find = 'Find-UserManagerChoice'; Prefix = 'manager'; Tag = @{ Domains = @('demo.local'); Self = '' } }
+        @{ Find = 'Find-UserGroupChoice'; Prefix = 'group'; Tag = @{ Domain = 'demo.local'; Already = @() } }
+        @{ Find = 'Find-GroupMemberChoice'; Prefix = 'member'; Tag = @{ Domain = 'demo.local'; Already = @(); Group = '' } }
+        @{ Find = 'Find-CompareUserChoice'; Prefix = 'compare_user'; Tag = @{ Except = '' } }
+    ) {
+        $content = [System.Windows.Markup.XamlReader]::Parse(@"
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <TextBox x:Name="${Prefix}_query"/><ListBox x:Name="${Prefix}_results" SelectionMode="Multiple"/><TextBlock x:Name="${Prefix}_hint"/><TextBlock x:Name="${Prefix}_note"/><CheckBox x:Name="group_other_domains"/>
+</StackPanel>
+"@)
+        $content.Tag = $Tag + @{ Timer = [System.Windows.Threading.DispatcherTimer]::new() }
+        Register-PickerClose $content
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=5000;nord.demo.local=5000'
+        $content.FindName("${Prefix}_query").Text = 'ber'
+        # The same text twice (Entrée, then the pause): the first is stopped, and doesn't say it failed.
+        & $Find $content
+        $first = Get-LastRead
+        Wait-ReadStarted
+        & $Find $content
+        $second = Get-LastRead
+        $first.Handle.AsyncWaitHandle.WaitOne(4000) | Should -BeTrue -Because 'it is stopped, not waited for'
+        Complete-BackgroundRead
+        $content.FindName("${Prefix}_hint").Text | Should -BeExactly 'Recherche…'
+        $script:BackgroundReadList.Contains($second) | Should -BeTrue
+
+        Wait-ReadStarted
+        $content.Tag.Timer.Start()
+        $content.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.FrameworkElement]::UnloadedEvent, $content))
+        $content.Tag.Timer.IsEnabled | Should -BeFalse
+        $second.Handle.AsyncWaitHandle.WaitOne(4000) | Should -BeTrue
+    }
+}
+
+Describe 'Whether a group is privileged, read in the background before the confirmation' {
+    BeforeAll {
+        Start-TestPool
+        # What the confirmation is asked to show, and what's written once it's confirmed.
+        function Show-Dialog {
+            param([string]$Title, [string]$Heading, [string[]]$Names, [string]$Icon, [string]$Tone, $Owner, [string]$Message, [string]$OkText,
+                  [switch]$CancelIsDefault, [hashtable]$State, [scriptblock]$OnOk)
+            $script:Asked.Add(@{ Heading = $Heading; Message = $Message; Owner = $Owner })
+        }
+        function Start-GroupMemberWrite([bool]$Add, $Row, $Members, $Window, $Context, $OnDone) { $script:Written.Add("$($Row.Name): $($Members.Name -join ',')") }
+        function Test-OwnAccount { $script:Own }
+
+        function Start-TestAdd([string]$GroupDN, $Owner) {
+            # What OK does in Ajouter des membres, with one account ticked.
+            $dialog = @{ Row = [pscustomobject]@{ Name = 'Le groupe'; Domain = 'demo.local'; DistinguishedName = $GroupDN }; Owner = $Owner; Context = $null; OnDone = {}
+                         Members = @([pscustomobject]@{ Name = 'Marc Durand'; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local' }) }
+            $dialog.Content = [pscustomobject]@{ Items = $dialog.Members }
+            $dialog.Content | Add-Member -MemberType ScriptMethod -Name FindName -Value { [pscustomobject]@{ SelectedItems = $this.Items } }
+            & $script:PickerOk $dialog
+        }
+        # The -OnOk of Show-GroupMemberPicker, without its window.
+        $picker = (Get-RepereScriptAst (Join-Path $script:RepereSource 'GroupDetails.ps1')).Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Show-GroupMemberPicker' }, $true)
+        $show = $picker.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Show-Dialog' }, $true)
+        $script:PickerOk = $show.CommandElements[-1].ScriptBlock.GetScriptBlock()
+        $script:Admins = 'CN=Admins du domaine,CN=Users,DC=demo,DC=local'
+        $script:Sales = 'CN=GG-Ventes,OU=Groupes,DC=demo,DC=local'
+    }
+
+    AfterAll {
+        Clear-Stopped
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    BeforeEach {
+        $script:Asked = [System.Collections.Generic.List[object]]::new()
+        $script:Written = [System.Collections.Generic.List[string]]::new()
+        $script:Own = $true
+    }
+
+    AfterEach {
+        $env:REPERE_FAKEAD_SLOW = $null
+        $env:REPERE_FAKEAD_UNREACHABLE = $null
+        $script:ReadTimeout = 30
+        Clear-Stopped
+    }
+
+    It 'Ajouter des membres leaves the window free, reads once for a double click, then asks for a privileged group and not for another' {
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=1500'
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        Start-TestAdd $script:Admins
+        Start-TestAdd $script:Admins
+        $watch.ElapsedMilliseconds | Should -BeLessThan 1400
+        $script:BackgroundReadList.Count | Should -Be 1
+        Wait-Read
+        $script:Asked | Should -HaveCount 1
+        $script:Asked[0].Message | Should -BeLike "Le groupe est un groupe privilégié de l'AD*"
+        $script:Written | Should -BeNullOrEmpty
+
+        $env:REPERE_FAKEAD_SLOW = $null
+        Start-TestAdd $script:Sales
+        Wait-Read
+        $script:Asked | Should -HaveCount 1
+        $script:Written | Should -Be @('Le groupe: Marc Durand')
+    }
+
+    It "Ajouter des membres still asks when the group can't be read, or not in time" {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        Start-TestAdd $script:Sales
+        Wait-Read
+        $script:Asked[0].Message | Should -BeLike "Repère n'a pas pu vérifier si Le groupe est un groupe privilégié de l'AD (*"
+
+        $env:REPERE_FAKEAD_UNREACHABLE = $null
+        $env:REPERE_FAKEAD_SLOW = 'demo.local=20000'
+        $script:ReadTimeout = 1
+        Start-TestAdd $script:Sales
+        Wait-ReadStarted
+        Wait-ReadTimedOut (Get-LastRead)
+        Complete-BackgroundRead
+        $script:Asked[1].Message | Should -BeLike '*(pas de réponse du contrôleur de domaine après 1 secondes).'
+        $script:Written | Should -BeNullOrEmpty
+    }
+
+    It 'Ajouter des membres asks over the main window when the one it was opened from has closed meanwhile' {
+        $owner = [pscustomobject]@{ Cursor = $null; IsVisible = $true }
+        Start-TestAdd $script:Admins $owner
+        $owner.IsVisible = $false
+        Wait-Read
+        $script:Asked | Should -HaveCount 1
+        $script:Asked[0].Owner | Should -BeNullOrEmpty
+    }
+
+    It 'Retirer du groupe… reads only for the own account, says what could not be checked, and nothing once Propriétés has closed' {
+        $group = [pscustomobject]@{ Name = 'Admins du domaine'; DistinguishedName = $script:Admins }
+        $state = @{ Row = [pscustomobject]@{ Name = 'Marc'; Login = 'mdurand'; Domain = 'demo.local'; DistinguishedName = 'CN=Marc Durand,OU=Utilisateurs,DC=demo,DC=local' }
+                    Window = [pscustomobject]@{ Cursor = $null }; Picks = @([pscustomobject]@{ IsChecked = $true; Tag = $group }) }
+        Remove-UserGroup $state
+        $script:Asked | Should -BeNullOrEmpty
+        Wait-Read
+        $script:Asked[0].Message | Should -BeLike '*Groupe privilégié : Admins du domaine.*'
+
+        $env:REPERE_FAKEAD_UNREACHABLE = 'demo.local'
+        Remove-UserGroup $state
+        Wait-Read
+        $script:Asked[1].Heading | Should -BeExactly 'Retirer Marc de Admins du domaine ?'
+        $script:Asked[1].Message | Should -BeLike "*Vous retirez votre propre compte (mdurand).*Repère n'a pas pu vérifier si c'est un groupe privilégié : Admins du domaine."
+
+        Remove-UserGroup $state
+        $state.Closed = $true
+        Wait-Read
+        $script:Asked | Should -HaveCount 2
+
+        $script:Own = $false
+        $state.Closed = $false
+        Remove-UserGroup $state
+        $script:BackgroundReadList.Count | Should -Be 0
+        $script:Asked[2].Message | Should -Not -BeLike '*propre compte*'
+    }
+}
+
 Describe "What a change learnt of the DCs, kept for the window's (Merge-DomainCache)" {
     BeforeEach { $script:DomainCache.Clear() }
     AfterEach { $script:DomainCache.Clear() }
@@ -837,5 +1006,103 @@ Describe 'A report line for a change that may have been made' {
         $state.Removing | Should -BeFalse
         @($rows | ForEach-Object ComputerName) | Should -Be @('ORD-02')
         $script:Shown[-1] | Should -BeExactly 'Report: Supprimer des clés BitLocker | ✔ ORD-01 : clé AAAA | ⚠ ORD-02 : clé BBBB peut-être supprimée (pas de réponse du contrôleur de domaine après 130 secondes), vérifiez'
+    }
+}
+
+Describe 'Errors that do not stop a background read (Complete-BackgroundRead)' {
+    BeforeAll { Start-TestPool }
+    AfterAll {
+        $script:searchPool.Dispose()
+        $script:searchPool = $null
+    }
+
+    It 'Are written to the console, the read giving its result and no problem' {
+        function Get-TestPart { Write-Error 'part {0} not read'; 'lu' }
+        Mock Write-Host { $script:Written = "$Object" }
+        $done = @{}
+        Start-BackgroundRead -Command 'Get-TestPart' -OnDone { param($context, $read, $problem) $done.Read = $read; $done.Problem = $problem }.GetNewClosure()
+        Wait-Read
+        $done.Read | Should -BeExactly 'lu'
+        $done.Problem | Should -BeNullOrEmpty
+        $script:Written | Should -BeExactly 'Lecture en arrière-plan : part {0} not read'
+    }
+}
+
+Describe 'Closing Repère while a change is under way in AD' {
+    BeforeAll {
+        # The main script's own Closing handlers, on a window that's never shown: closing it raises them all the same.
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        $script:ClosingHandlers = @($main.FindAll({
+            param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '$win' -and "$($node.Member)" -eq 'Add_Closing' }, $true) |
+            ForEach-Object { $_.Arguments[0].ScriptBlock.GetScriptBlock() })
+        # What the last handler does, noted.
+        $script:Stopped = [System.Collections.Generic.List[string]]::new()
+        foreach ($name in 'Save-WindowSetting', 'Clear-SecretClipboard', 'Exit-WinRMLease', 'Stop-DhcpBackgroundRead') {
+            Set-Item "function:$name" ([scriptblock]::Create("`$script:Stopped.Add('$name')"))
+        }
+        # In place of the dialog: what it was given, then the answer.
+        function Show-Dialog {
+            param([string]$Title, [string]$Heading, [string]$Message, [string]$Icon, [string]$Tone, [string]$OkText, [switch]$CancelIsDefault, $Owner, [hashtable]$State, [scriptblock]$OnOk)
+            $script:Asked.Add(@{ Heading = $Heading; CancelIsDefault = [bool]$CancelIsDefault; Stopped = $script:Stopped.Count })
+            if ($script:WhileAsked) { & $script:WhileAsked }
+            if ($script:Leave) { & $OnOk $State }
+        }
+        $script:MainWindow = $script:win
+    }
+
+    BeforeEach {
+        $script:Asked = [System.Collections.Generic.List[object]]::new()
+        $script:WhileAsked = $null
+        $script:Leave = $false
+        $script:Stopped.Clear()
+        $script:Settings = @{ Exiting = $false; Window = $null }
+        $script:win = [System.Windows.Window]::new()
+        foreach ($handler in $script:ClosingHandlers) { $script:win.Add_Closing($handler) }
+        $script:Gone = @{ Closed = $false }
+        $gone = $script:Gone
+        $script:win.Add_Closed({ $gone.Closed = $true }.GetNewClosure())
+        $script:ADWrites.Clear()
+    }
+
+    AfterEach { $script:ADWrites.Clear() }
+    AfterAll { $script:win = $script:MainWindow }
+
+    It 'Asks nothing without one' {
+        $script:win.Close()
+        $script:Asked | Should -HaveCount 0
+        $script:Stopped | Should -Contain 'Exit-WinRMLease'
+        $script:Gone.Closed | Should -BeTrue
+    }
+
+    It 'Asks before anything is stopped, staying by default; staying stops nothing, and the next close asks again' {
+        $null = $script:ADWrites.Add('Enabled|demo.local|CN=X')
+        $script:win.Close()
+        $script:Asked | Should -HaveCount 1
+        $script:Asked[0].Heading | Should -BeExactly 'Quitter Repère maintenant ?'
+        $script:Asked[0].CancelIsDefault | Should -BeTrue
+        $script:Stopped | Should -HaveCount 0
+        $script:Settings.Exiting | Should -BeFalse
+        $script:Gone.Closed | Should -BeFalse
+        $script:win.Close()
+        $script:Asked | Should -HaveCount 2
+    }
+
+    It 'Closes when told to quit all the same' {
+        $null = $script:ADWrites.Add('Enabled|demo.local|CN=X')
+        $script:Leave = $true
+        $script:win.Close()
+        $script:Asked[0].Stopped | Should -Be 0
+        $script:Stopped | Should -Contain 'Exit-WinRMLease'
+        $script:Gone.Closed | Should -BeTrue
+    }
+
+    It 'Refuses a second close while it asks, even once the change is over' {
+        $null = $script:ADWrites.Add('Enabled|demo.local|CN=X')
+        $script:Second = $null
+        $script:WhileAsked = { $script:ADWrites.Clear(); $script:Second = Confirm-RepereExit }
+        $script:win.Close()
+        $script:Second | Should -BeFalse
+        $script:Asked | Should -HaveCount 1
+        $script:Gone.Closed | Should -BeFalse
     }
 }

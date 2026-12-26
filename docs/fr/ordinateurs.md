@@ -199,7 +199,7 @@ Le mot de passe reste masqué jusqu'au clic sur l'œil, et se copie sans être a
 | ajouter à un groupe ou en retirer | clic droit › **Active Directory** › **Ajouter à un groupe…** ou **Retirer d'un groupe…** |
 | supprimer de l'AD | Suppr. Les clés BitLocker partent avec l'ordinateur : copiez-les avant, au besoin. |
 
-Avant de désactiver ou de supprimer, Repère demande confirmation. Au-delà de 25 ordinateurs, il faut taper leur nombre. Repère ne désactive, ne déplace et ne supprime jamais un contrôleur de domaine, ni l'ordinateur où il est ouvert.
+Avant de désactiver ou de supprimer, ou d'activer plusieurs ordinateurs, Repère demande confirmation. Au-delà de 25 ordinateurs, il faut taper leur nombre. Repère ne désactive, ne déplace et ne supprime jamais un contrôleur de domaine, ni l'ordinateur où il est ouvert.
 
 ### Déplacer vers une autre OU
 

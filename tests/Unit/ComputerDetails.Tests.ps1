@@ -146,8 +146,8 @@ Describe 'Get-ComputerDetailSection and its chips' {
             $xaml | Should -Match "x:Name=`"$name`""
         }
         # Mot de passe LAPS… while it has one; Clés BitLocker… waits for a key.
-        $xaml | Should -Match 'x:Name="computer_detail_laps_open" IsEnabled="True"'
-        $xaml | Should -Match 'x:Name="computer_detail_bitlocker_open" Margin="8,0,0,0" IsEnabled="False"'
+        $xaml | Should -Match 'x:Name="computer_detail_laps_open"[^>]* IsEnabled="True"'
+        $xaml | Should -Match 'x:Name="computer_detail_bitlocker_open"[^>]* IsEnabled="False"'
         # Each name once: XAML refuses a name twice, and the window would show no card (a button named as a value).
         $twice = @([regex]::Matches($xaml, 'x:Name="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Group-Object | Where-Object Count -gt 1 | ForEach-Object Name)
         $twice | Should -BeNullOrEmpty
@@ -242,6 +242,41 @@ Describe 'Caractéristiques… from Propriétés: the page''s check, for the win
         $script:State.Detail = $null
         Invoke-ComputerDetailAction $script:State 'Specs'
         Should -Invoke Start-SpecsCheck -Times 0 -Exactly
+    }
+}
+
+Describe 'Complete-ComputerDetailChange: what a change made from Propriétés says' {
+    BeforeEach {
+        function Show-ActionReport { }
+        $script:Reported = $null
+        Mock Show-ActionReport { $script:Reported = $args[0] }
+        Mock Update-ComputerDetail { }
+        $dn = 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+        $row = [pscustomobject]@{ Name = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = $dn; Computer = [pscustomobject]@{ DistinguishedName = $dn } }
+        $script:State = @{ Row = $row; Window = $null; Key = Get-DetailWindowKey 'computer_detail' $row; NoticeAfterRead = $null }
+    }
+
+    It 'shows the report, not « Désactivé. », for: <Line>' -ForEach @(
+        @{ Line = '⚠ ORD-01 : pas de réponse' }
+        @{ Line = '✖ ORD-01 : refusé' }
+    ) {
+        Complete-ComputerDetailChange $script:State @($Line) 'Désactiver' @('Désactivé', 'Désactivés')
+        $script:Reported | Should -Be @($Line)
+        $script:State.NoticeAfterRead | Should -BeNullOrEmpty
+        Should -Invoke Update-ComputerDetail -Times 1 -Exactly
+    }
+
+    It 'lists the groups refused, then those done, in a report that scrolls' {
+        $groups = @('GG-A', 'GG-B' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+        $outcome = @{ Progress = @{ 0 = @{ Problem = $null }; 1 = @{ Problem = 'refusé' } }; Problem = $null; TimedOut = $false; Timeout = 45 }
+        Complete-ComputerGroupWrite $script:State $groups $true $outcome
+        $script:Reported | Should -Be @('✖ ORD-01 : non ajouté à GG-B (refusé)', '✔ GG-A')
+    }
+
+    It 'says « Désactivé. » when it went well' {
+        Complete-ComputerDetailChange $script:State @('✔ ORD-01') 'Désactiver' @('Désactivé', 'Désactivés')
+        $script:Reported | Should -BeNullOrEmpty
+        $script:State.NoticeAfterRead | Should -BeExactly 'Désactivé.'
     }
 }
 

@@ -258,7 +258,7 @@ function Invoke-SccmRead {
                 $stop = $shell.BeginStop($null, $null)
                 if ($timedOut -or -not $link.Ready -or -not $stop.AsyncWaitHandle.WaitOne(1000)) { Close-SccmRunspace $link $shell $stop }
                 else {
-                    try { $shell.EndStop($stop) } catch { Write-Verbose "Lecture SCCM arrêtée : $_" }
+                    try { $shell.EndStop($stop) } catch { Write-Verbose "SCCM read stopped: $_" }
                     $shell.Dispose()
                 }
             }
@@ -339,12 +339,12 @@ function Clear-SccmStopping {
         if (-not $queue.TryDequeue([ref]$entry)) { break }
         $stale = $entry['Since'] -and [datetime]::UtcNow -ge ([datetime]$entry['Since']).AddMinutes($script:SccmStopMinutes)
         if ($entry.Stop -and -not $entry.Stop.IsCompleted) {
-            if ($stale) { Write-Verbose 'Lecture SCCM toujours en cours : laissée à la fin de Repère' } else { $queue.Enqueue($entry) }
+            if ($stale) { Write-Verbose 'SCCM read still running: left until Repère closes' } else { $queue.Enqueue($entry) }
             continue
         }
         if ($entry.Shell) {
-            try { $entry.Shell.EndStop($entry.Stop) } catch { Write-Verbose "Lecture SCCM arrêtée : $_" }
-            try { $entry.Shell.Dispose() } catch { Write-Verbose "Lecture SCCM non libérée : $_" }
+            try { $entry.Shell.EndStop($entry.Stop) } catch { Write-Verbose "SCCM read stopped: $_" }
+            try { $entry.Shell.Dispose() } catch { Write-Verbose "SCCM read not disposed of: $_" }
             $entry.Shell = $entry.Stop = $null
         }
         try {
@@ -353,7 +353,7 @@ function Clear-SccmStopping {
             if ($state -notin 'Opened', 'Closing') { $entry.Runspace.Dispose() }
             elseif (-not $stale) { $queue.Enqueue($entry) }
         }
-        catch { Write-Verbose "Runspace SCCM non libéré : $_" }
+        catch { Write-Verbose "SCCM runspace not disposed of: $_" }
     }
     if ($queue.Count) { return }
     $script:SccmStopTicks--

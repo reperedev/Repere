@@ -160,36 +160,36 @@ function Get-ComputerDetailXaml($Detail, $Dhcp = $null) {
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add($script:DetailPanelXaml.Replace('user_detail_', 'computer_detail_'))
     $toggle = if ($Detail.Computer.Enabled) {
-        '<Button x:Name="computer_detail_toggle" ToolTip="Désactiver l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
+        '<Button x:Name="computer_detail_toggle" AutomationProperties.Name="Désactiver…" ToolTip="Désactiver l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:ban:14}}<TextBlock Text="Désactiver…" Margin="8,0,0,0"/></StackPanel></Button>'
     }
-    else { '<Button x:Name="computer_detail_toggle" ToolTip="Activer l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
+    else { '<Button x:Name="computer_detail_toggle" AutomationProperties.Name="Activer" ToolTip="Activer l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:checkcircle:14}}<TextBlock Text="Activer" Margin="8,0,0,0"/></StackPanel></Button>' }
     $hasLaps = [bool]$Detail.Laps.Kind
     $hasKeys = $Detail.BitLocker.Count -gt 0 -or [bool]$Detail.BitLocker.Problem
     foreach ($title in $sections.Keys) {
         $action = switch ($title) {
             'Ordinateur' {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">$toggle" +
-                '<Button x:Name="computer_detail_edit" Margin="8,0,0,0" ToolTip="Modifier la description"><StackPanel Orientation="Horizontal">{{icon:pencil:14}}<TextBlock Text="Description…" Margin="8,0,0,0"/></StackPanel></Button>' +
-                '<Button x:Name="computer_detail_move" Margin="8,0,0,0" ToolTip="Déplacer vers une autre OU"><StackPanel Orientation="Horizontal">{{icon:move:14}}<TextBlock Text="Déplacer…" Margin="8,0,0,0"/></StackPanel></Button></StackPanel>'
+                '<Button x:Name="computer_detail_edit" AutomationProperties.Name="Description…" Margin="8,0,0,0" ToolTip="Modifier la description"><StackPanel Orientation="Horizontal">{{icon:pencil:14}}<TextBlock Text="Description…" Margin="8,0,0,0"/></StackPanel></Button>' +
+                '<Button x:Name="computer_detail_move" AutomationProperties.Name="Déplacer…" Margin="8,0,0,0" ToolTip="Déplacer vers une autre OU"><StackPanel Orientation="Horizontal">{{icon:move:14}}<TextBlock Text="Déplacer…" Margin="8,0,0,0"/></StackPanel></Button></StackPanel>'
             }
             'Système' {
-                '<Button x:Name="computer_detail_specs" Grid.Column="2" ToolTip="Matériel, Windows et réseau, lus sur l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:cpu:14}}<TextBlock Text="Caractéristiques…" Margin="8,0,0,0"/></StackPanel></Button>'
+                '<Button x:Name="computer_detail_specs" AutomationProperties.Name="Caractéristiques…" Grid.Column="2" ToolTip="Matériel, Windows et réseau, lus sur l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:cpu:14}}<TextBlock Text="Caractéristiques…" Margin="8,0,0,0"/></StackPanel></Button>'
             }
             'Sécurité' {
                 "<StackPanel Grid.Column=`"2`" Orientation=`"Horizontal`">" +
-                "<Button x:Name=`"computer_detail_laps_open`" IsEnabled=`"$hasLaps`"><StackPanel Orientation=`"Horizontal`">{{icon:key:14}}<TextBlock Text=`"Mot de passe LAPS…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
-                "<Button x:Name=`"computer_detail_bitlocker_open`" Margin=`"8,0,0,0`" IsEnabled=`"$hasKeys`"><StackPanel Orientation=`"Horizontal`">{{icon:drivelock:14}}<TextBlock Text=`"Clés BitLocker…`" Margin=`"8,0,0,0`"/></StackPanel></Button></StackPanel>"
+                "<Button x:Name=`"computer_detail_laps_open`" AutomationProperties.Name=`"Mot de passe LAPS…`" IsEnabled=`"$hasLaps`"><StackPanel Orientation=`"Horizontal`">{{icon:key:14}}<TextBlock Text=`"Mot de passe LAPS…`" Margin=`"8,0,0,0`"/></StackPanel></Button>" +
+                "<Button x:Name=`"computer_detail_bitlocker_open`" AutomationProperties.Name=`"Clés BitLocker…`" Margin=`"8,0,0,0`" IsEnabled=`"$hasKeys`"><StackPanel Orientation=`"Horizontal`">{{icon:drivelock:14}}<TextBlock Text=`"Clés BitLocker…`" Margin=`"8,0,0,0`"/></StackPanel></Button></StackPanel>"
             }
             'Gestion' {
                 '<StackPanel Grid.Column="2" Orientation="Horizontal">' +
-                '<Button x:Name="computer_detail_physical_edit" ToolTip="Modifier l''emplacement physique"><StackPanel Orientation="Horizontal">{{icon:pencil:14}}<TextBlock Text="Emplacement…" Margin="8,0,0,0"/></StackPanel></Button>' +
-                '<Button x:Name="computer_detail_manager" Margin="8,0,0,0" ToolTip="Choisir qui gère l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:user:14}}<TextBlock Text="Géré par…" Margin="8,0,0,0"/></StackPanel></Button></StackPanel>'
+                '<Button x:Name="computer_detail_physical_edit" AutomationProperties.Name="Emplacement…" ToolTip="Modifier l''emplacement physique"><StackPanel Orientation="Horizontal">{{icon:pencil:14}}<TextBlock Text="Emplacement…" Margin="8,0,0,0"/></StackPanel></Button>' +
+                '<Button x:Name="computer_detail_manager" AutomationProperties.Name="Géré par…" Margin="8,0,0,0" ToolTip="Choisir qui gère l''ordinateur"><StackPanel Orientation="Horizontal">{{icon:user:14}}<TextBlock Text="Géré par…" Margin="8,0,0,0"/></StackPanel></Button></StackPanel>'
             }
             'Objet' {
                 if ($Detail.Computer.ProtectedFromAccidentalDeletion) {
-                    '<Button x:Name="computer_detail_protect" Grid.Column="2" ToolTip="Permettre de le supprimer ou de le déplacer"><StackPanel Orientation="Horizontal">{{icon:unlock:14}}<TextBlock Text="Ne plus protéger…" Margin="8,0,0,0"/></StackPanel></Button>'
+                    '<Button x:Name="computer_detail_protect" AutomationProperties.Name="Ne plus protéger…" Grid.Column="2" ToolTip="Permettre de le supprimer ou de le déplacer"><StackPanel Orientation="Horizontal">{{icon:unlock:14}}<TextBlock Text="Ne plus protéger…" Margin="8,0,0,0"/></StackPanel></Button>'
                 }
-                else { '<Button x:Name="computer_detail_protect" Grid.Column="2" ToolTip="Empêcher de le supprimer ou de le déplacer"><StackPanel Orientation="Horizontal">{{icon:lock:14}}<TextBlock Text="Protéger" Margin="8,0,0,0"/></StackPanel></Button>' }
+                else { '<Button x:Name="computer_detail_protect" AutomationProperties.Name="Protéger" Grid.Column="2" ToolTip="Empêcher de le supprimer ou de le déplacer"><StackPanel Orientation="Horizontal">{{icon:lock:14}}<TextBlock Text="Protéger" Margin="8,0,0,0"/></StackPanel></Button>' }
             }
         }
         $tone = if ($title -in 'Système', 'Connexion') { 'readonly' } elseif ($title -eq 'Ordinateur' -and -not $Detail.Computer.Enabled) { 'danger' }
@@ -218,10 +218,10 @@ function Get-ComputerGroupXaml($Detail) {
             else { '<TextBlock Style="{StaticResource Txt.Muted}" Margin="14,0,14,8" Text="Membre d''aucun groupe."/>' }
     $action = @'
 <StackPanel Grid.Column="2" Orientation="Horizontal">
-  <Button x:Name="computer_group_remove" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
+  <Button x:Name="computer_group_remove" AutomationProperties.Name="{Binding Text, ElementName=computer_group_remove_label}" IsEnabled="False" ToolTip="Retirer des groupes directs cochés">
     <StackPanel Orientation="Horizontal">{{icon:trash:14}}<TextBlock x:Name="computer_group_remove_label" Text="Retirer…" Margin="8,0,0,0"/></StackPanel>
   </Button>
-  <Button x:Name="computer_group_add" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
+  <Button x:Name="computer_group_add" AutomationProperties.Name="Ajouter à un groupe…" Margin="8,0,0,0"><StackPanel Orientation="Horizontal">{{icon:plus:14}}<TextBlock Text="Ajouter à un groupe…" Margin="8,0,0,0"/></StackPanel></Button>
 </StackPanel>
 '@
     Get-DetailCardXaml 'Groupes' $body $action -Count $Detail.Groups.Count -Footer (Tr "Prend effet au prochain redémarrage de l'ordinateur.")
@@ -347,7 +347,8 @@ function Complete-ComputerDetailChange($State, [string[]]$Lines, [string]$Title,
         $State.Key = $key
         $script:DetailWindows[$key] = $State.Window
     }
-    if (@($Lines | Where-Object { "$_".StartsWith('✖') }).Count) { Show-ActionReport $Lines $Title -Owner $State.Window -Outcome $Outcome }
+    # ⚠: perhaps done, its DC didn't answer in time.
+    if (@($Lines | Where-Object { $_ -match '^[✖⚠]' }).Count) { Show-ActionReport $Lines $Title -Owner $State.Window -Outcome $Outcome }
     elseif ($Outcome) { $State.NoticeAfterRead = "$($Outcome[0])." }
     Update-ComputerDetail $State
 }
@@ -504,7 +505,9 @@ function Complete-ComputerGroupWrite($State, $Groups, [bool]$Add, $Outcome) {
         if ($done.Count) { $State.NoticeAfterRead = $(if ($Add) { Tr '{0} ajouté à {1}.' } else { Tr '{0} retiré de {1}.' }) -f $name, (Join-FrenchList $done) }
         Update-ComputerDetail $State
     }
-    if ($lines) { Show-Dialog -Title $(if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }) -Message (@($lines) -join "`n") -Owner (Get-DetailOwner $State) }
+    if ($lines) {
+        Show-ActionReport (@($lines) + @($done | ForEach-Object { "✔ $_" })) $(if ($Add) { Tr 'Ajouter à un groupe' } else { Tr 'Retirer du groupe' }) -Owner (Get-DetailOwner $State)
+    }
 }
 
 function Get-ComputerAsMember($Row, [string]$Group, [hashtable]$Account) {
@@ -521,7 +524,7 @@ function Get-ComputerDhcpReadPool {
     # that broke is replaced.
     $pool = $script:ComputerDhcpReadPool
     if ($pool -and "$($pool.RunspacePoolStateInfo.State)" -notin 'Closing', 'Closed', 'Broken') { return $pool }
-    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "Runspaces de la carte DHCP : $_" } }
+    if ($pool) { try { $pool.Dispose() } catch { Write-Verbose "DHCP card runspaces: $_" } }
     $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
     $script:ComputerDhcpReadPool = [runspacefactory]::CreateRunspacePool(1, $script:ComputerDhcpReadRunspaces, $state, $Host)
     $null = $script:ComputerDhcpReadPool.BeginOpen($null, $null)
@@ -794,7 +797,7 @@ function Get-ComputerDhcpBodyXaml($Card, [switch]$Standalone) {
 function Get-ComputerDhcpXaml($Card) {
     # Its content is in a ContentControl that Update-ComputerDhcpCard fills when the read ends.
     $title = Tr 'Réseau (DHCP)'
-    $action = '<Button x:Name="computer_detail_dhcp_open" Grid.Column="2" IsEnabled="False" ToolTip="Chercher cette adresse dans DHCP" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:search:14}}<TextBlock Text="Voir dans DHCP" Margin="8,0,0,0"/></StackPanel></Button>'
+    $action = '<Button x:Name="computer_detail_dhcp_open" AutomationProperties.Name="Voir dans DHCP" Grid.Column="2" IsEnabled="False" ToolTip="Chercher cette adresse dans DHCP" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:search:14}}<TextBlock Text="Voir dans DHCP" Margin="8,0,0,0"/></StackPanel></Button>'
     $body = "<ContentControl x:Name=`"computer_detail_dhcp_content`" IsTabStop=`"False`">$(Get-ComputerDhcpBodyXaml $Card)</ContentControl>"
     "<StackPanel x:Name=`"computer_detail_dhcp_card`">$(Get-DetailCardXaml $title $body $action -Tone 'readonly')</StackPanel>"
 }

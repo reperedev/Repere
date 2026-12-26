@@ -326,29 +326,29 @@ $script:UserPageXaml = @'
   <Grid DockPanel.Dock="Top" Margin="{DynamicResource R.ActionRowMargin}">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal">
-      <Button x:Name="user_details" Style="{StaticResource Btn.Primary}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Tout le compte, ses groupes et son expiration (double-clic)">
+      <Button x:Name="user_details" AutomationProperties.Name="Propriétés…" Style="{StaticResource Btn.Primary}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Tout le compte, ses groupes et son expiration (double-clic)">
         <StackPanel Orientation="Horizontal">{{icon:user}}<TextBlock Text="Propriétés…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_unlock" IsEnabled="False" ToolTip="Déverrouiller les comptes sélectionnés qui sont verrouillés">
+      <Button x:Name="user_unlock" AutomationProperties.Name="Déverrouiller" IsEnabled="False" ToolTip="Déverrouiller les comptes sélectionnés qui sont verrouillés">
         <StackPanel Orientation="Horizontal">{{icon:unlock}}<TextBlock Text="Déverrouiller" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_reset" Margin="8,0,0,0" IsEnabled="False" ToolTip="Un mot de passe généré, celui par défaut ou un autre (un utilisateur à la fois)">
+      <Button x:Name="user_reset" AutomationProperties.Name="Nouveau mot de passe…" Margin="8,0,0,0" IsEnabled="False" ToolTip="Un mot de passe généré, celui par défaut ou un autre (un utilisateur à la fois)">
         <StackPanel Orientation="Horizontal">{{icon:password}}<TextBlock Text="Nouveau mot de passe…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_toggle" Margin="8,0,0,0" IsEnabled="False" ToolTip="Désactiver les comptes sélectionnés, ou les activer s'ils sont tous désactivés">
+      <Button x:Name="user_toggle" AutomationProperties.Name="{Binding Text, ElementName=user_toggle_text}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Désactiver les comptes sélectionnés, ou les activer s'ils sont tous désactivés">
         <StackPanel Orientation="Horizontal">
           <Grid x:Name="user_toggle_disable_icon">{{icon:ban}}</Grid>
           <Grid x:Name="user_toggle_enable_icon" Visibility="Collapsed">{{icon:checkcircle}}</Grid>
           <TextBlock x:Name="user_toggle_text" Text="Désactiver…" Margin="8,0,0,0"/>
         </StackPanel>
       </Button>
-      <Button x:Name="user_compare" Margin="8,0,0,0" IsEnabled="False" ToolTip="Les groupes de deux utilisateurs sélectionnés, côte à côte">
+      <Button x:Name="user_compare" AutomationProperties.Name="Comparer les groupes…" Margin="8,0,0,0" IsEnabled="False" ToolTip="Les groupes de deux utilisateurs sélectionnés, côte à côte">
         <StackPanel Orientation="Horizontal">{{icon:columns}}<TextBlock Text="Comparer les groupes…" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_groups_add" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Ajouter à un groupe… (les utilisateurs sélectionnés)">{{icon:userplus}}</Button>
-      <Button x:Name="user_groups_remove" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Retirer d'un groupe… (les utilisateurs sélectionnés)">{{icon:userminus}}</Button>
-      <Button x:Name="user_copy" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'identifiant (Ctrl+C)">{{icon:copy}}</Button>
-      <Button x:Name="user_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Supprimer de l'AD… (Suppr)">{{icon:trash}}</Button>
+      <Button x:Name="user_groups_add" AutomationProperties.Name="Ajouter à un groupe…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Ajouter à un groupe… (les utilisateurs sélectionnés)">{{icon:userplus}}</Button>
+      <Button x:Name="user_groups_remove" AutomationProperties.Name="Retirer d'un groupe…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Retirer d'un groupe… (les utilisateurs sélectionnés)">{{icon:userminus}}</Button>
+      <Button x:Name="user_copy" AutomationProperties.Name="Copier l'identifiant" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Copier l'identifiant (Ctrl+C)">{{icon:copy}}</Button>
+      <Button x:Name="user_remove" AutomationProperties.Name="Supprimer de l'AD…" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" IsEnabled="False" ToolTip="Supprimer de l'AD… (Suppr)">{{icon:trash}}</Button>
     </StackPanel>
     <TextBlock x:Name="user_selection" Grid.Column="2" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Text="Aucune sélection"/>
   </Grid>
@@ -373,7 +373,7 @@ $script:UserPageXaml = @'
         </Button>
       </Grid>
     </Border>
-    <Button x:Name="user_search" Grid.Column="5" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
+    <Button x:Name="user_search" AutomationProperties.Name="Rechercher" Grid.Column="5" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
       <StackPanel Orientation="Horizontal">{{icon:search}}<TextBlock Text="Rechercher" Margin="8,0,0,0"/></StackPanel>
     </Button>
     <Button x:Name="user_cancel" Grid.Column="6" Height="{DynamicResource R.BarHeight}" Margin="8,0,0,0" Visibility="Collapsed" Content="Annuler" ToolTip="Arrêter la recherche (Échap)"/>
@@ -393,13 +393,13 @@ $script:UserPageXaml = @'
       <TextBlock x:Name="user_scope" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
     </StackPanel>
     <StackPanel Grid.Column="2" Orientation="Horizontal">
-      <Button x:Name="user_export" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les utilisateurs affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
+      <Button x:Name="user_export" AutomationProperties.Name="Exporter" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les utilisateurs affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
         <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <Button x:Name="user_columns" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
+      <Button x:Name="user_columns" AutomationProperties.Name="Colonnes" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
         <StackPanel Orientation="Horizontal">{{icon:columns}}<TextBlock Text="Colonnes" Margin="8,0,0,0"/></StackPanel>
       </Button>
-      <ToggleButton x:Name="user_column_filters" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
+      <ToggleButton x:Name="user_column_filters" AutomationProperties.Name="{Binding Text, ElementName=user_column_filters_text}" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
         <StackPanel Orientation="Horizontal">{{icon:filter}}<TextBlock x:Name="user_column_filters_text" Text="Filtres" Margin="8,0,0,0"/></StackPanel>
       </ToggleButton>
       <Border Style="{StaticResource Field}" Width="260" Height="{DynamicResource R.ControlHeight}">
@@ -444,11 +444,16 @@ $script:UserPageXaml = @'
                 CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column"
                 GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource R.Border}" Background="Transparent" RowBackground="Transparent"
                 Foreground="{DynamicResource R.Text}" BorderThickness="0" RowHeight="{DynamicResource R.RowHeight}" Margin="1"
-                RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
+                CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}">
+        <!-- What a screen reader says of a row: its name, not every property of its object. -->
+        <DataGrid.RowStyle>
+          <Style TargetType="DataGridRow" BasedOn="{StaticResource Grid.Row}"><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/></Style>
+        </DataGrid.RowStyle>
         <DataGrid.Columns>
           <!-- The last trigger wins: disabled and locked is red. -->
           <!-- The minimums (about 1040 in all) fit the narrowest window, Domaine shown. -->
           <DataGridTemplateColumn Header="État" SortMemberPath="State" Width="105" MinWidth="90">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding State}"/></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <Border HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0" CornerRadius="9" Padding="8,1" BorderThickness="1">
@@ -484,6 +489,7 @@ $script:UserPageXaml = @'
           <DataGridTextColumn Header="Service" Binding="{Binding Department}" SortMemberPath="Department" Width="*" MinWidth="85" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTextColumn Header="Description" Binding="{Binding Description}" SortMemberPath="Description" Width="1.5*" MinWidth="120" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTemplateColumn Header="Dernière connexion" SortMemberPath="LastLogon" Width="160" MinWidth="160">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding LastLogonAgo}"/></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding LastLogonAgo}" ToolTip="{Binding LastLogonTip}">
@@ -497,6 +503,7 @@ $script:UserPageXaml = @'
             </DataGridTemplateColumn.CellTemplate>
           </DataGridTemplateColumn>
           <DataGridTemplateColumn Header="Mot de passe" SortMemberPath="PasswordSort" Width="165" MinWidth="165">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding Password}"/></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding Password}" ToolTip="{Binding PasswordTip}">
@@ -514,6 +521,7 @@ $script:UserPageXaml = @'
           </DataGridTemplateColumn>
           <DataGridTextColumn Header="Domaine" Binding="{Binding Domain}" SortMemberPath="Domain" Width="125" MinWidth="125" ElementStyle="{StaticResource Grid.Text}"/>
           <DataGridTemplateColumn Header="Emplacement" SortMemberPath="OUPath" Width="*" MinWidth="105">
+            <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding OUPath}"/><Style.Triggers><DataTrigger Binding="{Binding OUPath}" Value=""><Setter Property="AutomationProperties.Name" Value="—"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle>
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding OUPath}" ToolTip="{Binding DistinguishedName}" Style="{StaticResource Grid.Text}"/>
@@ -571,7 +579,10 @@ function Initialize-UserPage($HostControl) {
     })
     $root.FindName('user_menu_copy_name').Add_Click({ Copy-PageText $script:UserPage 'Name' })
     $root.FindName('user_menu_copy_mail').Add_Click({ Copy-PageText $script:UserPage 'Mail' })
-    $root.FindName('user_menu_computers').Add_Click({ Find-UserComputer @(Get-PageSelection $script:UserPage)[0].Name })
+    $root.FindName('user_menu_computers').Add_Click({
+        $selected = Get-PageSelection $script:UserPage
+        if ($selected.Count -eq 1) { Find-UserComputer $selected[0].Name }
+    })
     foreach ($name in 'user_compare', 'user_menu_compare') {
         $root.FindName($name).Add_Click({
             $selected = Get-PageSelection $script:UserPage
@@ -689,16 +700,21 @@ function Invoke-UserUnlock {
 }
 
 function Start-UserAccountWrite([string]$Action, $Rows) {
-    # An account already being changed so is left out.
-    $Rows = @($Rows | Where-Object { -not (Test-ADWriteBusy (Get-UserWriteKey $Action $_)) })
-    if (-not $Rows.Count) { return }
+    # An account already being changed so is left out, and said (Get-WriteBusyLine).
+    $busy = @($Rows | Where-Object { Test-ADWriteBusy (Get-UserWriteKey $Action $_) })
+    $Rows = @($Rows | Where-Object { $busy -notcontains $_ })
+    $said = @($busy | ForEach-Object { Get-WriteBusyLine $_.Login })
     $title = switch ($Action) { 'Unlock' { Tr 'Déverrouiller' } 'Enable' { Tr 'Activer' } default { Tr 'Désactiver' } }
+    if (-not $Rows.Count) {
+        if ($said) { Show-ActionReport $said $title }
+        return
+    }
     $keys = @($Rows | ForEach-Object { Get-UserWriteKey $Action $_ })
     # Its own owner in the bar: another write of the same action, under way meanwhile, keeps its « en cours… » once this
     # one is over.
     $owner = '{0} {1}' -f $title, ($keys -join ' ')
     $started = Start-ADWrite -Keys $keys -Command 'Invoke-UserAccountWrite' -Arguments @($Action, @(ConvertTo-WriteUser $Rows)) `
-        -Count $Rows.Count -Context @{ Action = $Action; Rows = $Rows; Title = $title; Owner = $owner } -OnDone {
+        -Count $Rows.Count -Context @{ Action = $Action; Rows = $Rows; Title = $title; Owner = $owner; Lines = $said } -OnDone {
         param($write, $outcome)
         Complete-UserAccountWrite $write $outcome
     }
@@ -728,15 +744,22 @@ function Complete-UserAccountWrite($Write, $Outcome) {
     Update-OpenUserDetail $Write.Rows
     Hide-ActionNotice -Owner $Write.Owner
     $done = switch ($Write.Action) { 'Unlock' { (Tr 'Déverrouillé'), (Tr 'Déverrouillés') } 'Enable' { (Tr 'Activé'), (Tr 'Activés') } default { (Tr 'Désactivé'), (Tr 'Désactivés') } }
-    Show-ActionReport @($report) $Write.Title -Many (Tr '✔ {0} utilisateurs') -Outcome $done
+    Show-ActionReport (@($Write['Lines'] | Where-Object { $_ }) + @($report)) $Write.Title -Many (Tr '✔ {0} utilisateurs') -Outcome $done
 }
 
 function Invoke-UserEnable {
-    # Enabling gives the account back, so there's no confirmation. The selection held first: piped as it comes, the list
-    # would go through as one object.
+    # One account at once; several after a confirmation, since some may be disabled on purpose. The selection held
+    # first: piped as it comes, the list would go through as one object.
     $all = Get-PageSelection $script:UserPage
     $selected = @($all | Where-Object { -not $_.IsEnabled })
-    if ($selected.Count) { Set-UserEnabled $selected $true }
+    if (-not $selected.Count) { return }
+    if ($selected.Count -eq 1) { Set-UserEnabled $selected $true; return }
+    $typed = if ($selected.Count -gt $script:TypeToConfirmAbove) { [string]$selected.Count }
+    Show-Dialog -Title (Tr 'Activer') -Heading ((Tr 'Activer {0} utilisateurs ?') -f $selected.Count) -Names @($selected | ForEach-Object { $_.Name }) -Icon 'checkcircle' `
+        -OkText (Tr 'Activer') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
+        param($state)
+        Set-UserEnabled $state.Selected $true
+    }
 }
 
 function Invoke-UserDisable {
@@ -759,7 +782,8 @@ function Invoke-UserDisable {
     $sensitive = Get-SensitiveDisableNote $selected
     if ($sensitive) { $message += "`n`n" + $sensitive }
     if ($own.Count) { $message += "`n`n" + ((Tr 'Laissé de côté : {0} (votre compte).') -f $own[0].Login) }
-    Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault -State @{ Selected = $selected } -OnOk {
+    $typed = if ($names.Count -gt $script:TypeToConfirmAbove) { [string]$names.Count }
+    Show-Dialog -Title (Tr 'Désactiver') -Heading $heading -Names $(if ($names.Count -gt 1) { $names }) -Message $message -Icon 'ban' -Tone 'danger' -OkText (Tr 'Désactiver') -CancelIsDefault -TypeToConfirm $typed -State @{ Selected = $selected } -OnOk {
         param($state)
         Set-UserEnabled $state.Selected $false
     }
@@ -1032,6 +1056,10 @@ function Complete-UserPassword($Write, $Outcome) {
     }
     $problems = [System.Collections.Generic.List[string]]::new()
     if (-not $password.Unsure) {
+        # For the column's filter: a new password is one that expires later, unless it never does. When isn't known
+        # without another read: sorted last, and no date in Exporter.
+        $row.Password, $row.PasswordTone, $row.PasswordTip, $row.PasswordSort = (Tr 'Réinitialisé'), '', (Tr 'Réinitialisé à l''instant.'), [int64]::MaxValue
+        $row.PasswordState = if ($row.PasswordNeverExpires) { Tr "N'expire jamais" } else { Tr 'Expire dans plus de 14 jours' }
         if ($Write.MustChange) {
             $answer = Get-WriteAnswer $Outcome 'MustChange'
             if ($answer.Unsure) { $problems.Add(((Tr '« doit le changer » peut-être non appliqué ({0})') -f $Outcome.Problem)) }
@@ -1039,11 +1067,6 @@ function Complete-UserPassword($Write, $Outcome) {
             else {
                 $row.Password, $row.PasswordTone, $row.PasswordTip, $row.PasswordSort, $row.PasswordState = (Tr 'À changer à la connexion'), 'warn', (Tr 'Le mot de passe devra être changé à la prochaine connexion.'), [int64]0, (Tr 'À changer à la connexion')
             }
-        }
-        else {
-            # For the column's filter: a new password is one that expires later, unless it never does.
-            $row.Password, $row.PasswordTone, $row.PasswordTip = (Tr 'Réinitialisé'), '', (Tr 'Réinitialisé à l''instant.')
-            $row.PasswordState = if ($row.PasswordNeverExpires) { Tr "N'expire jamais" } else { Tr 'Expire dans plus de 14 jours' }
         }
         if ($Write.Unlock) {
             $answer = Get-WriteAnswer $Outcome 'Unlock'
@@ -1078,7 +1101,7 @@ function Show-NewPassword {
   </Border>
   <Button x:Name="user_new_password_show" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Afficher le mot de passe" AutomationProperties.Name="Afficher le mot de passe">{{icon:eye:14}}</Button>
   <Button x:Name="user_new_password_hide" Grid.Column="1" Style="{StaticResource Btn.Mini}" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Masquer le mot de passe" AutomationProperties.Name="Masquer le mot de passe">{{icon:eyeoff:14}}</Button>
-  <Button x:Name="user_new_password_copy" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Copier le mot de passe">
+  <Button x:Name="user_new_password_copy" AutomationProperties.Name="Copier" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Copier le mot de passe">
     <StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock Text="Copier" Margin="8,0,0,0"/></StackPanel>
   </Button>
 </Grid>

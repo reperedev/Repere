@@ -267,7 +267,7 @@ function Read-SavedDomainList([string]$Source) {
 
 function Save-DomainList([string]$Source, [string[]]$Domains) {
     if ((@(Read-SavedDomainList $Source) -join ',') -ceq (@($Domains) -join ',')) { return }
-    Save-JsonSetting (Get-SettingPath 'domaines.json') ([ordered]@{ Source = $Source; Domains = @($Domains) })
+    Save-JsonSetting (Get-SettingPath 'domaines.json') ([ordered]@{ Source = $Source; Domains = @($Domains) }) -Quiet
 }
 
 function Get-DefaultDomain([string[]]$Domains) {
@@ -446,7 +446,7 @@ $windowXaml = @'
             </ToggleButton>
           </StackPanel>
         </StackPanel>
-        <Button x:Name="settings" Grid.Column="2" Style="{StaticResource Btn.Ghost}" VerticalAlignment="Center">
+        <Button x:Name="settings" AutomationProperties.Name="Paramètres" Grid.Column="2" Style="{StaticResource Btn.Ghost}" VerticalAlignment="Center">
           <StackPanel Orientation="Horizontal">
             {{icon:settings}}<TextBlock Text="Paramètres" Margin="8,0,0,0"/>
             <!-- Shown when a newer Repère is out (Update-ReleaseNotice). -->
@@ -481,10 +481,10 @@ $windowXaml = @'
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel x:Name="action_bar" Orientation="Horizontal">
         <StackPanel Orientation="Horizontal">
-          <Button x:Name="act_rdp" Style="{StaticResource Btn.Primary}" Tag="6,0,0,6" ToolTip="Un ordinateur à la fois" ToolTipService.ShowOnDisabled="True">
+          <Button x:Name="act_rdp" AutomationProperties.Name="Bureau à distance" Style="{StaticResource Btn.Primary}" Tag="6,0,0,6" ToolTip="Un ordinateur à la fois" ToolTipService.ShowOnDisabled="True">
             <StackPanel Orientation="Horizontal">{{icon:monitor}}<TextBlock Text="Bureau à distance" Margin="8,0,0,0"/></StackPanel>
           </Button>
-          <Button x:Name="act_remote_more" Style="{StaticResource Btn.Primary}" Tag="0,6,6,0" Padding="9,6" Margin="1,0,0,0" ToolTip="Autres outils à distance">
+          <Button x:Name="act_remote_more" AutomationProperties.Name="Autres outils à distance" Style="{StaticResource Btn.Primary}" Tag="0,6,6,0" Padding="9,6" Margin="1,0,0,0" ToolTip="Autres outils à distance">
             {{icon:chevron:12}}
             <Button.ContextMenu>
               <ContextMenu>
@@ -504,27 +504,27 @@ $windowXaml = @'
             </Button.ContextMenu>
           </Button>
         </StackPanel>
-        <Button x:Name="act_ping" Margin="8,0,0,0" ToolTip="Dans la colonne En ligne, avec l'adresse IP (Ctrl+A pour tous les ordinateurs)" ToolTipService.ShowOnDisabled="True">
+        <Button x:Name="act_ping" AutomationProperties.Name="{Binding Text, ElementName=act_ping_label}" Margin="8,0,0,0" ToolTip="Dans la colonne En ligne, avec l'adresse IP (Ctrl+A pour tous les ordinateurs)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:activity}}<TextBlock x:Name="act_ping_label" Text="Vérifier en ligne" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="act_specs" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur (un à la fois)" ToolTipService.ShowOnDisabled="True">
+        <Button x:Name="act_specs" AutomationProperties.Name="{Binding Text, ElementName=act_specs_label}" Margin="8,0,0,0" ToolTip="Matériel, Windows et réseau de l'ordinateur (un à la fois)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:cpu}}<TextBlock x:Name="act_specs_label" Text="Caractéristiques" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="act_toggle" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True">
+        <Button x:Name="act_toggle" AutomationProperties.Name="{Binding Text, ElementName=act_toggle_text}" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">
             <Grid x:Name="act_toggle_disable_icon">{{icon:ban}}</Grid>
             <Grid x:Name="act_toggle_enable_icon" Visibility="Collapsed">{{icon:checkcircle}}</Grid>
             <TextBlock x:Name="act_toggle_text" Text="Désactiver…" Margin="8,0,0,0"/>
           </StackPanel>
         </Button>
-        <Button x:Name="act_edit" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Modifier la description… (F2)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:pencil}}<TextBlock x:Name="act_edit_label" Text="Description" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
-        <Button x:Name="act_move" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Déplacer vers…" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:move}}<TextBlock x:Name="act_move_label" Text="Déplacer" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
-        <Button x:Name="act_groups" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Groupes… (un ordinateur à la fois)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:users}}<TextBlock x:Name="act_groups_label" Text="Groupes" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
-        <Button x:Name="act_next_name" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Prochain nom libre d'une série… (Ctrl+N)"><StackPanel Orientation="Horizontal">{{icon:list}}<TextBlock x:Name="act_next_name_label" Text="Prochain nom" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
-        <Button x:Name="act_bitlocker" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Clés BitLocker…" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:drivelock}}<TextBlock x:Name="act_bitlocker_label" Text="BitLocker" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
-        <Button x:Name="act_laps" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Mot de passe LAPS…" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:key}}<TextBlock x:Name="act_laps_label" Text="LAPS" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
-        <Button x:Name="act_copy" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Copier le nom (Ctrl+C)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock x:Name="act_copy_label" Text="Copier" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
-        <Button x:Name="act_remove" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l'AD… (Suppr)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:trash}}<TextBlock x:Name="act_remove_label" Text="Supprimer" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_edit" AutomationProperties.Name="Modifier la description…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Modifier la description… (F2)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:pencil}}<TextBlock x:Name="act_edit_label" Text="Description" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_move" AutomationProperties.Name="Déplacer vers…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Déplacer vers…" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:move}}<TextBlock x:Name="act_move_label" Text="Déplacer" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_groups" AutomationProperties.Name="Groupes…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Groupes… (un ordinateur à la fois)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:users}}<TextBlock x:Name="act_groups_label" Text="Groupes" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_next_name" AutomationProperties.Name="Prochain nom" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Prochain nom libre d'une série… (Ctrl+N)"><StackPanel Orientation="Horizontal">{{icon:list}}<TextBlock x:Name="act_next_name_label" Text="Prochain nom" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_bitlocker" AutomationProperties.Name="Clés BitLocker…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Clés BitLocker…" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:drivelock}}<TextBlock x:Name="act_bitlocker_label" Text="BitLocker" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_laps" AutomationProperties.Name="Mot de passe LAPS…" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Mot de passe LAPS…" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:key}}<TextBlock x:Name="act_laps_label" Text="LAPS" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_copy" AutomationProperties.Name="Copier le nom" Style="{StaticResource Btn.Icon}" Margin="8,0,0,0" ToolTip="Copier le nom (Ctrl+C)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:copy}}<TextBlock x:Name="act_copy_label" Text="Copier" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
+        <Button x:Name="act_remove" AutomationProperties.Name="Supprimer de l'AD…" Style="{StaticResource Btn.IconDanger}" Margin="8,0,0,0" ToolTip="Supprimer de l'AD… (Suppr)" ToolTipService.ShowOnDisabled="True"><StackPanel Orientation="Horizontal">{{icon:trash}}<TextBlock x:Name="act_remove_label" Text="Supprimer" Margin="8,0,0,0" Visibility="Collapsed"/></StackPanel></Button>
       </StackPanel>
       <TextBlock x:Name="selection_text" Grid.Column="2" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Text="Aucune sélection"/>
     </Grid>
@@ -552,7 +552,7 @@ $windowXaml = @'
           </Button>
         </Grid>
       </Border>
-      <Button x:Name="advanced" Grid.Column="4" Height="{DynamicResource R.BarHeight}" Padding="12,0" ToolTip="Recherche avancée : emplacement, état, système, dernière connexion">
+      <Button x:Name="advanced" AutomationProperties.Name="{Binding Text, ElementName=advanced_text}" Grid.Column="4" Height="{DynamicResource R.BarHeight}" Padding="12,0" ToolTip="Recherche avancée : emplacement, état, système, dernière connexion">
         <StackPanel Orientation="Horizontal">{{icon:sliders}}<TextBlock x:Name="advanced_text" Text="Avancée" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <!-- Buttons rather than lists: a list's drop-down would close this popup. -->
@@ -635,7 +635,7 @@ $windowXaml = @'
           </ScrollViewer>
         </Border>
       </Popup>
-      <Button x:Name="button" Grid.Column="6" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" IsDefault="True" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
+      <Button x:Name="button" AutomationProperties.Name="Rechercher" Grid.Column="6" Style="{StaticResource Btn.Primary}" Height="{DynamicResource R.BarHeight}" IsDefault="True" ToolTip="Entrée, ou F5 pour relancer la dernière recherche">
         <StackPanel Orientation="Horizontal">{{icon:search}}<TextBlock Text="Rechercher" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="cancel_search" Grid.Column="7" Height="{DynamicResource R.BarHeight}" Margin="8,0,0,0" Visibility="Collapsed" Content="Annuler" ToolTip="Arrêter la recherche (Échap)"/>
@@ -656,13 +656,13 @@ $windowXaml = @'
         <TextBlock x:Name="results_scope" Style="{StaticResource Txt.Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
       </StackPanel>
       <StackPanel Grid.Column="2" Orientation="Horizontal">
-        <Button x:Name="export" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les ordinateurs affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
+        <Button x:Name="export" AutomationProperties.Name="Exporter" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" IsEnabled="False" ToolTip="Enregistrer les ordinateurs affichés en CSV (pour Excel)" ToolTipService.ShowOnDisabled="True">
           <StackPanel Orientation="Horizontal">{{icon:download}}<TextBlock Text="Exporter" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <Button x:Name="columns" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
+        <Button x:Name="columns" AutomationProperties.Name="Colonnes" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer des colonnes (ou clic droit sur un en-tête)">
           <StackPanel Orientation="Horizontal">{{icon:columns}}<TextBlock Text="Colonnes" Margin="8,0,0,0"/></StackPanel>
         </Button>
-        <ToggleButton x:Name="column_filters" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
+        <ToggleButton x:Name="column_filters" AutomationProperties.Name="{Binding Text, ElementName=column_filters_text}" Height="{DynamicResource R.ControlHeight}" Margin="0,0,8,0" ToolTip="Afficher ou masquer les filtres dans les en-têtes des colonnes">
           <StackPanel Orientation="Horizontal">{{icon:filter}}<TextBlock x:Name="column_filters_text" Text="Filtres" Margin="8,0,0,0"/></StackPanel>
         </ToggleButton>
         <Border Style="{StaticResource Field}" Width="260" Height="{DynamicResource R.ControlHeight}">
@@ -712,10 +712,15 @@ $windowXaml = @'
                   CanUserReorderColumns="True" CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended" SelectionUnit="FullRow"
                   GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource R.Border}" HeadersVisibility="Column"
                   Background="Transparent" RowBackground="Transparent" Foreground="{DynamicResource R.Text}" BorderThickness="0" RowHeight="{DynamicResource R.RowHeight}" Margin="1"
-                  RowStyle="{StaticResource Grid.Row}" CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}"
+                  CellStyle="{StaticResource Grid.Cell}" ColumnHeaderStyle="{StaticResource Grid.Header}"
                   EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
+          <!-- What a screen reader says of a row: its name, not every property of its object. -->
+          <DataGrid.RowStyle>
+            <Style TargetType="DataGridRow" BasedOn="{StaticResource Grid.Row}"><Setter Property="AutomationProperties.Name" Value="{Binding ComputerName}"/></Style>
+          </DataGrid.RowStyle>
           <DataGrid.Columns>
             <DataGridTemplateColumn Header="Compte" SortMemberPath="Disabled" Width="105">
+              <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name"><Setter.Value><Binding Path="Disabled"><Binding.TargetNullValue>Activé</Binding.TargetNullValue></Binding></Setter.Value></Setter></Style></DataGridTemplateColumn.CellStyle>
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <!-- The row holds a single value, Disabled: null for an enabled computer. The icons sit in a text
@@ -761,6 +766,7 @@ $windowXaml = @'
             </DataGridTemplateColumn>
             <DataGridTextColumn Header="Nom" Binding="{Binding ComputerName}" SortMemberPath="ComputerName" Width="110" ElementStyle="{StaticResource Grid.Text.Strong}"/>
             <DataGridTemplateColumn Header="Description" SortMemberPath="Description" Width="2*">
+              <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name"><Setter.Value><Binding Path="Description"><Binding.TargetNullValue>Aucune description</Binding.TargetNullValue></Binding></Setter.Value></Setter></Style></DataGridTemplateColumn.CellStyle>
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <TextBlock>
@@ -779,6 +785,7 @@ $windowXaml = @'
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <DataGridTemplateColumn Header="Dernière connexion" SortMemberPath="LastLogon" Width="160">
+              <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding LastLogonAgo}"/></Style></DataGridTemplateColumn.CellStyle>
               <DataGridTemplateColumn.HeaderStyle>
                 <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource Grid.Header}">
                   <Setter Property="ToolTip"><Setter.Value>À 2 semaines près</Setter.Value></Setter>
@@ -800,6 +807,7 @@ $windowXaml = @'
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
             <DataGridTemplateColumn Header="Système" SortMemberPath="OSBuild" Width="130">
+              <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name"><Setter.Value><Binding Path="OSShort"><Binding.TargetNullValue>Inconnu</Binding.TargetNullValue></Binding></Setter.Value></Setter></Style></DataGridTemplateColumn.CellStyle>
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <!-- « Inconnu » when AD doesn't know (never logged on). Sorted by build. -->
@@ -821,6 +829,7 @@ $windowXaml = @'
             </DataGridTemplateColumn>
             <DataGridTextColumn Header="Domaine" Binding="{Binding Domain}" SortMemberPath="Domain" Width="150" ElementStyle="{StaticResource Grid.Text}"/>
             <DataGridTemplateColumn Header="Emplacement" SortMemberPath="ShortPath" Width="2*">
+              <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding OUPath}"/><Style.Triggers><DataTrigger Binding="{Binding OUPath}" Value=""><Setter Property="AutomationProperties.Name" Value="—"/></DataTrigger></Style.Triggers></Style></DataGridTemplateColumn.CellStyle>
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding OUPath}" Style="{StaticResource Grid.Text}">
@@ -841,6 +850,7 @@ $windowXaml = @'
             <!-- Shown and filled by Vérifier en ligne. The address reads as « ✔ 10.0.1.11 » for UI Automation (Online).
                  -->
             <DataGridTemplateColumn Header="En ligne" SortMemberPath="Online" Width="250">
+              <DataGridTemplateColumn.CellStyle><Style TargetType="DataGridCell" BasedOn="{StaticResource Grid.Cell}"><Setter Property="AutomationProperties.Name" Value="{Binding Online, TargetNullValue=—}"/></Style></DataGridTemplateColumn.CellStyle>
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0" ToolTip="{Binding OnlineTip}">
@@ -971,13 +981,16 @@ $win = [System.Windows.Window]::new()
 $win.Title = Tr 'Repère'
 $win.Icon = $windowIcon
 $win.Add_ContentRendered({ param($window) Close-RepereSplash $window })
+# The first of its Closing handlers, so it asks before the others. They all still run when it cancels: those that stop
+# something check Cancel.
+$win.Add_Closing({ param($window, $e) if (-not (Confirm-RepereExit)) { $e.Cancel = $true } })
 # What a pin of the taskbar button starts: Repère with its options, not PowerShell.
 $script:relaunchCommand = try { Get-RepereRelaunchCommand (Get-Process -Id $PID).Path $PSCommandPath $PSBoundParameters }
-catch { Write-Verbose "Épinglage non configuré : $_" }
+catch { Write-Verbose "Pinning not set up: $_" }
 $win.Add_SourceInitialized({
     if (-not $script:relaunchCommand) { return }
     try { Set-RepereRelaunch $script:win $script:relaunchCommand (Get-RepereTaskbarIcon "$PSScriptRoot\compass.ico") }
-    catch { Write-Verbose "Épinglage non configuré : $_" }
+    catch { Write-Verbose "Pinning not set up: $_" }
 })
 $win.Width = 1180
 $win.Height = 760
@@ -1023,10 +1036,14 @@ function Show-Page([string]$Name) {
     $script:root.FindName('users_page').Visibility = ConvertTo-Visibility $users
     $script:root.FindName('groups_page').Visibility = ConvertTo-Visibility $groups
     $script:root.FindName('dhcp_page').Visibility = ConvertTo-Visibility $dhcp
-    $script:root.FindName('tab_computers').IsChecked = $computers
-    $script:root.FindName('tab_users').IsChecked = $users
-    $script:root.FindName('tab_groups').IsChecked = $groups
-    $script:root.FindName('tab_dhcp').IsChecked = $dhcp
+    $script:pageChanging = $true
+    try {
+        $script:root.FindName('tab_computers').IsChecked = $computers
+        $script:root.FindName('tab_users').IsChecked = $users
+        $script:root.FindName('tab_groups').IsChecked = $groups
+        $script:root.FindName('tab_dhcp').IsChecked = $dhcp
+    }
+    finally { $script:pageChanging = $false }
     $script:searchButton.IsDefault = $computers
     $focus = if ($users) { $script:UserPage.Root.FindName('user_query') } elseif ($groups) { $script:GroupPage.Root.FindName('group_query') }
              elseif ($dhcp) { $script:DhcpPage.Root.FindName('dhcp_query') } else { $script:textBoxPrefix }
@@ -1034,10 +1051,21 @@ function Show-Page([string]$Name) {
     if ($dhcp) { Enter-DhcpPage }
     $null = $focus.Focus()
 }
-$root.FindName('tab_computers').Add_Click({ Show-Page 'computers' })
-$root.FindName('tab_users').Add_Click({ Show-Page 'users' })
-$root.FindName('tab_groups').Add_Click({ Show-Page 'groups' })
-$root.FindName('tab_dhcp').Add_Click({ Show-Page 'dhcp' })
+
+$pageChanging = $false
+function Register-PageTab($Root) {
+    # Checked and Unchecked rather than Click, which a screen reader's toggle doesn't raise. Unchecked: the tab of the
+    # page already shown, ticked again by Show-Page, whose own changes don't count.
+    $change = {
+        param($tab)
+        if (-not $script:pageChanging) { Show-Page ($tab.Name -replace '^tab_') }
+    }
+    foreach ($name in 'tab_computers', 'tab_users', 'tab_groups', 'tab_dhcp') {
+        $Root.FindName($name).Add_Checked($change)
+        $Root.FindName($name).Add_Unchecked($change)
+    }
+}
+Register-PageTab $root
 Register-ThemeFollow $win
 
 # An error in an event handler is said in a toast instead of closing the window.
@@ -1391,33 +1419,73 @@ function Format-ComputerList([string[]]$Lines) {
 }
 
 function New-ReportList([string[]]$Lines) {
-    # A row per line. Lines like « ✖ ORD-07 : protégé contre la suppression accidentelle », « ⚠ jdupont : … » (a change
-    # that may have been made: Get-WriteUnsureText) or « ✔ ORD-09 (avec 2 objets enfants) ».
-    $x = { param($value) ConvertTo-XamlValue $value }
-    $rows = foreach ($line in @($Lines | Select-Object -First 15)) {
-        $failed = $line.StartsWith('✖')
-        $unsure = $line.StartsWith('⚠')
-        $rest = $line.TrimStart('✖', '✔', '⚠').Trim()
-        $name, $detail = if ($rest -match '^(?<name>\S+)\s*(?::\s*(?<detail>.*)|(?<detail>\(.*\)))?$') { $Matches.name, $Matches.detail } else { $rest, '' }
-        $icon = if ($failed) { 'xcircle' } elseif ($unsure) { 'warning' } elseif ($line.StartsWith('✔')) { 'checkcircle' } else { 'info' }
-        $color = if ($failed) { 'R.DangerText' } elseif ($unsure) { 'R.WarnText' } elseif ($line.StartsWith('✔')) { 'R.SuccessText' } else { 'R.Muted' }
-        @"
-<Border BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="12,9">
-  <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <Border VerticalAlignment="Top" Margin="0,1,10,0" TextElement.Foreground="{DynamicResource $color}">{{icon:$($icon):16}}</Border>
-    <TextBlock Grid.Column="1" Text="$(& $x $name)" FontWeight="{DynamicResource R.FontWeightStrong}" Margin="0,0,10,0"/>
-    <TextBlock Grid.Column="2" Text="$(& $x $detail)" Style="{StaticResource Txt.Muted}" TextWrapping="Wrap"/>
-  </Grid>
-</Border>
-"@
-    }
-    if ($Lines.Count -gt 15) { $rows += "<TextBlock Style=`"{StaticResource Txt.Muted}`" FontSize=`"12`" Margin=`"12,8`" Text=`"$(& $x ((Tr '… et {0} autres') -f ($Lines.Count - 15)))`"/>" }
-    [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
-<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Style="{StaticResource Card}" ClipToBounds="True">
-  <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto"><StackPanel>$($rows -join "`n")</StackPanel></ScrollViewer>
-</Border>
+    # A row per line, and Copier for all of them. Lines like « ✖ ORD-07 : protégé contre la suppression accidentelle »,
+    # « ⚠ jdupont : … » (a change that may have been made: Get-WriteUnsureText) or « ✔ ORD-09 (avec 2 objets enfants) ».
+    # Only the rows in view are laid out: hundreds would freeze the window. Its styles by DynamicResource: no window's
+    # resources are needed to build it.
+    $content = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @'
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Border Style="{DynamicResource Card}" ClipToBounds="True">
+    <ItemsControl x:Name="report_lines" AutomationProperties.Name="Compte rendu" Focusable="False" VirtualizingPanel.ScrollUnit="Pixel">
+      <ItemsControl.Template>
+        <ControlTemplate TargetType="ItemsControl">
+          <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
+        </ControlTemplate>
+      </ItemsControl.Template>
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+    </ItemsControl>
+  </Border>
+  <Button x:Name="report_copy" Style="{DynamicResource Btn.Ghost}" Padding="8,2" MinHeight="0" FontSize="12" Margin="0,8,0,0" HorizontalAlignment="Left"
+          ToolTip="Copier toutes les lignes" AutomationProperties.Name="Copier toutes les lignes">
+    <StackPanel Orientation="Horizontal">{{icon:copy:14}}<TextBlock Text="Copier" Margin="6,0,0,0"/></StackPanel>
+  </Button>
+</StackPanel>
+'@))
+    $list = $content.FindName('report_lines')
+    $looks = @{ '✖' = 'xcircle', 'R.DangerText'; '⚠' = 'warning', 'R.WarnText'; '✔' = 'checkcircle', 'R.SuccessText'; '' = 'info', 'R.Muted' }
+    $templates = @{}
+    foreach ($line in $Lines) {
+        $mark = if ($line -match '^[✖⚠✔]') { $Matches[0] } else { '' }
+        if (-not $templates.ContainsKey($mark)) {
+            $icon, $color = $looks[$mark]
+            $templates[$mark] = [System.Windows.Markup.XamlReader]::Parse((Expand-Icon @"
+<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+  <Border BorderBrush="{DynamicResource R.Border}" BorderThickness="0,0,0,1" Padding="12,9">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border VerticalAlignment="Top" Margin="0,1,10,0" TextElement.Foreground="{DynamicResource $color}">{{icon:$($icon):16}}</Border>
+      <TextBlock Grid.Column="1" FontWeight="{DynamicResource R.FontWeightStrong}" TextWrapping="Wrap" MaxWidth="260" Margin="0,0,10,0"/>
+      <TextBlock Grid.Column="2" Style="{DynamicResource Txt.Muted}" TextWrapping="Wrap"/>
+    </Grid>
+  </Border>
+</DataTemplate>
 "@))
+        }
+        $row = $templates[$mark].LoadContent()
+        $name, $detail = Split-ReportLine $line.Substring($mark.Length).Trim()
+        $nameBlock = $row.Child.Children[1]
+        $nameBlock.Text = $name
+        $row.Child.Children[2].Text = $detail
+        if (-not $detail) {
+            $nameBlock.MaxWidth = [double]::PositiveInfinity
+            [System.Windows.Controls.Grid]::SetColumnSpan($nameBlock, 2)
+        }
+        # A screen reader would say the row's type.
+        [System.Windows.Automation.AutomationProperties]::SetName($row, $line)
+        $null = $list.Items.Add($row)
+    }
+    $copy = $content.FindName('report_copy')
+    $copy.CommandParameter = $Lines -join "`r`n"
+    $copy.Add_Click({ param($button) Show-CopyFeedback $button (Set-ClipboardText $button.CommandParameter) })
+    $content
+}
+
+function Split-ReportLine([string]$Text) {
+    # The name, which may hold spaces, and what's said of it: after « : », or in brackets at the end.
+    if ($Text -match '^(?<name>.+?)\s*:\s+(?<detail>.+)$' -or $Text -match '^(?<name>.+?)\s+(?<detail>\(.+\))$') { return $Matches.name, $Matches.detail }
+    $Text, ''
 }
 
 function Show-ActionReport([string[]]$Lines, [string]$Title, [System.Windows.Window]$Owner, [string]$Many, [string[]]$Outcome) {
@@ -1695,6 +1763,8 @@ if ($script:DomainLookup) { $win.Add_ContentRendered({ if ($script:DomainLookup)
 # WinRM is put back where only Repère's windows used it, a few seconds at most. The DHCP reads are stopped, so that a
 # server that hangs doesn't keep the process alive.
 $win.Add_Closing({
+    param($window, $e)
+    if ($e.Cancel) { return }
     $script:Settings.Exiting = $true
     if ($script:Settings.Window) { $script:Settings.Window.Close() }
     Save-WindowSetting
@@ -1733,7 +1803,7 @@ if (-not $NoUpdateCheck -and (-not $useFakeAD -or $script:updateAnswer)) {
         $win.Add_ContentRendered({
             Start-BackgroundAction $script:updateCheckScript @{ Answer = "$script:updateAnswer" } 20 {
                 param($output, $failure)
-                if ($failure) { Write-Verbose "Nouvelle version non vérifiée : $failure"; return }
+                if ($failure) { Write-Verbose "New version not checked: $failure"; return }
                 $release = @($output)[0]
                 if (-not $script:updateAnswer) { Save-ReleaseCheck $script:releaseCheckPath $release ([datetime]::UtcNow) }
                 Update-ReleaseNotice (Get-NewerRelease $release $script:RepereVersion)

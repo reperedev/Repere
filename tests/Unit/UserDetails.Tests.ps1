@@ -518,6 +518,14 @@ Describe 'Ajouter à un groupe: a second, red confirmation for a privileged grou
         $script:Added | Should -BeNullOrEmpty
     }
 
+    It 'Asks too when Repère couldn''t tell whether the group is privileged, saying why' {
+        $unread = [pscustomobject]@{ Name = 'GG-VPN'; Privileged = $true; Unread = 'pas de réponse' }
+        Confirm-PrivilegedGroup @($unread) 'Julie Bertrand' $null @{ Groups = @($unread) } $script:OnOk
+        $script:Shown[0].Message | Should -BeExactly "Repère n'a pas pu vérifier si GG-VPN est un groupe privilégié de l'AD (pas de réponse)."
+        $script:Shown[0].CancelIsDefault | Should -BeTrue
+        $script:Added | Should -BeNullOrEmpty
+    }
+
     It 'Adds every group ticked once confirmed, and names several privileged ones as chips' {
         $script:Answer = $true
         $other = [pscustomobject]@{ Name = 'GG-Projet-2019'; Privileged = $true }
@@ -1002,8 +1010,12 @@ Describe 'Sensitive accounts: Désactiver and Nouveau mot de passe… say why, R
     }
 
     It 'Names the privileged groups among DNs, by adminCount, RID or name' {
-        $names = Get-PrivilegedGroupName @('CN=Admins du domaine,CN=Users,DC=demo,DC=local', 'CN=GG-Ventes,OU=Groupes,DC=demo,DC=local', 'CN=GG-Projet-2019,OU=Groupes,DC=demo,DC=local')
-        $names | Should -Be @('Admins du domaine', 'GG-Projet-2019')
+        $gone = 'CN=GG-Partie,OU=Groupes,DC=demo,DC=local'
+        $read = Get-PrivilegedGroupName @('CN=Admins du domaine,CN=Users,DC=demo,DC=local', 'CN=GG-Ventes,OU=Groupes,DC=demo,DC=local', $gone, 'CN=GG-Projet-2019,OU=Groupes,DC=demo,DC=local')
+        $read.Names | Should -Be @('Admins du domaine', 'GG-Projet-2019')
+        $read.Unread | Should -Be @($gone)
+        $read.Problem | Should -BeLike 'Cannot find an object*'
+        (Get-GroupRemovalNote 'jebertrand' @() @('GG-Partie')) -split "`n" | Select-Object -Last 1 | Should -BeExactly "Repère n'a pas pu vérifier si c'est un groupe privilégié : GG-Partie."
     }
 }
 
@@ -1036,5 +1048,28 @@ Describe "Propriétés: the Responsable is a link to the manager's Propriétés"
         $xaml = Get-DetailRowsXaml @(, @('Système', 'Win 10 22H2 (plus supporté)', 'system', 'warn', "Windows 10 Professionnel`nSupport terminé")) 'computer_detail'
         $xaml | Should -Not -Match '<Button'
         $xaml | Should -Match '<TextBlock x:Name="computer_detail_system"[^>]*Foreground="\{DynamicResource R\.WarnText\}"'
+    }
+}
+
+Describe 'Complete-UserGroupWrite: groups refused, in a report that scrolls' {
+    It 'lists the groups refused, then those done' {
+        function Show-ActionReport { }
+        $script:Reported = $null
+        Mock Show-ActionReport { $script:Reported = $args[0] }
+        $groups = @('GG-A', 'GG-B' | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+        $outcome = @{ Progress = @{ 0 = @{ Problem = $null }; 1 = @{ Problem = 'refusé' } }; Problem = $null; TimedOut = $false; Timeout = 45 }
+        Complete-UserGroupWrite @{ Row = [pscustomobject]@{ Login = 'jdupont' }; Window = $null; Closed = $true } $groups $false $outcome
+        $script:Reported | Should -Be @('✖ jdupont : non retiré de GG-B (refusé)', '✔ GG-A')
+    }
+}
+
+Describe 'Confirm-GroupMemberAdd: a group that could not be read' {
+    It 'Asks as for a privileged group, even without a reason' {
+        $script:Asked = $null
+        Mock Confirm-PrivilegedGroup { $script:Asked = $Groups }
+        $dialog = @{ Row = [pscustomobject]@{ Name = 'GG-A' }; Owner = $null; Members = @([pscustomobject]@{ Name = 'Julie' }) }
+        Confirm-GroupMemberAdd $dialog @{ Names = @(); Unread = @('CN=GG-A'); Problem = '' }
+        $script:Asked[0].Privileged | Should -BeTrue
+        $script:Asked[0].Unread | Should -Not -BeNullOrEmpty
     }
 }

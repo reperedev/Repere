@@ -11,7 +11,8 @@ $script:SessionQueryScript = {
         Import-Module $FakeModule
         return [pscustomobject]@{ Text = (quser "/server:$HostName" 2>&1 | Out-String); TimedOut = $false }
     }
-    $start = [System.Diagnostics.ProcessStartInfo]::new('quser.exe')
+    # By its full path, as Get-WindowsProgram gives it.
+    $start = [System.Diagnostics.ProcessStartInfo]::new([System.IO.Path]::Combine([Environment]::SystemDirectory, 'quser.exe'))
     $start.ArgumentList.Add("/server:$HostName")
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -25,7 +26,7 @@ $script:SessionQueryScript = {
         $errors = $process.StandardError.ReadToEndAsync()
         $output = $process.StandardOutput.ReadToEndAsync()
         if ($TimeoutSeconds -gt 0 -and -not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $process.Kill() } catch { Write-Verbose "quser déjà terminé : $_" }
+            try { $process.Kill() } catch { Write-Verbose "quser already ended: $_" }
             return [pscustomobject]@{ Text = ''; TimedOut = $true }
         }
         $process.WaitForExit()
@@ -78,7 +79,7 @@ function Get-SessionQueryProblem([string]$Text) {
 
 function Select-ShadowSession($Sessions) {
     # $null selects none.
-    @($Sessions | Where-Object Active)[0]
+    $Sessions | Where-Object Active | Select-Object -First 1
 }
 
 $script:ShadowDialogXaml = @'
@@ -107,7 +108,7 @@ $script:ShadowDialogXaml = @'
     <TextBlock x:Name="shadow_problem" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource R.WarnText}" Visibility="Collapsed"/>
     <CheckBox x:Name="shadow_control" Margin="0,14,0,0" IsChecked="True" Content="Contrôler la souris et le clavier (sinon, voir seulement)"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-      <Button x:Name="shadow_ok" Style="{StaticResource Btn.Primary}" MinWidth="110" IsDefault="True">
+      <Button x:Name="shadow_ok" AutomationProperties.Name="Prendre la main" Style="{StaticResource Btn.Primary}" MinWidth="110" IsDefault="True">
         <StackPanel Orientation="Horizontal">{{icon:screenshare}}<TextBlock Text="Prendre la main" Margin="8,0,0,0"/></StackPanel>
       </Button>
       <Button x:Name="dialog_cancel" MinWidth="90" Margin="8,0,0,0" IsCancel="True" Content="Annuler"/>

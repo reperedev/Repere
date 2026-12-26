@@ -674,3 +674,100 @@ Describe 'Get-TestHook: the UI tests'' environment variables count with the fake
     }
 
 }
+
+Describe 'A setting that can''t be saved is said in a toast' {
+    BeforeAll {
+        # The main script's, loaded only with the window.
+        function Show-ActionNotice([string]$Title, [string]$Text, [string]$Details, [switch]$Persist, [string]$Owner) { $script:Toasts.Add("$Title | $Text") }
+        function ConvertTo-Visibility([bool]$Visible) { if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed } }
+        function New-TestRoot([string[]]$Names) {
+            # What FindName gives of Paramètres: a text box for each name.
+            $root = [pscustomobject]@{ Parts = @{} }
+            foreach ($name in $Names) { $root.Parts[$name] = [System.Windows.Controls.TextBox]::new() }
+            $root | Add-Member -MemberType ScriptMethod -Name FindName -Value { param($name) $this.Parts[$name] } -PassThru
+        }
+        $script:KeptSettings = $script:Settings.Clone()
+    }
+
+    BeforeEach {
+        # A folder that can't be made: a file has its place.
+        $script:Blocked = Join-Path $TestDrive ([guid]::NewGuid())
+        Set-Content -LiteralPath $script:Blocked -Value 'pas un dossier'
+        $script:File = Join-Path $script:Blocked 'essai.json'
+        $script:Toasts = [System.Collections.Generic.List[string]]::new()
+        $script:UnsavedSettings = @{}
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:Settings.Exiting = $false
+        Mock Write-Host { }
+    }
+
+    AfterEach { Remove-Variable -Name win -Scope Script -ErrorAction Ignore }
+    AfterAll { $script:Settings = $script:KeptSettings }
+
+    It 'Once, however many times the same settings are saved, and again for others or once it was saved' {
+        1..5 | ForEach-Object { Save-JsonSetting $File @{ A = $_ } } | Should -BeNullOrEmpty
+        $script:Toasts.Count | Should -Be 1
+        $script:Toasts[0] | Should -BeLike 'Paramètres | ✖ essai.json non enregistré : ?*'
+        Save-JsonSetting $File @{ B = 1 }
+        $script:Toasts.Count | Should -Be 2
+        Remove-Item -LiteralPath $script:Blocked
+        Save-JsonSetting $File @{ A = 1 }
+        Remove-Item -LiteralPath $script:Blocked -Recurse
+        Set-Content -LiteralPath $script:Blocked -Value 'pas un dossier'
+        Save-JsonSetting $File @{ A = 1 }
+        $script:Toasts.Count | Should -Be 3
+    }
+
+    It 'Not <Case>' -ForEach @(
+        @{ Case = 'without a window yet'; Before = { Remove-Variable -Name win -Scope Script } }
+        @{ Case = 'before the window shows'; Before = { $script:win.IsVisible = $false } }
+        @{ Case = 'while Repère closes'; Before = { $script:Settings.Exiting = $true } }
+    ) {
+        . $Before
+        { Save-JsonSetting $File @{ A = 1 } } | Should -Not -Throw
+        $script:Toasts.Count | Should -Be 0
+        # The next one, with the window there, is said.
+        $script:win = [pscustomobject]@{ IsVisible = $true }
+        $script:Settings.Exiting = $false
+        Save-JsonSetting $File @{ A = 1 }
+        $script:Toasts.Count | Should -Be 1
+    }
+
+    It 'Not for the last check of a new version, which isn''t a setting' {
+        Save-ReleaseCheck $File ([pscustomobject]@{ tag_name = 'v1'; html_url = '' }) ([datetime]::UtcNow)
+        $script:Toasts.Count | Should -Be 0
+    }
+
+    It 'Redémarrage says it isn''t saved, then that it is' {
+        $script:RestartSettingsPath = $File
+        $controls = @{ restart_unit = [pscustomobject]@{ SelectedItem = $script:RestartUnitTexts['minutes'] } }
+        foreach ($name in 'amount', 'message', 'status') { $controls["restart_$name"] = [System.Windows.Controls.TextBox]::new() }
+        $controls.restart_amount.Text = '12'
+        $controls.restart_message.Text = 'Bientôt'
+        $script:Settings.Restart = @{ Controls = $controls; Filling = $false }
+        Save-RestartChoice | Should -BeExactly 'Failed'
+        $controls.restart_status.Text | Should -BeExactly 'Pas enregistré.'
+        $script:Toasts.Count | Should -Be 1
+        Remove-Item -LiteralPath $script:Blocked
+        Save-RestartChoice | Should -BeExactly 'Saved'
+        $controls.restart_status.Text | Should -BeLike 'Enregistré (*'
+        Save-RestartChoice | Should -BeExactly 'Same'
+    }
+
+    It 'SCCM says it isn''t saved, then no longer; Paramètres can still close' {
+        $script:SettingsPath = $File
+        $names = foreach ($field in 'site', 'server', 'days') { "settings_sccm_$field"; "settings_sccm_$($field)_problem" }
+        $script:Settings.Root = New-TestRoot (@($names) + 'settings_sccm_status')
+        $parts = $script:Settings.Root.Parts
+        $parts.settings_sccm_site.Text = 'DEM'
+        $parts.settings_sccm_server.Text = 'sccm.demo.local'
+        Mock Save-RestartChoice { 'Same' }
+        Save-SccmChoice | Should -BeExactly 'Failed'
+        $parts.settings_sccm_status.Text | Should -BeExactly 'Pas enregistré.'
+        $script:Toasts.Count | Should -Be 1
+        Save-PendingSetting | Should -BeNullOrEmpty
+        Remove-Item -LiteralPath $script:Blocked
+        Save-SccmChoice | Should -BeExactly 'Saved'
+        $parts.settings_sccm_status.Text | Should -BeNullOrEmpty
+    }
+}

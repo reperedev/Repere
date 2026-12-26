@@ -287,7 +287,7 @@ $secondSessionScenarios = @(
        Filter = "Name -like '*ORD*'"; Count = 0; SearchBases = @() }
     @{ Name = 'An unreachable domain shows its error'
        Prefix = 'ORD'; Term = ''; Type = 'Description contient'; Domain = 'nord.demo.local'
-       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur: Le serveur ne répond pas*' }
+       Filter = "Name -like '*ORD*'"; Count = 0; Label = 'Erreur : Le serveur ne répond pas*' }
     @{ Name = 'Tous les domaines shows what the others found and names the unreachable one'
        Prefix = 'ORD-01'; Term = ''; Type = 'Description contient'; Domain = 'Tous les domaines'
        Filter = "Name -like '*ORD-01*'"; Rows = 'ORD-01'; ShownDomains = 'demo.local'; Label = '1 ordinateur (erreur : nord.demo.local)' }
@@ -484,7 +484,7 @@ function Stop-App {
             $handle = [IntPtr]$script:window.Current.NativeWindowHandle
             $script:window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
         }
-        catch { Write-Verbose "Fenêtre déjà fermée : $_" }
+        catch { Write-Verbose "Window already closed: $_" }
         $script:window = $null
     }
     if ($script:app) {
@@ -690,7 +690,7 @@ function Stop-RunningSearch {
     # After a failed check: Annuler if a search still runs, so the next check doesn't start during it.
     $cancelButton = Find-ShownControl 'cancel_search'
     if ($cancelButton) {
-        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler déjà parti : $_" }
+        try { $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { Write-Verbose "Annuler already gone: $_" }
     }
     Wait-SearchEnd
 }
@@ -712,14 +712,16 @@ function Get-ResultName {
 
 function Get-ResultItemName {
     # The names of the grid's rows from its items (its ItemContainerPattern), drawn or not: what its view holds, the rows
-    # the filters keep, as the page's count counts them. Each item's name is its row as text: « @{ComputerName=ORD-06; … ».
+    # the filters keep, as the page's count counts them. An item's name is the computer's when its row is
+    # drawn, else its row as text: « @{ComputerName=ORD-06; … ».
     $grid = Find-Control 'data_grid'
     $items = $null
     if (-not $grid -or -not $grid.TryGetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern, [ref]$items)) { return @() }
     $names = [System.Collections.Generic.List[string]]::new()
     $item = $items.FindItemByProperty($null, $null, $null)
     for ($i = 0; $item -and $i -lt 500; $i++) {
-        if ($item.Current.Name -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) }
+        $said = $item.Current.Name
+        if ($said -match '(?:^|[{;] ?)ComputerName=([^;}]+)') { $names.Add($Matches[1]) } elseif ($said -and $said -notmatch '[{=]') { $names.Add($said) }
         $item = $items.FindItemByProperty($item, $null, $null)
     }
     @($names | Sort-Object)
@@ -1604,7 +1606,7 @@ function Test-ResultMenu {
     }
 
     # ORD-06 and ORD-10 ("Salle ..."), both enabled. With ORD-10 disabled, Activer is greyed out for ORD-06, so if
-    # the wrong row gets selected, Activer (which has no confirmation) can't run on it.
+    # the wrong row gets selected, Activer (which has no confirmation for one computer) can't run on it.
     $ord10DN = 'CN=ORD-10,OU=Postes,DC=demo,DC=local'
     Invoke-PrefixSearch '' 'salle'
 
@@ -1640,7 +1642,7 @@ function Test-ResultMenu {
         if (-not $states[$menuItems[4]] -or $states[$menuItems[5]]) { $problems.Add("for a disabled computer, Activer is $($states[$menuItems[4]]) and Désactiver is $($states[$menuItems[5]])") }
     }
 
-    Invoke-Check 'Activer enables the computer, without confirmation' {
+    Invoke-Check 'Activer enables one computer, without confirmation' {
         param($problems)
         $queriesBefore = @(Get-LoggedQuery).Count
         Select-ResultRow 'ORD-10'
@@ -4544,7 +4546,7 @@ function Test-Safeguard {
     # What Repère never does, run with ORD-10 as the computer it runs on (named SALLE-REU2: its CN isn't its name),
     # jebertrand as its user, and Supprimer asking for the count above 2 computers: DC1 (a domain controller) and
     # ORD-10 are never disabled, deleted or moved, the deletion shows every object it removes, and jebertrand can't
-    # disable their own account. Nothing is changed but two other Bertrands, disabled last.
+    # disable their own account. Nothing is changed but two other Bertrands, disabled then enabled last.
     $changes = 'Disable-ADAccount', 'Remove-ADComputer', 'Remove-ADUser', 'Remove-ADObject', 'Move-ADObject'
     Select-Domain 'demo.local'
 
@@ -4656,6 +4658,25 @@ function Test-Safeguard {
         if ($notice -ne 'Désactivés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
         $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Disable-ADAccount' | ForEach-Object Identity | Sort-Object)
         if (($sent -join ' | ') -ne 'CN=Julie Bertrand,OU=Utilisateurs,DC=demo,DC=local | CN=Paul Bertrand,OU=Utilisateurs,DC=nord,DC=demo,DC=local') { $problems.Add("disabled: $($sent -join ' | ')") }
+    }
+
+    Invoke-Check 'Activer asks first for several users: Annuler enables no one, OK enables them' {
+        param($problems)
+        Select-UserRow 'Julie Bertrand'
+        Select-UserRow 'Paul Bertrand' -Add
+        $queriesBefore = @(Get-LoggedQuery).Count
+        foreach ($answer in 'dialog_cancel', 'dialog_ok') {
+            Invoke-Element (Find-Control 'user_toggle')
+            $dialog = Wait-Dialog 'Activer'
+            $text = Get-DialogText $dialog
+            if ($text -notlike 'Activer 2 utilisateurs ?*Julie Bertrand*') { $problems.Add("Activer asked '$text'") }
+            Close-Dialog $dialog $answer
+            if ($answer -eq 'dialog_cancel' -and @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count) { $problems.Add('Annuler enabled an account') }
+        }
+        $notice = Wait-ActionNotice 'Activés : ✔ 2 utilisateurs'
+        if ($notice -ne 'Activés : ✔ 2 utilisateurs') { $problems.Add("the notice says '$notice'") }
+        $sent = @(Get-LoggedQuery | Select-Object -Skip $queriesBefore | Where-Object Command -eq 'Enable-ADAccount').Count
+        if ($sent -ne 2) { $problems.Add("accounts enabled: $sent") }
         Invoke-Element (Find-Control 'tab_computers')
     }
 
@@ -5013,7 +5034,12 @@ function Select-UserRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'user_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 
@@ -6692,7 +6718,12 @@ function Select-GroupRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'group_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 

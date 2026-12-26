@@ -171,6 +171,12 @@ function Find-UntranslatedText($File, $Table, [string[]]$Allowed = @()) {
     }
 }
 
+function Find-ClipboardCommand($File) {
+    # Set-Clipboard says nothing when another program holds the clipboard, and copies nothing.
+    $calls = $File.Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and "$($node.GetCommandName())" -in 'Set-Clipboard', 'scb' }, $true)
+    foreach ($call in $calls) { "$($File.Name):$($call.Extent.StartLineNumber): $($call.GetCommandName()) doesn't say when it fails; use Set-ClipboardText and what it returns" }
+}
+
 function Find-DispatcherStringArgument($File) {
     # A Dispatcher's Invoke or BeginInvoke given an [Action] then a string (a priority as 'Input'): PowerShell picks the
     # (Delegate, params Object[]) overload, the string becomes the action's argument, and the action fails when it runs

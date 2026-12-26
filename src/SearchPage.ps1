@@ -641,7 +641,7 @@ function Update-PageSearch($Page) {
         $Page.Search = $null
         Set-PageSearching $Page $false
         $count = $Page.Root.FindName("$($Page.Prefix)_count")
-        $count.Text = (Tr 'Erreur: recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message
+        $count.Text = (Tr 'Erreur : recherche impossible ({0})') -f $script:searchPool.RunspacePoolStateInfo.Reason.Message
         $count.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.DangerText')
         return
     }
@@ -964,10 +964,15 @@ function Set-NotFoundText($Block) {
     $Block.Text = Get-NotFoundText $notFound $unanswered $low
 }
 
+function Show-CopyFailure {
+    # Set-ClipboardText said $false.
+    Show-ActionNotice (Tr 'Copie impossible') (Tr '✖ le presse-papiers est occupé par un autre programme')
+}
+
 function Copy-PageNotFound($Page) {
     $notFound = @($Page.NotFound)
     if (-not $notFound.Count) { return }
-    Set-Clipboard -Value ($notFound -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText ($notFound -join [Environment]::NewLine))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($notFound.Count -eq 1) { "✔ $($notFound[0])" } else { (Tr '✔ {0} {1} copiés') -f $notFound.Count, (Tr 'introuvables') })
 }
 
@@ -978,7 +983,7 @@ function Protect-SpreadsheetText([object[]]$Values) {
     $protected = [object[]]::new($Values.Count)
     for ($i = 0; $i -lt $Values.Count; $i++) {
         $protected[$i] = $Values[$i]
-        if ("$($Values[$i])" -match '^[=+\-@\t\r]') { $protected[$i] = "'$($Values[$i])" }
+        if ("$($Values[$i])" -match '^[=+\-@\t\r\n]') { $protected[$i] = "'$($Values[$i])" }
     }
     , $protected
 }
@@ -987,7 +992,7 @@ function ConvertTo-CellText([object[]]$Values) {
     # Values on their way to the clipboard, for Excel, as text: a line break or a tab in one would make it two rows or two
     # columns once pasted, and a formula would be evaluated (behind an apostrophe, as Protect-SpreadsheetText puts it).
     # The operators take all the values at once: a row's (Format-RowLine) or a whole column's (Get-RowClipboardText).
-    , ([string[]]@(foreach ($value in $Values) { "$value" }) -replace '^(?=[=+\-@\t\r])', "'" -replace '\s*[\r\n\t]+\s*', ' ')
+    , ([string[]]@(foreach ($value in $Values) { "$value" }) -replace '^(?=[=+\-@\t\r\n])', "'" -replace '\s*[\r\n\t]+\s*', ' ')
 }
 
 function Format-RowLine([object[]]$Values) {
@@ -1096,7 +1101,7 @@ function ConvertTo-RowCsv($Rows, [object[]]$Fields, [char]$Delimiter) {
     }
     $texts = @(foreach ($column in $columns) {
             # Never a formula, as Protect-SpreadsheetText has it.
-            , (ConvertTo-CsvText ([string[]]$column.Values -replace '^(?=[=+\-@\t\r])', "'") $Delimiter)
+            , (ConvertTo-CsvText ([string[]]$column.Values -replace '^(?=[=+\-@\t\r\n])', "'") $Delimiter)
         })
     $header = (ConvertTo-CsvText @($columns | ForEach-Object Header) $Delimiter) -join $Delimiter
     $count = $list.Count
@@ -1110,6 +1115,14 @@ function ConvertTo-RowCsv($Rows, [object[]]$Fields, [char]$Delimiter) {
     $header + [Environment]::NewLine + (Join-RowColumn $texts $count $Delimiter)
 }
 
+function ConvertTo-ExportCsv($Rows, [object[]]$Fields) {
+    # What Exporter writes on every page, with the culture's list separator.
+    $delimiter = (Get-Culture).TextInfo.ListSeparator
+    $text = ConvertTo-RowCsv $Rows $Fields $delimiter
+    if ($null -ne $text) { return $text }
+    ConvertTo-ExportRow $Rows $Fields | Protect-CsvValue | ConvertTo-Csv -Delimiter $delimiter -UseQuotes AsNeeded
+}
+
 function Get-PageExportField($Page) {
     Get-ExportField $Page.Root.FindName("$($Page.Prefix)_grid").Columns $Page.Export.Fields $Page.Export.Last
 }
@@ -1117,7 +1130,7 @@ function Get-PageExportField($Page) {
 function Copy-PageRow($Page) {
     $selected = Get-PageSelection $Page
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (Get-RowClipboardText $selected (Get-PageExportField $Page))
+    if (-not (Set-ClipboardText (Get-RowClipboardText $selected (Get-PageExportField $Page)))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($selected.Count -eq 1) { Tr '✔ 1 ligne copiée' } else { (Tr '✔ {0} lignes copiées') -f $selected.Count })
 }
 
@@ -1139,11 +1152,7 @@ function Export-PageRow($Page) {
     }
     $time = $Page.Root.FindName("$($Page.Prefix)_time")
     try {
-        $fields = Get-PageExportField $Page
-        $delimiter = (Get-Culture).TextInfo.ListSeparator
-        $lines = ConvertTo-RowCsv $rows $fields $delimiter
-        if ($null -eq $lines) { $lines = ConvertTo-ExportRow $rows $fields | Protect-CsvValue | ConvertTo-Csv -Delimiter $delimiter -UseQuotes AsNeeded }
-        Set-Content -LiteralPath $path -Value $lines -Encoding utf8BOM -ErrorAction Stop
+        Set-Content -LiteralPath $path -Value (ConvertTo-ExportCsv $rows (Get-PageExportField $Page)) -Encoding utf8BOM -ErrorAction Stop
         $time.Text = if ($rows.Count -eq 1) { Tr '· 1 ligne exportée' } else { (Tr '· {0} lignes exportées') -f $rows.Count }
         Set-SearchTimingTip $time $null
         $time.ToolTip = $path
@@ -1173,7 +1182,7 @@ function Copy-PageText($Page, [string]$Property) {
     $selected = Get-PageSelection $Page
     $selected = @($selected | Where-Object { "$($_.$Property)" })
     if (-not $selected.Count) { return }
-    Set-Clipboard -Value (@($selected | ForEach-Object { $_.$Property }) -join [Environment]::NewLine)
+    if (-not (Set-ClipboardText (@($selected | ForEach-Object { $_.$Property }) -join [Environment]::NewLine))) { Show-CopyFailure; return }
     Show-ActionNotice (Tr 'Copié dans le presse-papiers') $(if ($selected.Count -eq 1) { "✔ $($selected[0].$Property)" } else { (Tr '✔ {0} {1} copiés') -f $selected.Count, $Page.Copied[$Property] })
 }
 

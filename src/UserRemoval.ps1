@@ -31,26 +31,11 @@ function Get-UserRemovalRefusal($User, [string]$Domain) {
     if (Get-ADEntryValue $User 'ProtectedFromAccidentalDeletion') { return Tr 'protégé contre la suppression accidentelle' }
 }
 
-function Get-UserRemovalPrivilege($Tokens) {
-    # Among the SIDs of tokenGroups, nested ones included, by their names.
+function Get-UserRemovalPrivilege($Tokens, [string]$DnsAdmins) {
+    # Among the SIDs of tokenGroups, nested ones included, by their names. $DnsAdmins: that group's SID in the account's
+    # domain, as its RID is any (Test-PrivilegedGroup).
     foreach ($sid in @($Tokens)) {
-        $text = [string]$sid
-        $rid = if ($text -match '^S-1-5-32-(\d+)$' -or $text -match '^S-1-5-21-.+-(\d+)$') { [int]$Matches[1] }
-        $builtin = $text.StartsWith('S-1-5-32-')
-        $name = switch ($rid) {
-            512 { if (-not $builtin) { Tr 'Admins du domaine' } }
-            518 { if (-not $builtin) { Tr 'Administrateurs du schéma' } }
-            519 { if (-not $builtin) { Tr "Administrateurs de l'entreprise" } }
-            526 { if (-not $builtin) { Tr 'Administrateurs clés' } }
-            527 { if (-not $builtin) { Tr 'Administrateurs clés Enterprise' } }
-            544 { if ($builtin) { Tr 'Administrateurs' } }
-            548 { if ($builtin) { Tr 'Opérateurs de compte' } }
-            549 { if ($builtin) { Tr 'Opérateurs de serveur' } }
-            550 { if ($builtin) { Tr "Opérateurs d'impression" } }
-            551 { if ($builtin) { Tr 'Opérateurs de sauvegarde' } }
-            552 { if ($builtin) { Tr 'Duplicateurs' } }
-        }
-        if ($name) { $name }
+        if ($DnsAdmins -and "$sid" -eq $DnsAdmins) { 'DnsAdmins' } else { Get-AdminGroupName "$sid" }
     }
 }
 
@@ -73,7 +58,7 @@ function Get-UserRemovalDNName([string]$DistinguishedName) {
     $first.Substring($first.IndexOf('=') + 1) -replace '\\([,+"\\<>;=#])', '$1'
 }
 
-function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
+function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now, [string]$DnsAdmins) {
     # What the confirmation says of an account. $Tokens: its tokenGroups, $null when they couldn't be read. Flags: what
     # the counts above several accounts count (Get-UserRemovalSummary).
     $dn = [string](Get-ADEntryValue $User 'DistinguishedName')
@@ -81,10 +66,11 @@ function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now) {
     if (-not $name) { $name = [string](Get-ADEntryValue $User 'Name') }
     $enabled = [bool](Get-ADEntryValue $User 'Enabled')
     $expires = Get-ADEntryValue $User 'AccountExpirationDate'
-    $privileged = @(if ($null -ne $Tokens) { Get-UserRemovalPrivilege $Tokens })
+    $privileged = @(if ($null -ne $Tokens) { Get-UserRemovalPrivilege $Tokens $DnsAdmins })
     # adminCount = 1: in a protected group, or once in one (AD doesn't clear it). Only tokenGroups tell which.
     $adminCount = [int](Get-ADEntryValue $User 'adminCount') -eq 1
-    $wasPrivileged = $null -ne $Tokens -and $adminCount -and -not $privileged.Count
+    # DnsAdmins isn't one AD protects.
+    $wasPrivileged = $null -ne $Tokens -and $adminCount -and -not @($privileged | Where-Object { $_ -ne 'DnsAdmins' }).Count
     # A mailbox in Exchange (user, linked, shared, room, equipment: 1, 2, 4, 16, 32), or in Exchange Online (2^31 and
     # above); a mail user or contact has none.
     $type = [int64](Get-ADEntryValue $User 'msExchRecipientTypeDetails')
@@ -127,7 +113,7 @@ function Format-UserRemovalFact($Fact) {
     $lines.Add(('  {0} {1}' -f $state[0], $state[1]))
     if ($Fact.Expired) { $lines.Add('  · ' + ((Tr 'Expiré depuis le {0}') -f (& $date ([datetime]$Fact.Expired).AddDays(-1)))) }
     if (@($Fact.Privileged).Count) { $lines.Add('  ⚠ ' + ((Tr 'Membre de {0}') -f (@($Fact.Privileged) -join ', '))) }
-    elseif ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
+    if ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
     elseif ($Fact.PrivilegedUnknown -and $Fact.AdminCount) { $lines.Add('  ⚠ ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé), adminCount = 1')) }
     elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé)')) }
     if ($Fact.Mailbox -eq 'Exchange') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres Exchange : la suppression la déconnecte')) }
@@ -183,12 +169,24 @@ function Get-UserRecovery([string]$Server) {
     catch { @{ Forest = "?$Server"; RecycleBin = $null; Days = $null; Problem = ConvertTo-FrenchError $_.Exception.Message; Domains = @() } }
 }
 
-function Get-UserRecoveryText($Recoveries) {
-    # A sentence per forest, its domains first when the accounts are in several forests.
+function Get-DomainRecovery([string[]]$Domains) {
+    # Get-UserRecovery's of each forest, with its domains.
+    $forests = [ordered]@{}
+    foreach ($domain in @($Domains | Select-Object -Unique)) {
+        $recovery = Get-UserRecovery $domain
+        if (-not $forests.Contains($recovery.Forest)) { $forests[$recovery.Forest] = $recovery }
+        $forests[$recovery.Forest].Domains = @($forests[$recovery.Forest].Domains) + $domain
+    }
+    @($forests.Values)
+}
+
+function Get-UserRecoveryText($Recoveries, [switch]$Computer) {
+    # A sentence per forest, its domains first when the accounts are in several forests. $Computer: of computers.
     $all = @($Recoveries)
     $lines = foreach ($recovery in $all) {
         $text = if ($recovery['Problem']) { (Tr "Repère n'a pas pu lire si la corbeille AD est activée ({0}) : comptez qu'un compte supprimé revient sans ses groupes.") -f $recovery.Problem }
                 elseif ($recovery.RecycleBin) { (Tr 'Corbeille AD activée : un administrateur du domaine peut récupérer un compte supprimé pendant {0} jours, avec ses groupes et ses attributs.') -f $recovery.Days }
+                elseif ($Computer) { Tr 'Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes ni la plupart de ses attributs.' }
                 else { Tr 'Corbeille AD désactivée : un administrateur du domaine ne peut récupérer un compte supprimé que sans ses groupes, son responsable ni la plupart de ses attributs (nom affiché, courriel…).' }
         if ($all.Count -gt 1) { '{0} : {1}' -f (@($recovery['Domains']) -join ', '), $text } else { $text }
     }
@@ -201,6 +199,7 @@ function Read-UserRemoval($Users) {
     # Get-UserRecovery's, with the domains of each forest.
     $forests = [ordered]@{}
     $domainForest = @{}
+    $dnsAdmins = @{}
     $answers = for ($i = 0; $i -lt @($Users).Count; $i++) {
         $user = @($Users)[$i]
         try {
@@ -221,7 +220,11 @@ function Read-UserRemoval($Users) {
                 $forests[$forest].Domains = @($forests[$forest].Domains) + $domain
                 $domainForest[$domain] = $forest
             }
-            @{ Index = $i; Skip = $null; Fact = Get-UserRemovalFact $read.User $tokens $children (Get-Date) }
+            if (-not $dnsAdmins.ContainsKey($domain)) {
+                # Without it, the rest is still said.
+                $dnsAdmins[$domain] = try { [string](Get-ADGroup -Server $server -LDAPFilter '(sAMAccountName=DnsAdmins)' -ErrorAction Stop | Select-Object -First 1).SID } catch { '' }
+            }
+            @{ Index = $i; Skip = $null; Fact = Get-UserRemovalFact $read.User $tokens $children (Get-Date) $dnsAdmins[$domain] }
         }
         catch { @{ Index = $i; Skip = '{0} ({1})' -f $user.Login, ((Tr 'non lu : {0}') -f (ConvertTo-FrenchError $_.Exception.Message)); Fact = $null } }
     }
@@ -273,41 +276,33 @@ function Test-UserNotFound($Exception) {
     $Exception.GetType().Name -eq 'ADIdentityNotFoundException' -or "$($Exception.Message)" -match '^Cannot find an object with identity'
 }
 
-function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]$Folder) {
+function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]$Folder, $Gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)) {
     # On a search runspace. The account is refused again for what Read-UserRemoval would have skipped, whatever its row
     # said; without its record saved, nothing is deleted. When AD refuses it for the objects it holds, those are removed
     # first. Without $Self, it can't say which account is its own: refused. Children: how many objects it held.
-    # Unconfirmed: why $Server couldn't say it's gone.
+    # Unconfirmed: why $Server couldn't say it's gone. $Gone: the DNs of the objects removed, for the caller to say when
+    # the rest fails.
     if (-not $script:Self) { throw (Tr 'impossible de savoir quel compte ouvre Repère, non supprimé') }
     $user = Get-ADUser -Server $Server -Identity $DistinguishedName -Properties * -ErrorAction Stop
     $why = Get-UserRemovalRefusal $user (Get-DomainOfDN $DistinguishedName)
     if ($why) { throw ((Tr '{0}, non supprimé') -f $why) }
     $record = try { Save-UserRemovalRecord $user $Server $Folder } catch { throw ((Tr 'fiche non enregistrée, non supprimé : {0}') -f $_.Exception.Message) }
-    $children = 0
     try {
         try { Remove-ADUser -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop }
         catch {
             if (-not (Test-GroupRefusal $_.Exception $script:UserNotLeaf)) { throw }
             $held = @(Get-ADObject -Server $Server -Filter * -SearchBase $DistinguishedName -SearchScope OneLevel -ErrorAction Stop)
-            $gone = 0
             foreach ($child in $held) {
                 try { Remove-ADObject -Server $Server -Identity $child.DistinguishedName -Recursive -Confirm:$false -ErrorAction Stop }
-                catch {
-                    # Said, or the report would read as if nothing changed.
-                    $text = if ($gone -eq 1) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé (1 objet enfant déjà supprimé) : {1}" }
-                            elseif ($gone) { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé ({2} objets enfants déjà supprimés) : {1}" }
-                            else { Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé : {1}" }
-                    throw ($text -f $child.Name, $_.Exception.Message, $gone)
-                }
-                $gone++
+                catch { throw ((Tr "impossible de supprimer l'objet {0} qu'il contient, non supprimé : {1}") -f $child.Name, $_.Exception.Message) }
+                $null = $Gone.Add([string]$child.DistinguishedName)
             }
-            $children = $held.Count
             Remove-ADUser -Server $Server -Identity $DistinguishedName -Confirm:$false -ErrorAction Stop
         }
     }
     catch {
-        # No record of a delete that wasn't made.
-        Remove-Item -LiteralPath $record -ErrorAction Ignore
+        # No record of a delete that wasn't made, not even in part.
+        if (-not $Gone.Count) { Remove-Item -LiteralPath $record -ErrorAction Ignore }
         throw
     }
     $unconfirmed = $null
@@ -321,7 +316,7 @@ function Remove-UserFromAD([string]$DistinguishedName, [string]$Server, [string]
     catch {
         if (-not (Test-UserNotFound $_.Exception)) { $unconfirmed = (Tr 'supprimé, mais {0} ne le confirme pas : {1}') -f $Server, (ConvertTo-FrenchError $_.Exception.Message) }
     }
-    @{ Children = $children; Record = $record; Unconfirmed = $unconfirmed }
+    @{ Children = $Gone.Count; Record = $record; Unconfirmed = $unconfirmed }
 }
 
 function Invoke-UserRemoval($Rows, [string]$Folder) {
@@ -330,12 +325,20 @@ function Invoke-UserRemoval($Rows, [string]$Folder) {
     $Rows = @($Rows)
     for ($i = 0; $i -lt $Rows.Count; $i++) {
         $row = $Rows[$i]
+        # Kept from the first DC to the one tried after it.
+        $gone = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $result = try {
             $done = @{}
-            $null = Invoke-UserChange $row.Domain { param($at) $done.Result = Remove-UserFromAD $row.DistinguishedName $at $Folder }
+            $null = Invoke-UserChange $row.Domain { param($at) $done.Result = Remove-UserFromAD $row.DistinguishedName $at $Folder $gone }
             @{ Problem = $null; Children = $done.Result.Children; Record = $done.Result.Record; Unconfirmed = $done.Result.Unconfirmed }
         }
-        catch { @{ Problem = $_.Exception.Message } }
+        catch {
+            # The objects removed stay removed: the report must not read as if nothing changed.
+            $format = if ($gone.Count -eq 1) { Tr '{0} (1 objet enfant déjà supprimé, fiche conservée)' }
+                      elseif ($gone.Count) { Tr '{0} ({1} objets enfants déjà supprimés, fiche conservée)' }
+                      else { '{0}' }
+            @{ Problem = $format -f $_.Exception.Message, $gone.Count }
+        }
         Add-WriteProgress $i $result
     }
     Remove-OldUserRemovalRecord $Folder
@@ -343,7 +346,7 @@ function Invoke-UserRemoval($Rows, [string]$Folder) {
 
 function Get-UserRemovalReadFunction {
     # Besides Invoke-UserChange's (Get-ADWriteFunction).
-    'Read-UserRemoval', 'Get-UserRemovalRefusal', 'Get-UserRemovalPrivilege', 'Get-UserRemovalChangeTime', 'Get-UserRemovalDNName', 'Get-UserRemovalFact',
+    'Read-UserRemoval', 'Get-UserRemovalRefusal', 'Get-UserRemovalPrivilege', 'Get-AdminGroupName', 'Get-UserRemovalChangeTime', 'Get-UserRemovalDNName', 'Get-UserRemovalFact',
     'Get-UserRecovery', 'Get-ADEntryValue', 'Test-SelfAccount', 'Get-DomainOfDN'
 }
 
