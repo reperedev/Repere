@@ -2261,8 +2261,9 @@ function Start-DhcpTiming {
 }
 
 function Test-DhcpReadPending {
+    # A server that has answered counts until its scopes are in the groups, at the end of the tick (Update-DhcpAnswered).
     $page = $script:DhcpPage
-    $page.ListReading -or [bool]@(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
+    $page.ListReading -or $script:BackgroundTurnEnd.Contains('DhcpServer') -or [bool]@(Get-DhcpAddedServer $page.Servers $page.Added | Where-Object { -not (Get-DhcpServerCache $_.Name) }).Count
 }
 
 function Complete-DhcpTiming($Model) {

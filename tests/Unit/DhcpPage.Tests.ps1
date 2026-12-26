@@ -6782,6 +6782,22 @@ Describe 'Actualiser and the queue, as the page keeps them' {
             $script:Drawn | Should -Be 1
         }
 
+        It 'Count as still read until the rail has them: a redraw made before then must not give the keys to another server' {
+            $page.Servers = @($page.Servers | Where-Object Name -In 'dhcp-01.demo.local', 'dhcp-02.demo.local', 'dhcp-03.demo.local')
+            $script:Seen = @()
+            Mock Update-DhcpView { $script:Seen += "$(Test-DhcpReadPending) $(@($page.Groups | Where-Object { @($_.Scopes).Count }).Count)" }
+            foreach ($i in 2..3) { $null = Start-TestServer "dhcp-0$i.demo.local" "10.0.$i.0" }
+            Wait-TestEnded
+            Complete-BackgroundRead
+            # The last server, and leases read again by Tout actualiser, in one tick.
+            $null = Start-TestServer 'dhcp-01.demo.local' '10.0.1.0'
+            $null = Start-TestEnded @{ Key = 'scope|dhcp-03.demo.local|10.0.3.0'; Kind = 'Scope'; Target = 'dhcp-03.demo.local'; Why = 'Plan'; Server = 'dhcp-03.demo.local'; ScopeId = '10.0.3.0'; ScopeName = 'x'; Partner = '' } (New-DhcpScopeRead 'dhcp-03.demo.local' '10.0.3.0' '')
+            Wait-TestEnded
+            $page.ViewAt = 0
+            Complete-BackgroundRead
+            $script:Seen | Should -Be @('True 2', 'True 2', 'False 3')
+        }
+
         It 'Change it when a tick has no time for them all, and again for the rest' {
             foreach ($i in 1..3) { $null = Start-TestServer "dhcp-0$i.demo.local" "10.0.$i.0" }
             Wait-TestEnded
