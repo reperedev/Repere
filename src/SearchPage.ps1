@@ -45,7 +45,7 @@ function Stop-SilentSearch($Jobs) {
     # Stopped as Annuler stops them, not waited for (Remove-StoppedJob disposes of them once they end).
     foreach ($job in @($Jobs | Where-Object { Test-SearchTimedOut $_ })) {
         $job.TimedOut = $true
-        $null = $job.Shell.BeginStop($null, $null)
+        Stop-Shell $job.Shell
         $script:search.Stopping.Add($job)
     }
 }
@@ -661,7 +661,7 @@ function Stop-PageSearch($Page) {
         if (-not $job.Handle.IsCompleted -and -not $job['TimedOut']) {
             $job.Cancelled = $true
             # Not waited for: a query stuck on an unreachable DC may only end on its own.
-            $null = $job.Shell.BeginStop($null, $null)
+            Stop-Shell $job.Shell
             $script:search.Stopping.Add($job)
         }
     }

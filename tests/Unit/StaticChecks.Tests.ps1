@@ -222,6 +222,12 @@ Describe "The repo's files: parameters" {
         $found.Count | Should -Be ([int]$script:UnnamedColumns[(Split-Path $Path -Leaf)]) -Because "these have none: $($found -join ' // ')"
     }
 
+    # It can close Repère without a message: Stop-Shell instead, which says why.
+    It '<Name> stops nothing with BeginStop' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\*.ps1' }) {
+        $calls = (Get-ParsedScript $Path).Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'BeginStop' }, $true)
+        @($calls | ForEach-Object { "line $($_.Extent.StartLineNumber)" }) | Should -BeNullOrEmpty
+    }
+
     # The UI tests' variables (Get-TestHook) count with the fake AD only: a file that read one itself would honour it on a
     # real domain. REPERE_STRICT (only makes Repère stricter) and the fake AD's own (REPERE_FAKEAD_*, in modules that load
     # only with it) are read directly.

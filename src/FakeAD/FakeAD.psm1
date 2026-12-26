@@ -1918,8 +1918,9 @@ function Remove-CimSession {
 }
 
 function Get-CimInstance {
-    # Filter: one Property = value or Property LIKE 'text%' clause. -Property is accepted, and every property given all
-    # the same. A class given as text fails with that text. Without a fake session, the real cmdlet.
+    # Filter: one Property = value or Property LIKE 'text%' clause. -Property: the others are $null, but for DeviceID, a
+    # key Windows always gives, and what the fake methods read. A class given as text fails with that text. Without a
+    # fake session, the real cmdlet.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Replacing it for the fake computers is the point.')]
     [CmdletBinding()]
     param(
@@ -1951,7 +1952,14 @@ function Get-CimInstance {
             elseif ($Matches.value -eq 'TRUE') { if ($value -ne 'True') { continue } }
             elseif ($value -ne $Matches.value) { continue }
         }
-        $instance
+        if (-not $Property) { $instance; continue }
+        # A copy: the store's own keeps its values.
+        $asked = [ordered]@{}
+        foreach ($member in $instance.PSObject.Properties) {
+            $asked[$member.Name] = if ($member.Name -in $Property -or $member.Name -in 'DeviceID', 'DriverVersion', 'DriverProvider', 'Owner') { $member.Value }
+        }
+        foreach ($name in $Property) { if (-not $asked.Contains($name)) { $asked[$name] = $null } }
+        [pscustomobject]$asked
     }
 }
 

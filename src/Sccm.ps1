@@ -34,9 +34,9 @@ $script:SccmLink = [hashtable]::Synchronized(@{
     Gate = [System.Threading.SemaphoreSlim]::new(1, 1); Runspace = $null; Ready = $false; Site = ''; Server = ''; Module = ''
     RestUntil = [datetime]::MinValue; RestReason = ''; Refusals = 0; OpenedAt = [datetime]::MinValue; Renew = $false
 })
-# What's let go of: each a runspace to close, and for a read that ran out of time or was stopped, its shell and the
-# handle of its stop. Both can take as long as SCCM does, so the read doesn't wait for them: the timer disposes of them
-# once they're done (Clear-SccmStopping). SCCM's runspaces add to this same queue up to a moment after their read is
+# What's let go of: each a runspace to close, and for a read that ran out of time or was stopped, its shell and its
+# handle. Both can take as long as SCCM does, so the read doesn't wait for them: the timer disposes of them once they're
+# done (Clear-SccmStopping). SCCM's runspaces add to this same queue up to a moment after their read is
 # given up on: the timer goes on that many ticks with nothing to do.
 $script:SccmStopping = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
 $script:SccmStopTicks = 0
@@ -113,7 +113,7 @@ $script:SccmLinkScript = {
 }
 
 function Get-SccmReadFunction {
-    'Invoke-SccmRead', 'New-SccmRunspace', 'Close-SccmRunspace', 'Get-SccmFailureReason', 'Test-SccmRefusal', 'Get-SccmDeadline', 'Get-SccmDomain', 'Test-SccmText', 'Get-ErrorKind', 'ConvertTo-SccmText', 'Get-SccmName', 'Find-SccmDevice', 'Select-SccmDevice',
+    'Invoke-SccmRead', 'New-SccmRunspace', 'Close-SccmRunspace', 'Stop-Shell', 'Get-SccmFailureReason', 'Test-SccmRefusal', 'Get-SccmDeadline', 'Get-SccmDomain', 'Test-SccmText', 'Get-ErrorKind', 'ConvertTo-SccmText', 'Get-SccmName', 'Find-SccmDevice', 'Select-SccmDevice',
     'Read-SccmBatch', 'Get-SccmInventory', 'Get-SccmSpec', 'Get-SccmSummary', 'Get-SccmTest', 'Test-SccmServer'
 }
 
@@ -255,12 +255,9 @@ function Invoke-SccmRead {
             # window's timer once it has, never before (nothing then runs on it). A read that was only stopped, not out
             # of time, gets a second to let go: the runspace and its module then serve the next one.
             if ($handle -and -not $handle.IsCompleted) {
-                $stop = $shell.BeginStop($null, $null)
-                if ($timedOut -or -not $link.Ready -or -not $stop.AsyncWaitHandle.WaitOne(1000)) { Close-SccmRunspace $link $shell $stop }
-                else {
-                    try { $shell.EndStop($stop) } catch { Write-Verbose "SCCM read stopped: $_" }
-                    $shell.Dispose()
-                }
+                Stop-Shell $shell
+                if ($timedOut -or -not $link.Ready -or -not $handle.AsyncWaitHandle.WaitOne(1000)) { Close-SccmRunspace $link $shell $handle }
+                else { $shell.Dispose() }
             }
             elseif ($shell) {
                 if (-not $keep) { Close-SccmRunspace $link }
@@ -278,12 +275,12 @@ function New-SccmRunspace {
     $runspace
 }
 
-function Close-SccmRunspace($Link, $Shell, $Stop) {
+function Close-SccmRunspace($Link, $Shell, $Handle) {
     # The timer closes it (Clear-SccmStopping): the module may take its time to leave.
     $runspace = $Link.Runspace
     $Link.Runspace = $null
     $Link.Ready = $false
-    if ($runspace -and $null -ne $script:SccmStopping) { $script:SccmStopping.Enqueue(@{ Shell = $Shell; Stop = $Stop; Runspace = $runspace; Since = [datetime]::UtcNow }) }
+    if ($runspace -and $null -ne $script:SccmStopping) { $script:SccmStopping.Enqueue(@{ Shell = $Shell; Handle = $Handle; Runspace = $runspace; Since = [datetime]::UtcNow }) }
 }
 
 function Test-SccmRefusal($Failure) {
@@ -338,14 +335,13 @@ function Clear-SccmStopping {
         $entry = $null
         if (-not $queue.TryDequeue([ref]$entry)) { break }
         $stale = $entry['Since'] -and [datetime]::UtcNow -ge ([datetime]$entry['Since']).AddMinutes($script:SccmStopMinutes)
-        if ($entry.Stop -and -not $entry.Stop.IsCompleted) {
+        if ($entry.Handle -and -not $entry.Handle.IsCompleted) {
             if ($stale) { Write-Verbose 'SCCM read still running: left until Repère closes' } else { $queue.Enqueue($entry) }
             continue
         }
         if ($entry.Shell) {
-            try { $entry.Shell.EndStop($entry.Stop) } catch { Write-Verbose "SCCM read stopped: $_" }
             try { $entry.Shell.Dispose() } catch { Write-Verbose "SCCM read not disposed of: $_" }
-            $entry.Shell = $entry.Stop = $null
+            $entry.Shell = $entry.Handle = $null
         }
         try {
             $state = "$($entry.Runspace.RunspaceStateInfo.State)"

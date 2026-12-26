@@ -162,7 +162,7 @@ function Stop-DhcpBackgroundRead([switch]$Tab) {
         if (-not @($pools | Where-Object { $_ -and [object]::ReferenceEquals($_, $read.Pool) }).Count) { continue }
         if (-not $read.Handle) { $read.Stopped = $true; continue }
         if ($read.Handle.IsCompleted) { continue }
-        try { $null = $read.Shell.BeginStop($null, $null) } catch { Write-Verbose "DHCP read not stopped: $_" }
+        try { Stop-Shell $read.Shell } catch { Write-Verbose "DHCP read not stopped: $_" }
     }
 }
 

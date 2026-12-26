@@ -476,8 +476,8 @@ Describe 'What SCCM is asked' {
 
         It 'A check still stopping is left for the next tick, never disposed while it runs' {
             $shell = [powershell]::Create()
-            $stop = [pscustomobject]@{ IsCompleted = $false }
-            $script:SccmStopping.Enqueue(@{ Shell = $shell; Stop = $stop })
+            $handle = [pscustomobject]@{ IsCompleted = $false }
+            $script:SccmStopping.Enqueue(@{ Shell = $shell; Handle = $handle })
             try {
                 Clear-SccmStopping
                 $script:SccmStopping.Count | Should -Be 1

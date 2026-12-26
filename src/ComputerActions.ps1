@@ -612,7 +612,7 @@ function Start-RemoteTool([string]$Title, [string]$FilePath, [string]$Arguments,
 # Each action has its own runspace; a timer gives its output or error to OnDone, or stops it at its time limit.
 $backgroundActions = [System.Collections.Generic.List[object]]::new()
 $backgroundTimer = [System.Windows.Threading.DispatcherTimer]::new()
-$backgroundTimer.Interval = [timespan]::FromMilliseconds(250)
+$backgroundTimer.Interval = [timespan]::FromMilliseconds(50)
 
 function Start-BackgroundAction([string]$Script, [hashtable]$Parameters, [int]$TimeoutSeconds, [scriptblock]$OnDone, $State) {
     # It follows the process's execution policy.
@@ -634,7 +634,7 @@ function Update-BackgroundAction {
         $failure = $null
         if ($timedOut) {
             # Not waited for: Remove-StoppedJob disposes it once it has ended on its own.
-            $null = $action.Shell.BeginStop($null, $null)
+            Stop-Shell $action.Shell
             $script:search.Stopping.Add($action)
             $failure = (Tr 'pas de réponse après {0} secondes (ordinateur éteint ou injoignable ?)') -f $action.Timeout
         }
@@ -895,13 +895,22 @@ function Open-WinRMClient($Computer, [string]$OpenWith, [switch]$Dcom) {
 }
 
 # Whether the computer can be read, in a few seconds when it can't. State: Ready, NoWinRM (DCOM reads: Repère can turn
-# WinRM on), Failed (WinRMError is $null when its port is closed), Offline or NoDns.
+# WinRM on), Failed (WinRMError is $null when its port is closed), Offline or NoDns. Ready gives its session, still open,
+# as Connection (Session, Protocol, System): whoever takes it closes it.
 $specsCheckScript = {
     param([string]$HostName, [string]$FakeModule)
     if ($FakeModule) { Import-Module $FakeModule }
     if ($HostName -notmatch '^\d{1,3}(\.\d{1,3}){3}$') {
-        try { $null = Resolve-DnsName -Name $HostName -QuickTimeout -ErrorAction Stop }
-        catch { return [pscustomobject]@{ State = 'NoDns' } }
+        try {
+            # The fake AD's. Windows' own takes up to a second to load, and its whole name, not a pattern, would load it.
+            if (Get-Command 'Resolve-DnsNam[e]' -ListImported -ErrorAction Ignore) { $null = Resolve-DnsName -Name $HostName -QuickTimeout -ErrorAction Stop }
+            elseif (-not [System.Net.Dns]::GetHostAddressesAsync($HostName).Wait(5000)) { return [pscustomobject]@{ State = 'NoDns' } }
+        }
+        catch {
+            # NoData: the name is in the DNS, without an address.
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [System.Net.Sockets.SocketException] -or $cause.SocketErrorCode -ne 'NoData') { return [pscustomobject]@{ State = 'NoDns' } }
+        }
     }
     $open = @()
     if (Get-Command Test-ComputerPort -ErrorAction SilentlyContinue) { $open = @(foreach ($port in 5985, 135) { if (Test-ComputerPort $HostName @($port) 2000) { $port } }) }
@@ -929,22 +938,29 @@ $specsCheckScript = {
     }
 
     $read = {
-        param([switch]$Dcom)
+        param([switch]$Dcom, [switch]$Keep)
         $parameters = @{ ComputerName = $HostName; OperationTimeoutSec = 10; ErrorAction = 'Stop' }
         if ($Dcom) { $parameters.SessionOption = New-CimSessionOption -Protocol Dcom }
         $session = New-CimSession @parameters
-        try { $null = Get-CimInstance -CimSession $session -ClassName Win32_OperatingSystem -OperationTimeoutSec 10 -ErrorAction Stop }
-        finally { Remove-CimSession $session -ErrorAction SilentlyContinue }
+        $kept = $false
+        try {
+            $system = Get-CimInstance -CimSession $session -ClassName Win32_OperatingSystem -OperationTimeoutSec 10 -ErrorAction Stop
+            if ($Keep) {
+                @{ Session = $session; Protocol = $(if ($Dcom) { 'DCOM' } else { 'WinRM' }); System = $system }
+                $kept = $true
+            }
+        }
+        finally { if (-not $kept) { Remove-CimSession $session -ErrorAction SilentlyContinue } }
     }
     $winrmError = $winrmCause = $null
     if ($open -contains 5985) {
-        try { & $read; return [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM' } }
+        try { return [pscustomobject]@{ State = 'Ready'; Protocol = 'WinRM'; Connection = & $read -Keep } }
         catch { $winrmError = $_.Exception.Message.Trim(); $winrmCause = $_ }
     }
     # DCOM, as the window would, whether 135 answered in time or not.
-    try { & $read -Dcom }
+    try { $connection = & $read -Dcom -Keep:([bool]$winrmError) }
     catch { return [pscustomobject]@{ State = 'Failed'; WinRMError = $winrmError; DcomError = $_.Exception.Message.Trim(); Causes = @($winrmCause, $_) } }
-    if ($winrmError) { return [pscustomobject]@{ State = 'Ready'; Protocol = 'DCOM' } }
+    if ($winrmError) { return [pscustomobject]@{ State = 'Ready'; Protocol = 'DCOM'; Connection = $connection } }
     [pscustomobject]@{ State = 'NoWinRM' }
 }.ToString()
 
@@ -952,6 +968,17 @@ $specsCheckScript = {
 $script:SpecsChecks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 $script:SpecsCheckNotices = @{}
 $script:SpecsCheckNoticeShown = @{ HostName = ''; Text = '' }
+
+function Close-SpecsCheckSession($Output) {
+    # Not Remove-CimSession: it doesn't find another runspace's session. On another thread: closing may wait for the
+    # computer. By the interface: a CimSession has two Dispose methods, and no cast to Action works. The fake AD's has
+    # nothing to close.
+    foreach ($answer in @($Output)) {
+        $connection = if ($answer) { $answer.PSObject.Properties['Connection'] }
+        $session = if ($connection -and $connection.Value) { $connection.Value.Session }
+        if ($session -is [System.IDisposable]) { $null = [System.Threading.Tasks.Task]::Run([System.IDisposable].GetMethod('Dispose').CreateDelegate([System.Action], $session)) }
+    }
+}
 
 function Start-SpecsCheck($Computer) {
     # The window opens once the computer answers and can be read. With a site in Paramètres › SCCM, a computer that's
@@ -967,6 +994,8 @@ function Start-SpecsCheck($Computer) {
     Show-SpecsCheckNotice $Computer.HostName ((Tr 'Connexion à {0}…') -f $Computer.ComputerName)
     Start-BackgroundAction $script:specsCheckScript @{ HostName = $Computer.HostName; FakeModule = $script:fakeADModule } 30 {
         param($output, $failure, $computer)
+        # No window opens on this answer.
+        if ($failure -or $script:WinRMRestoring.ContainsKey($computer.HostName)) { Close-SpecsCheckSession $output }
         Exit-SpecsCheck $computer.HostName
         # WinRM began being put back while the check ran: what it found may be gone, and a window opened now would hold
         # no lease.
@@ -1005,7 +1034,7 @@ function Start-SpecsCheck($Computer) {
         }
         if ($answer.State -eq 'Ready') {
             # WinRM that refused isn't tried again first.
-            Open-SpecsWindow $computer -Protocol $answer.Protocol
+            Open-SpecsWindow $computer -Protocol $answer.Protocol -Connection $answer.Connection
             return
         }
         $hours = 4
@@ -1165,9 +1194,9 @@ function Get-SpecsCheckWarning([string]$Name, $Answer, [string]$Failure) {
     $null
 }
 
-function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol) {
-    # The window keeps WinRM on while it's open, when Repère turned it on there.
-    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm -Protocol $Protocol
+function Open-SpecsWindow($Computer, $SccmRead, [string]$Why, [string]$Failure, [switch]$FromSccm, [string]$Protocol, [hashtable]$Connection) {
+    # The window keeps WinRM on while it's open, when Repère turned it on there. It closes $Connection's session.
+    Show-SpecsWindow $Computer $script:win $script:windowIcon $script:fakeADModule -SccmRead $SccmRead -Why $Why -Failure $Failure -FromSccm:$FromSccm -Protocol $Protocol -Connection $Connection
     $lease = $script:WinRMLeases[$Computer.HostName]
     $window = $script:SpecsWindows["$($Computer.Domain)|$($Computer.DistinguishedName)"]
     if (-not $lease -or -not $window) { return }

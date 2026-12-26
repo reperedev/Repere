@@ -27,6 +27,7 @@
 - **Il faut les outils RSAT du serveur DHCP sur l'ordinateur de Repère, et être membre du groupe Utilisateurs DHCP de chaque serveur à lire.** Sans les outils, la page le dit et la carte n'apparaît pas. `tools\Test-DhcpRead.ps1` vérifie la lecture sur place sans rien afficher des serveurs, et le guide, l'administration et le dépannage disent le reste.
 
 ### Ordinateurs, Utilisateurs et Groupes
+- **Annuler une lecture ne peut plus fermer Repère** : très rarement, une lecture arrêtée juste au moment où elle finissait le fermait sans message.
 - **Une nouvelle recherche garde le tri choisi dans Utilisateurs et Groupes** : le clic sur un en-tête de colonne était oublié dès que la liste changeait.
 - **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection.
 - **Activer demande une confirmation pour plusieurs comptes** : au-delà de 25, Activer, Désactiver et le retrait de membres d'un groupe demandent d'en taper le nombre.
@@ -42,6 +43,9 @@
 
 ### Ordinateurs
 - **Prendre la main… dit l'état d'une session dans la langue de Repère** : « Active » ou « Déconnectée », au lieu de l'abréviation de Windows (« Déco », « Disc »).
+- **Caractéristiques s'affiche plus vite** : Repère ne demande plus à Windows que les valeurs affichées, lit les parties lentes en même temps que les autres, et garde la connexion de sa vérification au lieu de se reconnecter.
+  - Le filtre des logiciels attend une pause dans la frappe.
+- **La liste des logiciels de Caractéristiques est plus grande** : elle suit la hauteur de la fenêtre, au lieu d'en montrer toujours neuf. Au bout de la liste, la molette fait défiler la page.
 - **Une modification sans réponse à temps n'est plus annoncée comme faite** : les Propriétés disaient « Désactivé. » quand le contrôleur de domaine n'avait pas répondu.
 - **Supprimer de l'AD… dit si la corbeille AD est activée** : comme pour un utilisateur.
 - **Adresse IP ne prend plus un DNS lent pour un contrôleur de domaine qui ne répond pas** : la recherche s'arrête après 60 secondes et dit si la liste est incomplète.

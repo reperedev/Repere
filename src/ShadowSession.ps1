@@ -199,7 +199,7 @@ function Start-ShadowSession($Computer, [string]$FakeModule) {
 # Each computer has $Timeout seconds of its own, so one that doesn't answer doesn't hold up the others; its query is
 # waited for a little longer, to hear its timeout.
 $script:ConnectedUserScript = {
-    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout)
+    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout, [string]$StopShell)
     $Computers | ForEach-Object -ThrottleLimit 16 -Parallel {
         $computer = $_
         $shell = [powershell]::Create()
@@ -212,7 +212,7 @@ $script:ConnectedUserScript = {
         }
         else {
             # The fake AD's quser isn't a process to stop: left to end on its own.
-            $null = $shell.BeginStop($null, $null)
+            & ([scriptblock]::Create($using:StopShell)) $shell
             [pscustomobject]@{ Id = $computer.Id; Text = ''; TimedOut = $true }
         }
     }
@@ -349,7 +349,7 @@ function Show-ConnectedUser($Computers, [string]$FakeModule) {
     $inputs = for ($i = 0; $i -lt $Computers.Count; $i++) { [pscustomobject]@{ Id = $i; HostName = $Computers[$i].HostName } }
     # Each computer has its own time: the whole lasts at most that, per 16, and a little more.
     $timeout = ((Get-SessionQueryTimeout) + 10) * [math]::Ceiling($Computers.Count / 16)
-    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout) }
+    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout); StopShell = ${function:Stop-Shell}.ToString() }
     Start-BackgroundAction $script:ConnectedUserScript $parameters $timeout {
         param($output, $failure, $computers)
         $title = Tr 'Utilisateurs connectés'

@@ -13,6 +13,7 @@
         # errors' French, the fake AD every test uses.
         'src/Repere - Recherche PC AD par description.ps1' = @{ Unit = '*'; UI = '*' }
         'src/Background.ps1'                               = @{ Unit = '*'; UI = 'Parallel', 'Copy', 'CopyButton', 'Actions' }
+        'src/StopShell.ps1'                                = @{ Unit = 'StopShell', 'PCSpecs', 'Sccm', 'NextName', 'Sessions', 'SearchPage', 'Dhcp', 'DhcpPage', 'SpecsWindow', 'Helpers'; UI = 'Parallel', 'Actions', 'Specs', 'SpecsDelay' }
         'src/Settings.ps1'                                 = @{ Unit = '*'; UI = 'Settings', 'SettingsSave', 'SearchMemory', 'Appearance' }
         'src/Language.ps1'                                 = @{ Unit = '*'; UI = 'Changelog', 'Search' }
         'src/FakeAD/FakeAD.psm1'                           = @{ Unit = '*'; UI = '*' }
@@ -35,7 +36,7 @@
         'src/RemoteAccess.ps1'                             = @{ Unit = 'RemoteAccess', 'SecurityRemote'; UI = 'Remote', 'WinRMError', 'Specs' }
         'src/ShadowSession.ps1'                            = @{ Unit = 'Sessions', 'Helpers', 'RemoteAccess', 'SecurityRemote'; UI = 'Shadow' }
         'src/PCSpecs.ps1'                                  = @{ Unit = 'PCSpecs', 'Sccm'; UI = 'Specs', 'SpecsDelay', 'SpecsSccm' }
-        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError', 'SpecsSccm' }
+        'src/SpecsWindow.ps1'                              = @{ Unit = 'PCSpecs', 'SpecsWindow', 'SecurityRendering'; UI = 'Specs', 'SpecsDelay', 'WinRMError', 'SpecsSccm' }
         'src/NextName.ps1'                                 = @{ Unit = 'NextName', 'SecurityFilters'; UI = 'NextName', 'UnusedBox' }
         'src/FakeAD/FakeSccm.psm1'                         = @{ Unit = 'NextName', 'FakeAD', 'Sccm', 'SccmProbe'; UI = 'NextName', 'SettingsSave', 'SpecsSccm' }
         # What asks SCCM: Prochain nom…, Caractéristiques' inventory, Paramètres › SCCM › Tester.

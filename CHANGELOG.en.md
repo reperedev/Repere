@@ -29,6 +29,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **You need the RSAT DHCP Server tools on the computer Repère runs on, and to be a member of the DHCP Users group on each server to read.** Without the tools, the page says so and the card doesn't show. `tools\Test-DhcpRead.ps1` checks the read on site without printing anything about the servers, and the guide, the administration page and the troubleshooting page say the rest.
 
 ### Computers, Users and Groups
+- **Cancelling a read can no longer close Repère**: very rarely, a read stopped just as it was ending closed it without a message.
 - **A new search keeps the sort you chose in Users and Groups**: the click on a column header was forgotten as soon as the list changed.
 - **Copy rows is about five times faster** on a large selection.
 - **Enable asks for confirmation for several accounts**: above 25, Enable, Disable and removing members from a group ask you to type how many.
@@ -44,6 +45,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Computers
 - **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").
+- **Specifications shows faster**: Repère only asks Windows for the values it shows, reads the slow parts at the same time as the others, and keeps its check's connection instead of connecting again.
+  - The programs' filter waits for a pause in the typing.
+- **Specifications' list of programs is bigger**: it follows the window's height, instead of always showing nine. At the list's end, the mouse wheel scrolls the page.
 - **A change with no answer in time is no longer announced as done**: Properties said "Disabled." when the domain controller hadn't answered.
 - **Delete from AD… says whether the AD Recycle Bin is on**: as for a user.
 - **IP address no longer takes a slow DNS for a domain controller that doesn't answer**: the search stops after 60 seconds and says when the list is incomplete.
