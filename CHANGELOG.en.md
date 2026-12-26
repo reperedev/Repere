@@ -9,6 +9,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
   - You need the RSAT DHCP Server tools, and to be a member of the DHCP Users group on each server. Repère changes nothing in DHCP.
 
 ### Computers
+- **Signed-in users… shows a table that fills in as the computers answer**: one row per user, for every selected computer. A computer that's switched off no longer delays the others.
 - **Properties and Specifications show faster**.
 - **Export is about twice as fast** with thousands of computers.
 - **Next name… answers faster** when thousands of names are taken.
