@@ -16,7 +16,7 @@ BeforeAll {
     . ([scriptblock]::Create($definition.Extent.Text))
     # AD's command, for the tests to mock: neither the fake AD nor the real one is loaded here.
     function Get-ADObject { param([string]$Server, [string]$Filter, [string]$SearchBase, [string]$SearchScope, [string[]]$Properties) }
-    function Remove-ADObject { param([Parameter()] [string]$Server, [string]$Identity, [switch]$Confirm) }
+    function Remove-ADObject { [CmdletBinding(SupportsShouldProcess)] param([string]$Server, [string]$Identity) }
     # Known, so that no test looks for a PDC.
     $script:DomainCache['demo.local'] = @{ Pdc = 'dc1.demo.local'; Policy = $null; PdcDown = $null; PdcProblem = $null; Fallback = $null }
 
