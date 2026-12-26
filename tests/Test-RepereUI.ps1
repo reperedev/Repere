@@ -5014,7 +5014,12 @@ function Select-UserRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'user_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 
@@ -6693,7 +6698,12 @@ function Select-GroupRow([string]$Name, [switch]$Add) {
     $row = @((Find-Control 'group_grid').FindAll($Descendants, $isRow) | Where-Object { @($_.FindAll($Descendants, $isCell) | ForEach-Object { $_.Current.Name }) -contains $Name })[0]
     if (-not $row) { throw "No '$Name' row." }
     $pattern = $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($Add) { $pattern.AddToSelection() } else { $pattern.Select() }
+    if ($Add) { $pattern.AddToSelection() }
+    else {
+        # The first of several selected would leave the others selected: it's the grid's SelectedItem already.
+        if ($pattern.Current.IsSelected) { $pattern.RemoveFromSelection() }
+        $pattern.Select()
+    }
     Start-Sleep -Milliseconds 200
 }
 

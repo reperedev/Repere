@@ -6230,6 +6230,8 @@ Describe 'The page end to end, on the fake servers' {
             Wait-DhcpPage
             Show-TestGrid
             $row = Get-TestLease '10.0.1.14'
+            # Its own end is days away, counted in calendar days: at some hours its text would stay the same.
+            (Get-TestLease '10.0.1.15').Expires = $row.Expires
             $selected = Get-TestExpireText '10.0.1.14'
             $next = Get-TestExpireText '10.0.1.15'
             # As Initialize-GridText's box has it while it lies over the text.
