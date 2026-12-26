@@ -7612,13 +7612,17 @@ function Test-DhcpPage {
         Select-DhcpRow 'ORD-01'
         $said = (Find-Control 'dhcp_selection').Current.Name
         if ($said -ne 'ORD-01 sélectionné') { $problems.Add("before F5, the selection says '$said'") }
-        # Each call to the fake DhcpServer module is a line of its log: three new ones, all for Postes.
+        # The gateway and DNS servers the selection asks for are read before F5: its calls are then all that's new.
+        if (-not (Wait-Until { (Find-Control 'dhcp_options').Current.Name -like 'Passerelle : *' } 10 150)) { $problems.Add('the gateway and DNS were not read') }
+        # Each call to the fake DhcpServer module is a line of its log: five new ones, all for Postes but the last, the
+        # server's own options, for the DNS servers Postes takes from it.
         $before = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count
         Send-Key 0x74
-        $null = Wait-Until { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count -ge $before + 3 -and (Find-Control 'dhcp_refresh_scope').Current.IsEnabled } 10 200
+        $null = Wait-Until { @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8).Count -ge $before + 5 -and (Find-Control 'dhcp_refresh_scope').Current.IsEnabled } 10 200
         $calls = @(Get-Content -LiteralPath $env:REPERE_FAKEAD_DHCP_LOG -Encoding utf8 | Select-Object -Skip $before)
         $commands = @($calls | ForEach-Object { ($_ -split ' ')[0] }) -join ', '
-        if ($commands -ne 'Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation' -or @($calls | Where-Object { $_ -notmatch ' -ScopeId 10\.0\.1\.0$' }).Count) {
+        $expected = 'Get-DhcpServerv4ScopeStatistics, Get-DhcpServerv4Lease, Get-DhcpServerv4Reservation, Get-DhcpServerv4OptionValue, Get-DhcpServerv4OptionValue'
+        if ($commands -ne $expected -or @($calls | Select-Object -First 4 | Where-Object { $_ -notmatch ' -ScopeId 10\.0\.1\.0$' }).Count) {
             $problems.Add("F5 calls: $($calls -join ' // ')")
         }
         $title = (Find-Control 'dhcp_title').Current.Name
