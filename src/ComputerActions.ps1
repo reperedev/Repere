@@ -364,17 +364,8 @@ function Get-LapsPassword([string]$DistinguishedName, [string]$Server) {
         }
     }
 
-    # An attribute the schema doesn't have (legacy LAPS never installed) fails the whole query (an ArgumentException):
-    # it's asked again without it.
     $names = 'ms-Mcs-AdmPwd', 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'
-    $read = try { Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties $names -ErrorAction Stop }
-            catch [System.ArgumentException] {
-                $known = @(foreach ($name in $names) {
-                    try { $null = Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties $name -ErrorAction Stop; $name } catch [System.ArgumentException] { }
-                })
-                Get-ADComputer -Server $Server -Identity $DistinguishedName -Properties (@('Name') + $known) -ErrorAction Stop
-            }
-    $computer = $read | Select-Object $names
+    $computer = Read-LapsComputer $DistinguishedName $Server $Server $names | Select-Object $names
     if ($computer.'ms-Mcs-AdmPwd') {
         # The built-in account unless a GPO names another.
         return [pscustomobject]@{ Kind = (Tr 'LAPS hérité'); Account = (Tr 'administrateur intégré (ou celui de la GPO LAPS)'); Password = $computer.'ms-Mcs-AdmPwd'; Expires = Format-LapsDate $computer.'ms-Mcs-AdmPwdExpirationTime'; Problem = $null }

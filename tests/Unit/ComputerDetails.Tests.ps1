@@ -63,6 +63,266 @@ Describe 'Read-ComputerDetail' {
     }
 }
 
+Describe 'What Read-ComputerDetail asks of AD' {
+    BeforeAll {
+        # The fake AD's own command, called as is: Pester's mock also answers its module-qualified name.
+        $script:FakeGetADComputer = Get-Command -Name Get-ADComputer -Module FakeAD
+        $script:Row01 = [pscustomobject]@{ Name = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01,OU=Postes,DC=demo,DC=local'; Computer = $null }
+        $script:Legacy, $script:Windows = 'ms-Mcs-AdmPwdExpirationTime', 'msLAPS-PasswordExpirationTime'
+
+        function Measure-TestRead($Row, [string]$Server = 'demo.local', $Keep) {
+            # The detail read, and its queries: how many, and the properties of each Get-ADComputer.
+            $script:Asked.Clear()
+            Clear-FakeADLog
+            $detail = Read-ComputerDetail $Row $Server $Keep
+            @{ Detail = $detail; Computers = @($script:Asked); Count = $script:Asked.Count + @(Read-FakeADLog | Where-Object Command -ne 'Get-ADComputer').Count }
+        }
+
+        function Get-DetailText($Detail) {
+            # All that a reading gives, to compare two of them.
+            $Detail | Select-Object Computer, Laps, BitLocker, Sids, Groups | ConvertTo-Json -Depth 5
+        }
+    }
+
+    BeforeEach {
+        $script:Asked = [System.Collections.Generic.List[string]]::new()
+        $script:Absent = @()
+        $script:Refusal = $null
+        $script:LapsMissing.Clear()
+        $script:DomainSidMap.Clear()
+        $script:DomainDown.Clear()
+        # A schema without $Absent, and a domain that refuses tokenGroups for $Refusal, as the module fails for each.
+        Mock Get-ADComputer {
+            $script:Asked.Add($Properties -join ',')
+            foreach ($name in $script:Absent) { if ($Properties -contains $name) { throw [System.ArgumentException]::new('One or more properties are invalid.', $name) } }
+            if ($script:Refusal -and $Properties -contains 'tokenGroups') { throw $script:Refusal }
+            & $script:FakeGetADComputer -Server $Server -Identity $Identity -Properties $Properties
+        }
+        # Each domain's SID known, as after the session's first reading.
+        $null = Get-DomainOfSid 'S-1-5-21-1111-2222-3333-1110' 'demo.local'
+    }
+
+    AfterEach { $env:REPERE_FAKEAD_UNREACHABLE = $null }
+
+    It 'one query for the computer, tokenGroups included; one for its groups in its domain' {
+        $read = Measure-TestRead $script:Row01
+        $read.Computers | Should -HaveCount 1
+        $read.Computers[0] | Should -BeLike '*,tokenGroups,*'
+        # The computer, its keys, its domain's groups, and nord.demo.local's: that list it, inherited, that hold one of its groups.
+        $read.Count | Should -Be 6
+        @($read.Detail.Computer.PSObject.Properties.Name) | Should -Not -Contain 'tokenGroups'
+        @($read.Detail.Computer.PSObject.Properties.Name) | Should -Not -Contain 'SID'
+    }
+
+    It 'a schema without <Case>: found out once, then not asked for' -ForEach @(
+        @{ Case = 'legacy LAPS'; Names = @('ms-Mcs-AdmPwdExpirationTime'); Kind = 'Windows LAPS' }
+        @{ Case = 'any LAPS'; Names = 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'; Kind = $null }
+    ) {
+        $script:Absent = $Names
+        $first = Measure-TestRead $script:Row01
+        $first.Computers | Should -HaveCount 4
+        $next = Measure-TestRead $script:Row01
+        $next.Computers | Should -HaveCount 1
+        $next.Detail.Laps.Kind | Should -Be $Kind
+        Get-DetailText $next.Detail | Should -BeExactly (Get-DetailText $first.Detail)
+    }
+
+    It 'tries an attribute found missing again after an hour, and shows it once the schema has it' {
+        $script:Absent = @($script:Windows)
+        (Measure-TestRead $script:Row01).Detail.Laps.Kind | Should -BeNullOrEmpty
+        $until = $script:LapsMissing["demo.local|$($script:Windows)"]
+        $until | Should -BeGreaterThan ([datetime]::UtcNow.AddMinutes(59))
+        $until | Should -BeLessOrEqual ([datetime]::UtcNow.AddHours(1))
+        $script:Absent = @()
+        $script:LapsMissing["demo.local|$($script:Windows)"] = [datetime]::UtcNow.AddSeconds(-1)
+        $read = Measure-TestRead $script:Row01
+        $read.Computers | Should -HaveCount 1
+        $read.Detail.Laps.Kind | Should -BeExactly 'Windows LAPS'
+    }
+
+    It 'finds out another attribute gone missing, the first known already' {
+        $script:LapsMissing["demo.local|$($script:Legacy)"] = [datetime]::UtcNow.AddMinutes(30)
+        $script:Absent = @($script:Legacy, $script:Windows)
+        # The one asked for is the one missing: no need to try it alone.
+        (Measure-TestRead $script:Row01).Computers | Should -HaveCount 2
+        (Measure-TestRead $script:Row01).Computers | Should -HaveCount 1
+    }
+
+    It 'keeps nothing when the attributes were not what failed' {
+        Mock Get-ADComputer { throw [System.ArgumentException]::new('Another argument') }
+        { Read-ComputerDetail $script:Row01 'demo.local' } | Should -Throw 'Another argument'
+        $script:LapsMissing.Count | Should -Be 0
+    }
+
+    It 'tokenGroups refused<Case>: read without it, as many queries as before, why in place of the inherited groups' -ForEach @(
+        @{ Case = ''; Names = @(); First = 2 }
+        @{ Case = ' on a schema without legacy LAPS'; Names = @('ms-Mcs-AdmPwdExpirationTime'); First = 5 }
+    ) {
+        $script:Absent = $Names
+        $script:Refusal = 'Insufficient access rights to perform the operation'
+        $read = Measure-TestRead $script:Row01
+        $read.Computers | Should -HaveCount $First
+        $read.Detail.Laps.Kind | Should -BeExactly 'Windows LAPS'
+        $row = $read.Detail.Groups | Where-Object Name -eq 'Groupes hérités'
+        $row.Description | Should -BeExactly 'non lus : Droits insuffisants pour cette opération'
+        @($read.Detail.Groups | Where-Object Membership -eq 'Directe') | Should -HaveCount 3
+        (Measure-TestRead $script:Row01).Computers | Should -HaveCount 2
+    }
+
+    It 'a computer that is no longer there: one query, and its error' {
+        $gone = [pscustomobject]@{ Name = 'X'; Domain = 'demo.local'; DistinguishedName = 'CN=X,OU=Postes,DC=demo,DC=local'; Computer = $null }
+        { Measure-TestRead $gone } | Should -Throw 'Cannot find an object with identity*'
+        $script:Asked | Should -HaveCount 1
+    }
+
+    It 'any other failure: thrown when the computer can not be read without tokenGroups either' {
+        Mock Get-ADComputer { throw 'Access is denied' }
+        { Read-ComputerDetail $script:Row01 'demo.local' } | Should -Throw 'Access is denied'
+        Should -Invoke Get-ADComputer -Times 2 -Exactly
+    }
+
+    It 'a DC that does not answer: read on another, tokenGroups included' {
+        $env:REPERE_FAKEAD_UNREACHABLE = 'dc1.demo.local'
+        $read = Measure-TestRead $script:Row01 'dc1.demo.local'
+        $read.Computers | Should -HaveCount 2
+        $read.Detail.Down.Server | Should -BeExactly 'dc1.demo.local'
+        $read.Detail.Server | Should -BeExactly 'dc2.demo.local'
+        @($read.Detail.Groups | Where-Object Membership -eq 'Héritée') | Should -HaveCount 2
+    }
+
+    It 'never names the attribute that holds the password' {
+        $script:Absent = @($script:Legacy, $script:Windows)
+        $script:Refusal = 'refused'
+        $null = Measure-TestRead $script:Row01
+        @($script:Asked | Where-Object { @($_ -split ',') -contains 'ms-Mcs-AdmPwd' -or @($_ -split ',') -contains '*' }) | Should -HaveCount 0
+    }
+
+    Context 'after a change of one field ($Keep)' {
+        BeforeEach { $script:ShownDetail = Read-ComputerDetail $script:Row01 'demo.local' }
+
+        It 'one query when it is in the same groups, for the same result as a full reading' {
+            $short = Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail
+            $short.Count | Should -Be 1
+            Get-DetailText $short.Detail | Should -BeExactly (Get-DetailText (Read-ComputerDetail $script:Row01 'demo.local'))
+            $short.Detail.Keys | Sort-Object | Should -Be @($script:ShownDetail.Keys | Sort-Object)
+        }
+
+        It 'whatever order AD gives the groups in' {
+            $script:ShownDetail.Computer.MemberOf = @($script:ShownDetail.Computer.MemberOf | Sort-Object -Descending)
+            $script:ShownDetail.Sids = @($script:ShownDetail.Sids | Sort-Object -Descending)
+            (Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail).Count | Should -Be 1
+        }
+
+        It 'everything, in the same reading, when <Case>' -ForEach @(
+            @{ Case = 'a direct group changed'; Change = { $args[0].Computer.MemberOf = @($args[0].Computer.MemberOf | Select-Object -Skip 1) } }
+            @{ Case = 'the primary group changed'; Change = { $args[0].Computer.PrimaryGroup = 'CN=Contrôleurs de domaine,CN=Users,DC=demo,DC=local' } }
+            @{ Case = 'an inherited group changed'; Change = { $args[0].Sids = @($args[0].Sids | Select-Object -Skip 1) } }
+            @{ Case = 'a group shown was not read'; Change = { $args[0].Groups[0].Type = '' } }
+            @{ Case = 'the keys shown were not read'; Change = { $args[0].BitLocker = @{ Count = 0; Problem = 'refused' } } }
+        ) {
+            $full = Get-DetailText (Read-ComputerDetail $script:Row01 'demo.local')
+            & $Change $script:ShownDetail
+            $read = Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail
+            $read.Count | Should -Be 6
+            Get-DetailText $read.Detail | Should -BeExactly $full
+        }
+
+        It 'everything when tokenGroups is refused' {
+            $script:Refusal = 'refused'
+            $read = Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail
+            @($read.Detail.Groups | Where-Object Name -eq 'Groupes hérités') | Should -HaveCount 1
+        }
+    }
+}
+
+Describe 'A short reading after a change of one field, a full one otherwise' {
+    BeforeEach {
+        function Show-ActionReport { }
+        Mock Start-ComputerDhcpRead { }
+        # Start-DetailRead without its window: the reading it starts, or the one asked for meanwhile.
+        $script:Started = [System.Collections.Generic.List[object]]::new()
+        Mock Start-DetailRead {
+            if ($State['Reading']) { $State.ReadAgain = $true; return }
+            $State.Reading = $true
+            $State.ReadAgain = $false
+            $script:Started.Add((Get-ComputerDetailRead $State).Arguments[2])
+        }
+        function Complete-TestRead($State, $Detail) {
+            # As Complete-DetailRead: a reading that failed leaves what's shown.
+            $State.Reading = $false
+            if ($Detail) { $State.Detail = $Detail }
+            if ($State.ReadAgain) { Start-DetailRead $State }
+        }
+        $dn = 'CN=ORD-01,OU=Postes,DC=demo,DC=local'
+        $row = [pscustomobject]@{ Name = 'ORD-01'; Domain = 'demo.local'; DistinguishedName = $dn; Computer = [pscustomobject]@{ DistinguishedName = $dn } }
+        $script:ShownDetail = @{ Name = 'shown' }
+        $script:State = @{ Row = $row; Window = $null; Detail = $script:ShownDetail; DhcpStarted = $true; NoticeAfterRead = $null; Key = Get-DetailWindowKey 'computer_detail' $row }
+        $script:Done = @{ Problem = $null; Unsure = $false }
+    }
+
+    It 'short for a field changed (location, manager, protection), its description or its state' {
+        Complete-ComputerDetailWrite $script:State 'Protection' 'Protégé.' $script:Done 45
+        [object]::ReferenceEquals($script:Started[0], $script:ShownDetail) | Should -BeTrue
+        Complete-TestRead $script:State $script:ShownDetail
+        Complete-ComputerDetailChange $script:State @('✔ ORD-01') 'Désactiver' @('Désactivé', 'Désactivés')
+        [object]::ReferenceEquals($script:Started[1], $script:ShownDetail) | Should -BeTrue
+    }
+
+    It 'full when asked with the state alone: F5, the opener of a window that closes' {
+        Update-ComputerDetail $script:State
+        $script:Started | Should -HaveCount 1
+        $script:Started[0] | Should -BeNullOrEmpty
+    }
+
+    It 'full for the first reading, even after a change' {
+        $script:State.Detail = $null
+        Update-ComputerDetail $script:State -Short
+        $script:Started[0] | Should -BeNullOrEmpty
+    }
+
+    It 'full once moved' {
+        $script:State.Row.Computer.DistinguishedName = 'CN=ORD-01,OU=Kiosques,DC=demo,DC=local'
+        try { Complete-ComputerDetailChange $script:State @('✔ ORD-01') 'Déplacer' @('Déplacé', 'Déplacés') }
+        finally { $script:DetailWindows.Remove($script:State.Key) }
+        $script:Started[0] | Should -BeNullOrEmpty
+    }
+
+    It 'full for its groups' {
+        Complete-ComputerGroupWrite $script:State @([pscustomobject]@{ Name = 'GG-A' }) $true @{ Progress = @{ 0 = @{ Problem = $null } }; Problem = $null; TimedOut = $false; Timeout = 45 }
+        $script:Started[0] | Should -BeNullOrEmpty
+    }
+
+    It 'a full one asked for while another reads is not replaced by a short one, whichever came last' {
+        Update-ComputerDetail $script:State -Short
+        Update-ComputerDetail $script:State
+        Update-ComputerDetail $script:State -Short
+        Complete-TestRead $script:State @{ Name = 'read' }
+        $script:Started | Should -HaveCount 2
+        $script:Started[0] | Should -Not -BeNullOrEmpty
+        $script:Started[1] | Should -BeNullOrEmpty
+        # Done: the next change is short again.
+        Complete-TestRead $script:State @{ Name = 'read again' }
+        Update-ComputerDetail $script:State -Short
+        $script:Started[2].Name | Should -BeExactly 'read again'
+    }
+
+    It 'full after a full one that failed: what is shown is still from before it' {
+        Update-ComputerDetail $script:State
+        Complete-TestRead $script:State $null
+        Update-ComputerDetail $script:State -Short
+        $script:Started[1] | Should -BeNullOrEmpty
+        Complete-TestRead $script:State @{ Name = 'read' }
+        Update-ComputerDetail $script:State -Short
+        $script:Started[2].Name | Should -BeExactly 'read'
+    }
+
+    It 'sends what the reading calls to its runspace' {
+        $read = Get-ComputerDetailRead $script:State
+        foreach ($name in 'Read-LapsComputer', 'Test-UserNotFound', 'Get-ObjectGroup', 'Get-DomainOfSid', 'Test-ServerDown') { $read.Functions | Should -Contain $name }
+        [object]::ReferenceEquals((Get-DetailReadVariable).LapsMissing, $script:LapsMissing) | Should -BeTrue
+    }
+}
+
 Describe 'Get-ComputerDetailSection and its chips' {
     It 'a computer that never logged on: Jamais, in amber, why in its tooltip, and a chip' {
         $detail = Read-TestComputer 'ORD-03'

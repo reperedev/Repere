@@ -93,8 +93,8 @@ Describe 'Propriétés of a computer reads its LAPS password from AD without sho
             [pscustomobject]@{ Name = 'ORD-09'; DistinguishedName = $Identity; Enabled = $true; MemberOf = @(); PrimaryGroupID = 515; 'ms-Mcs-AdmPwdExpirationTime' = (Get-Date).AddDays(5).ToFileTime() }
         }
         Mock Get-ADObject { }
-        Mock Read-TokenGroup { @() }
         Mock Get-ObjectGroup { }
+        $script:LapsMissing.Clear()
         $dn = 'CN=ORD-09,OU=Postes,DC=demo,DC=local'
         $detail = Read-ComputerDetail ([pscustomobject]@{ Name = 'ORD-09'; Domain = 'demo.local'; DistinguishedName = $dn; Computer = $null }) 'demo.local'
         $detail.Laps.Kind | Should -BeExactly 'LAPS hérité'
