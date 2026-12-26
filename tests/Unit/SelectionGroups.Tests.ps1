@@ -268,6 +268,18 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         $script:Reports[-1] | Should -BeLike "Retirer d'un groupe | ✔ lperrin : retiré de GG-Ventes | ✔ jbertrand : retiré de GG-Ventes"
     }
 
+    It 'Takes them out of every group ticked, not only the first' {
+        $members = Get-TestUserMember 'lperrin', 'jbertrand'
+        $groups = @(foreach ($name in 'GG-Ventes', 'GG-Accueil') { $group = Get-TestGroupItem $name; [pscustomobject]@{ Name = $group.Name; DistinguishedName = $group.DistinguishedName; Members = $members } })
+        Start-SelectionGroupChange $groups $members "Retirer d'un groupe" -Remove
+        Wait-GroupChange
+        # In it or not, AD being as the tests before left it: a line each is what says the group was gone through.
+        $script:Reports | Should -HaveCount 1
+        foreach ($name in 'GG-Ventes', 'GG-Accueil') {
+            foreach ($login in 'lperrin', 'jbertrand') { $script:Reports[0] | Should -BeLike "*✔ $login : *$name*" -Because "$login leaves $name" }
+        }
+    }
+
     It "Looks each domain's PDC up in the background, for a change and for the groups to leave, and keeps it" {
         $members = Get-TestUserMember 'jbertrand', 'pbertrand'
         # Called on the window's thread, it throws; the runspace has its own.

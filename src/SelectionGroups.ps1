@@ -336,7 +336,9 @@ function Start-SelectionGroupChange($Groups, $Members, [string]$Title, [switch]$
     $changed = @($Members | Where-Object { $free.Contains($_.DistinguishedName) })
     $domains = @($pending | ForEach-Object { Get-DomainOfDN $_.DistinguishedName }) + @($changed | ForEach-Object { $_.Domain })
     $command = if ($Remove) { 'Remove-SelectionGroupMember' } else { 'Add-SelectionGroupMember' }
-    $arguments = if ($Remove) { @(, $pending) } else { @($pending, $changed) }
+    # Not from an if: its output loses an array, and each group would be an argument of its own.
+    $arguments = @(, $pending)
+    if (-not $Remove) { $arguments += , $changed }
     # Its time limit: a call per group then per member at worst.
     $null = Start-ADWrite -Keys $keys -Command 'Invoke-OnGroupDomain' -Arguments @($domains, $command, $arguments) -Count $keys.Count `
         -Functions $command, 'Get-GroupMemberObject', 'Read-SelectionMemberOf', 'Read-SelectionAccount', 'Get-SelectionDnFilter', 'Invoke-GroupMemberBatch', 'Add-GroupMemberLine', 'Get-GroupWriteKey', 'Test-GroupRefusal', 'Get-DomainOfDN', 'Get-LdapText', 'Invoke-OnGroupServer', 'Get-GroupServerMap' `
