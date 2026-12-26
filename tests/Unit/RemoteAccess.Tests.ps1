@@ -472,6 +472,36 @@ Describe 'PowerShell à distance and Caractéristiques while WinRM is being put 
         $script:WinRMRestoring.Count | Should -Be 0
     }
 
+    It 'Checks WinRM again under a terminal left open: opens another when it answers, offers to turn it on when the computer put it back meanwhile' {
+        # The first terminal is still open, so Repère still counts WinRM as on there.
+        Add-TestLease
+        $script:WinRMLeases[$script:Computer.HostName].Holders.Add([pscustomobject]@{ Closed = $false })
+        Start-RemotePowerShell $script:Computer
+        $script:Said | Should -BeNullOrEmpty
+        $script:Started | Should -HaveCount 1
+        $script:Started[0].Script | Should -Be 'check'
+        & $script:Started[0].OnDone 'WinRM' $null $script:Started[0].State
+        $script:Said | Should -Be 'TERMINAL: ORD-04'
+
+        # The computer restarted, or its time ran out.
+        Start-RemotePowerShell $script:Computer
+        & $script:Started[1].OnDone 'DCOM' $null $script:Started[1].State
+        $script:Said[-1] | Should -Be 'OFFER: ORD-04'
+    }
+
+    It 'Opens no terminal when WinRM begins being put back while it is checked, and asks again once that is done' {
+        Add-TestLease
+        $holder = [pscustomobject]@{ Closed = $false }
+        $script:WinRMLeases[$script:Computer.HostName].Holders.Add($holder)
+        Start-RemotePowerShell $script:Computer
+        $holder.Closed = $true
+        Update-WinRMLease
+        & $script:Started[0].OnDone 'WinRM' $null $script:Started[0].State
+        $script:Said | Should -Be "NOTICE: ORD-04 : WinRM est en train d'être remis comme avant. PowerShell à distance reprend ensuite."
+        & $script:Started[1].OnDone $null $null $script:Started[1].State
+        $script:Started[2].Script | Should -Be 'check'
+    }
+
     It 'Asks again even when putting WinRM back failed, and asks nothing when no terminal was asked for' {
         Add-TestLease
         Update-WinRMLease
@@ -875,7 +905,17 @@ Describe 'Request-TemporaryWinRM: Lire depuis SCCM, beside Activer WinRM and Lir
         $script:Computer = [pscustomobject]@{ ComputerName = 'ORD-04'; HostName = 'ord-04.demo.local' }
         $script:Message = "Repère peut l'activer pour cette lecture. Il est remis comme avant à la fermeture de la fenêtre."
     }
-    BeforeEach { $script:Dialog = $script:Opened = $null }
+    BeforeEach {
+        $script:Dialog = $script:Opened = $null
+        $script:WinRMLeases = @{}
+    }
+
+    It 'Forgets that Repère had turned WinRM on there: closing the terminal left open must not put it back while it is turned on again' {
+        $script:WinRMLeases['ord-04.demo.local'] = @{ Holders = @('a terminal left open') }
+        $script:WinRMLeases['ord-05.demo.local'] = @{ Holders = @('another computer''s') }
+        Request-TemporaryWinRM $script:Computer 'PowerShell à distance' $script:Message 'terminal' 4 'Terminal'
+        $script:WinRMLeases.Keys | Should -Be 'ord-05.demo.local'
+    }
 
     It 'Offers it with its line, and opens the window on SCCM''s inventory, saying why after the name' {
         Request-TemporaryWinRM $script:Computer 'Caractéristiques' $script:Message 'cpu' 4 'Specs' 'Lire par DCOM' -SccmWhy "n'a pas été lu : WinRM n'y est pas activé"

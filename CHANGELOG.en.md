@@ -36,6 +36,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The expiry date is right after a password reset**, when sorting and in Export.
 - **A new search keeps your sort** in Users and Groups.
 - **IP address stops after 60 seconds** when DNS is slow, and says if the list is incomplete.
+- **Remote PowerShell checks WinRM each time**: if the computer had turned it off in the meantime (a restart or the 4-hour limit) and a first terminal was still open, the next one showed an error. Repère now offers to turn it on again.
 - **Turning WinRM on again keeps it on longer**: a terminal opened near the end is no longer cut off.
 - **Take control… says "Active" or "Disconnected"** instead of Windows' abbreviation.
 - **Copies and exports are better protected** against values Excel would take for a formula.
