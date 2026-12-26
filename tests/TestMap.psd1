@@ -28,7 +28,7 @@
         'src/QuickAccess.ps1'                              = @{ Unit = 'QuickAccess'; UI = 'Actions' }
         'src/OuTree.ps1'                                   = @{ Unit = 'OuTree', 'MoveTarget'; UI = 'Actions', 'Settings', 'MoveRootsLong', 'SpecsDelay', 'Advanced', 'Unreachable' }
         'src/ComputerDetails.ps1'                          = @{ Unit = 'ComputerDetails', 'ComputerDhcp', 'DhcpReadOnly', 'Timeouts', 'SecuritySecrets'; UI = 'ComputerDetail', 'DhcpPage' }
-        'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering'; UI = 'BitLocker', 'CopyButton' }
+        'src/BitLockerDialog.ps1'                          = @{ Unit = 'BitLocker', 'Timeouts', 'SecurityRendering', 'ComputerDetails'; UI = 'BitLocker', 'CopyButton' }
         'src/LapsDialog.ps1'                               = @{ Unit = 'Laps', 'ComputerDetails', 'SecuritySecrets'; UI = 'Actions', 'Parallel', 'CopyButton', 'ComputerDetail' }
         'src/GroupsDialog.ps1'                             = @{ Unit = 'Groups', 'ComputerGuard', 'ComputerDetails'; UI = 'Actions', 'ComputerDetail' }
         'src/SelectionGroups.ps1'                          = @{ Unit = 'SelectionGroups'; UI = 'Actions', 'UserPage' }

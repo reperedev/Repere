@@ -181,6 +181,12 @@ Describe 'What Read-ComputerDetail asks of AD' {
         Should -Invoke Get-ADComputer -Times 2 -Exactly
     }
 
+    It 'a DC too slow to answer is not asked a second time' {
+        Mock Get-ADComputer { throw [System.TimeoutException]::new('The operation has timed out.') }
+        { Read-ComputerDetail $script:Row01 'demo.local' } | Should -Throw 'The operation has timed out.'
+        Should -Invoke Get-ADComputer -Times 1 -Exactly
+    }
+
     It 'a DC that does not answer: read on another, tokenGroups included' {
         $env:REPERE_FAKEAD_UNREACHABLE = 'dc1.demo.local'
         $read = Measure-TestRead $script:Row01 'dc1.demo.local'
@@ -200,9 +206,9 @@ Describe 'What Read-ComputerDetail asks of AD' {
     Context 'after a change of one field ($Keep)' {
         BeforeEach { $script:ShownDetail = Read-ComputerDetail $script:Row01 'demo.local' }
 
-        It 'one query when it is in the same groups, for the same result as a full reading' {
+        It 'the computer and its keys only when it is in the same groups, for the same result as a full reading' {
             $short = Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail
-            $short.Count | Should -Be 1
+            $short.Count | Should -Be 2
             Get-DetailText $short.Detail | Should -BeExactly (Get-DetailText (Read-ComputerDetail $script:Row01 'demo.local'))
             $short.Detail.Keys | Sort-Object | Should -Be @($script:ShownDetail.Keys | Sort-Object)
         }
@@ -210,7 +216,17 @@ Describe 'What Read-ComputerDetail asks of AD' {
         It 'whatever order AD gives the groups in' {
             $script:ShownDetail.Computer.MemberOf = @($script:ShownDetail.Computer.MemberOf | Sort-Object -Descending)
             $script:ShownDetail.Sids = @($script:ShownDetail.Sids | Sort-Object -Descending)
-            (Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail).Count | Should -Be 1
+            (Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail).Count | Should -Be 2
+        }
+
+        It 'the keys as they are now: deleted or saved since, or not read before' {
+            foreach ($before in @{ Count = 3; Problem = $null }, @{ Count = 0; Problem = 'refused' }) {
+                $script:ShownDetail.BitLocker = $before
+                $read = Measure-TestRead $script:Row01 'demo.local' $script:ShownDetail
+                $read.Count | Should -Be 2
+                $read.Detail.BitLocker.Count | Should -Be 0
+                $read.Detail.BitLocker.Problem | Should -BeNullOrEmpty
+            }
         }
 
         It 'everything, in the same reading, when <Case>' -ForEach @(
@@ -218,7 +234,6 @@ Describe 'What Read-ComputerDetail asks of AD' {
             @{ Case = 'the primary group changed'; Change = { $args[0].Computer.PrimaryGroup = 'CN=Contrôleurs de domaine,CN=Users,DC=demo,DC=local' } }
             @{ Case = 'an inherited group changed'; Change = { $args[0].Sids = @($args[0].Sids | Select-Object -Skip 1) } }
             @{ Case = 'a group shown was not read'; Change = { $args[0].Groups[0].Type = '' } }
-            @{ Case = 'the keys shown were not read'; Change = { $args[0].BitLocker = @{ Count = 0; Problem = 'refused' } } }
         ) {
             $full = Get-DetailText (Read-ComputerDetail $script:Row01 'demo.local')
             & $Change $script:ShownDetail
@@ -552,6 +567,32 @@ Describe 'Sync-ComputerDetailRow' {
     }
 }
 
+Describe 'BitLocker keys deleted: the open Propriétés of their computers count them again' {
+    It 'those open, once each, with a short reading, and not for a key AD refused to delete' {
+        $actions = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        . ([scriptblock]::Create($actions.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-ParentDN' }, $true).Extent.Text))
+        function Update-BitLockerBody { }
+        function Show-ActionReport { }
+        $script:Updated = [System.Collections.Generic.List[string]]::new()
+        Mock Update-ComputerDetail { $script:Updated.Add("$($State.Name) $Short") }
+        $keys = @('k1,CN=ORD-09', 'k2,CN=ORD-09', 'k3,CN=ORD-10', 'k4,CN=ORD-11' | ForEach-Object {
+            [pscustomobject]@{ ComputerName = 'x'; KeyId = 'A-1'; Domain = 'demo.local'; DistinguishedName = "CN=$_,DC=demo,DC=local" }
+        })
+        $state = @{ Rows = [System.Collections.Generic.List[object]]::new([object[]]$keys); Removing = $true; Window = [pscustomobject]@{ IsVisible = $false } }
+        $opened = foreach ($name in 'ORD-09', 'ORD-10') {
+            $key = "computer_detail|demo.local|CN=$name,DC=demo,DC=local"
+            $script:DetailWindows[$key] = [pscustomobject]@{ Tag = @{ Name = $name } }
+            $key
+        }
+        try {
+            Complete-BitLockerRemoval $state $keys @{ TimedOut = $false; Problem = $null; Timeout = 45
+                Progress = @{ 0 = @{ Problem = $null }; 1 = @{ Problem = $null }; 2 = @{ Problem = 'refusé' }; 3 = @{ Problem = $null } } }
+        }
+        finally { foreach ($key in $opened) { $script:DetailWindows.Remove($key) } }
+        $script:Updated | Should -Be @('ORD-09 True')
+    }
+}
+
 Describe 'Get-ComputerDetailTarget: the page''s row' {
     BeforeAll {
         $script:Rows = @('A', 'B', 'b', 'C' | ForEach-Object { [pscustomobject]@{ Id = $_; DistinguishedName = "CN=$_,DC=demo" } })
@@ -663,6 +704,24 @@ Describe 'Update-ComputerDetail: the cards when the computer is read again' {
         Update-ComputerDetail $script:State $again
         [object]::ReferenceEquals($script:State.Body.Content, $script:Cards) | Should -BeFalse
         Get-CountShown $script:State | Should -BeExactly 'Retirer…'
+    }
+
+    It 'a short reading: the groups and the cards both kept, then the cards made again for keys deleted since' {
+        $row = [pscustomobject]@{ Name = 'ORD-09'; Domain = 'demo.local'; DistinguishedName = [string](Read-TestComputer 'ORD-09').Row.DistinguishedName; Computer = $script:State.Row.Computer }
+        $script:State.Row = $row
+        Update-ComputerDetail $script:State (Read-ComputerDetail $row 'demo.local')
+        $cards = $script:State.Body.Content
+        $groups = $script:State.Detail.Groups
+        Update-ComputerDetail $script:State (Read-ComputerDetail $row 'demo.local' $script:State.Detail)
+        [object]::ReferenceEquals($script:State.Body.Content, $cards) | Should -BeTrue
+        [object]::ReferenceEquals($script:State.Detail.Groups[0], $groups[0]) | Should -BeTrue
+        $cards.FindName('computer_detail_bitlocker').Text | Should -BeExactly '3 clés'
+
+        Mock Get-ADObject { }
+        Update-ComputerDetail $script:State (Read-ComputerDetail $row 'demo.local' $script:State.Detail)
+        $script:State.Body.Content.FindName('computer_detail_bitlocker').Text | Should -BeExactly (Get-SectionRow $script:State.Detail 'Sécurité' 'bitlocker')[1]
+        [object]::ReferenceEquals($script:State.Body.Content, $cards) | Should -BeFalse
+        [object]::ReferenceEquals($script:State.Detail.Groups[0], $groups[0]) | Should -BeTrue
     }
 
     It 'makes them again the next day: « il y a 3 jours » is another text' {

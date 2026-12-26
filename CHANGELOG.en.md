@@ -32,6 +32,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Cancelling a read can no longer close Repère**: very rarely, a read stopped just as it was ending closed it without a message.
 - **A new search keeps the sort you chose in Users and Groups**: the click on a column header was forgotten as soon as the list changed.
 - **Copy rows is about five times faster** on a large selection.
+- **Closing Properties no longer reads the window it was opened from again for nothing**: only when a change was started there.
 - **Enable asks for confirmation for several accounts**: above 25, Enable, Disable and removing members from a group ask you to type how many.
 - **Closing Repère during a change in AD asks first**: it could stop partway, with no report.
 - **The same change can't be started twice at once**: if the domain controller stops answering, only the uncertain lines are left to check.
@@ -48,6 +49,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Specifications shows faster**: Repère only asks Windows for the values it shows, reads the slow parts at the same time as the others, and keeps its check's connection instead of connecting again.
   - The programs' filter waits for a pause in the typing.
 - **Specifications' list of programs is bigger**: it follows the window's height, instead of always showing nine. At the list's end, the mouse wheel scrolls the page.
+- **A computer's Properties show faster and ask less of AD**: Repère groups its queries, and doesn't read the groups again after another field changes.
+  - When nothing has changed, Refresh leaves the ticked groups, the filter and the scroll where they were.
+- **A computer's Properties count its BitLocker keys again after a deletion**: they kept the old count until the next reading.
 - **A change with no answer in time is no longer announced as done**: Properties said "Disabled." when the domain controller hadn't answered.
 - **Delete from AD… says whether the AD Recycle Bin is on**: as for a user.
 - **IP address no longer takes a slow DNS for a domain controller that doesn't answer**: the search stops after 60 seconds and says when the list is incomplete.

@@ -30,6 +30,7 @@
 - **Annuler une lecture ne peut plus fermer Repère** : très rarement, une lecture arrêtée juste au moment où elle finissait le fermait sans message.
 - **Une nouvelle recherche garde le tri choisi dans Utilisateurs et Groupes** : le clic sur un en-tête de colonne était oublié dès que la liste changeait.
 - **Copier les lignes est environ cinq fois plus rapide** sur une grande sélection.
+- **Fermer des Propriétés ne relit plus pour rien la fenêtre d'où elles ont été ouvertes** : elle n'est relue que si une modification y a été lancée.
 - **Activer demande une confirmation pour plusieurs comptes** : au-delà de 25, Activer, Désactiver et le retrait de membres d'un groupe demandent d'en taper le nombre.
 - **Fermer Repère pendant une modification de l'AD demande d'abord confirmation** : elle pouvait s'arrêter en route, sans compte rendu.
 - **Une même modification ne peut plus être lancée deux fois en même temps** : si le contrôleur de domaine cesse de répondre, seules les lignes incertaines sont à vérifier.
@@ -46,6 +47,9 @@
 - **Caractéristiques s'affiche plus vite** : Repère ne demande plus à Windows que les valeurs affichées, lit les parties lentes en même temps que les autres, et garde la connexion de sa vérification au lieu de se reconnecter.
   - Le filtre des logiciels attend une pause dans la frappe.
 - **La liste des logiciels de Caractéristiques est plus grande** : elle suit la hauteur de la fenêtre, au lieu d'en montrer toujours neuf. Au bout de la liste, la molette fait défiler la page.
+- **Les Propriétés d'un ordinateur s'affichent plus vite et interrogent moins l'AD** : Repère regroupe ses requêtes, et ne relit pas les groupes après le changement d'un autre champ.
+  - Quand rien n'a changé, Actualiser laisse en place les groupes cochés, le filtre et le défilement.
+- **Les Propriétés d'un ordinateur recomptent ses clés BitLocker après une suppression** : elles gardaient l'ancien nombre jusqu'à la lecture suivante.
 - **Une modification sans réponse à temps n'est plus annoncée comme faite** : les Propriétés disaient « Désactivé. » quand le contrôleur de domaine n'avait pas répondu.
 - **Supprimer de l'AD… dit si la corbeille AD est activée** : comme pour un utilisateur.
 - **Adresse IP ne prend plus un DNS lent pour un contrôleur de domaine qui ne répond pas** : la recherche s'arrête après 60 secondes et dit si la liste est incomplète.

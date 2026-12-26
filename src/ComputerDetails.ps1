@@ -23,8 +23,9 @@ $script:DetailSectionIcons[(Tr 'Réseau (DHCP)')] = 'server'
 function Read-ComputerDetail($Row, [string]$Server, $Keep) {
     # On a search runspace, on $Server (the PDC, where the window's changes go) or another DC when it doesn't answer
     # (Down says which). Never the LAPS password: -Properties * would return it to whoever may read it, and a domain
-    # that audits those reads would log one nobody asked for. $Keep: what the window shows, for a change that touches
-    # neither the groups nor the keys: both are kept when the computer, read again, is in the same groups.
+    # that audits those reads would log one nobody asked for. $Keep: what the window shows, for a change that doesn't
+    # touch the groups: they're kept when the computer, read again, has the same MemberOf, primary group and tokenGroups.
+    # None of those has another domain's domain local groups: one it was added to elsewhere waits for a full reading (F5).
     $domain = $Row.Domain
     if (-not $Server) { $Server = $domain }
     $down = $null
@@ -33,12 +34,13 @@ function Read-ComputerDetail($Row, [string]$Server, $Keep) {
         'PasswordLastSet', 'MemberOf', 'PrimaryGroup', 'PrimaryGroupID', 'ProtectedFromAccidentalDeletion'
     $expiries = 'msLAPS-PasswordExpirationTime', 'ms-Mcs-AdmPwdExpirationTime'
     # tokenGroups comes with the rest. A hardened domain can refuse it to whoever reads, which fails the whole query: read
-    # again without it, only the inherited groups are left out, and the refusal is said in their place.
+    # again without it, only the inherited groups are left out, and the refusal is said in their place. Not after a
+    # timeout: a slow DC isn't asked twice.
     $readOn = {
         param([string]$From)
         try { @{ Computer = Read-LapsComputer $dn $From $domain $expiries ($properties + 'tokenGroups'); Problem = $null } }
         catch {
-            if ($_.Exception -is [System.ArgumentException] -or (Test-ServerDown $_) -or (Test-UserNotFound $_.Exception)) { throw }
+            if ($_.Exception -is [System.ArgumentException] -or $_.Exception -is [System.TimeoutException] -or (Test-ServerDown $_) -or (Test-UserNotFound $_.Exception)) { throw }
             $refusal = $_.Exception.Message
             @{ Computer = Read-LapsComputer $dn $From $domain $expiries $properties; Problem = $refusal }
         }
@@ -60,20 +62,21 @@ function Read-ComputerDetail($Row, [string]$Server, $Keep) {
             else { @{ Kind = $null; Expires = $null } }
     $texts = { param($Values) @($Values | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
     $inherited = @{ Sids = @(& $texts ($read.Computer | Select-Object tokenGroups).tokenGroups); Problem = $read.Problem }
-    $detail = @{ Row = $Row; Computer = $computer; Laps = $laps; Server = $Server; Down = $down; Sids = $inherited.Sids }
-    # Not when something shown couldn't be read (a group without a type, the keys): it's tried again.
-    if ($Keep -and -not $inherited.Problem -and -not $Keep.BitLocker.Problem -and -not @($Keep.Groups | Where-Object { -not $_.Type }).Count) {
-        $memberships = { param($Of, $Sids) (@(& $texts $Of.MemberOf | Sort-Object) + "primary:$($Of.PrimaryGroup)" + @(& $texts $Sids | Sort-Object)) -join "`n" }
-        if ((& $memberships $computer $inherited.Sids) -eq (& $memberships $Keep.Computer $Keep.Sids)) {
-            return $detail + @{ BitLocker = $Keep.BitLocker; Groups = @($Keep.Groups) }
-        }
-    }
+    # Counted at each reading: keys are deleted from the window, and Windows saves new ones, without a change of the computer.
     $keys = try {
         @{ Count = @(Get-ADObject -Server $Server -Filter "objectClass -eq 'msFVE-RecoveryInformation'" -SearchBase $dn -SearchScope OneLevel -ErrorAction Stop).Count; Problem = $null }
     }
     catch { @{ Count = 0; Problem = $_.Exception.Message } }
+    $detail = @{ Row = $Row; Computer = $computer; Laps = $laps; BitLocker = $keys; Server = $Server; Down = $down; Sids = $inherited.Sids }
+    # Not when a group shown couldn't be read (it has no type): it's tried again.
+    if ($Keep -and -not $inherited.Problem -and -not @($Keep.Groups | Where-Object { -not $_.Type }).Count) {
+        $memberships = { param($Of, $Sids) (@(& $texts $Of.MemberOf | Sort-Object) + "primary:$($Of.PrimaryGroup)" + @(& $texts $Sids | Sort-Object)) -join "`n" }
+        if ((& $memberships $computer $inherited.Sids) -eq (& $memberships $Keep.Computer $Keep.Sids)) {
+            return $detail + @{ Groups = @($Keep.Groups) }
+        }
+    }
     # As read, with its SID, which $computer leaves out.
-    $detail + @{ BitLocker = $keys; Groups = @(Get-ObjectGroup $read.Computer $domain $inherited) }
+    $detail + @{ Groups = @(Get-ObjectGroup $read.Computer $domain $inherited) }
 }
 
 function Get-ComputerDetailAge($Date, [int]$StaleDays) {
@@ -270,9 +273,9 @@ $script:ComputerGroupPickHandler = [System.Windows.RoutedEventHandler]{ param($b
 
 function Update-ComputerDetail($State, $Detail, [switch]$Short) {
     # Reads the computer again unless $Detail was just read, then rebuilds the cards, unless what they show is the same:
-    # what's ticked, the focus and the scroll then stay. The DHCP card has its own read,
-    # when the window opens and on Actualiser or F5 (they set Refresh), not for each change made from the window, which
-    # says nothing new of the lease. -Short: after a change of one field (Get-ComputerDetailRead).
+    # what's ticked, the focus and the scroll then stay. The DHCP card has its own read, when the window opens and on
+    # Actualiser or F5 (they set Refresh), not for each change made from the window, which says nothing new of the lease.
+    # -Short: after a change of one field (Get-ComputerDetailRead).
     if (-not $Detail) {
         if (-not $Short) { $State.FullRead = $true }
         Start-DetailRead $State
@@ -333,6 +336,14 @@ function Update-ComputerDetail($State, $Detail, [switch]$Short) {
     }
     # Last: cards whose making failed halfway are made again by the next read.
     $State.Shown = @{ Body = $body; Values = $shown }
+}
+
+function Update-OpenComputerDetail([string]$Domain, [string[]]$DistinguishedNames) {
+    # Their Propriétés, when open: BitLocker keys were deleted from a window of their own.
+    foreach ($dn in $DistinguishedNames | Select-Object -Unique) {
+        $open = $script:DetailWindows[(Get-DetailWindowKey 'computer_detail' @{ Domain = $Domain; DistinguishedName = $dn })]
+        if ($open) { Update-ComputerDetail $open.Tag -Short }
+    }
 }
 
 function Get-ComputerDetailTarget($State) {
