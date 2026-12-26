@@ -44,6 +44,8 @@
 - **Une valeur qui commence par un saut de ligne est protégée dans les copies et les exports** : comme celles qu'Excel prendrait pour une formule.
 
 ### Ordinateurs
+- **Utilisateurs connectés… montre les sessions en tableau** : une ligne par utilisateur, avec son état, sa session, son inactivité et sa date d'ouverture, plus facile à lire quand ils sont nombreux. Tous les ordinateurs sélectionnés y sont, au lieu des 15 premiers.
+- **Utilisateurs connectés… n'attend plus l'ordinateur le plus lent** : la fenêtre s'ouvre en deux secondes au plus et se remplit au fil des réponses. Un ordinateur éteint ne retarde plus les autres.
 - **Prendre la main… dit l'état d'une session dans la langue de Repère** : « Active » ou « Déconnectée », au lieu de l'abréviation de Windows (« Déco », « Disc »).
 - **Caractéristiques s'affiche plus vite** : Repère ne demande plus à Windows que les valeurs affichées, lit les parties lentes en même temps que les autres, et garde la connexion de sa vérification au lieu de se reconnecter.
   - Le filtre des logiciels attend une pause dans la frappe.

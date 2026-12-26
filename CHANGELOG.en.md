@@ -46,6 +46,8 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **A value that starts with a line break is protected in copies and exports**: like those Excel would take for a formula.
 
 ### Computers
+- **Signed-in users… shows the sessions as a table**: one row per user, with their state, session, idle time and logon time, easier to read when there are many. Every selected computer is there, instead of the first 15.
+- **Signed-in users… no longer waits for the slowest computer**: the window opens within two seconds and fills in as the answers come. A computer that's switched off no longer delays the others.
 - **Take control… says a session's state in Repère's language**: "Active" or "Disconnected", instead of Windows' abbreviation ("Déco", "Disc").
 - **Specifications shows faster**: Repère only asks Windows for the values it shows, reads the slow parts at the same time as the others, and keeps its check's connection instead of connecting again.
   - The programs' filter waits for a pause in the typing.
