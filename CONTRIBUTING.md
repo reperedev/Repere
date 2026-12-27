@@ -126,6 +126,8 @@ The user documentation is in `docs\fr` and `docs\en`: the same pages with the sa
 
 Two changelogs, `CHANGELOG.md` and `CHANGELOG.en.md`, have the same versions, sections and points: **What's new** shows them in the app, and tests compare them. Keep each point's headline in bold.
 
+A `####` line is a subtitle in its section. A section can have pictures, for a big change: a line `![what it shows](src/changelog/name.fr.png)` under its title or a subtitle, in both languages, 1280 pixels wide. **What's new** shows them, and a screen reader reads the text in brackets. They are made for that version, on the sample AD, and not by `Capture-Docs.ps1`.
+
 ## Release
 
 1. Set `$script:RepereVersion` in the main script, and the version's date in both changelogs.

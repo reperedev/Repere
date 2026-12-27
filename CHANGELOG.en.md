@@ -5,8 +5,13 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ## 0.17.0 — coming soon
 
 ### DHCP
-- **A new DHCP page (Ctrl+4)**: see which device has an IP address and whether a scope is nearly full, and find a free address. A computer's **Properties** can show its lease too.
-  - You need the RSAT DHCP Server tools, and to be a member of the DHCP Users group on each server. Repère changes nothing in DHCP.
+![The DHCP page: the scopes on the left, one of them 98% full, and the map of the chosen scope's addresses](src/changelog/dhcp.en.png)
+
+- **A new DHCP page (Ctrl+4)** shows your servers' scopes and whether they are nearly full. Repère changes nothing in DHCP.
+  - You need the RSAT DHCP Server tools, and to be a member of the DHCP Users group on each server.
+- **Type an IP address to see which device has it**: its name, its MAC address and when its lease ends.
+- **A map shows the free addresses of a scope**: one square per address, and a button goes to the first free address.
+- **A computer's Properties can show its lease**: click **Read the lease**.
 
 ### Computers
 - **Signed-in users… shows a table that fills in as the computers answer**: one row per user, for every selected computer. A computer that's switched off no longer delays the others.
@@ -20,6 +25,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The records of deleted users are erased after a year**: they hold personal data. Repère does this cleanup each time you delete users.
 
 ### Settings
+#### Appearance
+![A theme's colors, chosen by clicking a part of Repère, and ten themes in light and dark](src/changelog/theme.en.png)
+
 - **Repère shows your theme as you make it**: its windows take the colors as you change them, and nothing is kept until you **Save**. **Light** and **Dark**, at the top of the page, each show the theme in their mode. **Customize colors**, now under the list of themes, opens a small window beside Repère: click a part of Repère to change its colors, or point at a color to see where it's used. When text is hard to read, **Fix** adjusts the colors at fault.
 - **Start from the theme you want**: in the editor, **Start from** takes the colors of one of Repère's themes or one of yours. **High contrast** makes your theme black and white, with your accent.
 - **Repère's themes are redone**, with two more. **Midnight** is almost black, **Fjord** is a softer blue-gray. In dark mode, colors are cleaner and selected rows less dull; in light mode, the title bar takes the theme's tint. The **Repère** theme doesn't change.

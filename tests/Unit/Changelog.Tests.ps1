@@ -82,6 +82,61 @@ Describe 'Get-ChangelogSummary: the headlines it shows' {
     }
 }
 
+Describe "A section's pictures" {
+    It 'Reads those of src/changelog, with what they show, and leaves the headlines as they are' {
+        $entry = [pscustomobject]@{ Lines = @('### DHCP', '![La carte](src/changelog/dhcp.fr.png)', '', '- Un.', '![Ailleurs](../secret.png)', '![Web](https://exemple.com/a.png)', '![](src/changelog/muette.png)', '### Groupes', '- Deux.') }
+        $summary = @(Get-ChangelogSummary $entry)
+        ($summary[0].Images | ForEach-Object { "$($_.Shows)=$($_.Path)" }) -join '|' | Should -BeExactly 'La carte=src/changelog/dhcp.fr.png'
+        $summary[0].Headlines | Should -BeExactly 'Un'
+        $summary[1].Images.Count | Should -Be 0
+    }
+
+    It 'Every one in the changelogs is there and can be drawn, says what it shows, and is in both languages' {
+        $names = foreach ($file in @{ Path = $script:ChangelogPath; Language = 'fr' }, @{ Path = $script:ChangelogEnglishPath; Language = 'en' }) {
+            # Read whole first, as Get-ChangelogEntry does.
+            $images = @(@(Read-ChangelogEntry $file.Path) | ForEach-Object { Get-ChangelogSummary $_ } | ForEach-Object { $_.Images })
+            # None written in a way the window doesn't read.
+            $images.Count | Should -Be @([System.IO.File]::ReadAllLines($file.Path) -match '!\[').Count
+            foreach ($image in $images) {
+                $image.Path | Should -BeLike "*.$($file.Language).png"
+                $picture = New-ChangelogImage $image
+                $picture | Should -Not -BeNullOrEmpty -Because $image.Path
+                [System.Windows.Automation.AutomationProperties]::GetName($picture) | Should -BeExactly $image.Shows
+            }
+            ($images.Path -replace '\.(fr|en)\.png$') -join ', '
+        }
+        $names[1] | Should -BeExactly $names[0]
+    }
+
+    It 'Is left out when its file is missing, and the points stay' {
+        New-ChangelogImage ([pscustomobject]@{ Shows = 'Rien'; Path = 'src/changelog/absente.png' }) | Should -BeNullOrEmpty
+        $images = @([pscustomobject]@{ Shows = 'Rien'; Path = 'src/changelog/absente.png' }, [pscustomobject]@{ Shows = 'La carte'; Path = 'src/changelog/dhcp.fr.png' })
+        $items = @($images | ForEach-Object { [pscustomobject]@{ Kind = 'Image'; Value = $_ } }) + @('Un', 'Deux' | ForEach-Object { [pscustomobject]@{ Kind = 'Headline'; Value = $_ } })
+        $body = New-ChangelogBody @([pscustomobject]@{ Name = 'DHCP'; Items = $items })
+        # The section's name, the picture there is, the two points.
+        ($body.Children[0].Child.Children | ForEach-Object { $_.GetType().Name }) -join ', ' | Should -BeExactly 'DockPanel, Image, DockPanel, DockPanel'
+    }
+}
+
+Describe "A section's subtitles (####)" {
+    It 'Show where they are written, over their picture and points' {
+        $entry = [pscustomobject]@{ Lines = @('### Paramètres', '- Un.', '#### Apparence', '![Un thème](src/changelog/theme.fr.png)', '- Deux.') }
+        $summary = @(Get-ChangelogSummary $entry)
+        $summary[0].Items.Kind -join ', ' | Should -BeExactly 'Headline, Subtitle, Image, Headline'
+        $children = (New-ChangelogBody $summary).Children[0].Child.Children
+        ($children | ForEach-Object { $_.GetType().Name }) -join ', ' | Should -BeExactly 'DockPanel, DockPanel, TextBlock, Image, DockPanel'
+        [System.Windows.Documents.TextRange]::new($children[2].ContentStart, $children[2].ContentEnd).Text | Should -BeExactly 'Apparence'
+    }
+
+    It 'Are as many in English as in French, in the same places' {
+        $shapes = foreach ($path in $script:ChangelogPath, $script:ChangelogEnglishPath) {
+            $entries = @(Read-ChangelogEntry $path | Where-Object Version -GE ([version]'0.15.1'))
+            ($entries | ForEach-Object { "$($_.Version): $((Get-ChangelogSummary $_ | ForEach-Object { $_.Items.Kind -join ',' }) -join ' | ')" }) -join "`n"
+        }
+        $shapes[1] | Should -BeExactly $shapes[0]
+    }
+}
+
 Describe "Get-ChangelogSectionName and Get-ChangelogIcon: a section's name and icon in the window" {
     It '<Name>' -ForEach @(
         @{ Name = 'Ordinateurs, Utilisateurs et Groupes'; Shown = 'Général'; Icon = 'layers' }
@@ -91,6 +146,7 @@ Describe "Get-ChangelogSectionName and Get-ChangelogIcon: a section's name and i
         @{ Name = 'Fenêtre et Paramètres'; Shown = 'Fenêtre et Paramètres'; Icon = 'settings' }
         @{ Name = 'Fiabilité et sécurité'; Shown = 'Fiabilité et sécurité'; Icon = 'lock' }
         @{ Name = 'Documentation'; Shown = 'Documentation'; Icon = 'list' }
+        @{ Name = 'DHCP'; Shown = 'DHCP'; Icon = 'network' }
     ) {
         Get-ChangelogSectionName $Name | Should -BeExactly $Shown
         Get-ChangelogIcon $Name | Should -BeExactly $Icon

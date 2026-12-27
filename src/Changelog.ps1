@@ -1,6 +1,7 @@
 ﻿# Nouveautés: what this version brought, as the headlines of its CHANGELOG.md entry (in the zip, beside src), in a
-# window of its own, the first time a newer Repère starts (#9). « Voir le détail » opens the version's release on
-# GitHub, which is that whole entry. Paramètres' « Nouveautés » opens it whenever.
+# window of its own, with the entry's pictures (src\changelog), the first time a newer Repère starts (#9). « Voir le
+# détail » opens the version's release on GitHub, which is that whole entry. Paramètres' « Nouveautés » opens it
+# whenever.
 
 $script:ChangelogPath = Join-Path (Split-Path $PSScriptRoot) 'CHANGELOG.md'
 # In English, from 0.15.1 on: the same versions, sections and points (tests\Unit\Changelog.Tests.ps1 counts them).
@@ -18,7 +19,7 @@ $script:ChangelogSections = [System.Collections.Generic.List[object]]::new()
 $script:ChangelogJump = $false
 $script:ChangelogSync = $false
 # A section's icon: its area's in the main window.
-$script:ChangelogAreaIcons = [ordered]@{ '^(Ordinateurs|Computers)$' = 'monitor'; '^(Utilisateurs|Users)$' = 'user'; '^(Groupes|Groups)$' = 'users'; '^(Param.tres|Settings)$' = 'settings' }
+$script:ChangelogAreaIcons = [ordered]@{ '^(Ordinateurs|Computers)$' = 'monitor'; '^(Utilisateurs|Users)$' = 'user'; '^(Groupes|Groups)$' = 'users'; '^DHCP$' = 'network'; '^(Param.tres|Settings)$' = 'settings' }
 
 $script:ChangelogXaml = @'
 <DockPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -190,37 +191,47 @@ function Remove-ChangelogAside([string]$Head, $Asides) {
 }
 
 function Get-ChangelogSummary($Entry) {
-    # Each section (### ; a #### one counts in it) with its points' headlines, not the sub-points nor the paragraphs. A
-    # point that's only a name and « : » has its first sub-point's headline after it.
-    $all = $null
-    $section = $null
+    # Each section (###) with its Items, in the order they're written: a subtitle (####), a picture, a point's
+    # headline. Not the sub-points nor the paragraphs, but a point that's only a name and « : » has its first
+    # sub-point's headline after it. Pictures have a line each: only those of src/changelog,
+    # ![what it shows](src/changelog/name.png). Headlines and Images are the section's, whatever their subtitle.
     $sections = [System.Collections.Generic.List[object]]::new()
-    $named = -1
+    $named = $null
     $colon = ' :'
     foreach ($line in $Entry.Lines) {
         if ($line -match '^###\s+(.+)$') {
-            $all = [System.Collections.Generic.List[string]]::new()
-            $sections.Add([pscustomobject]@{ Name = $Matches[1].Trim(); All = $all })
-            $named = -1
+            $sections.Add([pscustomobject]@{ Name = $Matches[1].Trim(); Items = [System.Collections.Generic.List[object]]::new() })
+            $named = $null
+        }
+        elseif ($line -match '^####\s+(.+)$') {
+            if ($sections.Count) { $sections[-1].Items.Add([pscustomobject]@{ Kind = 'Subtitle'; Value = $Matches[1].Trim() }) }
+            $named = $null
         }
         elseif ($line -match '^[-*]\s+(.+)$') {
             $text = $Matches[1]
-            if ($null -eq $all) {
-                $all = [System.Collections.Generic.List[string]]::new()
-                $sections.Add([pscustomobject]@{ Name = ''; All = $all })
-            }
-            $headline = Get-ChangelogHeadline $text
-            $all.Add($headline)
-            $named = if ($text -match '(\s?:)\s*$' -and (Test-ChangelogLabel $headline)) { $all.Count - 1 } else { -1 }
+            if (-not $sections.Count) { $sections.Add([pscustomobject]@{ Name = ''; Items = [System.Collections.Generic.List[object]]::new() }) }
+            $point = [pscustomobject]@{ Kind = 'Headline'; Value = Get-ChangelogHeadline $text }
+            $sections[-1].Items.Add($point)
+            $named = if ($text -match '(\s?:)\s*$' -and (Test-ChangelogLabel $point.Value)) { $point }
             # « : » as it's written: with a space before it in French, without in English.
-            if ($named -ge 0) { $colon = $Matches[1] }
+            if ($named) { $colon = $Matches[1] }
         }
-        elseif ($named -ge 0 -and $line -match '^\s+[-*]\s+(.+)$') {
-            $all[$named] = "$($all[$named])$colon $(Get-ChangelogHeadline $Matches[1])"
-            $named = -1
+        elseif ($named -and $line -match '^\s+[-*]\s+(.+)$') {
+            $named.Value = "$($named.Value)$colon $(Get-ChangelogHeadline $Matches[1])"
+            $named = $null
+        }
+        elseif ($sections.Count -and $line -match '^!\[([^\]]+)\]\((src/changelog/[\w.-]+\.png)\)\s*$') {
+            $sections[-1].Items.Add([pscustomobject]@{ Kind = 'Image'; Value = [pscustomobject]@{ Shows = $Matches[1]; Path = $Matches[2] } })
         }
     }
-    foreach ($section in $sections) { [pscustomobject]@{ Name = $section.Name; Headlines = $section.All } }
+    foreach ($section in $sections) {
+        [pscustomobject]@{
+            Name      = $section.Name
+            Items     = $section.Items
+            Headlines = @($section.Items | Where-Object Kind -EQ 'Headline' | ForEach-Object Value)
+            Images    = @($section.Items | Where-Object Kind -EQ 'Image' | ForEach-Object Value)
+        }
+    }
 }
 
 function Get-ChangelogArea([string]$Name) {
@@ -284,6 +295,24 @@ function New-ChangelogRow([string]$Headline) {
     $row
 }
 
+function New-ChangelogImage($Image) {
+    # Drawn at twice its size, to stay sharp on a scaled screen. $null when it can't be read: the points say it all.
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes((Join-Path (Split-Path $script:ChangelogPath) $Image.Path))
+        $source = [System.Windows.Media.Imaging.BitmapImage]::new()
+        $source.BeginInit()
+        $source.CacheOption = 'OnLoad'
+        $source.StreamSource = [System.IO.MemoryStream]::new($bytes)
+        $source.EndInit()
+        $source.Freeze()
+    }
+    catch { return $null }
+    $picture = [System.Windows.Controls.Image]@{ Source = $source; MaxWidth = $source.PixelWidth / 2; HorizontalAlignment = 'Left'; Margin = [System.Windows.Thickness]::new(0, 8, 0, 6) }
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($picture, 'HighQuality')
+    [System.Windows.Automation.AutomationProperties]::SetName($picture, $Image.Shows)
+    $picture
+}
+
 function Get-ChangelogIcon([string]$Name) {
     # Its area's, layers for several areas, the first area's when it names other things too (« Fenêtre et Paramètres »);
     # else one for what it's about.
@@ -299,6 +328,14 @@ function Get-ChangelogIcon([string]$Name) {
 
 function New-ChangelogIcon([string]$Name, [int]$Size = 16) {
     [System.Windows.Markup.XamlReader]::Parse(((Get-IconXaml $Name $Size) -replace '^<Viewbox', '<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"'))
+}
+
+function New-ChangelogSubtitle([string]$Name) {
+    $subtitle = New-ChangelogText (Get-ChangelogSectionName $Name)
+    $subtitle.Margin = [System.Windows.Thickness]::new(0, 10, 0, 2)
+    $subtitle.SetResourceReference([System.Windows.Controls.TextBlock]::FontWeightProperty, 'R.FontWeightStrong')
+    $subtitle.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'R.AccentText')
+    $subtitle
 }
 
 function New-ChangelogBody($Summary) {
@@ -331,7 +368,14 @@ function New-ChangelogBody($Summary) {
             $null = $head.Children.Add($name)
             $null = $stack.Children.Add($head)
         }
-        foreach ($headline in $section.Headlines) { $null = $stack.Children.Add((New-ChangelogRow $headline)) }
+        foreach ($item in $section.Items) {
+            $part = switch ($item.Kind) {
+                'Subtitle' { New-ChangelogSubtitle $item.Value }
+                'Image' { New-ChangelogImage $item.Value }
+                default { New-ChangelogRow $item.Value }
+            }
+            if ($part) { $null = $stack.Children.Add($part) }
+        }
         $null = $panel.Children.Add($block)
         $index++
     }
@@ -426,9 +470,12 @@ function Show-ChangelogWindow($Entry) {
     $window.WindowStartupLocation = 'CenterOwner'
     $window.SetResourceReference([System.Windows.Window]::BackgroundProperty, 'R.Bg')
     $window.Content = $root
-    $body = New-ChangelogBody @(Get-ChangelogSummary $Entry)
+    $summary = @(Get-ChangelogSummary $Entry)
+    $body = New-ChangelogBody $summary
     $null = $root.FindName('changelog_body').Children.Add($body)
     if (Add-ChangelogNav $root $body) { $window.Width = 760; $window.MinWidth = 620 }
+    # Room for the pictures at their full width.
+    if ($summary | Where-Object { $_.Images.Count }) { $window.Width = 890 }
     $script:ChangelogScroll = $root.FindName('changelog_scroll')
     $script:ChangelogJump = $false
     $script:ChangelogScroll.Add_ScrollChanged({

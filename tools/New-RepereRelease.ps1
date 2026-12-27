@@ -1,6 +1,6 @@
 ﻿# Builds Repère's release: dist\Repere-<version>.zip, holding only what Repère needs to run (the main script and every
-# file it dot-sources, its English text, the Repère.cmd launcher, the icon, the fonts), the changelogs and the
-# licences; not the README and its screenshots, the tests, the tools or the sample data (FakeAD). The version is the
+# file it dot-sources, its English text, the Repère.cmd launcher, the icon, the fonts, What's new's pictures), the
+# changelogs and the licences; not the README and its screenshots, the tests, the tools or the sample data (FakeAD). The version is the
 # main script's $script:RepereVersion. Only files git tracks go in, as they are in the last commit: it refuses when one
 # of them has uncommitted changes, so a zip always matches a commit. That commit must be the one released: HEAD,
 # origin/master (fetched first) and the tag v<version> are the same commit, and CI passed on it (gh run list, so gh
@@ -51,6 +51,8 @@ if (-not (Select-String -LiteralPath (Join-Path $repo 'CHANGELOG.en.md') -Patter
 }
 $notes = if ($end -gt $start + 1) { ($changelog[($start + 1)..($end - 1)] -join "`r`n").Trim() }
 if (-not $notes) { throw "CHANGELOG.md's $version entry is empty." }
+# Its pictures by their address at the tag: a release's page has no folder to find them in.
+$notes = $notes -replace '\]\((src/changelog/[\w.-]+\.png)\)', "](https://raw.githubusercontent.com/reperedev/Repere/v$version/`$1)"
 
 # The Windows releases' table (PCSpecs.ps1), which says which computers are out of support: a warning, not a refusal,
 # when it looks stale. A Windows 11 release is supported 24 months for Home and Pro, and a new one ships every year: so
@@ -77,7 +79,7 @@ try {
 finally { [Console]::OutputEncoding = $consoleEncoding }
 if ($LASTEXITCODE) { throw 'git ls-files failed: run this from a clone of the repository.' }
 $scripts = @($mainName) + @(Get-DotSourcedName $mainPath | Select-Object -Unique) | ForEach-Object { "src/$_" }
-$files = @($scripts) + @($tracked | Where-Object { $_ -match '^src/fonts/' -or $_ -in 'Repère.cmd', 'src/Language.en.psd1', 'src/compass.png', 'src/compass.ico', 'LICENSE', 'CHANGELOG.md', 'CHANGELOG.en.md' })
+$files = @($scripts) + @($tracked | Where-Object { $_ -match '^src/(fonts|changelog)/' -or $_ -in 'Repère.cmd', 'src/Language.en.psd1', 'src/compass.png', 'src/compass.ico', 'LICENSE', 'CHANGELOG.md', 'CHANGELOG.en.md' })
 $files = @($files | ForEach-Object { $_ -replace '\\', '/' } | Select-Object -Unique)
 $missing = @($files | Where-Object { $tracked -notcontains $_ })
 if ($missing) { throw "Not tracked by git: $($missing -join ', ')." }
