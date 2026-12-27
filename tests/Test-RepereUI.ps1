@@ -9699,6 +9699,51 @@ function Open-Editor([string]$Button) {
     if (-not (Wait-ShownPopupControl 'editor_save')) { throw "The theme editor didn't open after '$Button'." }
 }
 
+function Get-CustomColorCount {
+    # What the editor says under Couleurs du thème, after what the button does: '' without a custom color.
+    $null, $count = (Find-PopupControl 'editor_colors_note' 'settings').Current.Name -split "`n"
+    "$count"
+}
+
+function Open-ColorPanel {
+    # Personnaliser les couleurs: its window, over the main one, while Paramètres is hidden.
+    Invoke-PopupControl 'editor_colors_toggle'
+    if (-not (Wait-ShownPopupControl 'color_done')) { throw "The Couleurs window didn't open." }
+}
+
+function Close-ColorPanel {
+    # Terminé, back to the editor.
+    Invoke-Element (Wait-ShownPopupControl 'color_done')
+    if (-not (Wait-ShownPopupControl 'editor_save')) { throw "Terminé didn't go back to the editor." }
+}
+
+function Show-EditorColor([string]$AutomationId) {
+    # The group and the mode of a color's box (editor_color_<key>_<mode>): the Couleurs window shows one of each at a
+    # time.
+    $null, $null, $key, $mode = $AutomationId -split '_'
+    $groups = @(
+        ,@('Bg', 'Chrome', 'Surface', 'RowHover', 'Selection', 'SelectionHover')
+        ,@('Text', 'Muted', 'Faint')
+        ,@('Control', 'ControlHover', 'ControlPressed', 'Input', 'Border', 'BorderStrong')
+        ,@('Accent', 'AccentHover', 'AccentPressed', 'AccentText', 'OnAccent')
+    )
+    $index = 0
+    while ($index -lt $groups.Count -and $groups[$index] -notcontains $key) { $index++ }
+    Invoke-PopupControl "color_mode_$mode"
+    Invoke-PopupControl "color_group_$index"
+    if (-not (Wait-ShownPopupControl $AutomationId)) { throw "'$AutomationId' isn't shown." }
+}
+
+function Get-EditorColorText([string]$AutomationId) {
+    Show-EditorColor $AutomationId
+    Get-PopupText $AutomationId
+}
+
+function Set-EditorColorText([string]$AutomationId, [string]$Text) {
+    Show-EditorColor $AutomationId
+    Set-PopupText $AutomationId $Text
+}
+
 function Close-ColorPicker {
     # Échap, posted to the picker's own window (a popup): it closes, its color kept.
     $condition = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'picker_hex')
@@ -10226,7 +10271,7 @@ function Test-Appearance {
     # nothing has been saved yet. The checks follow each other: a theme of one's own is created, kept over a restart,
     # renamed, then deleted, and themes and modes are picked. Then Repère is started with settings from older versions,
     # and with as many themes of one's own as it allows.
-    $presetNames = 'Repère', 'Graphite', 'Marine', 'Lagon', 'Mousse', 'Terracotta', 'Framboise', 'Sable', 'Contraste élevé'
+    $presetNames = 'Repère', 'Graphite', 'Minuit', 'Marine', 'Fjord', 'Lagon', 'Mousse', 'Sable', 'Terracotta', 'Framboise', 'Contraste élevé'
     Invoke-Check 'Apparence: at first start the mode follows Windows and nothing is saved' {
         param($problems)
         $mode = (Get-ChosenMode) -join ', '
@@ -10261,14 +10306,15 @@ function Test-Appearance {
         if ($state -ne $expected) { $problems.Add("the editor shows '$state', expected '$expected'") }
         # The copy takes Repère's own palettes, so it looks the same: each of their 22 colors is filled in per mode, its
         # dark accent too, which the note under the accent names. The light accent is the color above, and the selected
-        # row and the text on the accent come from it.
-        $toggle = (Find-PopupControl 'editor_colors_toggle_text' 'settings').Current.Name
-        if ($toggle -ne '45 couleurs personnalisées') { $problems.Add("the colors button reads '$toggle', expected 45 couleurs personnalisées") }
+        # row and the text on the accent come from it. None is counted as set by the user.
+        $toggle = Get-CustomColorCount
+        if ($toggle) { $problems.Add("on an untouched copy, the note on the colors reads '$toggle'") }
         $note = Find-PopupElement 'editor_accent_note'
-        if (-not $note -or $note.Current.Name -ne 'Sombre : son propre accent, #7553FF, défini dans les couleurs personnalisées. Une couleur choisie ici le remplace.') { $problems.Add("the note under the accent reads '$(if ($note) { $note.Current.Name })'") }
-        Invoke-PopupControl 'editor_colors_toggle'
-        $boxes = foreach ($id in 'editor_color_Bg_dark', 'editor_color_Text_light', 'editor_color_Chrome_light', 'editor_color_WarnText_dark', 'editor_color_Accent_dark', 'editor_color_Accent_light', 'editor_color_Selection_dark', 'editor_color_OnAccent_light') { Get-PopupText $id }
+        if (-not $note -or $note.Current.Name -ne 'Sombre : #7553FF, comme le thème de départ. Une couleur choisie ici le remplace.') { $problems.Add("the note under the accent reads '$(if ($note) { $note.Current.Name })'") }
+        Open-ColorPanel
+        $boxes = foreach ($id in 'editor_color_Bg_dark', 'editor_color_Text_light', 'editor_color_Chrome_light', 'editor_color_WarnText_dark', 'editor_color_Accent_dark', 'editor_color_Accent_light', 'editor_color_Selection_dark', 'editor_color_OnAccent_light') { Get-EditorColorText $id }
         if (($boxes -join ' | ') -ne '16121C | 241D2D | FFFFFF | F2C46B | 7553FF |  |  | ') { $problems.Add("the copy's colors are: $($boxes -join ' | ')") }
+        Close-ColorPanel
         Invoke-PopupControl 'editor_cancel'
         if (-not (Test-GalleryShown)) { $problems.Add("Annuler didn't go back to the gallery") }
         if (Test-Path $appearanceFile) { $problems.Add("apparence.json was written: $(Get-Content $appearanceFile -Raw)") }
@@ -10278,23 +10324,36 @@ function Test-Appearance {
         if ($cards) { $problems.Add("themes of one's own shown: $cards") }
     }
 
-    Invoke-Check 'Apparence: the sliders follow the color typed, and the color follows the sliders and the quick colors' {
+    Invoke-Check "Apparence: Personnaliser les couleurs goes from the list of themes to the colors of a copy; Annuler goes back to it, Terminé to the editor" {
+        param($problems)
+        Invoke-PopupControl 'customize_colors'
+        if (-not (Wait-ShownPopupControl 'color_done')) { throw "The Couleurs window didn't open." }
+        Invoke-PopupControl 'color_cancel'
+        if (-not (Test-GalleryShown)) { $problems.Add("Annuler didn't go back to the list of themes") }
+        Invoke-PopupControl 'customize_colors'
+        if (-not (Wait-ShownPopupControl 'color_done')) { throw "The Couleurs window didn't open again." }
+        Close-ColorPanel
+        $state = Get-EditorState
+        $expected = 'Nouveau thème | Repère (copie) | 6A48F2 | Teinté | sans Supprimer'
+        if ($state -ne $expected) { $problems.Add("after Terminé, the editor shows '$state', expected '$expected'") }
+        Invoke-PopupControl 'editor_cancel'
+        if (-not (Test-GalleryShown)) { $problems.Add("the editor's Annuler didn't go back to the gallery") }
+        if (Test-Path $appearanceFile) { $problems.Add("apparence.json was written: $(Get-Content $appearanceFile -Raw)") }
+    }
+
+    Invoke-Check 'Apparence: the picker follows the color typed, and the color follows the picker and the quick colors' {
         param($problems)
         # A new theme starts from the current one, Repère.
         Open-Editor 'create_theme'
         $state = Get-EditorState
         $expected = 'Nouveau thème |  | 6A48F2 | Teinté | sans Supprimer'
         if ($state -ne $expected) { $problems.Add("the new theme's editor shows '$state', expected '$expected'") }
-        # #FFE600: hue 54, saturation 100, lightness 50.
+        # The square opens the picker on the color typed. #FFE600: hue 54.
         Set-PopupText 'editor_accent' 'ffe600'
-        $hsl = foreach ($slider in 'editor_hue', 'editor_saturation', 'editor_lightness') { Get-SliderValue $slider }
-        if ([Math]::Abs($hsl[0] - 54) -gt 1 -or [Math]::Abs($hsl[1] - 100) -gt 1 -or [Math]::Abs($hsl[2] - 50) -gt 1) {
-            $problems.Add("after ffe600, the sliders read $($hsl -join ', '), expected 54, 100, 50")
-        }
-        # Hue 200 at full saturation and half lightness: #00AAFF.
-        Set-SliderValue 'editor_hue' 200
-        $accent = Get-PopupText 'editor_accent'
-        if ($accent -ne '00AAFF') { $problems.Add("after the hue slider moved to 200, the color reads '$accent', expected 00AAFF") }
+        Invoke-PopupControl 'pick_accent'
+        $hue = Get-SliderValue 'picker_hue'
+        if ([Math]::Abs($hue - 54) -gt 1) { $problems.Add("after ffe600, the picker's hue reads $hue, expected 54") }
+        Close-ColorPicker
         # The box holds the digits only: a # pasted with them is dropped.
         Set-PopupText 'editor_accent' '#0b7a68'
         $accent = Get-PopupText 'editor_accent'
@@ -10313,33 +10372,57 @@ function Test-Appearance {
         }
         Set-PopupText 'picker_hex' '#FFE600'
         $accent = Get-PopupText 'editor_accent'
-        $hue = Get-SliderValue 'editor_hue'
-        if ($accent -ne 'FFE600' -or [Math]::Abs($hue - 54) -gt 1) { $problems.Add("after #FFE600 in the picker, the color reads '$accent' and the hue $hue, expected FFE600 and 54") }
+        if ($accent -ne 'FFE600') { $problems.Add("after #FFE600 in the picker, the color reads '$accent'") }
         Close-ColorPicker
-        # Lagon's #0B7A68: hue 170, saturation 83, lightness 26.
         Invoke-PopupControl 'editor_pick_Lagon'
         $accent = Get-PopupText 'editor_accent'
-        $hue = Get-SliderValue 'editor_hue'
-        if ($accent -ne '0B7A68' -or [Math]::Abs($hue - 170) -gt 1) { $problems.Add("after the Lagon quick color, the color reads '$accent' and the hue $hue, expected 0B7A68 and 170") }
+        if ($accent -ne '0B7A68') { $problems.Add("after the Lagon quick color, the color reads '$accent', expected 0B7A68") }
         Invoke-PopupControl 'editor_back'
         if (-not (Test-GalleryShown)) { $problems.Add("the back button didn't go back to the gallery") }
+        if (Test-Path $appearanceFile) { $problems.Add("apparence.json was written: $(Get-Content $appearanceFile -Raw)") }
+    }
+
+    Invoke-Check 'Apparence: Partir de takes another theme''s colors, and Contraste élevé goes over them and back' {
+        param($problems)
+        Open-Editor 'theme_copy'
+        $list = Find-PopupControl 'editor_base' 'settings'
+        $expand = $list.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $expand.Expand()
+        $row = Wait-Until { $list.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'Marine')) } 5 250
+        if ($row) { $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { $problems.Add("Marine isn't in Partir de") }
+        $expand.Collapse()
+        $state = Get-EditorState
+        $expected = 'Nouveau thème | Marine (copie) | 1F5CCC | Intense | sans Supprimer'
+        if ($state -ne $expected) { $problems.Add("after Marine, the editor shows '$state', expected '$expected'") }
+        $settingsWindow = Wait-Dialog 'Paramètres'
+        Invoke-PopupControl 'editor_preview_dark'
+        Invoke-PopupControl 'editor_high_contrast'
+        $drawn = Wait-WindowBackground $settingsWindow '#000000'
+        if ($drawn -ne '#000000') { $problems.Add("with Contraste élevé, the window's background is $drawn, expected #000000") }
+        Invoke-PopupControl 'editor_high_contrast'
+        $drawn = Wait-WindowBackground $settingsWindow '#0D1421'
+        if ($drawn -ne '#0D1421') { $problems.Add("without it again, the window's background is $drawn, expected Marine's #0D1421") }
+        Invoke-PopupControl 'editor_cancel'
         if (Test-Path $appearanceFile) { $problems.Add("apparence.json was written: $(Get-Content $appearanceFile -Raw)") }
     }
 
     Invoke-Check "Apparence: the quick accent is both modes', replacing a mode's own; one set in Couleurs afterwards is used as typed, with a warning when it's hard to see" {
         param($problems)
         Open-Editor 'theme_copy'
-        Invoke-PopupControl 'editor_colors_toggle'
         # The copy's own dark accent: a quick accent chosen replaces it, so both modes take it, and the note no longer
         # names an accent of a mode's own.
         Set-PopupText 'editor_accent' '1f5ccc'
-        $boxes = "$(Get-PopupText 'editor_color_Accent_light')/$(Get-PopupText 'editor_color_Accent_dark')"
+        Open-ColorPanel
+        $boxes = "$(Get-EditorColorText 'editor_color_Accent_light')/$(Get-EditorColorText 'editor_color_Accent_dark')"
+        Close-ColorPanel
         if ($boxes -ne '/') { $problems.Add("after the quick accent changed, the accent boxes hold '$boxes', expected both empty") }
         $note = Find-PopupElement 'editor_accent_note'
         if ($note -and $note.Current.Name -like '*propre accent*') { $problems.Add("after the quick accent changed, the note reads '$($note.Current.Name)'") }
         if (Find-PopupElement 'editor_contrast') { $problems.Add("the quick accent alone gives a warning: '$((Find-PopupElement 'editor_contrast').Current.Name)'") }
         # A pale yellow set for the light mode: kept as typed, named under the accent, and said to be hard to see.
-        Set-PopupText 'editor_color_Accent_light' 'ffe600'
+        Open-ColorPanel
+        Set-EditorColorText 'editor_color_Accent_light' 'ffe600'
+        Close-ColorPanel
         $warning = Find-PopupElement 'editor_contrast'
         $said = if ($warning) { $warning.Current.Name } else { '' }
         if ($said -notlike "Clair : l'accent ressort peu (*:1, 3:1 conseillé) ; la sélection et le focus se verront mal.*") { $problems.Add("the warning reads '$said'") }
@@ -10348,7 +10431,9 @@ function Test-Appearance {
         if ($ScreenshotDirectory) { Save-Screenshot 'apparence-accents' (Wait-Dialog 'Paramètres') }
         # A quick accent chosen again empties the light one's box too, and its warning goes.
         Invoke-PopupControl 'editor_pick_Lagon'
-        $light = Get-PopupText 'editor_color_Accent_light'
+        Open-ColorPanel
+        $light = Get-EditorColorText 'editor_color_Accent_light'
+        Close-ColorPanel
         if ($light) { $problems.Add("after the Lagon quick color, the light accent box holds '$light'") }
         Start-Sleep -Milliseconds 300
         if (Find-PopupElement 'editor_contrast') { $problems.Add("the warning stays once the quick accent is chosen: '$((Find-PopupElement 'editor_contrast').Current.Name)'") }
@@ -10449,14 +10534,14 @@ function Test-Appearance {
         (Find-ThemeRow $list 'Framboise').SetFocus()
         for ($i = 0; $i -lt 20 -and $list.Current.ItemStatus -ne 'Aperçu : Framboise'; $i++) { Start-Sleep -Milliseconds 100 }
         if ($list.Current.ItemStatus -ne 'Aperçu : Framboise') { $problems.Add("trying Framboise, the list says '$($list.Current.ItemStatus)'") }
-        $drawn = Wait-WindowBackground $settingsWindow '#FAF4F7'
-        if ($drawn -ne '#FAF4F7') { $problems.Add("trying Framboise, the window's background is $drawn, expected #FAF4F7") }
+        $drawn = Wait-WindowBackground $settingsWindow '#F9F3F6'
+        if ($drawn -ne '#F9F3F6') { $problems.Add("trying Framboise, the window's background is $drawn, expected #F9F3F6") }
         if ($ScreenshotDirectory) { Save-Screenshot 'apparence-essai' $settingsWindow }
         $expand.Collapse()
         for ($i = 0; $i -lt 20 -and $list.Current.ItemStatus; $i++) { Start-Sleep -Milliseconds 100 }
         if ($list.Current.ItemStatus) { $problems.Add("closed, the list still says '$($list.Current.ItemStatus)'") }
-        $drawn = Wait-WindowBackground $settingsWindow '#F0F6F5'
-        if ($drawn -ne '#F0F6F5') { $problems.Add("closed, the window's background is $drawn, expected Lagon's #F0F6F5") }
+        $drawn = Wait-WindowBackground $settingsWindow '#F0F8F7'
+        if ($drawn -ne '#F0F8F7') { $problems.Add("closed, the window's background is $drawn, expected Lagon's #F0F8F7") }
         $chosen = Get-ChosenScheme
         if ($chosen -ne 'Lagon') { $problems.Add("chosen: '$chosen', expected Lagon") }
         $after = Get-Content $appearanceFile -Raw
@@ -10511,52 +10596,83 @@ function Test-Appearance {
         if ($chosen -ne 'Soleil levant') { $problems.Add("chosen: '$chosen', expected Soleil levant") }
     }
 
-    Invoke-Check 'Apparence: the editor has a single preview, of the mode in use, which goes to the mode of a color changed' {
+    Invoke-Check 'Apparence: Repère shows the theme as it is edited, in either mode, saves nothing, and Annuler brings the theme chosen back' {
         param($problems)
+        # The window itself is what's looked at, not a mock-up: the main one while the Couleurs window is open.
+        $before = Get-Content $appearanceFile -Raw
+        $chosen = Wait-WindowBackground (Wait-Dialog 'Paramètres') ''
         Open-Editor 'theme_edit'
-        $mockUp = [System.Windows.Automation.PropertyCondition]::new($AE::AutomationIdProperty, 'pv_text')
-        $count = @(foreach ($top in Get-AppWindow) { $top.FindAll($Descendants, $mockUp) }).Count
-        if ($count -ne 1) { $problems.Add("$count previews are shown") }
+        $settingsWindow = Wait-Dialog 'Paramètres'
         $shown = "$(Get-ToggleState 'editor_preview_light')/$(Get-ToggleState 'editor_preview_dark')"
-        if ($shown -ne 'Off/On') { $problems.Add("in dark mode, the preview's toggles read $shown, expected Off/On") }
+        if ($shown -ne 'Off/On') { $problems.Add("in dark mode, the editor's toggles read $shown, expected Off/On") }
+        Open-ColorPanel
+        if (Find-ShownPopupControl 'editor_save') { $problems.Add('Paramètres is still shown beside the Couleurs window') }
+        Set-EditorColorText 'editor_color_Bg_light' 'DDEEAA'
+        Set-EditorColorText 'editor_color_Bg_dark' '203040'
+        if ($ScreenshotDirectory) { Save-Screenshot 'apparence-couleurs' (Wait-Dialog 'Couleurs du thème') }
+        # A color's own undo, then Annuler for all those changed here.
+        if ((Find-PopupElement 'color_undo_Text_dark')) { $problems.Add('undo is offered for a color that was not changed') }
+        Invoke-Element (Wait-ShownPopupControl 'color_undo_Bg_dark')
+        $text = Get-PopupText 'editor_color_Bg_dark'
+        if ($text) { $problems.Add("after its undo, the dark background's box holds '$text'") }
+        # A selected row the text barely reads on: Corriger changes it, shows it, and its warning goes.
+        Set-EditorColorText 'editor_color_Selection_dark' '0B7A68'
+        Invoke-Element (Wait-ShownPopupControl 'color_fix')
+        Start-Sleep -Milliseconds 300
+        if (Find-PopupElement 'color_contrast') { $problems.Add('the warning stays after Corriger') }
+        $text = if (Find-ShownPopupControl 'editor_color_Selection_dark') { Get-PopupText 'editor_color_Selection_dark' }
+        if (-not $text -or $text -eq '0B7A68') { $problems.Add("after Corriger, the selected row's box holds '$text'") }
+        Invoke-Element (Wait-ShownPopupControl 'color_cancel')
+        if (-not (Wait-ShownPopupControl 'editor_save')) { $problems.Add("Annuler didn't go back to the editor") }
+        $toggle = Get-CustomColorCount
+        if ($toggle) { $problems.Add("after Annuler, the note on the colors reads '$toggle'") }
+        Open-ColorPanel
+        Set-EditorColorText 'editor_color_Bg_light' 'DDEEAA'
+        Set-EditorColorText 'editor_color_Bg_dark' '203040'
+        Close-ColorPanel
+        $drawn = Wait-WindowBackground $settingsWindow '#203040'
+        if ($drawn -ne '#203040') { $problems.Add("after a dark background was set, the window's is $drawn, expected #203040") }
         Invoke-PopupControl 'editor_preview_light'
-        $shown = "$(Get-ToggleState 'editor_preview_light')/$(Get-ToggleState 'editor_preview_dark')"
-        if ($shown -ne 'On/Off') { $problems.Add("after Clair, the preview's toggles read $shown, expected On/Off") }
-        Invoke-PopupControl 'editor_colors_toggle'
-        Set-PopupText 'editor_color_Text_dark' 'F5F0E6'
-        $shown = "$(Get-ToggleState 'editor_preview_light')/$(Get-ToggleState 'editor_preview_dark')"
-        if ($shown -ne 'Off/On') { $problems.Add("after a dark color changed, the preview's toggles read $shown, expected Off/On") }
+        $drawn = Wait-WindowBackground $settingsWindow '#DDEEAA'
+        if ($drawn -ne '#DDEEAA') { $problems.Add("after Clair, the window's background is $drawn, expected #DDEEAA") }
         Invoke-PopupControl 'editor_cancel'
         if (-not (Test-GalleryShown)) { $problems.Add("Annuler didn't go back to the gallery") }
+        $drawn = Wait-WindowBackground $settingsWindow $chosen
+        if ($drawn -ne $chosen) { $problems.Add("after Annuler, the window's background is $drawn, expected $chosen") }
+        $after = Get-Content $appearanceFile -Raw
+        if ($after -ne $before) { $problems.Add("apparence.json changed: $after") }
     }
-
-    Invoke-Check "Apparence: a theme's own colors, per mode: folded at first, a warning for hard-to-read text, a wrong color refused, then saved" {
+    Invoke-Check "Apparence: a theme's own colors, per mode, in their own window: a warning for hard-to-read text, a wrong color refused, then saved" {
         param($problems)
         Open-Editor 'theme_edit'
         if (Find-PopupElement 'editor_color_Text_dark') { $problems.Add('the colors are shown before Personnaliser les couleurs') }
-        $toggle = (Find-PopupControl 'editor_colors_toggle_text' 'settings').Current.Name
-        if ($toggle -ne 'Personnaliser les couleurs') { $problems.Add("the colors button reads '$toggle'") }
-        Invoke-PopupControl 'editor_colors_toggle'
+        $toggle = Get-CustomColorCount
+        if ($toggle) { $problems.Add("the note on the colors reads '$toggle'") }
+        Open-ColorPanel
         # A dark text on the dark mode: still allowed, with a warning, which goes once the text reads again.
-        Set-PopupText 'editor_color_Text_dark' '444444'
-        $warning = Find-PopupElement 'editor_contrast'
-        if (-not $warning -or $warning.Current.Name -notlike 'Sombre : « Texte » se lit mal sur « * » (*:1, 4,5:1 conseillé).') { $problems.Add("the warning reads '$(if ($warning) { $warning.Current.Name })'") }
+        Set-EditorColorText 'editor_color_Text_dark' '444444'
+        $warning = Find-PopupElement 'color_contrast'
+        if (-not $warning -or ($warning.Current.Name -replace [char]0xA0, ' ') -notlike 'Sombre : « Texte » se lit mal sur « * » (*:1, 4,5:1 conseillé).') { $problems.Add("the warning reads '$(if ($warning) { $warning.Current.Name })'") }
         Set-PopupText 'editor_color_Text_dark' 'F5F0E6'
         Start-Sleep -Milliseconds 300
-        if (Find-PopupElement 'editor_contrast') { $problems.Add("the warning stays once the text reads: '$((Find-PopupElement 'editor_contrast').Current.Name)'") }
+        if (Find-PopupElement 'color_contrast') { $problems.Add("the warning stays once the text reads: '$((Find-PopupElement 'color_contrast').Current.Name)'") }
         # Through the picker this time: its square opens it on the automatic color, and its code goes in the box.
+        Show-EditorColor 'editor_color_Bg_light'
         Invoke-PopupControl 'pick_Bg_light'
         Set-PopupText 'picker_hex' 'fffbe8'
         $picked = Get-PopupText 'editor_color_Bg_light'
         if ($picked -ne 'FFFBE8') { $problems.Add("the picker wrote '$picked' in the light background's box, expected FFFBE8") }
         Close-ColorPicker
-        if ($ScreenshotDirectory) { Save-Screenshot 'apparence-4-couleurs' (Wait-Dialog 'Paramètres') }
-        Set-PopupText 'editor_color_Surface_light' 'zz'
-        Invoke-PopupControl 'editor_save'
-        $errorText = Find-PopupElement 'editor_error'
+        if ($ScreenshotDirectory) { Save-Screenshot 'apparence-4-couleurs' (Wait-Dialog 'Couleurs du thème') }
+        # Terminé stays on it, and brings it back in view from another group.
+        Set-EditorColorText 'editor_color_Surface_light' 'zz'
+        Invoke-PopupControl 'color_group_1'
+        Invoke-PopupControl 'color_done'
+        $errorText = Find-PopupElement 'color_error'
         $expected = 'Couleur invalide pour « Listes et cartes » (clair). Exemple : #1E1E1E, ou vide pour la couleur automatique.'
         if (-not $errorText -or $errorText.Current.Name -ne $expected) { $problems.Add("the error message reads '$(if ($errorText) { $errorText.Current.Name })', expected '$expected'") }
         Set-PopupText 'editor_color_Surface_light' ''
+        Close-ColorPanel
         Invoke-PopupControl 'editor_save'
         if (-not (Test-GalleryShown)) { $problems.Add("Enregistrer didn't save and go back to the gallery") }
         $saved = Wait-SavedAppearance { param($s) $s.CustomThemes[0].Colors.Light.Bg -eq '#FFFBE8' }
@@ -10565,13 +10681,14 @@ function Test-Appearance {
             @($colors.Light.PSObject.Properties).Count -ne 1 -or @($colors.Dark.PSObject.Properties).Count -ne 1) {
             $problems.Add("apparence.json holds: $($saved | ConvertTo-Json -Compress -Depth 6)")
         }
-        # Opened again: folded, the button counts them; unfolded, each box holds its color, the others stay empty.
+        # Opened again: the button counts them, and each box holds its color, the others stay empty.
         Open-Editor 'theme_edit'
-        $toggle = (Find-PopupControl 'editor_colors_toggle_text' 'settings').Current.Name
-        if ($toggle -ne '2 couleurs personnalisées') { $problems.Add("the colors button reads '$toggle', expected 2 couleurs personnalisées") }
-        Invoke-PopupControl 'editor_colors_toggle'
-        $boxes = foreach ($id in 'editor_color_Bg_light', 'editor_color_Text_dark', 'editor_color_Surface_light') { Get-PopupText $id }
+        $toggle = Get-CustomColorCount
+        if ($toggle -ne '2 couleurs personnalisées') { $problems.Add("the note on the colors reads '$toggle', expected 2 couleurs personnalisées") }
+        Open-ColorPanel
+        $boxes = foreach ($id in 'editor_color_Bg_light', 'editor_color_Text_dark', 'editor_color_Surface_light') { Get-EditorColorText $id }
         if (($boxes -join ' | ') -ne 'FFFBE8 | F5F0E6 | ') { $problems.Add("the boxes hold: $($boxes -join ' | ')") }
+        Close-ColorPanel
         Invoke-PopupControl 'editor_cancel'
     }
 

@@ -66,6 +66,28 @@ Describe 'Get-ThemeBrush: the quick accent and the colors of one''s own' {
     }
 }
 
+Describe 'Repère''s own themes' {
+    It 'Read well in <_> mode: texts on every surface and the selected row, the accent, and the text on it' -ForEach 'Light', 'Dark' {
+        $problems = foreach ($key in $script:Presets.Keys) {
+            $c = Get-ThemeBrush $_ $script:Presets[$key]
+            foreach ($pair in @(@('Text', 4.5, @('Surface', 'Bg', 'Chrome', 'Control', 'Selection', 'SelectionHover')), @('Muted', 4.5, @('Surface', 'Bg', 'Chrome', 'Control', 'Selection')),
+                                @('Faint', 3, @('Surface', 'Bg', 'Input')), @('Accent', 3, @('Surface', 'Bg')), @('OnAccent', 4.5, @('Accent', 'AccentHover', 'AccentPressed')),
+                                @('AccentText', 4.5, @('Surface')), @('AccentText', 3, @('Selection')))) {
+                foreach ($on in $pair[2]) {
+                    $ratio = Get-Contrast $c["R.$($pair[0])"] $c["R.$on"]
+                    if ($ratio -lt $pair[1]) { "$key $($pair[0]) on ${on}: $([Math]::Round($ratio, 2))" }
+                }
+            }
+        }
+        $problems | Should -BeNullOrEmpty
+    }
+
+    It 'Have a palette of their own in each mode, and an accent no other has' {
+        $specs = $script:Presets.Values
+        @($specs.Accent | Sort-Object -Unique).Count | Should -Be $specs.Count
+        foreach ($variant in 'Light', 'Dark') { @($specs | ForEach-Object { $script:Palettes[$_.Palettes[$variant]].Border } | Sort-Object -Unique).Count | Should -Be $specs.Count }
+    }
+}
 Describe 'Get-ThemeAdvice: what the editor says under the accent and about contrast' {
     BeforeAll {
         function Get-TestAdvice($Theme) {
@@ -76,8 +98,9 @@ Describe 'Get-ThemeAdvice: what the editor says under the accent and about contr
     It 'Warns of nothing for a theme left to its automatic colors, whatever its accent and background' {
         $warned = foreach ($tint in 'Neutre', 'Teinté', 'Intense') {
             foreach ($hue in 0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330) {
-                foreach ($lightness in 25, 50, 75) {
-                    $theme = New-TestTheme (ConvertFrom-Hsl $hue 85 $lightness) -Exact
+                # Dark, vivid and pale.
+                foreach ($shade in @(@(92, 46), @(92, 93), @(44, 96))) {
+                    $theme = New-TestTheme (ConvertFrom-Hsv $hue $shade[0] $shade[1]) -Exact
                     $theme.Tint = $tint
                     (Get-TestAdvice $theme).Warnings | ForEach-Object { "$tint $($theme.Accent): $_" }
                 }
@@ -196,6 +219,16 @@ Describe 'Read-Appearance: the themes of one''s own' {
         (Get-ThemeBrush 'Dark' $theme)['R.Accent'] | Should -BeExactly (Get-ThemeAccent '#3DC4A9' (Get-SchemePalette $theme 'Dark') $true)
     }
 
+    It 'Reads its Contraste élevé and the preset it was made from, when that one exists' {
+        Set-Content -LiteralPath $script:AppearancePath -Encoding utf8 -Value '{"CustomThemes":[{"Id":"c1","Name":"A","Accent":"#0B7A68","Tint":"Neutre","Exact":true,"HighContrast":true,"Base":"Lagon"},{"Id":"c2","Name":"B","Accent":"#0B7A68","Tint":"Neutre","Base":"Nope"}]}'
+        Read-Appearance
+        $first, $second = $script:Appearance.CustomThemes
+        (Get-ThemeBrush 'Dark' $first)['R.Bg'] | Should -Be '#000000'
+        $first.Base | Should -Be 'Lagon'
+        $second.Contains('Base') | Should -BeFalse
+        $second.Contains('HighContrast') | Should -BeFalse
+    }
+
     It 'Reads a theme saved by the editor back with its colors, as typed' {
         Set-Content -LiteralPath $script:AppearancePath -Encoding utf8 -Value '{"Scheme":"c1","CustomThemes":[{"Id":"c1","Name":"Soleil","Accent":"#0B7A68","Tint":"Intense","Exact":true,"Colors":{"Light":{"Accent":"#FFE600","Chrome":"#FFF8C0"}}}]}'
         Read-Appearance
@@ -241,5 +274,322 @@ Describe 'Get-HighContrastBrush: Windows'' own colors in high contrast' {
         Get-Contrast $script:contrast['R.Text'] $script:contrast['R.Surface'] | Should -BeGreaterOrEqual 7
         Get-Contrast $script:contrast['R.OnAccent'] $script:contrast['R.Accent'] | Should -BeGreaterOrEqual 7
         Get-Contrast $script:contrast['R.AccentText'] $script:contrast['R.Surface'] | Should -BeGreaterOrEqual 7
+    }
+}
+
+Describe 'Corriger: the colors changed so that a theme reads' {
+    BeforeAll {
+        function Get-FixedConflict($Theme, [string]$Variant) {
+            $colors = @{ Light = @{}; Dark = @{} }
+            foreach ($key in $Theme.Colors[$Variant].Keys) { $colors[$Variant][$key] = $Theme.Colors[$Variant][$key] }
+            $fixes = Get-ColorFix $Theme $Variant
+            foreach ($key in $fixes.Keys) { if ($fixes[$key]) { $colors[$Variant][$key] = $fixes[$key] } else { $colors[$Variant].Remove($key) } }
+            Get-ColorConflict (Get-ThemeBrush $Variant @{ Accent = $Theme.Accent; Tint = $Theme.Tint; Exact = $true; Colors = $colors }) $Variant
+        }
+        function New-FixTheme([string]$Variant, $Colors) {
+            $theme = @{ Accent = '#6A48F2'; Tint = 'Teinté'; Exact = $true; Colors = @{ Light = @{}; Dark = @{} } }
+            $theme.Colors[$Variant] = $Colors
+            $theme
+        }
+    }
+
+    It 'Leaves nothing hard to read in <Variant> with <Name>' -ForEach @(
+        @{ Name = 'a green selected row'; Variant = 'Dark'; Colors = @{ Selection = '#0B7A68' } }
+        @{ Name = 'a mid grey selected row'; Variant = 'Light'; Colors = @{ Selection = '#808080' } }
+        @{ Name = 'a dark text'; Variant = 'Dark'; Colors = @{ Text = '#444444' } }
+        @{ Name = 'pale texts'; Variant = 'Light'; Colors = @{ Text = '#CCCCCC'; Muted = '#DDDDDD' } }
+        @{ Name = 'an accent lost in the background and its text'; Variant = 'Dark'; Colors = @{ Accent = '#2A3F80'; OnAccent = '#0B7A68' } }
+        @{ Name = 'pale buttons'; Variant = 'Dark'; Colors = @{ Control = '#E0E0E0' } }
+    ) {
+        $theme = New-FixTheme $Variant $Colors
+        Get-ColorConflict (Get-ThemeBrush $Variant $theme) $Variant | Should -Not -BeNullOrEmpty
+        Get-FixedConflict $theme $Variant | Should -BeNullOrEmpty
+    }
+
+    It 'Changes the selected row rather than the text, and only a little' {
+        $fixes = Get-ColorFix (New-FixTheme 'Dark' @{ Selection = '#0B7A68' }) 'Dark'
+        $fixes.Keys | Should -Not -Contain 'Text'
+        Get-Contrast $fixes.Selection '#0B7A68' | Should -BeLessThan 1.2
+    }
+
+    It 'Has nothing to change in a theme left as it is' {
+        foreach ($accent in '#6A48F2', '#FFE600', '#808080', '#0B7A68') {
+            foreach ($tint in 'Neutre', 'Teinté', 'Intense') {
+                foreach ($variant in 'Light', 'Dark') {
+                    (Get-ColorFix @{ Accent = $accent; Tint = $tint; Colors = @{ Light = @{}; Dark = @{} } } $variant).Count | Should -Be 0 -Because "$accent $tint $variant"
+                }
+            }
+        }
+    }
+
+    It 'Ends when no text can read on both the lists and the window' {
+        { Get-ColorFix (New-FixTheme 'Dark' @{ Bg = '#FFFFFF'; Surface = '#000000' }) 'Dark' } | Should -Not -Throw
+    }
+}
+
+Describe 'Get-PlaceBeside: where the Couleurs window opens' {
+    It 'Goes <Where>' -ForEach @(
+        @{ Where = 'right of Repère when there is room'; Main = 100, 50, 1000, 700; Expected = '1104 50' }
+        @{ Where = 'left of it when there is room only there'; Main = 800, 50, 1000, 700; Expected = '436 50' }
+        @{ Where = 'over it, top right, otherwise'; Main = 0, 0, 1920, 1040; Expected = '1536 60' }
+    ) {
+        $spot = Get-PlaceBeside ([System.Windows.Rect]::new($Main[0], $Main[1], $Main[2], $Main[3])) ([System.Windows.Rect]::new(0, 0, 1920, 1040)) 360
+        "$($spot.X) $($spot.Y)" | Should -BeExactly $Expected
+    }
+}
+
+Describe 'The theme being edited, shown by Repère itself' {
+    BeforeEach {
+        $script:KeptAppearance = $script:Appearance.Theme, $script:Appearance.Scheme
+        $script:Appearance.Theme = 'Sombre'
+        $script:Appearance.Scheme = 'Repere'
+        $script:Editor.Accent = '#0B7A68'
+        $script:Editor.Tint = 'Neutre'
+        $script:Editor.PreviewVariant = 'Light'
+        $script:Editor.Colors = @{ Light = @{ Bg = '#FFF8C0' }; Dark = @{} }
+        $script:Editing = $true
+        $script:Drawn = 0
+        Mock Test-ThemeEditing { $script:Editing }
+        Mock Update-ThemeResource { $script:Drawn++; $script:CurrentVariant = Get-ThemeVariant }
+        Mock Update-AppearancePanel { }
+    }
+    AfterEach {
+        $script:Appearance.Theme, $script:Appearance.Scheme = $script:KeptAppearance
+        $script:ThemeTrial.Spec = $null
+        $script:Settings.Exiting = $false
+        $script:CurrentVariant = $null
+    }
+
+    It 'Is the editor''s, in the mode chosen there, and changes nothing of the theme chosen' {
+        Update-ThemeTrial
+        $script:ThemeTrial.Spec.Accent | Should -BeExactly '#0B7A68'
+        (Get-ThemeBrush 'Light' $script:ThemeTrial.Spec)['R.Bg'] | Should -BeExactly '#FFF8C0'
+        Get-ThemeVariant | Should -BeExactly 'Light'
+        Get-ThemeVariant -Chosen | Should -BeExactly 'Dark'
+        "$($script:Appearance.Theme) $($script:Appearance.Scheme)" | Should -BeExactly 'Sombre Repere'
+    }
+
+    It 'Gives way to the theme chosen once the editor closes, drawn once' {
+        Update-ThemeTrial
+        $script:Editing = $false
+        Update-ThemeTrial
+        Update-ThemeTrial
+        $script:ThemeTrial.Spec | Should -BeNullOrEmpty
+        Get-ThemeVariant | Should -BeExactly 'Dark'
+        $script:Drawn | Should -Be 2
+    }
+
+    It 'Draws nothing without an editor open, nor while Repère closes' {
+        $script:Editing = $false
+        Update-ThemeTrial
+        $script:Editing = $true
+        $script:Settings.Exiting = $true
+        Update-ThemeTrial
+        $script:Drawn | Should -Be 0
+    }
+
+    It 'Has a short name for each group of colors' {
+        $script:ThemeColorTabs.Count | Should -Be $script:ThemeColorGroups.Count
+    }
+}
+
+Describe 'The Couleurs window' {
+    BeforeAll {
+        # Its content alone, laid out in an element that holds the styles: no window, no Application.
+        $holder = '<ContentControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ContentControl.Resources>{0}</ContentControl.Resources>{1}</ContentControl>'
+        $script:ColorPanel.Root = [System.Windows.Markup.XamlReader]::Parse($holder.Replace('{0}', $script:SharedResources).Replace('{1}', (Get-ColorPanelXaml)))
+        function ConvertTo-Visibility([bool]$Visible) { if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed } }
+        function Get-ShownRow {
+            foreach ($index in 0..4) { foreach ($mode in 'light', 'dark') { if ($script:ColorPanel.Root.FindName("color_rows_${index}_$mode").Visibility -eq 'Visible') { "$index $mode" } } }
+        }
+    }
+    BeforeEach {
+        $script:Editor.Colors = @{ Light = @{}; Dark = @{ Bg = '#112233' } }
+        $script:ColorPanel.Start = @{ Light = @{}; Dark = @{ Bg = '#112233' } }
+        $script:Editor.PreviewVariant = 'Dark'
+        Mock Update-EditorPreview { Show-ColorGroup $script:ColorPanel.Group }
+        Mock Hide-ColorPanel { }
+        foreach ($variant in 'light', 'dark') { foreach ($key in $script:ThemeColors.Keys) { $script:ColorPanel.Root.FindName("editor_color_${key}_$variant").Text = '' } }
+    }
+    AfterAll { $script:ColorPanel.Root = $null; $script:ColorPanel.Group = 0; $script:ColorPanel.Part = $null }
+
+    It 'Has a box and a square for every color, in both modes' {
+        foreach ($key in $script:ThemeColors.Keys) {
+            foreach ($mode in 'light', 'dark') { foreach ($name in 'editor_color', 'editor_swatch', 'pick') { $script:ColorPanel.Root.FindName("${name}_${key}_$mode") | Should -Not -BeNullOrEmpty -Because "$name $key $mode" } }
+        }
+    }
+
+    It 'Shows one group, in the mode shown, and the states'' samples with theirs only' {
+        Show-ColorGroup 1
+        Get-ShownRow | Should -Be '1 dark'
+        $script:ColorPanel.Root.FindName('color_samples').Visibility | Should -Be 'Collapsed'
+        $script:Editor.PreviewVariant = 'Light'
+        Show-ColorGroup 4
+        Get-ShownRow | Should -Be '4 light'
+        $script:ColorPanel.Root.FindName('color_samples').Visibility | Should -Be 'Visible'
+    }
+
+    It 'Terminé stays on a box that isn''t a color, brings it in view and names it' {
+        Show-ColorGroup 0
+        $script:ColorPanel.Root.FindName('editor_color_WarnBg_light').Text = 'zz'
+        Complete-ColorPanel
+        Should -Invoke Hide-ColorPanel -Times 0
+        Get-ShownRow | Should -Be '4 light'
+        $script:ColorPanel.Root.FindName('color_error').Text | Should -BeExactly 'Couleur invalide pour « Avertissement : fond » (clair). Exemple : #1E1E1E, ou vide pour la couleur automatique.'
+    }
+
+    It 'Terminé goes back to the editor when every box is a color or empty' {
+        $script:ColorPanel.Root.FindName('editor_color_Bg_dark').Text = '112233'
+        Complete-ColorPanel
+        Should -Invoke Hide-ColorPanel -Times 1 -Exactly
+    }
+
+    It 'Closed otherwise, a box that isn''t a color goes back to the last one it held' {
+        $script:ColorPanel.Root.FindName('editor_color_Bg_dark').Text = '11'
+        $script:ColorPanel.Root.FindName('editor_color_Text_light').Text = 'zz'
+        Reset-InvalidColor
+        $script:ColorPanel.Root.FindName('editor_color_Bg_dark').Text | Should -BeExactly '112233'
+        $script:ColorPanel.Root.FindName('editor_color_Text_light').Text | Should -BeExactly ''
+    }
+
+    It 'Shows the colors of the part of Repère clicked instead of a group, until a group is chosen' {
+        $script:ColorPanel.Part = 'Selection', 'Text'
+        Update-ColorRow
+        Get-ShownRow | Should -Be '0 dark', '1 dark'
+        $shown = foreach ($key in $script:ThemeColors.Keys) { if ($script:ColorPanel.Root.FindName("color_row_${key}_dark").Visibility -eq 'Visible') { $key } }
+        $shown | Should -Be 'Selection', 'Text'
+        $script:ColorPanel.Root.FindName('color_part').Visibility | Should -Be 'Visible'
+        foreach ($index in 0..4) { $script:ColorPanel.Root.FindName("color_group_$index").IsChecked | Should -BeFalse }
+        Show-ColorGroup 0
+        $script:ColorPanel.Part | Should -BeNullOrEmpty
+        $script:ColorPanel.Root.FindName('color_row_Bg_dark').Visibility | Should -Be 'Visible'
+    }
+
+    It 'Corriger changes the boxes, then shows the colors it changed, in the mode they are in' {
+        Mock Update-EditorPreview { Update-ColorRow }
+        $script:Editor.Accent = '#6A48F2'
+        $script:Editor.Tint = 'Teinté'
+        $script:Editor.Colors = @{ Light = @{ Selection = '#0B7A68'; Text = '#EEEEEE' }; Dark = @{} }
+        Repair-ColorContrast
+        $script:Editor.PreviewVariant | Should -BeExactly 'Light'
+        $script:ColorPanel.Part | Should -Contain 'Text'
+        $script:ColorPanel.Root.FindName('color_part').Text | Should -BeExactly 'Couleurs corrigées'
+        $script:ColorPanel.Root.FindName('editor_color_Text_light').Text | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Offers to undo only the colors that changed since it opened, one emptied included' {
+        $script:ColorPanel.Root.FindName('editor_color_Text_light').Text = 'ABCDEF'
+        Update-ColorUndo
+        $script:ColorPanel.Root.FindName('color_undo_Text_light').Visibility | Should -Be 'Visible'
+        $script:ColorPanel.Root.FindName('color_undo_Bg_dark').Visibility | Should -Be 'Visible'
+        $script:ColorPanel.Root.FindName('color_undo_Bg_light').Visibility | Should -Be 'Hidden'
+        $script:ColorPanel.Root.FindName('editor_color_Bg_dark').Text = '112233'
+        Update-ColorUndo
+        $script:ColorPanel.Root.FindName('color_undo_Bg_dark').Visibility | Should -Be 'Hidden'
+    }
+}
+
+Describe 'The theme a new one starts from' {
+    BeforeEach {
+        Mock Update-ColorBox { }
+        # Only the editor's state is looked at.
+        Mock Set-EditorColor { $script:Editor.Accent = $Hex }
+        Mock Update-EditorPreview { }
+        $script:KeptEditor = $script:Editor.Clone()
+    }
+    AfterEach { $script:Editor = $script:KeptEditor }
+
+    It 'Looks the same in the editor: <_>' -ForEach 'Repere', 'Graphite', 'Minuit', 'Fjord', 'Sable', 'Contraste' {
+        Set-EditorBase $script:Presets[$_]
+        foreach ($variant in 'Light', 'Dark') {
+            $made = Get-ThemeBrush $variant (Get-EditorSpec)
+            $expected = Get-ThemeBrush $variant $script:Presets[$_]
+            foreach ($key in $expected.Keys) { $made[$key] | Should -Be $expected[$key] -Because "$variant $key" }
+        }
+    }
+
+    It 'Gives way to another Fond, keeps the colors the user set, and comes back with its own Fond' {
+        Set-EditorBase $script:Presets.Repere
+        $script:Editor.Colors.Dark.Text = '#ABCDEF'
+        Set-EditorTint 'Neutre'
+        (Get-ThemeBrush 'Dark' (Get-EditorSpec))['R.Bg'] | Should -Be $script:Palettes.DarkGrey.Bg
+        $script:Editor.Colors.Dark.Keys | Should -Be 'Text'
+        Set-EditorTint 'Teinté'
+        $script:Editor.Colors.Dark.Bg | Should -Be $script:Palettes.RepereDark.Bg
+        $script:Editor.Colors.Dark.Text | Should -Be '#ABCDEF'
+    }
+
+    It 'Gives way to another accent, whose tints the backgrounds then take' {
+        Set-EditorBase $script:Presets.Marine
+        $script:Editor.Accent = '#FFE600'
+        Update-CopiedColor
+        $script:Editor.Colors.Light.Count + $script:Editor.Colors.Dark.Count | Should -Be 0
+    }
+
+    It 'Gives way to Contraste élevé, with the accent chosen' {
+        Set-EditorBase $script:Presets.Lagon
+        $script:Editor.HighContrast = $true
+        Update-CopiedColor
+        $brushes = Get-ThemeBrush 'Dark' (Get-EditorSpec)
+        $brushes['R.Bg'] | Should -Be '#000000'
+        $brushes['R.Text'] | Should -Be '#FFFFFF'
+        # Its accent-colored text reads on the selected row too.
+        Get-Contrast $brushes['R.Accent'] '#000000' | Should -BeGreaterOrEqual 7
+        Get-Contrast $brushes['R.AccentText'] $brushes['R.Selection'] | Should -BeGreaterOrEqual 4.5
+    }
+
+    It 'Keeps every color of a theme of the user''s, and still knows its preset once saved' {
+        $theme = @{ Id = 'c1'; Name = 'A'; Accent = '#6A48F2'; Tint = 'Teinté'; Exact = $true; Base = 'Repere'; Colors = @{ Dark = @{ Bg = $script:Palettes.RepereDark.Bg; Text = '#ABCDEF' } } }
+        Set-EditorBase $theme
+        $script:Editor.Colors.Dark.Count | Should -Be 2
+        Set-EditorTint 'Intense'
+        $script:Editor.Colors.Dark.Keys | Should -Be 'Text'
+        $theme.Colors.Dark.Count | Should -Be 2
+    }
+}
+Describe 'The colors of a part of Repère' {
+    BeforeAll {
+        # A list with a selected row and a button, drawn with a theme's brushes. Two of its colors are the same.
+        $script:Resources = [System.Windows.ResourceDictionary]::new()
+        $brushes = Get-ThemeBrush 'Light' $script:Presets.Repere
+        $brushes['R.Chrome'] = $brushes['R.Surface']
+        Set-BrushResource $script:Resources $brushes
+        $script:Names = Get-BrushName $script:Resources
+        $script:Page = [System.Windows.Markup.XamlReader]::Parse(@"
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Border x:Name="card" BorderThickness="1"><StackPanel>
+    <TextBlock x:Name="note" Text="a"/>
+    <Border x:Name="row"><TextBlock x:Name="name" Text="b"/></Border>
+    <Border x:Name="button"><TextBlock x:Name="label" Text="c"/></Border>
+  </StackPanel></Border>
+</Border>
+"@)
+        foreach ($set in @(@('card', 'Background', 'Surface'), @('card', 'BorderBrush', 'Border'), @('note', 'Foreground', 'Muted'), @('row', 'Background', 'Selection'),
+                           @('name', 'Foreground', 'Text'), @('button', 'Background', 'AccentHover'), @('label', 'Foreground', 'OnAccent'))) {
+            $script:Page.FindName($set[0]).($set[1]) = $script:Resources["R.$($set[2])"]
+        }
+        $script:Page.Measure([System.Windows.Size]::new(200, 200))
+        $script:Page.Arrange([System.Windows.Rect]::new(0, 0, 200, 200))
+    }
+
+    It 'Are found from <From>: those of the nearest background around it, and the ones that go with them' -ForEach @(
+        @{ From = 'note'; Part = 'card'; Expected = 'Surface', 'RowHover', 'Muted', 'Border' }
+        @{ From = 'name'; Part = 'row'; Expected = 'Selection', 'SelectionHover', 'Text' }
+        @{ From = 'label'; Part = 'button'; Expected = 'Accent', 'AccentHover', 'AccentPressed', 'OnAccent' }
+    ) {
+        $found = Find-ColorPart $script:Page.FindName($From) $script:Names
+        $found.Name | Should -BeExactly $Part
+        Get-PartColor $found $script:Names | Should -Be $Expected
+    }
+
+    It 'Are found the other way too: every place that uses a color' {
+        $places = @(Get-ColorUse $script:Page 'Text' $script:Names)
+        $places.Count | Should -Be 1
+        $places[0].Top | Should -Be $script:Page.FindName('name').TranslatePoint([System.Windows.Point]::new(0, 0), $script:Page).Y
+        Get-ColorUse $script:Page 'WarnBg' $script:Names | Should -BeNullOrEmpty
+    }
+
+    It 'Are none outside of any background of the theme''s' {
+        Find-ColorPart $script:Page $script:Names | Should -BeNullOrEmpty
     }
 }

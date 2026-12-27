@@ -21,6 +21,7 @@ Sous le numéro de version, **Nouveautés** montre ce que la version a apporté.
 
 - **Mode** : clair, sombre, ou selon le système.
 - **Thème** : ceux de Repère, puis les vôtres sous **Mes thèmes**.
+- **Couleurs du thème** : **Personnaliser les couleurs** ouvre tout de suite les couleurs du thème choisi. Pour un thème de Repère, ce sont celles d'une copie. **Terminé** mène à son nom et à **Enregistrer** ; **Annuler** ramène aux thèmes.
 - **Police**, **Taille** et **Épaisseur** du texte. **Par défaut** les remet comme au départ.
 - **Densité** : la hauteur des lignes.
 - **Langue** : français ou anglais. **Redémarrer Repère** l'applique tout de suite. Les dates suivent cette langue, pas les réglages de Windows : `2026-01-15` et `09 h 30` en français, `1/15/2026` et `9:30 AM` en anglais. Les exports CSV gardent `2026-01-15 09:30`.
@@ -29,15 +30,17 @@ En contraste élevé de Windows, Repère prend les couleurs de Windows, quel que
 
 ### Créer votre thème
 
-1. Cliquez **Créer un thème**, ou **Copier celui-ci** pour partir du thème actuel.
-2. Donnez-lui un nom et une **Couleur d'accent**.
-3. Choisissez le **Fond** : **Neutre**, **Teinté** ou **Intense**.
-4. Au besoin, **Personnaliser les couleurs** les règle une à une. Une case vide suit l'accent et le fond.
+1. Cliquez **Créer un thème**. Dans **Partir de**, choisissez le thème de départ : un de Repère ou un des vôtres. **Copier celui-ci** part du thème actuel et en reprend le nom.
+2. Donnez-lui un nom et une **Couleur d'accent** : cliquez le carré, tapez le code après `#`, ou prenez une des couleurs proposées. **Contraste élevé** met le thème en noir et blanc, avec votre accent, dans les deux modes.
+3. Choisissez le **Fond** : **Neutre**, **Teinté** ou **Intense**. Un autre accent ou un autre fond remplace les couleurs du thème de départ, pas celles que vous avez réglées.
+4. Au besoin, **Personnaliser les couleurs** les règle une à une, dans une petite fenêtre à côté de Repère. Cliquez une partie de Repère pour voir ses couleurs, ou choisissez un groupe. Pointez une couleur pour voir où elle sert. Une case vide suit l'accent et le fond. La flèche à côté d'une couleur annule son changement. **Terminé** ramène au thème, **Annuler** aussi, sans ces changements.
 5. Cliquez **Enregistrer**.
 
-![L'éditeur de thème : le nom, la couleur d'accent et le fond](images/editeur-theme.png)
+Repère prend les couleurs pendant que vous les changez : en haut, **Clair** et **Sombre** sont peints aux couleurs du thème dans chaque mode. Cliquez l'un ou l'autre pour voir Repère dans ce mode. Rien n'est gardé avant **Enregistrer** ; **Annuler** ramène le thème d'avant.
 
-Repère prévient quand un texte devient difficile à lire, sans empêcher d'enregistrer. Vous pouvez avoir 8 thèmes, à **Modifier** ou à **Supprimer** quand vous voulez.
+![L'éditeur de thème : les modes clair et sombre, le nom, le thème de départ, la couleur d'accent et le fond](images/editeur-theme.png)
+
+Repère prévient quand un texte devient difficile à lire, sans empêcher d'enregistrer. Dans la fenêtre des couleurs, **Corriger** change juste assez les couleurs en cause. Vous pouvez avoir 8 thèmes, à **Modifier** ou à **Supprimer** quand vous voulez.
 
 ## Déplacer vers
 

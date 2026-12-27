@@ -9,7 +9,8 @@
 
 # DarkGrey and LightGrey: neutral, for the themes of one's own. Every text color is at least 4.5:1 on Surface, Bg,
 # Control and a selected row, and the status colors on their own backgrounds too (Faint, for placeholders and hints, is
-# 3:1 or more). Hover, press, BorderStrong and RowHover are mixed from the others the way the neutral palettes' are.
+# 3:1 or more). The presets' other palettes keep Repère's own steps from dark to light, each in its hue: Minuit a step
+# darker, Fjord a step lighter. Hover, press, BorderStrong and RowHover are mixed from the others the way the neutral palettes' are.
 $script:Palettes = @{
     DarkGrey = [ordered]@{
         Bg = '#121212'; Chrome = '#181818'; Surface = '#1E1E1E'; Input = '#161616'
@@ -48,127 +49,163 @@ $script:Palettes = @{
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
     }
     GraphiteDark = [ordered]@{
-        Bg = '#111214'; Chrome = '#17181B'; Surface = '#1C1D20'; Input = '#141517'
-        Control = '#26282C'; ControlHover = '#2D2F34'; ControlPressed = '#212226'
-        Border = '#313338'; BorderStrong = '#47494E'
-        Text = '#ECECEE'; Muted = '#A3A5AB'; Faint = '#7B7D84'; RowHover = '#222427'
+        Bg = '#141415'; Chrome = '#1A1A1C'; Surface = '#212123'; Input = '#171819'
+        Control = '#2A2B2D'; ControlHover = '#323335'; ControlPressed = '#262628'
+        Border = '#363739'; BorderStrong = '#4C4D4F'
+        Text = '#EBECED'; Muted = '#A4A5A7'; Faint = '#7D7D7F'; RowHover = '#262729'
         SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
         DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
         WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
     }
     GraphiteLight = [ordered]@{
-        Bg = '#F3F3F5'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
-        Control = '#FFFFFF'; ControlHover = '#F0F0F2'; ControlPressed = '#E6E7EA'
-        Border = '#D9DADE'; BorderStrong = '#BDBEC2'
-        Text = '#1D1E21'; Muted = '#5F616A'; Faint = '#8C8E96'; RowHover = '#F7F7F8'
+        Bg = '#F4F4F5'; Chrome = '#E7E8E9'; Surface = '#FFFFFF'; Input = '#FFFFFF'
+        Control = '#FFFFFF'; ControlHover = '#F0F0F1'; ControlPressed = '#E7E7E9'
+        Border = '#DADADD'; BorderStrong = '#BEBEC1'
+        Text = '#202123'; Muted = '#5D5F62'; Faint = '#888A8C'; RowHover = '#F7F7F8'
+        SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
+        DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
+        WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
+    }
+    MinuitDark = [ordered]@{
+        Bg = '#05080A'; Chrome = '#0A0E11'; Surface = '#0F1418'; Input = '#070B0E'
+        Control = '#171E22'; ControlHover = '#1E252A'; ControlPressed = '#13191D'
+        Border = '#21292E'; BorderStrong = '#394145'
+        Text = '#E9EDEF'; Muted = '#8D979D'; Faint = '#677075'; RowHover = '#141A1E'
+        SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
+        DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
+        WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
+    }
+    MinuitLight = [ordered]@{
+        Bg = '#FFFFFF'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
+        Control = '#FFFFFF'; ControlHover = '#E2E5E7'; ControlPressed = '#D0D5D9'
+        Border = '#B7BFC4'; BorderStrong = '#A0A7AC'
+        Text = '#1D2124'; Muted = '#5D6468'; Faint = '#8E9295'; RowHover = '#FFFFFF'
         SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
         DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
     }
     MarineDark = [ordered]@{
-        Bg = '#0D131E'; Chrome = '#121A27'; Surface = '#17202F'; Input = '#0F1622'
-        Control = '#1F2A3D'; ControlHover = '#263247'; ControlPressed = '#1B2536'
-        Border = '#29364D'; BorderStrong = '#404C61'
-        Text = '#E6ECF5'; Muted = '#93A2BA'; Faint = '#6C7B93'; RowHover = '#1C2637'
+        Bg = '#0D1421'; Chrome = '#121A2A'; Surface = '#172133'; Input = '#101826'
+        Control = '#1F2B40'; ControlHover = '#25334B'; ControlPressed = '#1B263A'
+        Border = '#283751'; BorderStrong = '#3F4D65'
+        Text = '#E6ECF8'; Muted = '#90A1C0'; Faint = '#6C7B96'; RowHover = '#1C273B'
         SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
         DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
         WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
     }
     MarineLight = [ordered]@{
-        Bg = '#F1F4F9'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
-        Control = '#FFFFFF'; ControlHover = '#EDF1F6'; ControlPressed = '#E2E8F0'
-        Border = '#D2DBE8'; BorderStrong = '#B6BFCC'
-        Text = '#18202F'; Muted = '#56637A'; Faint = '#8592A6'; RowHover = '#F5F7FB'
+        Bg = '#F2F6FC'; Chrome = '#E6EDFB'; Surface = '#FFFFFF'; Input = '#FFFFFF'
+        Control = '#FFFFFF'; ControlHover = '#ECF1F9'; ControlPressed = '#E0E8F5'
+        Border = '#D0DBEF'; BorderStrong = '#B4BFD3'
+        Text = '#162134'; Muted = '#4F5F7C'; Faint = '#7E8A9D'; RowHover = '#F6F9FD'
+        SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
+        DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
+        WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
+    }
+    FjordDark = [ordered]@{
+        Bg = '#181F28'; Chrome = '#1E2630'; Surface = '#232D39'; Input = '#1B232C'
+        Control = '#2B3746'; ControlHover = '#323F50'; ControlPressed = '#273240'
+        Border = '#354456'; BorderStrong = '#4A5869'
+        Text = '#E6EDF4'; Muted = '#9FAFC2'; Faint = '#7A8899'; RowHover = '#283341'
+        SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
+        DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
+        WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
+    }
+    FjordLight = [ordered]@{
+        Bg = '#E5EAF0'; Chrome = '#D3DDE8'; Surface = '#F8FAFD'; Input = '#F8FAFD'
+        Control = '#F8FAFD'; ControlHover = '#E7EEF7'; ControlPressed = '#DCE6F3'
+        Border = '#CDDCEE'; BorderStrong = '#B1C0D2'
+        Text = '#132232'; Muted = '#475D76'; Faint = '#728294'; RowHover = '#EBEFF4'
         SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
         DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
     }
     LagonDark = [ordered]@{
-        Bg = '#0C1615'; Chrome = '#111D1C'; Surface = '#152321'; Input = '#0E1918'
-        Control = '#1C2E2B'; ControlHover = '#223834'; ControlPressed = '#182826'
-        Border = '#263D39'; BorderStrong = '#3D524E'
-        Text = '#E2EFEC'; Muted = '#8FABA6'; Faint = '#678580'; RowHover = '#192A27'
+        Bg = '#091718'; Chrome = '#0D1E20'; Surface = '#112527'; Input = '#0B1B1C'
+        Control = '#172F32'; ControlHover = '#1C373B'; ControlPressed = '#142A2C'
+        Border = '#1E3C40'; BorderStrong = '#365155'
+        Text = '#E3EFF0'; Muted = '#88A7AB'; Faint = '#648083'; RowHover = '#152B2E'
         SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
         DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
         WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
     }
     LagonLight = [ordered]@{
-        Bg = '#F0F6F5'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
-        Control = '#FFFFFF'; ControlHover = '#EBF3F1'; ControlPressed = '#DEEBE8'
-        Border = '#CDE0DC'; BorderStrong = '#B1C5C1'
-        Text = '#132D29'; Muted = '#52716C'; Faint = '#7F9A96'; RowHover = '#F4F9F8'
+        Bg = '#F0F8F7'; Chrome = '#E1F1EE'; Surface = '#FFFFFF'; Input = '#FFFFFF'
+        Control = '#FFFFFF'; ControlHover = '#E9F3F4'; ControlPressed = '#DBEBED'
+        Border = '#C8E0E3'; BorderStrong = '#ACC4C7'
+        Text = '#0A2528'; Muted = '#446A6E'; Faint = '#769194'; RowHover = '#F4FAF9'
         SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
         DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
     }
     MousseDark = [ordered]@{
-        Bg = '#121510'; Chrome = '#181C15'; Surface = '#1D2219'; Input = '#141812'
-        Control = '#262D21'; ControlHover = '#2E3528'; ControlPressed = '#22281D'
-        Border = '#323A2B'; BorderStrong = '#484F41'
-        Text = '#E8ECE2'; Muted = '#A0A895'; Faint = '#78806D'; RowHover = '#22291E'
+        Bg = '#101612'; Chrome = '#161D18'; Surface = '#1B241E'; Input = '#131A15'
+        Control = '#232E27'; ControlHover = '#2A362E'; ControlPressed = '#1F2922'
+        Border = '#2E3A32'; BorderStrong = '#445048'
+        Text = '#E8EEEA'; Muted = '#96A59B'; Faint = '#717E76'; RowHover = '#202A23'
         SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
         DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
         WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
     }
     MousseLight = [ordered]@{
-        Bg = '#F5F5EF'; Chrome = '#FFFFFD'; Surface = '#FFFFFD'; Input = '#FFFFFD'
-        Control = '#FFFFFD'; ControlHover = '#F1F1EB'; ControlPressed = '#E8E9DF'
-        Border = '#DBDDCF'; BorderStrong = '#BFC2B4'
-        Text = '#21261B'; Muted = '#5F6654'; Faint = '#8C9180'; RowHover = '#F8F8F3'
-        SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
-        DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
-        WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
-    }
-    TerracottaDark = [ordered]@{
-        Bg = '#191311'; Chrome = '#201916'; Surface = '#261E1A'; Input = '#1B1512'
-        Control = '#312621'; ControlHover = '#3A2E28'; ControlPressed = '#2C221E'
-        Border = '#3F322B'; BorderStrong = '#544841'
-        Text = '#F2E9E4'; Muted = '#B39F94'; Faint = '#8A766C'; RowHover = '#2D231E'
-        SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
-        DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
-        WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
-    }
-    TerracottaLight = [ordered]@{
-        Bg = '#FAF5F2'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
-        Control = '#FFFFFF'; ControlHover = '#F6F0EC'; ControlPressed = '#F1E6E0'
-        Border = '#E9D9CF'; BorderStrong = '#CDBDB4'
-        Text = '#2D201A'; Muted = '#725F56'; Faint = '#9E8B82'; RowHover = '#FCF8F6'
-        SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
-        DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
-        WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
-    }
-    FramboiseDark = [ordered]@{
-        Bg = '#191115'; Chrome = '#20171C'; Surface = '#261C22'; Input = '#1B1318'
-        Control = '#31242B'; ControlHover = '#3B2B33'; ControlPressed = '#2C2026'
-        Border = '#402F38'; BorderStrong = '#55454E'
-        Text = '#F3E7ED'; Muted = '#B598A6'; Faint = '#8B707D'; RowHover = '#2D2127'
-        SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
-        DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
-        WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
-    }
-    FramboiseLight = [ordered]@{
-        Bg = '#FAF4F7'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
-        Control = '#FFFFFF'; ControlHover = '#F7EEF2'; ControlPressed = '#F2E4EA'
-        Border = '#EBD5DF'; BorderStrong = '#CEB9C3'
-        Text = '#2D1B24'; Muted = '#745C68'; Faint = '#A08A95'; RowHover = '#FCF7F9'
+        Bg = '#F3F7F3'; Chrome = '#E6F0E7'; Surface = '#FFFFFF'; Input = '#FFFFFF'
+        Control = '#FFFFFF'; ControlHover = '#ECF2EE'; ControlPressed = '#E0EAE3'
+        Border = '#CFDFD4'; BorderStrong = '#B3C3B8'
+        Text = '#15251A'; Muted = '#516A59'; Faint = '#7F9185'; RowHover = '#F7F9F7'
         SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
         DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
     }
     SableDark = [ordered]@{
-        Bg = '#191612'; Chrome = '#201C17'; Surface = '#25211B'; Input = '#1B1814'
-        Control = '#2F2A22'; ControlHover = '#373128'; ControlPressed = '#2A261E'
-        Border = '#3C352B'; BorderStrong = '#514A40'
-        Text = '#EFE8DC'; Muted = '#ADA190'; Faint = '#847969'; RowHover = '#2B261F'
+        Bg = '#161410'; Chrome = '#1D1A16'; Surface = '#24211B'; Input = '#1A1713'
+        Control = '#2E2A23'; ControlHover = '#36322A'; ControlPressed = '#29261F'
+        Border = '#3B362E'; BorderStrong = '#504C44'
+        Text = '#EEECE8'; Muted = '#A9A59B'; Faint = '#817D75'; RowHover = '#2A2620'
         SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
         DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
         WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
     }
     SableLight = [ordered]@{
-        Bg = '#F7F3EC'; Chrome = '#FFFDF9'; Surface = '#FFFDF9'; Input = '#FFFDF9'
-        Control = '#FFFDF9'; ControlHover = '#F3EEE5'; ControlPressed = '#ECE5D9'
-        Border = '#E2D8C8'; BorderStrong = '#C6BDAE'
-        Text = '#2A231A'; Muted = '#6C6051'; Faint = '#998D7D'; RowHover = '#F9F6F0'
+        Bg = '#F6F1E6'; Chrome = '#EFE7D6'; Surface = '#FEFCF7'; Input = '#FEFCF7'
+        Control = '#FEFCF7'; ControlHover = '#F4EEE1'; ControlPressed = '#EEE5D4'
+        Border = '#E5D9C1'; BorderStrong = '#C9BDA5'
+        Text = '#2B1F04'; Muted = '#6E5C37'; Faint = '#94876C'; RowHover = '#F8F4EB'
+        SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
+        DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
+        WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
+    }
+    TerracottaDark = [ordered]@{
+        Bg = '#181311'; Chrome = '#1F1916'; Surface = '#261F1C'; Input = '#1C1614'
+        Control = '#312925'; ControlHover = '#3A302C'; ControlPressed = '#2C2420'
+        Border = '#3F3430'; BorderStrong = '#544A46'
+        Text = '#F0EBE9'; Muted = '#AA9E98'; Faint = '#827873'; RowHover = '#2D2521'
+        SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
+        DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
+        WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
+    }
+    TerracottaLight = [ordered]@{
+        Bg = '#F9F4F1'; Chrome = '#F6E9E3'; Surface = '#FFFFFF'; Input = '#FFFFFF'
+        Control = '#FFFFFF'; ControlHover = '#F6EFEB'; ControlPressed = '#F1E4DF'
+        Border = '#E9D6CE'; BorderStrong = '#CDBAB2'
+        Text = '#2D1C14'; Muted = '#775C4F'; Faint = '#9A877E'; RowHover = '#FBF7F5'
+        SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
+        DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
+        WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
+    }
+    FramboiseDark = [ordered]@{
+        Bg = '#1A1115'; Chrome = '#22171C'; Surface = '#2A1D23'; Input = '#1E1419'
+        Control = '#35262D'; ControlHover = '#3E2C35'; ControlPressed = '#302228'
+        Border = '#433039'; BorderStrong = '#58464F'
+        Text = '#F2E9ED'; Muted = '#B099A3'; Faint = '#88747D'; RowHover = '#312229'
+        SuccessBg = '#17301F'; SuccessText = '#7ED9A8'; SuccessBorder = '#25543A'
+        DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
+        WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
+    }
+    FramboiseLight = [ordered]@{
+        Bg = '#F9F3F6'; Chrome = '#F6E7ED'; Surface = '#FFFFFF'; Input = '#FFFFFF'
+        Control = '#FFFFFF'; ControlHover = '#F6EEF1'; ControlPressed = '#F0E4E9'
+        Border = '#E8D5DD'; BorderStrong = '#CCB9C1'
+        Text = '#2C1B23'; Muted = '#715562'; Faint = '#96838C'; RowHover = '#FBF7F9'
         SuccessBg = '#E2F4EA'; SuccessText = '#1F6E43'; SuccessBorder = '#B8E0C9'
         DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
@@ -205,17 +242,19 @@ $script:Tints = [ordered]@{ Neutre = 0; 'Teinté' = 1; Intense = 1.8 }
 
 # The presets, in the order shown. Accents: one per variant, each 3:1 or more against its background and 4.5:1 or more
 # with the text on it (white, or dark on the lighter dark-theme accents). Accent, the light one, is the color a copy of
-# the preset starts from in the editor.
+# the preset starts from in the editor. Selections: the selected row, by mode, where the accent mixed in would be dull.
 $script:Presets = [ordered]@{
     Repere     = @{ Name = 'Repère'; Accent = '#6A48F2'; Tint = 'Teinté'; Accents = @{ Light = '#6A48F2'; Dark = '#7553FF' }; Palettes = @{ Light = 'RepereLight'; Dark = 'RepereDark' } }
-    Graphite   = @{ Name = 'Graphite'; Accent = '#454E61'; Tint = 'Neutre'; Accents = @{ Light = '#454E61'; Dark = '#A9B4C8' }; Palettes = @{ Light = 'GraphiteLight'; Dark = 'GraphiteDark' } }
-    Marine     = @{ Name = (Tr 'Marine'); Accent = '#1F5CCC'; Tint = 'Intense'; Accents = @{ Light = '#1F5CCC'; Dark = '#5E8EF2' }; Palettes = @{ Light = 'MarineLight'; Dark = 'MarineDark' } }
-    Lagon      = @{ Name = (Tr 'Lagon'); Accent = '#0B7A68'; Tint = 'Teinté'; Accents = @{ Light = '#0B7A68'; Dark = '#3DC4A9' }; Palettes = @{ Light = 'LagonLight'; Dark = 'LagonDark' } }
-    Mousse     = @{ Name = (Tr 'Mousse'); Accent = '#3D6A28'; Tint = 'Teinté'; Accents = @{ Light = '#3D6A28'; Dark = '#92C46E' }; Palettes = @{ Light = 'MousseLight'; Dark = 'MousseDark' } }
-    Terracotta = @{ Name = 'Terracotta'; Accent = '#B4441C'; Tint = 'Teinté'; Accents = @{ Light = '#B4441C'; Dark = '#F28C5E' }; Palettes = @{ Light = 'TerracottaLight'; Dark = 'TerracottaDark' } }
-    Framboise  = @{ Name = (Tr 'Framboise'); Accent = '#B01F5C'; Tint = 'Teinté'; Accents = @{ Light = '#B01F5C'; Dark = '#F26DA0' }; Palettes = @{ Light = 'FramboiseLight'; Dark = 'FramboiseDark' } }
-    Sable      = @{ Name = (Tr 'Sable'); Accent = '#87561A'; Tint = 'Teinté'; Accents = @{ Light = '#87561A'; Dark = '#DDA65E' }; Palettes = @{ Light = 'SableLight'; Dark = 'SableDark' } }
-    Contraste  = @{ Name = (Tr 'Contraste élevé'); Accent = '#0037A8'; Tint = 'Neutre'; Accents = @{ Light = '#0037A8'; Dark = '#FFD400' }; Palettes = @{ Light = 'ContrasteLight'; Dark = 'ContrasteDark' } }
+    Graphite   = @{ Name = 'Graphite'; Accent = '#2C2E33'; Tint = 'Neutre'; Accents = @{ Light = '#2C2E33'; Dark = '#E4E5E9' }; Palettes = @{ Light = 'GraphiteLight'; Dark = 'GraphiteDark' }; Selections = @{ Light = '#DADBDD'; Dark = '#38393C' } }
+    Minuit     = @{ Name = (Tr 'Minuit'); Accent = '#0A6A96'; Tint = 'Neutre'; Accents = @{ Light = '#0A6A96'; Dark = '#0E78A8' }; Palettes = @{ Light = 'MinuitLight'; Dark = 'MinuitDark' }; Selections = @{ Light = '#CBE8F5' } }
+    Marine     = @{ Name = (Tr 'Marine'); Accent = '#1F5CCC'; Tint = 'Intense'; Accents = @{ Light = '#1F5CCC'; Dark = '#2F6BE8' }; Palettes = @{ Light = 'MarineLight'; Dark = 'MarineDark' }; Selections = @{ Light = '#CFDFFB' } }
+    Fjord      = @{ Name = 'Fjord'; Accent = '#3F6592'; Tint = 'Teinté'; Accents = @{ Light = '#3F6592'; Dark = '#4E79AD' }; Palettes = @{ Light = 'FjordLight'; Dark = 'FjordDark' }; Selections = @{ Light = '#C4D6EB' } }
+    Lagon      = @{ Name = (Tr 'Lagon'); Accent = '#0B7A68'; Tint = 'Teinté'; Accents = @{ Light = '#0B7A68'; Dark = '#0C8272' }; Palettes = @{ Light = 'LagonLight'; Dark = 'LagonDark' }; Selections = @{ Light = '#C8E8E0' } }
+    Mousse     = @{ Name = (Tr 'Mousse'); Accent = '#2F7A3E'; Tint = 'Teinté'; Accents = @{ Light = '#2F7A3E'; Dark = '#34834A' }; Palettes = @{ Light = 'MousseLight'; Dark = 'MousseDark' }; Selections = @{ Light = '#D1E8D5' } }
+    Sable      = @{ Name = (Tr 'Sable'); Accent = '#8F5E0B'; Tint = 'Teinté'; Accents = @{ Light = '#8F5E0B'; Dark = '#E2A93F' }; Palettes = @{ Light = 'SableLight'; Dark = 'SableDark' }; Selections = @{ Light = '#EADDC1'; Dark = '#463819' } }
+    Terracotta = @{ Name = 'Terracotta'; Accent = '#BC4718'; Tint = 'Teinté'; Accents = @{ Light = '#BC4718'; Dark = '#C54A1A' }; Palettes = @{ Light = 'TerracottaLight'; Dark = 'TerracottaDark' }; Selections = @{ Light = '#F3DACE' } }
+    Framboise  = @{ Name = (Tr 'Framboise'); Accent = '#BE1F63'; Tint = 'Teinté'; Accents = @{ Light = '#BE1F63'; Dark = '#D4316F' }; Palettes = @{ Light = 'FramboiseLight'; Dark = 'FramboiseDark' }; Selections = @{ Light = '#F2D5DF' } }
+    Contraste  = @{ Name = (Tr 'Contraste élevé'); Accent = '#0037A8'; Tint = 'Neutre'; Accents = @{ Light = '#0037A8'; Dark = '#5CC8FF' }; Palettes = @{ Light = 'ContrasteLight'; Dark = 'ContrasteDark' } }
 }
 # Presets that were renamed or removed, and the one a saved choice of them now opens on.
 $script:RenamedPresets = @{ Ocean = 'Marine'; Foret = 'Mousse'; Braise = 'Terracotta'; Rose = 'Framboise'; Iris = 'Repere' }
@@ -229,6 +268,8 @@ $script:ThemeColorGroups = [ordered]@{
     'Accent'                           = 'Accent', 'AccentHover', 'AccentPressed', 'AccentText', 'OnAccent'
     (Tr 'États')                       = 'SuccessBg', 'SuccessText', 'SuccessBorder', 'WarnBg', 'WarnText', 'WarnBorder', 'DangerBg', 'DangerText', 'DangerBorder'
 }
+# The groups' names in the Couleurs window, in the same order: short, for the five to fit on one line.
+$script:ThemeColorTabs = (Tr 'Fenêtre'), (Tr 'Texte'), (Tr 'Boutons'), 'Accent', (Tr 'États')
 $script:ThemeColors = [ordered]@{
     Bg = (Tr 'Fond de la fenêtre'); Chrome = (Tr 'Barre de titre'); Surface = (Tr 'Listes et cartes'); RowHover = (Tr 'Ligne survolée')
     Selection = (Tr 'Ligne sélectionnée'); SelectionHover = (Tr 'Ligne sélectionnée survolée')
@@ -265,6 +306,7 @@ $script:Icons = @{
     folder = 'M3,7 A2,2 0 0 1 5,5 H9 L11,7 H19 A2,2 0 0 1 21,9 V17 A2,2 0 0 1 19,19 H5 A2,2 0 0 1 3,17 Z'
     sliders = 'M4,6 H13 M17,6 H20 M15,4 V8 M4,12 H7 M11,12 H20 M9,10 V14 M4,18 H11 M15,18 H20 M13,16 V20'
     sun = 'M8,12 A4,4 0 1 1 16,12 A4,4 0 1 1 8,12 Z M12,2.5 V4.5 M12,19.5 V21.5 M2.5,12 H4.5 M19.5,12 H21.5 M5.3,5.3 L6.7,6.7 M17.3,17.3 L18.7,18.7 M5.3,18.7 L6.7,17.3 M17.3,6.7 L18.7,5.3'
+    contrast = 'M3,12 A9,9 0 1 1 21,12 A9,9 0 1 1 3,12 Z M12,3 V21 M12,7.5 H19.5 M12,12 H21 M12,16.5 H19.5'
     moon = 'M20,14.5 A8.5,8.5 0 1 1 9.5,4 A6.5,6.5 0 0 0 20,14.5 Z'
     plus = 'M12,5 V19 M5,12 H19'
     plusminus = 'M12,3 V13 M7,8 H17 M7,19 H17'
@@ -281,6 +323,7 @@ $script:Icons = @{
     columns ='M5,4 H19 A1,1 0 0 1 20,5 V19 A1,1 0 0 1 19,20 H5 A1,1 0 0 1 4,19 V5 A1,1 0 0 1 5,4 Z M9.5,4 V20 M14.5,4 V20'
     move = 'M3,7 A2,2 0 0 1 5,5 H9 L11,7 H19 A2,2 0 0 1 21,9 V17 A2,2 0 0 1 19,19 H5 A2,2 0 0 1 3,17 Z M8.5,13 H15.5 M13,10.5 L15.5,13 L13,15.5'
     cpu = 'M7,5 H17 A2,2 0 0 1 19,7 V17 A2,2 0 0 1 17,19 H7 A2,2 0 0 1 5,17 V7 A2,2 0 0 1 7,5 Z M9,9 H15 V15 H9 Z M9,2 V5 M15,2 V5 M9,19 V22 M15,19 V22 M2,9 H5 M2,15 H5 M19,9 H22 M19,15 H22'
+    undo = 'M9,14 L5,10 L9,6 M5,10 H16 A4,4 0 1 1 16,18 H15'
     refresh = 'M21,12 A9,9 0 1 1 18.36,5.64 L21,8 M21,3 V8 H16'
     download = 'M21,15 V19 A2,2 0 0 1 19,21 H5 A2,2 0 0 1 3,19 V15 M7,10 L12,15 L17,10 M12,15 V3'
     settings = 'M10.325,4.317 c.426,-1.756 2.924,-1.756 3.35,0 a1.724,1.724 0 0 0 2.573,1.066 c1.543,-.94 3.31,.826 2.37,2.37 a1.724,1.724 0 0 0 1.065,2.572 c1.756,.426 1.756,2.924 0,3.35 a1.724,1.724 0 0 0 -1.066,2.573 c.94,1.543 -.826,3.31 -2.37,2.37 a1.724,1.724 0 0 0 -2.572,1.065 c-.426,1.756 -2.924,1.756 -3.35,0 a1.724,1.724 0 0 0 -2.573,-1.066 c-1.543,.94 -3.31,-.826 -2.37,-2.37 a1.724,1.724 0 0 0 -1.065,-2.572 c-1.756,-.426 -1.756,-2.924 0,-3.35 a1.724,1.724 0 0 0 1.066,-2.573 c-.94,-1.543 .826,-3.31 2.37,-2.37 c1,.608 2.296,.07 2.572,-1.065 Z M9,12 A3,3 0 1 0 15,12 A3,3 0 1 0 9,12 Z'
@@ -374,42 +417,14 @@ function Get-Contrast([string]$A, [string]$B) {
     ([Math]::Max($luminance[0], $luminance[1]) + 0.05) / ([Math]::Min($luminance[0], $luminance[1]) + 0.05)
 }
 
-function Get-ThemeAccent([string]$Accent, $Palette, [bool]$IsDark) {
+function Get-ThemeAccent([string]$Accent, $Palette, [bool]$IsDark, [double]$Minimum = 3) {
     # Darkened on the light background, lightened on a dark one, just enough to stand out at 3:1, so selected rows and
-    # focus borders don't vanish.
+    # focus borders don't vanish (7:1 in Contraste élevé).
     $against = if ($IsDark) { $Palette.Bg } else { $Palette.Surface }
     $toward = if ($IsDark) { '#FFFFFF' } else { '#000000' }
     $adjusted = $Accent
-    for ($i = 1; $i -le 20 -and (Get-Contrast $adjusted $against) -lt 3; $i++) { $adjusted = Merge-Color $Accent $toward ($i / 20) }
+    for ($i = 1; $i -le 20 -and (Get-Contrast $adjusted $against) -lt $Minimum; $i++) { $adjusted = Merge-Color $Accent $toward ($i / 20) }
     $adjusted
-}
-
-function ConvertTo-Hsl([string]$Hex) {
-    # Hue (0-360), saturation and lightness (0-100).
-    $r, $g, $b = ConvertFrom-HexColor $Hex | ForEach-Object { $_ / 255 }
-    $max = [Math]::Max($r, [Math]::Max($g, $b))
-    $min = [Math]::Min($r, [Math]::Min($g, $b))
-    $l = ($max + $min) / 2
-    $h = $s = 0
-    $d = $max - $min
-    if ($d -gt 0) {
-        $s = if ($l -gt 0.5) { $d / (2 - $max - $min) } else { $d / ($max + $min) }
-        $h = if ($max -eq $r) { (($g - $b) / $d) % 6 } elseif ($max -eq $g) { ($b - $r) / $d + 2 } else { ($r - $g) / $d + 4 }
-        $h = ($h * 60 + 360) % 360
-    }
-    @{ H = [Math]::Round($h); S = [Math]::Round($s * 100); L = [Math]::Round($l * 100) }
-}
-
-function ConvertFrom-Hsl([double]$H, [double]$S, [double]$L) {
-    $S = $S / 100
-    $L = $L / 100
-    $c = (1 - [Math]::Abs(2 * $L - 1)) * $S
-    $x = $c * (1 - [Math]::Abs((($H / 60) % 2) - 1))
-    $m = $L - $c / 2
-    $r, $g, $b = switch ([int][Math]::Floor(($H % 360) / 60)) {
-        0 { $c, $x, 0 } 1 { $x, $c, 0 } 2 { 0, $c, $x } 3 { 0, $x, $c } 4 { $x, 0, $c } default { $c, 0, $x }
-    }
-    '#' + ((($r, $g, $b) | ForEach-Object { '{0:X2}' -f [int][Math]::Round(($_ + $m) * 255) }) -join '')
 }
 
 function Get-ThemeColor($Spec, [string]$Variant) {
@@ -441,8 +456,9 @@ function Get-SchemePalette($Spec, [string]$Variant) {
     $colors = Get-ThemeColor $Spec $Variant
     # By key: a theme of one's own has no Palettes, nor Accents (Get-ThemeBrush).
     if ($Spec['Palettes']) { return $script:Palettes[$Spec['Palettes'][$Variant]] }
-    $base = if ($Variant -eq 'Dark') { $script:Palettes.DarkGrey } else { $script:Palettes.LightGrey }
-    $strength = $script:Tints[[string]$Spec.Tint]
+    # Contraste élevé: the preset's palette of that name, untinted, whatever the Fond.
+    $base = if ($Spec['HighContrast']) { $script:Palettes["Contraste$Variant"] } elseif ($Variant -eq 'Dark') { $script:Palettes.DarkGrey } else { $script:Palettes.LightGrey }
+    $strength = if ($Spec['HighContrast']) { 0 } else { $script:Tints[[string]$Spec.Tint] }
     $amounts = $script:TintAmounts[$Variant]
     $p = [ordered]@{}
     foreach ($key in $base.Keys) {
@@ -467,7 +483,7 @@ function Get-ThemeBrush([string]$Variant, $Spec) {
     $source = if ($own.Contains('Accent')) { $own.Accent } elseif ($Spec['Accents']) { $Spec['Accents'][$Variant] } else { $Spec.Accent }
     # A mode's own accent, set in the editor's Couleurs, is used as typed by a theme saved since 0.13 (Exact), which
     # warns instead when it's hard to see. Any other is made visible in each mode.
-    $Accent = if ($own.Contains('Accent') -and $Spec['Exact']) { $own.Accent } else { Get-ThemeAccent $source $p $isDark }
+    $Accent = if ($own.Contains('Accent') -and $Spec['Exact']) { $own.Accent } else { Get-ThemeAccent $source $p $isDark $(if ($Spec['HighContrast']) { 7 } else { 3 }) }
     $c = [ordered]@{}
     foreach ($key in $p.Keys) { $c[$key] = $p[$key] }
     $c.Accent = $Accent
@@ -498,9 +514,11 @@ function Get-ThemeBrush([string]$Variant, $Spec) {
         $steps = [Math]::Floor(($start - 0.06) / 0.04 + 1e-9)
         for ($step = 1; $step -le $steps -and (Get-Contrast $p.Text (Merge-Color $p.Surface $Accent $amount)) -lt 4.5; $step++) { $amount = $start - 0.04 * $step }
     }
-    $c.Selection = if ($own.Contains('Selection')) { $own.Selection } else { Merge-Color $p.Surface $Accent $amount }
+    # A preset may set its own (Selections), where the mix would be dull.
+    $set = if ($own.Contains('Selection')) { $own.Selection } elseif ($Spec['Selections']) { $Spec['Selections'][$Variant] }
+    $c.Selection = if ($set) { $set } else { Merge-Color $p.Surface $Accent $amount }
     $c.SelectionHover = if ($own.Contains('SelectionHover')) { $own.SelectionHover }
-                        elseif ($own.Contains('Selection')) { Merge-Color $own.Selection $Accent 0.12 }
+                        elseif ($set) { Merge-Color $set $Accent 0.12 }
                         else { Merge-Color $p.Surface $Accent ($amount + $(if ($isDark) { 0.08 } else { 0.06 })) }
 
     $brushes = [ordered]@{}
@@ -534,18 +552,33 @@ function Get-HighContrastBrush($Brushes, [hashtable]$System) {
     $result
 }
 
-function Update-ThemeResource([string]$Scheme = $script:Appearance.Scheme) {
-    # -Scheme: a theme to show rather than the one chosen (Show-ThemePreview). In Windows' high contrast, the colors are
-    # Windows', whatever the theme.
-    $variant = Get-ThemeVariant
-    $brushes = Get-ThemeBrush $variant (Get-SchemeSpec $Scheme)
+# The theme being edited, which every window shows until the editor closes (Update-ThemeTrial). Spec: $null when none is.
+# Variant: the mode it's edited in. Timer: keeps a slider's run from recoloring the windows at each step.
+$script:ThemeTrial = @{ Spec = $null; Variant = $null; Timer = $null }
+
+function Get-ShownBrush([string]$Variant, $Spec) {
+    # In Windows' high contrast, the colors are Windows', whatever the theme.
+    $brushes = Get-ThemeBrush $Variant $Spec
     if ([System.Windows.SystemParameters]::HighContrast) { $brushes = Get-HighContrastBrush $brushes (Get-SystemColorHex) }
-    $app = [System.Windows.Application]::Current
-    foreach ($key in $brushes.Keys) {
-        $brush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString($brushes[$key]))
+    $brushes
+}
+
+function Set-BrushResource($Resources, $Brushes) {
+    foreach ($key in $Brushes.Keys) {
+        $brush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString($Brushes[$key]))
         $brush.Freeze()
-        $app.Resources[$key] = $brush
+        $Resources[$key] = $brush
     }
+}
+
+function Update-ThemeResource([string]$Scheme) {
+    # -Scheme: a theme to show rather than the one chosen (Show-ThemePreview). Without it, the theme being edited goes
+    # first.
+    $variant = Get-ThemeVariant
+    $spec = if ($Scheme) { Get-SchemeSpec $Scheme } elseif ($script:ThemeTrial.Spec) { $script:ThemeTrial.Spec } else { Get-SchemeSpec $script:Appearance.Scheme }
+    $brushes = Get-ShownBrush $variant $spec
+    $app = [System.Windows.Application]::Current
+    Set-BrushResource $app.Resources $brushes
     $mode = if ($variant -eq 'Dark') { [System.Windows.ThemeMode]::Dark } else { [System.Windows.ThemeMode]::Light }
     if ($app.ThemeMode -ne $mode) { $app.ThemeMode = $mode }
     Set-FluentAccent $brushes $variant
@@ -618,7 +651,7 @@ function Read-Appearance {
         $saved = Read-JsonSetting $script:AppearancePath $script:AppearanceSettings
         if (-not $saved) { return }
         if ($saved.Theme -in 'Système', 'Clair', 'Sombre') { $script:Appearance.Theme = $saved.Theme }
-        foreach ($theme in @($saved.CustomThemes | Where-Object { $_ } | Select-Object Id, Name, Accent, Tint, Colors, Exact)) {
+        foreach ($theme in @($saved.CustomThemes | Where-Object { $_ } | Select-Object Id, Name, Accent, Tint, Colors, Exact, HighContrast, Base)) {
             if ("$($theme.Id)" -notmatch '^c\d+$' -or -not (Test-AccentColor $theme.Accent)) { continue }
             $entry = @{
                 Id     = [string]$theme.Id
@@ -630,6 +663,9 @@ function Read-Appearance {
             if ($colors) { $entry.Colors = $colors }
             # Saved by the editor since 0.13: a mode's own accent is used as typed (Get-ThemeBrush).
             if ($theme.Exact -eq $true) { $entry.Exact = $true }
+            if ($theme.HighContrast -eq $true) { $entry.HighContrast = $true }
+            # The preset it was made from (Set-EditorBase).
+            if ($script:Presets.Contains("$($theme.Base)")) { $entry.Base = "$($theme.Base)" }
             $script:Appearance.CustomThemes.Add($entry)
         }
         if ($saved.Columns) { $script:Appearance.Columns = @($saved.Columns) }
@@ -731,12 +767,14 @@ function Save-Appearance {
     Save-JsonSetting $script:AppearancePath $settings -Depth 6 -Merge -Known $script:AppearanceSettings
 }
 
-function Get-ThemeVariant {
+function Get-ThemeVariant([switch]$Chosen) {
     # 'Light' or 'Dark'. Système reads Windows' setting for apps. In high contrast, the variant of Windows' window color.
+    # While a theme is edited, the mode it's edited in, unless -Chosen.
     if ([System.Windows.SystemParameters]::HighContrast) {
         $window = Get-SystemColorHex
         return $(if ((Get-Contrast $window.Window '#FFFFFF') -gt (Get-Contrast $window.Window '#000000')) { 'Dark' } else { 'Light' })
     }
+    if ($script:ThemeTrial.Spec -and -not $Chosen) { return $script:ThemeTrial.Variant }
     switch ($script:Appearance.Theme) {
         'Clair' { 'Light' }
         'Sombre' { 'Dark' }
@@ -1078,6 +1116,23 @@ $script:SharedResources = @'
       <Setter Property="Background" Value="{DynamicResource R.Control}"/><Setter Property="BorderBrush" Value="{DynamicResource R.Accent}"/>
       <Setter Property="FontWeight" Value="{DynamicResource R.FontWeightStrong}"/>
     </Trigger>
+  </Style.Triggers>
+</Style>
+
+<!-- Clair and Sombre in the theme editor: its content brings its own colors, the outline says which is shown. -->
+<Style x:Key="Toggle.Mode" TargetType="ToggleButton">
+  <Setter Property="BorderBrush" Value="{DynamicResource R.Border}"/><Setter Property="Margin" Value="4,0"/><Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+  <Setter Property="Template">
+    <Setter.Value>
+      <ControlTemplate TargetType="ToggleButton">
+        <Border Background="Transparent" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="2" CornerRadius="8"><ContentPresenter/></Border>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+  <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource R.BorderStrong}"/></Trigger>
+    <Trigger Property="IsChecked" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource R.Accent}"/></Trigger>
   </Style.Triggers>
 </Style>
 
@@ -1930,9 +1985,32 @@ function Initialize-Theme {
 
 #region Apparence menu
 
-# Id: the theme being edited, $null for a new one. Updating: the color controls are being set from code, so that their
-# change events don't loop.
-$script:Editor = @{ Id = $null; Tint = 'Teinté'; PreviewVariant = 'Light'; Updating = $false; Colors = @{ Light = @{}; Dark = @{} } }
+# Id: the theme being edited, $null for a new one. PreviewVariant: the mode the windows show it in. Updating: the color
+# controls are being set from code, so that their change events don't loop. Base: the preset the theme
+# was made from, $null for none. Copied: the colors that came from it, by mode, and what makes them give way
+# (Set-EditorBase, Update-CopiedColor). HighContrast: Contraste élevé.
+$script:Editor = @{ Id = $null; Accent = '#6A48F2'; Tint = 'Teinté'; PreviewVariant = 'Light'; Updating = $false; Colors = @{ Light = @{}; Dark = @{} }; Copied = $null; HighContrast = $false; Base = $null }
+# Personnaliser les couleurs: a small window over the main one, so that Repère itself shows the colors. Root: its
+# content, made with Paramètres'. Window: made the first time it opens, then hidden rather than closed. Group: the index
+# of the group of colors shown. Part: the keys of those of the part of Repère clicked, shown instead ($null for none).
+# Start: the theme's own colors by mode, as they were when the window opened, for Annuler. Direct: it was opened from the
+# list of themes, where Annuler goes back.
+$script:ColorPanel = @{ Root = $null; Window = $null; Group = 0; Part = $null; Direct = $false; Start = @{ Light = @{}; Dark = @{} } }
+# Clicking a part of the main window to bring its colors up. Layer: over the main window's page, it takes the clicks.
+# Content: that page. Outline: around Element, the part under the pointer.
+# Marks: around every place that uses the color pointed at in the Couleurs window, over the whole window.
+$script:ColorPick = @{ Layer = $null; Content = $null; Outline = $null; Element = $null; Marks = $null }
+# The colors that go together: with one of them in the part clicked, the others are offered too, for they only show under
+# the pointer, or once pressed.
+$script:ColorFamilies = @(
+    ,@('Control', 'ControlHover', 'ControlPressed')
+    ,@('Accent', 'AccentHover', 'AccentPressed', 'OnAccent')
+    ,@('Surface', 'RowHover')
+    ,@('Selection', 'SelectionHover')
+    ,@('SuccessBg', 'SuccessText', 'SuccessBorder')
+    ,@('WarnBg', 'WarnText', 'WarnBorder')
+    ,@('DangerBg', 'DangerText', 'DangerBorder')
+)
 $script:ThemeModes = [ordered]@{ theme_system = 'Système'; theme_light = 'Clair'; theme_dark = 'Sombre' }
 # Variant: the one the list's colors were drawn for. Updating: it's being filled from code, so its selection picks
 # nothing.
@@ -1951,6 +2029,19 @@ function New-ThemeListItem([string]$Key, $Spec, [string]$Variant) {
     [pscustomobject]@{ Key = $Key; Name = $Spec.Name; Border = $c['R.BorderStrong']; Bg = $c['R.Bg']; Accent = $c['R.Accent'] }
 }
 
+function Add-ThemeListItem($List, [string]$Variant) {
+    # The presets, then the user's themes under their heading.
+    foreach ($key in $script:Presets.Keys) { $List.Items.Add((New-ThemeListItem $key $script:Presets[$key] $Variant)) | Out-Null }
+    if ($script:Appearance.CustomThemes.Count) {
+        $heading = [System.Windows.Controls.ComboBoxItem]::new()
+        $heading.Content = [System.Windows.Markup.XamlReader]::Parse("<StackPanel xmlns=`"http://schemas.microsoft.com/winfx/2006/xaml/presentation`"><Border Height=`"1`" Margin=`"-8,0,-8,6`" Background=`"{DynamicResource R.Border}`"/><TextBlock Text=`"$(ConvertTo-XamlValue (Tr 'Mes thèmes'))`" FontSize=`"12`" Foreground=`"{DynamicResource R.Muted}`"/></StackPanel>")
+        $heading.IsEnabled = $false
+        [System.Windows.Automation.AutomationProperties]::SetName($heading, (Tr 'Mes thèmes'))
+        $List.Items.Add($heading) | Out-Null
+    }
+    foreach ($theme in $script:Appearance.CustomThemes) { $List.Items.Add((New-ThemeListItem $theme.Id $theme $Variant)) | Out-Null }
+}
+
 function Update-ThemeList {
     # The theme chosen is selected by Update-AppearancePanel.
     $list = $script:AppearanceRoot.FindName('theme_list')
@@ -1959,38 +2050,9 @@ function Update-ThemeList {
     $script:ThemeList.Updating = $true
     try {
         $list.Items.Clear()
-        foreach ($key in $script:Presets.Keys) { $list.Items.Add((New-ThemeListItem $key $script:Presets[$key] $variant)) | Out-Null }
-        if ($script:Appearance.CustomThemes.Count) {
-            $heading = [System.Windows.Controls.ComboBoxItem]::new()
-            $heading.Content = [System.Windows.Markup.XamlReader]::Parse("<StackPanel xmlns=`"http://schemas.microsoft.com/winfx/2006/xaml/presentation`"><Border Height=`"1`" Margin=`"-8,0,-8,6`" Background=`"{DynamicResource R.Border}`"/><TextBlock Text=`"$(ConvertTo-XamlValue (Tr 'Mes thèmes'))`" FontSize=`"12`" Foreground=`"{DynamicResource R.Muted}`"/></StackPanel>")
-            $heading.IsEnabled = $false
-            [System.Windows.Automation.AutomationProperties]::SetName($heading, (Tr 'Mes thèmes'))
-            $list.Items.Add($heading) | Out-Null
-        }
-        foreach ($theme in $script:Appearance.CustomThemes) { $list.Items.Add((New-ThemeListItem $theme.Id $theme $variant)) | Out-Null }
+        Add-ThemeListItem $list $variant
     }
     finally { $script:ThemeList.Updating = $false }
-}
-
-function Get-PreviewXaml {
-    # A small mock-up of the window, colored by Update-EditorPreview in the mode it shows.
-    @"
-<Border x:Name="pv_bg" CornerRadius="8" Padding="10" BorderThickness="1" Margin="0,0,0,10">
-  <StackPanel>
-    <Border x:Name="pv_surface" CornerRadius="6" Padding="8,6" BorderThickness="1">
-      <StackPanel>
-        <TextBlock x:Name="pv_text" Text="ORD-01   Bureau d'accueil" FontSize="11.5" FontWeight="{DynamicResource R.FontWeightStrong}"/>
-        <Border x:Name="pv_row" CornerRadius="3" Padding="4,2" Margin="-4,4,-4,0"><TextBlock x:Name="pv_rowtext" Text="ORD-02   Salle de réunion" FontSize="11.5"/></Border>
-        <TextBlock x:Name="pv_muted" Text="12 ordinateurs en 64 ms" FontSize="11" Margin="0,4,0,0"/>
-      </StackPanel>
-    </Border>
-    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-      <Border x:Name="pv_button" CornerRadius="5" Padding="10,4"><TextBlock x:Name="pv_buttontext" Text="Rechercher" FontSize="11.5" FontWeight="{DynamicResource R.FontWeightStrong}"/></Border>
-      <Border x:Name="pv_control" CornerRadius="5" Padding="10,4" Margin="6,0,0,0" BorderThickness="1"><TextBlock x:Name="pv_controltext" Text="Filtres" FontSize="11.5" FontWeight="{DynamicResource R.FontWeightStrong}"/></Border>
-    </StackPanel>
-  </StackPanel>
-</Border>
-"@
 }
 
 function Get-HexBoxXaml([string]$Name, [string]$ReadAs, [string]$ToolTip) {
@@ -2010,10 +2072,13 @@ function Get-PickXaml($Choices) {
     "<Border Style=`"{StaticResource Pick.Track}`"><UniformGrid Rows=`"1`">$($toggles -join '')</UniformGrid></Border>"
 }
 
-function Get-SettingRowXaml([string]$Title, [string]$Note, [string]$Control, [string]$NoteName, [switch]$First) {
-    # -NoteName: the note is set in code, and hides when it's ''. Rows after the first have a line above them.
+function Get-SettingRowXaml([string]$Title, [string]$Note, [string]$Control, [string]$NoteName, [switch]$First, [switch]$Tall) {
+    # -NoteName: the note is set in code, and hides when it's ''. Rows after the first have a line above them. -Tall: a
+    # control of several lines, whose title is level with the first.
     $line = if (-not $First) { '<Border Height="1" Background="{DynamicResource R.Border}"/>' }
     $name = if ($NoteName) { " x:Name=`"$NoteName`"" }
+    $place = if ($Tall) { 'VerticalAlignment="Top" Margin="0,14,0,8"' } else { 'VerticalAlignment="Center"' }
+    $inside = if ($Tall) { ' Margin="0,6"' }
     $text = if ($Note) { " Text=`"$Note`"" }
     $noteXaml = if ($Note -or $NoteName) {
         @"
@@ -2029,40 +2094,66 @@ function Get-SettingRowXaml([string]$Title, [string]$Note, [string]$Control, [st
     @"
 $line<Grid MinHeight="56" Margin="16,6">
   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="340"/></Grid.ColumnDefinitions>
-  <StackPanel VerticalAlignment="Center">
+  <StackPanel $place>
     <TextBlock Text="$Title" FontWeight="{DynamicResource R.FontWeightStrong}"/>
 $noteXaml
   </StackPanel>
-  <Border Grid.Column="2" VerticalAlignment="Center">$Control</Border>
+  <Border Grid.Column="2" VerticalAlignment="Center"$inside>$Control</Border>
 </Grid>
 "@
+}
+
+function Get-ColorEntryXaml([string]$Name, [string]$NoteName, [switch]$First) {
+    # The row that opens the Couleurs window, the same in the list of themes and in the editor.
+    $button = "<Button x:Name=`"$Name`" AutomationProperties.Name=`"$(Tr 'Personnaliser les couleurs')`" ToolTipService.ShowOnDisabled=`"True`"><StackPanel Orientation=`"Horizontal`">{{icon:palette:14}}<TextBlock Text=`"$(Tr 'Personnaliser les couleurs')`" Margin=`"6,0,0,0`"/></StackPanel></Button>"
+    Get-SettingRowXaml (Tr 'Couleurs du thème') (Tr 'Cliquez une partie de Repère pour changer ses couleurs') $button $NoteName -First:$First
 }
 
 function Get-AppearanceXaml {
     $picks = foreach ($key in $script:Presets.Keys) {
         $preset = $script:Presets[$key]
-        "<Button x:Name=`"editor_pick_$key`" Style=`"{StaticResource Btn.Swatch}`" ToolTip=`"$($preset.Name)`" AutomationProperties.Name=`"$($preset.Name)`"><Border Width=`"20`" Height=`"20`" CornerRadius=`"10`" Background=`"$($preset.Accent)`"/></Button>"
+        "<Button x:Name=`"editor_pick_$key`" Style=`"{StaticResource Btn.Swatch}`" Padding=`"1`" Margin=`"0`" ToolTip=`"$($preset.Name)`" AutomationProperties.Name=`"$($preset.Name)`"><Border x:Name=`"editor_ring_$key`" Width=`"26`" Height=`"26`" CornerRadius=`"13`" BorderThickness=`"2`" Padding=`"2`"><Border CornerRadius=`"9`" BorderBrush=`"{DynamicResource R.BorderStrong}`" BorderThickness=`"1`" Background=`"$($preset.Accent)`"/></Border></Button>"
     }
-    # Couleurs: an empty box shows, in grey, the color it gets from the accent and the Fond (Update-EditorColor).
-    $colorRows = foreach ($key in $script:ThemeColors.Keys) {
-        $group = @($script:ThemeColorGroups.Keys | Where-Object { $script:ThemeColorGroups[$_][0] -eq $key })
-        if ($group) { "<TextBlock Style=`"{StaticResource Txt.Faint}`" FontSize=`"12`" FontWeight=`"{DynamicResource R.FontWeightStrong}`" Text=`"$($group[0])`" Margin=`"0,10,0,0`"/>" }
-        $label = $script:ThemeColors[$key]
-        $cells = foreach ($variant in @(@('light', (Tr 'clair'), 1), @('dark', (Tr 'sombre'), 3))) {
-            "<Grid Grid.Column=`"$($variant[2])`"><Grid.ColumnDefinitions><ColumnDefinition Width=`"Auto`"/><ColumnDefinition Width=`"*`"/></Grid.ColumnDefinitions>" +
-            "<Button x:Name=`"pick_${key}_$($variant[0])`" Style=`"{StaticResource Btn.Swatch}`" Padding=`"0`" Margin=`"0`" VerticalAlignment=`"Center`" ToolTip=`"Choisir la couleur`" AutomationProperties.Name=`"Choisir la couleur`">" +
-            "<Border x:Name=`"editor_swatch_${key}_$($variant[0])`" Width=`"22`" Height=`"22`" CornerRadius=`"5`" BorderBrush=`"{DynamicResource R.BorderStrong}`" BorderThickness=`"1`"/></Button>" +
-            "<Border Grid.Column=`"1`" Style=`"{StaticResource Field}`" Margin=`"6,0,0,0`" Height=`"28`">$(Get-HexBoxXaml "editor_color_${key}_$($variant[0])" "$label, $($variant[1])" 'Vide : couleur automatique')</Border></Grid>"
-        }
-        "<Grid Margin=`"0,4,0,0`"><Grid.ColumnDefinitions><ColumnDefinition Width=`"*`"/><ColumnDefinition Width=`"118`"/><ColumnDefinition Width=`"8`"/><ColumnDefinition Width=`"118`"/></Grid.ColumnDefinitions>" +
-        "<TextBlock Text=`"$label`" VerticalAlignment=`"Center`" TextTrimming=`"CharacterEllipsis`" ToolTip=`"$label`"/>$($cells -join '')</Grid>"
+    # Each mode in the theme's colors there (Update-EditorColor), its state in words as well as by its outline.
+    $modes = foreach ($mode in @(@('light', (Tr 'Clair'), (Tr 'Voir le thème en mode clair'), 'sun'), @('dark', (Tr 'Sombre'), (Tr 'Voir le thème en mode sombre'), 'moon'))) {
+        $v = $mode[0]
+        @"
+<ToggleButton x:Name="editor_preview_$v" Style="{StaticResource Toggle.Mode}" ToolTip="$($mode[2])" AutomationProperties.Name="$($mode[1])">
+  <Border x:Name="editor_mode_$v" CornerRadius="6" Padding="14,10">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <ContentControl x:Name="editor_mode_icon_$v" Focusable="False" VerticalAlignment="Center">{{icon:$($mode[3]):20}}</ContentControl>
+      <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+        <TextBlock x:Name="editor_mode_name_$v" Text="$($mode[1])" FontSize="14" FontWeight="{DynamicResource R.FontWeightStrong}"/>
+        <TextBlock x:Name="editor_mode_state_$v" FontSize="12" TextWrapping="Wrap"/>
+      </StackPanel>
+      <Border x:Name="editor_mode_accent_$v" Grid.Column="2" CornerRadius="5" Padding="10,4" VerticalAlignment="Center"><TextBlock x:Name="editor_mode_on_$v" Text="$($script:ThemeColors.Accent)" FontSize="12" FontWeight="{DynamicResource R.FontWeightStrong}"/></Border>
+    </Grid>
+  </Border>
+</ToggleButton>
+"@
     }
-    $sliders = foreach ($slider in @(@('hue', (Tr 'Teinte'), 360), @('saturation', 'Saturation', 100), @('lightness', (Tr 'Luminosité'), 100))) {
-        "<Grid Margin=`"0,4,0,0`"><Grid.ColumnDefinitions><ColumnDefinition Width=`"80`"/><ColumnDefinition Width=`"*`"/></Grid.ColumnDefinitions><TextBlock Style=`"{StaticResource Txt.Label}`" Text=`"$($slider[1])`" VerticalAlignment=`"Center`"/><Slider x:Name=`"editor_$($slider[0])`" Grid.Column=`"1`" Style=`"{StaticResource Slider.Color}`" Minimum=`"0`" Maximum=`"$($slider[2])`" SmallChange=`"1`" LargeChange=`"10`" AutomationProperties.Name=`"$($slider[1])`"/></Grid>"
-    }
+    $nameBox = '<TextBox x:Name="editor_name" MaxLength="30" Tag="Mon thème" AutomationProperties.Name="Nom"/>'
+    $accentControl = @"
+<StackPanel>
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Button x:Name="pick_accent" Style="{StaticResource Btn.Swatch}" Padding="0" Margin="0" ToolTip="Choisir la couleur" AutomationProperties.Name="Choisir la couleur">
+      <Border x:Name="editor_swatch" Width="34" Height="34" CornerRadius="6" BorderBrush="{DynamicResource R.Border}" BorderThickness="1"/>
+    </Button>
+    <Border Grid.Column="1" Style="{StaticResource Field}" Margin="8,0,0,0" Height="34">$(Get-HexBoxXaml 'editor_accent' "Couleur d'accent")</Border>
+  </Grid>
+  <UniformGrid Rows="1" Margin="-2,8">$($picks -join '')</UniformGrid>
+  <ToggleButton x:Name="editor_high_contrast" ToolTip="Du noir, du blanc et des bordures marquées, avec votre accent, dans les deux modes" AutomationProperties.Name="Contraste élevé">
+    <StackPanel Orientation="Horizontal">{{icon:contrast:14}}<TextBlock Text="Contraste élevé" Margin="6,0,0,0"/></StackPanel>
+  </ToggleButton>
+</StackPanel>
+"@
     # Going through the open list tries each theme (Show-ThemePreview); only picking one keeps it.
-    $themeList = @"
-<ComboBox x:Name="theme_list" Height="{DynamicResource R.ControlHeight}" FontFamily="Segoe UI" AutomationProperties.Name="Thème"
+    # The editor's Partir de lists the same themes.
+    $themeList, $baseList = foreach ($list in @(@('theme_list', (Tr 'Thème')), @('editor_base', (Tr 'Partir de')))) {
+        @"
+<ComboBox x:Name="$($list[0])" Height="{DynamicResource R.ControlHeight}" FontFamily="Segoe UI" AutomationProperties.Name="$($list[1])"
           IsTextSearchEnabled="True" TextSearch.TextPath="Name" MaxDropDownHeight="420">
   <ComboBox.ItemContainerStyle>
     <Style TargetType="ComboBoxItem" BasedOn="{StaticResource Combo.Item}">
@@ -2082,6 +2173,7 @@ function Get-AppearanceXaml {
   </ComboBox.ItemTemplate>
 </ComboBox>
 "@
+    }
     # For a preset, Créer and Copier take half the row each. For one of the user's, Créer takes its text's width and
     # Modifier and Supprimer share the rest (Update-AppearancePanel sets the columns).
     $themeActions = @"
@@ -2120,6 +2212,7 @@ function Get-AppearanceXaml {
       <StackPanel>
         $(Get-SettingRowXaml (Tr 'Mode') '' (Get-PickXaml @(@('theme_system', (Tr 'Selon le système')), @('theme_light', (Tr 'Clair')), @('theme_dark', (Tr 'Sombre')))) -First)
         $(Get-SettingRowXaml (Tr 'Thème') '' $themeList)
+        $(Get-ColorEntryXaml 'customize_colors')
         $(Get-SettingRowXaml (Tr 'Mes thèmes') '' $themeActions 'theme_own_note')
       </StackPanel>
     </Border>
@@ -2148,66 +2241,34 @@ function Get-AppearanceXaml {
     </Border>
   </StackPanel>
 
-  <Grid x:Name="editor_page" Visibility="Collapsed">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="20"/><ColumnDefinition Width="230"/></Grid.ColumnDefinitions>
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <StackPanel Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,0,0,14">
-      <Button x:Name="editor_back" Style="{StaticResource Btn.Mini}" Width="30" Height="30" ToolTip="Retour aux thèmes" AutomationProperties.Name="Retour aux thèmes">{{icon:back:16}}</Button>
-      <TextBlock x:Name="editor_title" Text="Nouveau thème" FontSize="15" FontWeight="{DynamicResource R.FontWeightTitle}" VerticalAlignment="Center" Margin="8,0,0,0"/>
-    </StackPanel>
-
-    <StackPanel Grid.Row="1">
-      <TextBlock Style="{StaticResource Txt.Label}" Text="Nom" Margin="0,0,0,6"/>
-      <TextBox x:Name="editor_name" MaxLength="30" Tag="Mon thème" AutomationProperties.Name="Nom"/>
-      <TextBlock Style="{StaticResource Txt.Label}" Text="Couleur d'accent" Margin="0,14,0,6"/>
-      <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <Button x:Name="pick_accent" Style="{StaticResource Btn.Swatch}" Padding="0" Margin="0" ToolTip="Choisir la couleur" AutomationProperties.Name="Choisir la couleur">
-          <Border x:Name="editor_swatch" Width="34" Height="34" CornerRadius="6" BorderBrush="{DynamicResource R.Border}" BorderThickness="1"/>
-        </Button>
-        <Border Grid.Column="1" Style="{StaticResource Field}" Margin="8,0,0,0" Height="34">$(Get-HexBoxXaml 'editor_accent' "Couleur d'accent")</Border>
-      </Grid>
-      $($sliders -join '')
-      <WrapPanel Margin="76,8,0,0">$($picks -join '')</WrapPanel>
-      <TextBlock x:Name="editor_accent_note" Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
-      <TextBlock Style="{StaticResource Txt.Label}" Text="Fond" Margin="0,14,0,6"/>
-      $(Get-PickXaml @(@('editor_tint_neutre', (Tr 'Neutre'), (Tr 'Gris neutres')), @('editor_tint_teinte', (Tr 'Teinté'), (Tr "Gris teintés de la couleur d'accent")), @('editor_tint_intense', (Tr 'Intense'), (Tr 'Fonds nettement colorés'))))
-      <!-- Folded when the editor opens, so that it stays short for an accent alone. -->
-      <Button x:Name="editor_colors_toggle" AutomationProperties.Name="{Binding Text, ElementName=editor_colors_toggle_text}" Style="{StaticResource Btn.Ghost}" HorizontalAlignment="Left" Padding="8,3" MinHeight="0" Margin="-8,12,0,0">
-        <StackPanel Orientation="Horizontal">{{icon:palette:14}}<TextBlock x:Name="editor_colors_toggle_text" Text="Personnaliser les couleurs" Margin="6,0,0,0"/></StackPanel>
-      </Button>
-      <StackPanel x:Name="editor_colors" Visibility="Collapsed">
-        <Grid Margin="0,8,0,2">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="118"/><ColumnDefinition Width="8"/><ColumnDefinition Width="118"/></Grid.ColumnDefinitions>
-          <TextBlock Style="{StaticResource Txt.Label}" Text="Couleurs"/>
-          <TextBlock Grid.Column="1" Style="{StaticResource Txt.Faint}" FontSize="12" Text="Clair" Margin="28,0,0,0"/>
-          <TextBlock Grid.Column="3" Style="{StaticResource Txt.Faint}" FontSize="12" Text="Sombre" Margin="28,0,0,0"/>
-        </Grid>
-        $($colorRows -join '')
-        <TextBlock Style="{StaticResource Txt.Faint}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
-                   Text="Une case vide suit l'accent et le fond (en gris)."/>
+  <!-- No mock-up: while it's open, every window of Repère has the theme's colors (Update-ThemeTrial). -->
+  <StackPanel x:Name="editor_page" Visibility="Collapsed">
+    <Grid Margin="0,0,0,14">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Button x:Name="editor_back" Style="{StaticResource Btn.Mini}" Width="30" Height="30" VerticalAlignment="Top" ToolTip="Retour aux thèmes" AutomationProperties.Name="Retour aux thèmes">{{icon:back:16}}</Button>
+      <StackPanel Grid.Column="1" Margin="8,4,0,0">
+        <TextBlock x:Name="editor_title" Text="Nouveau thème" FontSize="15" FontWeight="{DynamicResource R.FontWeightTitle}"/>
+        <TextBlock Style="{StaticResource Txt.Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
+                   Text="Repère prend ces couleurs pendant que vous les changez. Rien n'est gardé avant Enregistrer."/>
       </StackPanel>
-      <!-- They don't stop the theme from being saved. -->
-      <Border x:Name="editor_contrast_panel" Visibility="Collapsed" Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,10,0,0">
+    </Grid>
+
+    <StackPanel>
+      <UniformGrid Rows="1" Margin="-4,0,-4,12">$($modes -join '')</UniformGrid>
+      <Border Style="{StaticResource Card}">
         <StackPanel>
-          <TextBlock Text="Contraste faible" Foreground="{DynamicResource R.WarnText}" FontSize="12" FontWeight="{DynamicResource R.FontWeightStrong}"/>
-          <TextBlock x:Name="editor_contrast" Foreground="{DynamicResource R.WarnText}" FontSize="12" TextWrapping="Wrap" LineHeight="18" Margin="0,2,0,0"/>
-          <TextBlock Text="Le thème peut quand même être enregistré." Foreground="{DynamicResource R.WarnText}" FontSize="11.5" Opacity="0.8" TextWrapping="Wrap" Margin="0,4,0,0"/>
+          $(Get-SettingRowXaml (Tr 'Nom') '' $nameBox -First)
+          <StackPanel x:Name="editor_base_row">$(Get-SettingRowXaml (Tr 'Partir de') (Tr 'Reprend toutes les couleurs de ce thème') $baseList)</StackPanel>
+          $(Get-SettingRowXaml (Tr "Couleur d'accent") '' $accentControl 'editor_accent_note' -Tall)
+          $(Get-SettingRowXaml (Tr 'Fond') '' (Get-PickXaml @(@('editor_tint_neutre', (Tr 'Neutre'), (Tr 'Gris neutres')), @('editor_tint_teinte', (Tr 'Teinté'), (Tr "Gris teintés de la couleur d'accent")), @('editor_tint_intense', (Tr 'Intense'), (Tr 'Fonds nettement colorés')))) 'editor_tint_note')
+          $(Get-ColorEntryXaml 'editor_colors_toggle' 'editor_colors_note')
         </StackPanel>
       </Border>
+      $(Get-ColorAdviceXaml 'editor')
       <TextBlock x:Name="editor_error" Foreground="{DynamicResource R.DangerText}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
     </StackPanel>
 
-    <StackPanel Grid.Row="1" Grid.Column="2">
-      <TextBlock Style="{StaticResource Txt.Label}" Text="Aperçu" Margin="0,0,0,6"/>
-      <!-- The mode in use at first; a color changed in Couleurs shows that color's. -->
-      $(Get-PickXaml @(@('editor_preview_light', (Tr 'Clair')), @('editor_preview_dark', (Tr 'Sombre'))))
-      <Border Height="8"/>
-      $(Get-PreviewXaml)
-      <TextBlock Style="{StaticResource Txt.Faint}" FontSize="11.5" TextWrapping="Wrap" Text="L'accent est ajusté dans chaque mode pour rester visible."/>
-    </StackPanel>
-
-    <Grid Grid.Row="2" Grid.ColumnSpan="3" Margin="0,14,0,0">
+    <Grid Margin="0,14,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Button x:Name="editor_delete" Style="{StaticResource Btn.Danger}" Content="Supprimer" Visibility="Collapsed"/>
       <StackPanel Grid.Column="2" Orientation="Horizontal">
@@ -2215,10 +2276,17 @@ function Get-AppearanceXaml {
         <Button x:Name="editor_save" Style="{StaticResource Btn.Primary}" Content="Enregistrer" MinWidth="110" Margin="8,0,0,0"/>
       </StackPanel>
     </Grid>
-  </Grid>
+  </StackPanel>
 
-  <!-- The color picker writes in the box of the square clicked (Open-ColorPicker). Outside the editor's page, so that
-       its keys don't reach the page's (Entrée saves the theme). -->
+  $(Get-ColorPickerXaml)
+</Grid>
+"@
+}
+
+function Get-ColorPickerXaml {
+    # It writes in the box of the square clicked (Open-ColorPicker). One in Paramètres, for the accent, outside the
+    # editor's page so that its keys don't reach the page's (Entrée saves the theme); one in the Couleurs window.
+    @"
   <Popup x:Name="color_popup" StaysOpen="False" Placement="Bottom" AllowsTransparency="True" PopupAnimation="Fade" VerticalOffset="4">
     <Border x:Name="picker_panel" Background="{DynamicResource R.Surface}" BorderBrush="{DynamicResource R.Border}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,10,10">
       <Border.Effect><DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.25"/></Border.Effect>
@@ -2260,6 +2328,82 @@ function Get-AppearanceXaml {
       </StackPanel>
     </Border>
   </Popup>
+"@
+}
+
+function Get-ColorAdviceXaml([string]$Prefix, [switch]$Fix) {
+    # In the editor and in the Couleurs window, each by its $Prefix. Neither stops the theme from being saved. -Fix: with
+    # Corriger, in the Couleurs window, whose arrows undo it.
+    $button = if ($Fix) { "<Button x:Name=`"${Prefix}_fix`" Grid.Row=`"1`" Grid.Column=`"1`" Content=`"Corriger`" ToolTip=`"Changer juste assez les couleurs en cause pour qu'elles se lisent`" VerticalAlignment=`"Center`" Margin=`"12,6,0,0`"/>" }
+    @"
+<TextBlock x:Name="${Prefix}_system" Style="{StaticResource Txt.Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"
+           Text="Le contraste élevé de Windows est activé : Repère garde ses couleurs, et celles du thème ne se voient pas."/>
+<Border x:Name="${Prefix}_contrast_panel" Visibility="Collapsed" Background="{DynamicResource R.WarnBg}" BorderBrush="{DynamicResource R.WarnBorder}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,10,0,0">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <StackPanel Grid.ColumnSpan="2">
+      <TextBlock Text="Contraste faible" Foreground="{DynamicResource R.WarnText}" FontSize="12" FontWeight="{DynamicResource R.FontWeightStrong}"/>
+      <TextBlock x:Name="${Prefix}_contrast" Foreground="{DynamicResource R.WarnText}" FontSize="12" TextWrapping="Wrap" LineHeight="18" Margin="0,2,0,0"/>
+    </StackPanel>
+    <TextBlock Grid.Row="1" Text="Le thème peut quand même être enregistré." Foreground="{DynamicResource R.WarnText}" FontSize="11.5" Opacity="0.8" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,4,0,0"/>
+    $button
+  </Grid>
+</Border>
+"@
+}
+
+function Get-ColorPanelXaml {
+    # One group of colors in one mode at a time (Show-ColorGroup). An empty box shows, in grey, the color it gets from the
+    # accent and the Fond (Update-EditorColor).
+    $index = 0
+    $tabs = foreach ($tab in $script:ThemeColorTabs) { , @("color_group_$index", $tab, @($script:ThemeColorGroups.Keys)[$index]); $index++ }
+    $index = 0
+    $groups = foreach ($group in $script:ThemeColorGroups.Keys) {
+        foreach ($variant in @(@('light', (Tr 'clair')), @('dark', (Tr 'sombre')))) {
+            $rows = foreach ($key in $script:ThemeColorGroups[$group]) {
+                $label = $script:ThemeColors[$key]
+                "<Grid x:Name=`"color_row_${key}_$($variant[0])`" Background=`"Transparent`" Margin=`"0,6,0,0`"><Grid.ColumnDefinitions><ColumnDefinition Width=`"*`"/><ColumnDefinition Width=`"Auto`"/><ColumnDefinition Width=`"96`"/><ColumnDefinition Width=`"Auto`"/></Grid.ColumnDefinitions>" +
+                "<TextBlock Text=`"$label`" VerticalAlignment=`"Center`" TextWrapping=`"Wrap`" Margin=`"0,0,8,0`"/>" +
+                "<Button x:Name=`"pick_${key}_$($variant[0])`" Grid.Column=`"1`" Style=`"{StaticResource Btn.Swatch}`" Padding=`"0`" Margin=`"0`" VerticalAlignment=`"Center`" ToolTip=`"Choisir la couleur`" AutomationProperties.Name=`"$label, $($variant[1])`">" +
+                "<Border x:Name=`"editor_swatch_${key}_$($variant[0])`" Width=`"26`" Height=`"26`" CornerRadius=`"5`" BorderBrush=`"{DynamicResource R.BorderStrong}`" BorderThickness=`"1`"/></Button>" +
+                "<Border Grid.Column=`"2`" Style=`"{StaticResource Field}`" Margin=`"6,0,0,0`" Height=`"30`">$(Get-HexBoxXaml "editor_color_${key}_$($variant[0])" "$label, $($variant[1])" 'Vide : couleur automatique')</Border>" +
+                "<Button x:Name=`"color_undo_${key}_$($variant[0])`" Grid.Column=`"3`" Style=`"{StaticResource Btn.Mini}`" Margin=`"4,0,0,0`" VerticalAlignment=`"Center`" Visibility=`"Hidden`" ToolTip=`"Annuler ce changement`" AutomationProperties.Name=`"$(ConvertTo-XamlValue ((Tr 'Annuler le changement : {0}') -f $label))`">{{icon:undo:16}}</Button></Grid>"
+            }
+            "<StackPanel x:Name=`"color_rows_${index}_$($variant[0])`" Visibility=`"Collapsed`">$($rows -join '')</StackPanel>"
+        }
+        $index++
+    }
+    $samples = foreach ($sample in @(@('Success', (Tr 'Succès')), @('Warn', (Tr 'Avertissement')), @('Danger', (Tr 'Erreur')))) {
+        "<Border x:Name=`"color_sample_$($sample[0])`" BorderThickness=`"1`" CornerRadius=`"5`" Padding=`"8,3`" Margin=`"0,0,6,0`"><TextBlock x:Name=`"color_sample_text_$($sample[0])`" Text=`"$($sample[1])`" FontSize=`"12`"/></Border>"
+    }
+    Expand-Icon @"
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="{DynamicResource R.Bg}" TextElement.Foreground="{DynamicResource R.Text}" TextElement.FontFamily="Segoe UI">
+  <DockPanel Margin="16,6,16,16">
+    <StackPanel DockPanel.Dock="Top">
+      $(Get-PickXaml @(@('color_mode_light', (Tr 'Clair'), (Tr 'Voir le thème en mode clair')), @('color_mode_dark', (Tr 'Sombre'), (Tr 'Voir le thème en mode sombre'))))
+      <CheckBox x:Name="color_pick" IsChecked="True" VerticalContentAlignment="Center" Margin="2,6,0,6" Content="Choisir en cliquant dans Repère" ToolTip="Cliquez une partie de Repère pour voir ses couleurs ici"/>
+      $(Get-PickXaml $tabs)
+      <TextBlock x:Name="color_part" Text="Couleurs de la partie cliquée" FontWeight="{DynamicResource R.FontWeightStrong}" Margin="0,10,0,0" Visibility="Collapsed"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+      <Button x:Name="color_cancel" Content="Annuler" ToolTip="Revenir au thème, sans les changements faits ici" MinWidth="90"/>
+      <Button x:Name="color_done" Style="{StaticResource Btn.Primary}" Content="Terminé" ToolTip="Revenir au thème, ces couleurs gardées" MinWidth="110" Margin="8,0,0,0"/>
+    </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,6,0,0">
+      <StackPanel>
+        $($groups -join '')
+        <!-- States are seldom on screen while a theme is edited: shown here, in its colors. -->
+        <StackPanel x:Name="color_samples" Orientation="Horizontal" Margin="0,12,0,0" Visibility="Collapsed">$($samples -join '')</StackPanel>
+        <TextBlock Style="{StaticResource Txt.Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0"
+                   Text="Une case vide suit l'accent et le fond (en gris). Pointez une couleur pour voir où elle sert."/>
+        $(Get-ColorAdviceXaml 'color' -Fix)
+        <TextBlock x:Name="color_error" Foreground="{DynamicResource R.DangerText}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+  $(Get-ColorPickerXaml)
 </Grid>
 "@
 }
@@ -2279,6 +2423,7 @@ function Connect-AppearancePanel($Root) {
     $Root.FindName('create_theme').Add_Click({ Open-ThemeEditor })
     $Root.FindName('theme_copy').Add_Click({ Open-ThemeEditor -FromPreset $script:AppearanceRoot.FindName('theme_list').SelectedItem.Key })
     $Root.FindName('theme_edit').Add_Click({ Open-ThemeEditor -Id $script:AppearanceRoot.FindName('theme_list').SelectedItem.Key })
+    $Root.FindName('customize_colors').Add_Click({ Open-ThemeColor })
     $Root.FindName('theme_delete').Add_Click({ Remove-CustomTheme $script:AppearanceRoot.FindName('theme_list').SelectedItem.Key })
 
     $Root.FindName('editor_accent').Add_TextChanged({
@@ -2288,86 +2433,26 @@ function Connect-AppearancePanel($Root) {
         if ($hex) { Set-EditorColor $hex -FromText }
     })
     $Root.FindName('pick_accent').Add_Click({ param($button) Open-ColorPicker $button })
-    foreach ($key in $script:ThemeColors.Keys) {
-        foreach ($variant in 'light', 'dark') { $Root.FindName("pick_${key}_$variant").Add_Click({ param($button) Open-ColorPicker $button }) }
-    }
-    $area = $Root.FindName('picker_area')
-    $area.Add_MouseLeftButtonDown({
-        param($control, $e)
-        $null = $control.CaptureMouse()
-        Set-PickerPoint $control ($e.GetPosition($control))
-    })
-    $area.Add_MouseMove({
-        param($control, $e)
-        if ($control.IsMouseCaptured) { Set-PickerPoint $control ($e.GetPosition($control)) }
-    })
-    $area.Add_MouseLeftButtonUp({ param($control) $control.ReleaseMouseCapture() })
-    $Root.FindName('picker_hue').Add_ValueChanged({
-        param($slider)
-        if ($script:ColorPicker.Updating) { return }
-        $script:ColorPicker.H = $slider.Value
-        Set-PickerColor (ConvertFrom-Hsv $script:ColorPicker.H $script:ColorPicker.S $script:ColorPicker.V) -Keep -Write
-    })
-    $Root.FindName('picker_hex').Add_TextChanged({
-        param($box)
-        if ((Repair-HexBox $box) -or $script:ColorPicker.Updating) { return }
-        $hex = ConvertTo-HexInput $box.Text
-        if ($hex) { Set-PickerColor $hex -FromText -Write }
-    })
-    $Root.FindName('picker_auto').Add_Click({
-        $script:ColorPicker.Box.Text = ''
-        $script:AppearanceRoot.FindName('color_popup').IsOpen = $false
-    })
-    # Échap and Entrée close it, its color kept.
-    $Root.FindName('picker_panel').Add_PreviewKeyDown({
-        $e = $args[1]
-        if ($e.Key -in 'Escape', 'Return') {
-            $script:AppearanceRoot.FindName('color_popup').IsOpen = $false
-            $e.Handled = $true
-        }
-    })
-    foreach ($name in 'editor_hue', 'editor_saturation', 'editor_lightness') {
-        $Root.FindName($name).Add_ValueChanged({
-            if ($script:Editor.Updating) { return }
-            $root = $script:AppearanceRoot
-            Set-EditorColor (ConvertFrom-Hsl $root.FindName('editor_hue').Value $root.FindName('editor_saturation').Value $root.FindName('editor_lightness').Value) -FromSlider
-        })
-    }
+    Connect-ColorPicker $Root
     foreach ($key in $script:Presets.Keys) {
         $Root.FindName("editor_pick_$key").Add_Click({
             param($button)
             Set-EditorColor $script:Presets[$button.Name.Substring('editor_pick_'.Length)].Accent
         })
     }
-    $Root.FindName('editor_colors_toggle').Add_Click({
-        $panel = $script:AppearanceRoot.FindName('editor_colors')
-        $panel.Visibility = if ($panel.Visibility -eq 'Visible') { 'Collapsed' } else { 'Visible' }
-        Update-EditorPreview
-    })
-    # What isn't a color yet waits until it's one (Save-ThemeEditor names it).
-    foreach ($key in $script:ThemeColors.Keys) {
-        foreach ($variant in 'light', 'dark') {
-            $Root.FindName("editor_color_${key}_$variant").Add_TextChanged({
-                param($box)
-                if ((Repair-HexBox $box) -or $script:Editor.Updating) { return }
-                $null, $null, $colorKey, $mode = $box.Name -split '_'
-                $variant = if ($mode -eq 'light') { 'Light' } else { 'Dark' }
-                $own = $script:Editor.Colors[$variant]
-                $text = "$($box.Text)".Trim()
-                if (-not $text) { $own.Remove($colorKey) }
-                elseif (ConvertTo-HexInput $text) { $own[$colorKey] = ConvertTo-HexInput $text }
-                else { return }
-                # The preview goes to the mode of the color changed, so the change shows.
-                $script:Editor.PreviewVariant = $variant
-                Update-EditorPreview
-            })
-        }
-    }
+    $Root.FindName('editor_colors_toggle').Add_Click({ Show-ColorPanel })
+    Connect-ColorPanel
+    # Everything that shows or hides the editor goes through here: its page, another section, Paramètres itself.
+    # By the timer: a change of mode rebuilds the window, which hides its page for an instant.
+    $Root.FindName('editor_page').Add_IsVisibleChanged({ $script:ThemeTrial.Timer.Start() })
+    $timer = [System.Windows.Threading.DispatcherTimer]::new([System.Windows.Threading.DispatcherPriority]::Render)
+    $timer.Interval = [timespan]::FromMilliseconds(40)
+    $timer.Add_Tick({ Update-ThemeTrial })
+    $script:ThemeTrial.Timer = $timer
     foreach ($name in 'editor_tint_neutre', 'editor_tint_teinte', 'editor_tint_intense') {
         $Root.FindName($name).Add_Click({
             param($control)
-            $script:Editor.Tint = @{ editor_tint_neutre = 'Neutre'; editor_tint_teinte = 'Teinté'; editor_tint_intense = 'Intense' }[$control.Name]
-            Update-EditorPreview
+            Set-EditorTint @{ editor_tint_neutre = 'Neutre'; editor_tint_teinte = 'Teinté'; editor_tint_intense = 'Intense' }[$control.Name]
         })
     }
     foreach ($name in 'editor_preview_light', 'editor_preview_dark') {
@@ -2377,6 +2462,15 @@ function Connect-AppearancePanel($Root) {
             Update-EditorPreview
         })
     }
+    $Root.FindName('editor_high_contrast').Add_Click({
+        $script:Editor.HighContrast = -not $script:Editor.HighContrast
+        Update-CopiedColor
+        Update-EditorPreview
+    })
+    $Root.FindName('editor_base').Add_SelectionChanged({
+        param($box)
+        if (-not $script:Editor.Updating -and $box.SelectedItem) { Select-EditorBase $box.SelectedItem.Key }
+    })
     $fontBox = $Root.FindName('text_font')
     foreach ($font in (Get-OfferedFont).GetEnumerator()) { $fontBox.Items.Add([pscustomobject]@{ Name = $font.Key; Family = $font.Value }) | Out-Null }
     Select-FontItem $fontBox
@@ -2452,6 +2546,94 @@ function Connect-AppearancePanel($Root) {
         }
     })
     Update-AppearancePanel
+}
+
+function Connect-ColorPicker($Root) {
+    $area = $Root.FindName('picker_area')
+
+    $area.Add_MouseLeftButtonDown({
+        param($control, $e)
+        $null = $control.CaptureMouse()
+        Set-PickerPoint $control ($e.GetPosition($control))
+    })
+    $area.Add_MouseMove({
+        param($control, $e)
+        if ($control.IsMouseCaptured) { Set-PickerPoint $control ($e.GetPosition($control)) }
+    })
+    $area.Add_MouseLeftButtonUp({ param($control) $control.ReleaseMouseCapture() })
+    $Root.FindName('picker_hue').Add_ValueChanged({
+        param($slider)
+        if ($script:ColorPicker.Updating) { return }
+        $script:ColorPicker.H = $slider.Value
+        Set-PickerColor (ConvertFrom-Hsv $script:ColorPicker.H $script:ColorPicker.S $script:ColorPicker.V) -Keep -Write
+    })
+    $Root.FindName('picker_hex').Add_TextChanged({
+        param($box)
+        if ((Repair-HexBox $box) -or $script:ColorPicker.Updating) { return }
+        $hex = ConvertTo-HexInput $box.Text
+        if ($hex) { Set-PickerColor $hex -FromText -Write }
+    })
+    $Root.FindName('picker_auto').Add_Click({
+        $script:ColorPicker.Box.Text = ''
+        $script:ColorPicker.Root.FindName('color_popup').IsOpen = $false
+    })
+    # Échap and Entrée close it, its color kept.
+    $Root.FindName('picker_panel').Add_PreviewKeyDown({
+        $e = $args[1]
+        if ($e.Key -in 'Escape', 'Return') {
+            $script:ColorPicker.Root.FindName('color_popup').IsOpen = $false
+            $e.Handled = $true
+        }
+    })
+}
+
+function Connect-ColorPanel {
+    $root = [System.Windows.Markup.XamlReader]::Parse((Get-ColorPanelXaml))
+    $script:ColorPanel.Root = $root
+    Connect-ColorPicker $root
+    foreach ($key in $script:ThemeColors.Keys) {
+        foreach ($variant in 'light', 'dark') {
+            $root.FindName("pick_${key}_$variant").Add_Click({ param($button) Open-ColorPicker $button })
+            # What isn't a color yet waits until it's one (Get-InvalidColorBox).
+            $root.FindName("editor_color_${key}_$variant").Add_TextChanged({
+                param($box)
+                if ((Repair-HexBox $box) -or $script:Editor.Updating) { return }
+                Update-ColorUndo
+                $null, $null, $colorKey, $mode = $box.Name -split '_'
+                $own = $script:Editor.Colors[$(if ($mode -eq 'light') { 'Light' } else { 'Dark' })]
+                if (-not $box.Text) { $own.Remove($colorKey) }
+                elseif (ConvertTo-HexInput $box.Text) { $own[$colorKey] = ConvertTo-HexInput $box.Text }
+                else { return }
+                $script:ColorPanel.Root.FindName('color_error').Visibility = 'Collapsed'
+                Update-EditorPreview
+            })
+            $root.FindName("color_undo_${key}_$variant").Add_Click({
+                param($button)
+                $null, $null, $colorKey, $mode = $button.Name -split '_'
+                $box = $script:ColorPanel.Root.FindName("editor_color_${colorKey}_$mode")
+                # The button hides once there's nothing left to undo: the box takes its focus.
+                $null = $box.Focus()
+                $box.Text = ConvertTo-HexDigit $script:ColorPanel.Start[$(if ($mode -eq 'light') { 'Light' } else { 'Dark' })][$colorKey]
+            })
+            $row = $root.FindName("color_row_${key}_$variant")
+            $row.Add_MouseEnter({ param($row) Show-ColorUse ($row.Name -split '_')[2] })
+            $row.Add_MouseLeave({ Clear-ColorUse })
+        }
+    }
+    for ($index = 0; $index -lt $script:ThemeColorTabs.Count; $index++) {
+        $root.FindName("color_group_$index").Add_Click({ param($control) Show-ColorGroup ([int]$control.Name.Substring('color_group_'.Length)) })
+    }
+    foreach ($name in 'color_mode_light', 'color_mode_dark') {
+        $root.FindName($name).Add_Click({
+            param($control)
+            $script:Editor.PreviewVariant = if ($control.Name -eq 'color_mode_dark') { 'Dark' } else { 'Light' }
+            Update-EditorPreview
+        })
+    }
+    $root.FindName('color_pick').Add_Click({ Update-ColorPick })
+    $root.FindName('color_fix').Add_Click({ Repair-ColorContrast })
+    $root.FindName('color_cancel').Add_Click({ Hide-ColorPanel -Cancel })
+    $root.FindName('color_done').Add_Click({ Complete-ColorPanel })
 }
 
 function Connect-ThemeList($Root) {
@@ -2583,12 +2765,14 @@ function ConvertFrom-Hsv([double]$H, [double]$S, [double]$V) {
 }
 
 # Box: the one the picker writes in. Updating: it's being drawn, so its controls' events do nothing.
-$script:ColorPicker = @{ Box = $null; H = 0.0; S = 0.0; V = 0.0; Updating = $false }
+# Root: the content of the window it's in, Paramètres' or Couleurs'.
+$script:ColorPicker = @{ Root = $null; Box = $null; H = 0.0; S = 0.0; V = 0.0; Updating = $false }
 
 function Open-ColorPicker($Button) {
     # An empty box opens on the automatic color it shows in grey.
-    $root = $script:AppearanceRoot
     $isAccent = $Button.Name -eq 'pick_accent'
+    $root = if ($isAccent) { $script:AppearanceRoot } else { $script:ColorPanel.Root }
+    $script:ColorPicker.Root = $root
     $box = $root.FindName($(if ($isAccent) { 'editor_accent' } else { 'editor_color_' + $Button.Name.Substring('pick_'.Length) }))
     $hex = ConvertTo-HexInput $box.Text
     if (-not $hex) { $hex = ConvertTo-HexInput "$($box.Tag)" }
@@ -2607,8 +2791,8 @@ function Open-ColorPicker($Button) {
 function Set-PickerColor([string]$Hex, [switch]$FromText, [switch]$Keep, [switch]$Write) {
     # -FromText: the code was typed, and stays as it is. -Keep: the hue, saturation and value are already set, rather
     # than read back from $Hex, which would lose the hue of a grey. -Write: also in the box it was opened for.
-    $root = $script:AppearanceRoot
     $picker = $script:ColorPicker
+    $root = $picker.Root
     if (-not $Keep) {
         $hsv = ConvertTo-Hsv $Hex
         # A grey has no hue: the square keeps the one it had.
@@ -2681,12 +2865,90 @@ function Update-AppearancePanel {
     $create = $root.FindName('create_theme')
     $create.IsEnabled = $count -lt $script:MaxCustomThemes
     $create.ToolTip = if ($create.IsEnabled) { $null } else { (Tr '{0} thèmes au plus : supprimez-en un pour en créer un autre.') -f $script:MaxCustomThemes }
+    # One of Repère's themes isn't changed itself: its colors are those of a copy.
+    $customize = $root.FindName('customize_colors')
+    $customize.IsEnabled = $isCustom -or $create.IsEnabled
+    $customize.ToolTip = if (-not $customize.IsEnabled) { $create.ToolTip } elseif ($isCustom) { Tr 'Modifier ce thème' } else { Tr 'Créer un thème à partir de celui-ci' }
 }
 
 function Show-ThemeGallery {
     $root = $script:AppearanceRoot
     $root.FindName('editor_page').Visibility = 'Collapsed'
     $root.FindName('gallery_page').Visibility = 'Visible'
+    # At once, not by the timer: what follows draws the list for the mode chosen.
+    Update-ThemeTrial
+}
+
+function Set-EditorBase($Spec) {
+    # The colors the editor starts from: a theme of the user's, or one of Repère's with its palettes, so that it looks the
+    # same.
+    $editor = $script:Editor
+    $isPreset = [bool]$Spec['Palettes']
+    $editor.Base = if ($isPreset) { $script:Presets.Keys | Where-Object { $script:Presets[$_] -eq $Spec } | Select-Object -First 1 } else { $Spec['Base'] }
+    $editor.Tint = [string]$Spec.Tint
+    $editor.HighContrast = $editor.Base -eq 'Contraste' -and $isPreset -or [bool]$Spec['HighContrast']
+    $editor.Colors = @{ Light = @{}; Dark = @{} }
+    $editor.Copied = if ($editor.Base) { Get-CopiedColor $editor.Base }
+    foreach ($variant in 'Light', 'Dark') {
+        $own = if ($isPreset) { $editor.Copied[$variant] } else { Get-ThemeColor $Spec $variant }
+        foreach ($key in $own.Keys) { $editor.Colors[$variant][$key] = $own[$key] }
+        # A theme saved before 0.13 made its own accent visible: it's filled in as it showed, so that saved as typed it
+        # looks the same.
+        if (-not $isPreset -and -not $Spec['Exact'] -and $own.Contains('Accent')) { $editor.Colors[$variant].Accent = (Get-ThemeBrush $variant $Spec)['R.Accent'] }
+    }
+    $script:ColorPanel.Group = 0
+    $script:ColorPanel.Part = $null
+    Set-EditorColor $Spec.Accent -Initial
+    # Whether the theme still has its preset's colors: they give way, or come back, when that changes.
+    if ($editor.Copied) { $editor.Copied.Used = Test-CopiedColor }
+    Update-ColorBox
+}
+
+function Get-CopiedColor([string]$Preset) {
+    # A preset's colors as a theme's own, by mode, with what they go with. Contraste élevé's come from its button.
+    $spec = $script:Presets[$Preset]
+    $copied = @{ Accent = $spec.Accent; Tint = [string]$spec.Tint; HighContrast = $Preset -eq 'Contraste'; Used = $true; Light = @{}; Dark = @{} }
+    foreach ($variant in 'Light', 'Dark') {
+        $palette = $script:Palettes[$spec.Palettes[$variant]]
+        if (-not $copied.HighContrast) {
+            foreach ($key in $script:ThemeColors.Keys) { if ($palette.Contains($key)) { $copied[$variant][$key] = $palette[$key] } }
+        }
+        if ($spec['Selections'] -and $spec.Selections[$variant]) { $copied[$variant].Selection = $spec.Selections[$variant] }
+        if ($spec.Accents[$variant] -ne $spec.Accent) { $copied[$variant].Accent = (Get-ThemeBrush $variant $spec)['R.Accent'] }
+    }
+    $copied
+}
+
+function Test-CopiedColor {
+    $copied = $script:Editor.Copied
+    $script:Editor.Accent -eq $copied.Accent -and $script:Editor.Tint -eq $copied.Tint -and $script:Editor.HighContrast -eq $copied.HighContrast
+}
+
+function Update-CopiedColor {
+    # A preset's colors would hide another accent's tints, any other Fond and Contraste élevé: those still as copied give
+    # way to them, and come back with the preset's own choices. The colors the user set stay.
+    $copied = $script:Editor.Copied
+    if (-not $copied) { return }
+    $used = Test-CopiedColor
+    if ($used -eq $copied.Used) { return }
+    $copied.Used = $used
+    foreach ($variant in 'Light', 'Dark') {
+        $own = $script:Editor.Colors[$variant]
+        foreach ($key in $copied[$variant].Keys) {
+            if ($used) { if (-not $own.Contains($key)) { $own[$key] = $copied[$variant][$key] } }
+            elseif ($own[$key] -eq $copied[$variant][$key]) { $own.Remove($key) }
+        }
+    }
+    Update-ColorBox
+}
+
+function Select-EditorBase([string]$Key) {
+    # Partir de: the name follows only while it's the one a copy was given.
+    $box = $script:AppearanceRoot.FindName('editor_name')
+    $names = @($script:Presets.Values.Name) + @($script:Appearance.CustomThemes | ForEach-Object { $_.Name }) | ForEach-Object { (Tr '{0} (copie)') -f $_ }
+    $spec = Get-SchemeSpec $Key
+    if ($names -contains $box.Text) { $box.Text = (Tr '{0} (copie)') -f $spec.Name }
+    Set-EditorBase $spec
 }
 
 function Open-ThemeEditor([string]$Id, [string]$FromPreset) {
@@ -2709,45 +2971,38 @@ function Open-ThemeEditor([string]$Id, [string]$FromPreset) {
         $name = ''
     }
     $script:Editor.Id = $Id
-    $script:Editor.Tint = [string]$spec.Tint
     $script:Editor.PreviewVariant = if ($script:CurrentVariant -eq 'Dark') { 'Dark' } else { 'Light' }
-    # The theme's own colors; a copy of a preset starts from the preset's palettes, so that it looks the same.
-    $script:Editor.Colors = @{ Light = @{}; Dark = @{} }
-    foreach ($variant in 'Light', 'Dark') {
-        $own = Get-ThemeColor $spec $variant
-        foreach ($key in $own.Keys) { $script:Editor.Colors[$variant][$key] = $own[$key] }
-        if ($FromPreset) {
-            $palette = $script:Palettes[$spec.Palettes[$variant]]
-            foreach ($key in $script:ThemeColors.Keys) { if ($palette.Contains($key)) { $script:Editor.Colors[$variant][$key] = $palette[$key] } }
-            if ($spec.Accents[$variant] -ne $spec.Accent) { $script:Editor.Colors[$variant].Accent = (Get-ThemeBrush $variant $spec)['R.Accent'] }
-        }
-        # A theme saved before 0.13 made its own accent visible: it's filled in as it showed, so that saved as typed it
-        # looks the same.
-        elseif ($Id -and -not $spec['Exact'] -and $own.Contains('Accent')) { $script:Editor.Colors[$variant].Accent = (Get-ThemeBrush $variant $spec)['R.Accent'] }
-    }
-    $root.FindName('editor_colors').Visibility = 'Collapsed'
+    # A theme being edited keeps its colors: only a new one has a theme to start from.
+    $root.FindName('editor_base_row').Visibility = ConvertTo-Visibility (-not $Id)
     $script:Editor.Updating = $true
     try {
-        foreach ($variant in 'Light', 'Dark') {
-            foreach ($key in $script:ThemeColors.Keys) {
-                $root.FindName("editor_color_${key}_$($variant.ToLowerInvariant())").Text = ConvertTo-HexDigit $script:Editor.Colors[$variant][$key]
-            }
-        }
+        $list = $root.FindName('editor_base')
+        $list.Items.Clear()
+        Add-ThemeListItem $list $script:Editor.PreviewVariant
+        $key = if ($FromPreset) { $FromPreset } elseif ($script:Presets.Contains($script:Appearance.Scheme) -or $spec['Id']) { $script:Appearance.Scheme } else { 'Repere' }
+        $list.SelectedItem = $list.Items | Where-Object { $_ -isnot [System.Windows.Controls.ComboBoxItem] -and $_.Key -eq $key } | Select-Object -First 1
     }
-    finally {
-        $script:Editor.Updating = $false
-    }
+    finally { $script:Editor.Updating = $false }
+    Set-EditorBase $spec
     $root.FindName('editor_title').Text = $title
     $root.FindName('editor_name').Text = $name
     $root.FindName('editor_delete').Visibility = if ($Id) { 'Visible' } else { 'Collapsed' }
     $root.FindName('editor_error').Visibility = 'Collapsed'
-    Set-EditorColor $spec.Accent -Initial
+    Update-EditorPreview
     $root.FindName('gallery_page').Visibility = 'Collapsed'
     $root.FindName('editor_page').Visibility = 'Visible'
     $null = $root.FindName('editor_name').Focus()
 }
 
-function Set-EditorColor([string]$Hex, [switch]$FromText, [switch]$FromSlider, [switch]$Initial) {
+function Open-ThemeColor {
+    # From the list of themes straight to the Couleurs window: the chosen theme's if it's one of the user's, a copy's if
+    # it's one of Repère's. Terminé then goes to the editor, to name it and save it.
+    $key = $script:AppearanceRoot.FindName('theme_list').SelectedItem.Key
+    if ($script:Presets.Contains($key)) { Open-ThemeEditor -FromPreset $key } else { Open-ThemeEditor -Id $key }
+    Show-ColorPanel -Direct
+}
+
+function Set-EditorColor([string]$Hex, [switch]$FromText, [switch]$Initial) {
     # The accent of both modes: a color chosen replaces a mode's own accent, whose box in Couleurs is emptied. -Initial:
     # the theme's, as the editor opens, which keeps them.
     $root = $script:AppearanceRoot
@@ -2757,46 +3012,25 @@ function Set-EditorColor([string]$Hex, [switch]$FromText, [switch]$FromSlider, [
             foreach ($variant in 'Light', 'Dark') {
                 if ($script:Editor.Colors[$variant].Contains('Accent')) {
                     $script:Editor.Colors[$variant].Remove('Accent')
-                    $root.FindName("editor_color_Accent_$($variant.ToLowerInvariant())").Text = ''
+                    $script:ColorPanel.Root.FindName("editor_color_Accent_$($variant.ToLowerInvariant())").Text = ''
                 }
             }
         }
         if (-not $FromText) { $root.FindName('editor_accent').Text = ConvertTo-HexDigit $Hex }
-        if (-not $FromSlider) {
-            $hsl = ConvertTo-Hsl $Hex
-            $root.FindName('editor_hue').Value = $hsl.H
-            $root.FindName('editor_saturation').Value = $hsl.S
-            $root.FindName('editor_lightness').Value = $hsl.L
-        }
-        Update-SliderGradient
     }
     finally {
         $script:Editor.Updating = $false
     }
     $script:Editor.Accent = $Hex
+    if (-not $Initial) { Update-CopiedColor }
     $root.FindName('editor_swatch').Background = [System.Windows.Media.SolidColorBrush]::new((New-Color $Hex))
     Update-EditorPreview
 }
 
-function Update-SliderGradient {
-    $root = $script:AppearanceRoot
-    $h = $root.FindName('editor_hue').Value
-    $s = $root.FindName('editor_saturation').Value
-    $gradients = @{
-        editor_hue        = @(0, 60, 120, 180, 240, 300, 360 | ForEach-Object { ConvertFrom-Hsl $_ 85 55 })
-        editor_saturation = @((ConvertFrom-Hsl $h 0 50), (ConvertFrom-Hsl $h 100 50))
-        editor_lightness  = @('#000000', (ConvertFrom-Hsl $h $s 50), '#FFFFFF')
-    }
-    foreach ($name in $gradients.Keys) {
-        $colors = $gradients[$name]
-        $brush = [System.Windows.Media.LinearGradientBrush]::new()
-        $brush.StartPoint = [System.Windows.Point]::new(0, 0.5)
-        $brush.EndPoint = [System.Windows.Point]::new(1, 0.5)
-        for ($i = 0; $i -lt $colors.Count; $i++) {
-            $brush.GradientStops.Add([System.Windows.Media.GradientStop]::new((New-Color $colors[$i]), $i / ($colors.Count - 1)))
-        }
-        $root.FindName($name).Background = $brush
-    }
+function Set-EditorTint([string]$Tint) {
+    $script:Editor.Tint = $Tint
+    Update-CopiedColor
+    Update-EditorPreview
 }
 
 function Update-EditorPreview {
@@ -2804,38 +3038,461 @@ function Update-EditorPreview {
     foreach ($name in 'editor_tint_neutre', 'editor_tint_teinte', 'editor_tint_intense') {
         $root.FindName($name).IsChecked = @{ editor_tint_neutre = 'Neutre'; editor_tint_teinte = 'Teinté'; editor_tint_intense = 'Intense' }[$name] -eq $script:Editor.Tint
     }
-    $root.FindName('editor_preview_light').IsChecked = $script:Editor.PreviewVariant -eq 'Light'
-    $root.FindName('editor_preview_dark').IsChecked = $script:Editor.PreviewVariant -eq 'Dark'
-    $spec = @{ Accent = $script:Editor.Accent; Tint = $script:Editor.Tint; Colors = $script:Editor.Colors; Exact = $true }
-    # Each mode's colors worked out once, for the Couleurs table and the mock-up: every keystroke and slider move
-    # redraws them.
-    $brushes = @{ Light = Get-ThemeBrush 'Light' $spec; Dark = Get-ThemeBrush 'Dark' $spec }
-    Update-EditorColor $spec $brushes
-    $c = $brushes[$script:Editor.PreviewVariant]
-    $paint = @{
-        pv_bg          = @{ Background = 'R.Bg'; BorderBrush = 'R.Border' }
-        pv_surface     = @{ Background = 'R.Surface'; BorderBrush = 'R.Border' }
-        pv_text        = @{ Foreground = 'R.Text' }
-        pv_row         = @{ Background = 'R.Selection' }
-        pv_rowtext     = @{ Foreground = 'R.Text' }
-        pv_muted       = @{ Foreground = 'R.Muted' }
-        pv_button      = @{ Background = 'R.Accent' }
-        pv_buttontext  = @{ Foreground = 'R.OnAccent' }
-        pv_control     = @{ Background = 'R.Control'; BorderBrush = 'R.Border' }
-        pv_controltext = @{ Foreground = 'R.Text' }
+    $panel = $script:ColorPanel.Root
+    foreach ($variant in 'Light', 'Dark') {
+        $shown = $script:Editor.PreviewVariant -eq $variant
+        $root.FindName("editor_preview_$($variant.ToLowerInvariant())").IsChecked = $shown
+        $panel.FindName("color_mode_$($variant.ToLowerInvariant())").IsChecked = $shown
     }
-    foreach ($name in $paint.Keys) {
-        $element = $root.FindName($name)
-        foreach ($property in $paint[$name].Keys) {
-            $element.$property = [System.Windows.Media.SolidColorBrush]::new((New-Color $c[$paint[$name][$property]]))
+    Update-ColorRow
+    # Each mode's colors worked out once, for the boxes and the advice.
+    $spec = Get-EditorSpec
+    Update-EditorColor $spec @{ Light = Get-ThemeBrush 'Light' $spec; Dark = Get-ThemeBrush 'Dark' $spec }
+    # The windows follow within the timer's interval, already running when a slider moves: not started over, so that they
+    # follow during the move too.
+    if ($script:ThemeTrial.Spec -and $script:ThemeTrial.Timer) { $script:ThemeTrial.Timer.Start() }
+}
+
+function Get-EditorSpec {
+    # The theme as the editor has it, unsaved.
+    @{ Accent = $script:Editor.Accent; Tint = $script:Editor.Tint; Colors = $script:Editor.Colors; Exact = $true; HighContrast = $script:Editor.HighContrast; Copied = $script:Editor.Copied }
+}
+
+function Test-ThemeEditing {
+    # Whether the editor is in view, or its Couleurs window, which hides Paramètres.
+    $window = $script:ColorPanel.Window
+    ($window -and $window.IsVisible) -or ($script:AppearanceRoot -and $script:AppearanceRoot.FindName('editor_page').IsVisible)
+}
+
+function Update-ThemeTrial {
+    # While a theme is edited, every window shows it as it is in the editor; then the theme chosen comes back.
+    $trial = $script:ThemeTrial
+    if ($trial.Timer) { $trial.Timer.Stop() }
+    if ($script:Settings.Exiting) { return }
+    $editing = Test-ThemeEditing
+    if (-not $editing -and -not $trial.Spec) { return }
+    $trial.Spec = if ($editing) { Get-EditorSpec }
+    $trial.Variant = $script:Editor.PreviewVariant
+    Update-ThemeResource
+    # The gallery's list is drawn for a mode, which Windows may have changed meanwhile.
+    if (-not $editing -and $script:ThemeList.Variant -ne $script:CurrentVariant) { Update-AppearancePanel }
+}
+
+function Show-ColorGroup([int]$Index) {
+    $script:ColorPanel.Group = $Index
+    $script:ColorPanel.Part = $null
+    Update-ColorRow
+}
+
+function Update-ColorRow {
+    # The colors of the group chosen, or of the part of Repère clicked, in the mode shown.
+    $root = $script:ColorPanel.Root
+    $part = $script:ColorPanel.Part
+    $index = 0
+    foreach ($keys in $script:ThemeColorGroups.Values) {
+        $chosen = -not $part -and $index -eq $script:ColorPanel.Group
+        $root.FindName("color_group_$index").IsChecked = $chosen
+        $wanted = @($keys | Where-Object { $chosen -or $part -contains $_ })
+        foreach ($variant in 'Light', 'Dark') {
+            $mode = $variant.ToLowerInvariant()
+            $root.FindName("color_rows_${index}_$mode").Visibility = ConvertTo-Visibility ($wanted.Count -and $variant -eq $script:Editor.PreviewVariant)
+            foreach ($key in $keys) { $root.FindName("color_row_${key}_$mode").Visibility = ConvertTo-Visibility ($wanted -contains $key) }
+        }
+        $index++
+    }
+    $root.FindName('color_part').Visibility = ConvertTo-Visibility ([bool]$part)
+    $root.FindName('color_samples').Visibility = ConvertTo-Visibility (-not $part -and $script:ColorPanel.Group -eq $script:ThemeColorTabs.Count - 1)
+}
+
+function Update-ColorBox {
+    # Every box as the editor's colors are, without their change events.
+    $script:Editor.Updating = $true
+    try {
+        foreach ($variant in 'Light', 'Dark') {
+            foreach ($key in $script:ThemeColors.Keys) {
+                $script:ColorPanel.Root.FindName("editor_color_${key}_$($variant.ToLowerInvariant())").Text = ConvertTo-HexDigit $script:Editor.Colors[$variant][$key]
+            }
+        }
+    }
+    finally {
+        $script:Editor.Updating = $false
+    }
+}
+
+function Update-ColorUndo {
+    # Beside each color that isn't as it was when the window opened. Hidden, not collapsed: the boxes stay in line.
+    foreach ($variant in 'Light', 'Dark') {
+        $mode = $variant.ToLowerInvariant()
+        foreach ($key in $script:ThemeColors.Keys) {
+            $changed = $script:ColorPanel.Root.FindName("editor_color_${key}_$mode").Text -ne (ConvertTo-HexDigit $script:ColorPanel.Start[$variant][$key])
+            $script:ColorPanel.Root.FindName("color_undo_${key}_$mode").Visibility = if ($changed) { 'Visible' } else { 'Hidden' }
         }
     }
 }
 
+#region Choosing a color by clicking Repère
+
+function Get-BrushName($Resources) {
+    # The theme's brushes to their colors' keys, told apart as objects: two colors can be the same.
+    $names = [System.Collections.Generic.Dictionary[object, string]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+    foreach ($key in $script:ThemeColors.Keys) { if ($Resources["R.$key"]) { $names[$Resources["R.$key"]] = $key } }
+    # A comma, so that the dictionary comes out whole.
+    , $names
+}
+
+function Get-ElementColor($Element, $Names, [switch]$Fill) {
+    # The keys of the theme's colors an element draws with. -Fill: only its background's.
+    $class = $Element.GetType()
+    $properties = if ($Fill) { @('Background') }
+                  elseif ($Element -is [System.Windows.Controls.TextBlock]) { 'Background', 'Foreground' }
+                  elseif ($Element -is [System.Windows.Shapes.Shape]) { 'Fill', 'Stroke' }
+                  else { 'Background', 'BorderBrush' }
+    foreach ($property in $properties) {
+        $brush = if ($class.GetProperty($property)) { $Element.$property }
+        if ($brush -and $Names.ContainsKey($brush)) { $Names[$brush] }
+    }
+}
+
+function Find-ColorPart($Element, $Names) {
+    # The part an element belongs to: the nearest one, itself or around it, with a background of the theme's.
+    while ($Element) {
+        if (Get-ElementColor $Element $Names -Fill) { return $Element }
+        $Element = [System.Windows.Media.VisualTreeHelper]::GetParent($Element)
+    }
+}
+
+function Get-PartColor($Part, $Names) {
+    # The part's colors, in the list's order: its own, those of what's in it up to the parts it holds, and the ones that
+    # go with them. Not past a few hundred elements: a page's text is all one color.
+    $found = [System.Collections.Generic.HashSet[string]]::new()
+    $queue = [System.Collections.Generic.Queue[object]]::new()
+    $queue.Enqueue($Part)
+    for ($seen = 0; $queue.Count -and $seen -lt 300; $seen++) {
+        $element = $queue.Dequeue()
+        foreach ($key in Get-ElementColor $element $Names) { $null = $found.Add($key) }
+        for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($element); $i++) {
+            $child = [System.Windows.Media.VisualTreeHelper]::GetChild($element, $i)
+            if ($child -is [System.Windows.UIElement] -and $child.Visibility -eq 'Visible' -and -not (Get-ElementColor $child $Names -Fill)) { $queue.Enqueue($child) }
+        }
+    }
+    foreach ($family in $script:ColorFamilies) { if ($family | Where-Object { $found.Contains($_) }) { foreach ($key in $family) { $null = $found.Add($key) } } }
+    @($script:ThemeColors.Keys | Where-Object { $found.Contains($_) })
+}
+
+function Add-ColorPickLayer {
+    # Over the main window's page, below its title bar: the tabs still change the page and Paramètres still opens.
+    $pick = $script:ColorPick
+    $grid = $script:win.Content.Child
+    $pick.Content = $grid.Children[0]
+    $layer = [System.Windows.Controls.Canvas]::new()
+    $layer.Background = [System.Windows.Media.Brushes]::Transparent
+    $layer.Cursor = [System.Windows.Input.Cursors]::Cross
+    $layer.ClipToBounds = $true
+    # Yellow within black: seen on any theme.
+    $pick.Outline = [System.Windows.Markup.XamlReader]::Parse('<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" BorderBrush="Black" BorderThickness="1" CornerRadius="4" IsHitTestVisible="False" Visibility="Collapsed"><Border BorderBrush="#FFC83D" BorderThickness="2" CornerRadius="3"/></Border>')
+    $null = $layer.Children.Add($pick.Outline)
+    $layer.Add_MouseMove({ Show-ColorPart ($args[1].GetPosition($script:ColorPick.Content)) })
+    $layer.Add_MouseLeave({ Clear-ColorPart })
+    $layer.Add_MouseLeftButtonDown({
+        $e = $args[1]
+        $e.Handled = $true
+        Show-ColorPart ($e.GetPosition($script:ColorPick.Content))
+        Select-ColorPart
+    })
+    $pick.Layer = $layer
+    $null = $grid.Children.Add($layer)
+    # Its title bar too, where the active tab is. Never in the way of the pointer.
+    $pick.Marks = [System.Windows.Markup.XamlReader]::Parse('<Canvas xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" IsHitTestVisible="False" ClipToBounds="True"><Path Stroke="Black" StrokeThickness="4"/><Path Stroke="#FFC83D" StrokeThickness="2"/></Canvas>')
+    $null = $grid.Children.Add($pick.Marks)
+}
+
+function Get-ColorUse($Root, [string]$Key, $Names) {
+    # Where a color shows in $Root: the bounds of each visible element that draws with it. Once each: a button and the
+    # border that draws it have the same.
+    $seen = [System.Collections.Generic.HashSet[string]]::new()
+    $queue = [System.Collections.Generic.Queue[object]]::new()
+    $queue.Enqueue($Root)
+    while ($queue.Count) {
+        $element = $queue.Dequeue()
+        if ((Get-ElementColor $element $Names) -contains $Key) {
+            $place = $element.TransformToAncestor($Root).TransformBounds([System.Windows.Rect]::new($element.RenderSize))
+            if ($seen.Add(('{0:N0} {1:N0} {2:N0} {3:N0}' -f $place.X, $place.Y, $place.Width, $place.Height))) { $place }
+        }
+        for ($i = 0; $i -lt [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($element); $i++) {
+            $child = [System.Windows.Media.VisualTreeHelper]::GetChild($element, $i)
+            if ($child -isnot [System.Windows.UIElement] -or ($child.Visibility -eq 'Visible' -and $child.RenderSize.Width -gt 0 -and $child.RenderSize.Height -gt 0)) { $queue.Enqueue($child) }
+        }
+    }
+}
+
+function Show-ColorUse([string]$Key) {
+    # Outlines every place of the main window that uses it, while its row is pointed at.
+    $pick = $script:ColorPick
+    if (-not $pick.Marks) { return }
+    $places = [System.Windows.Media.GeometryGroup]::new()
+    $places.FillRule = 'Nonzero'
+    foreach ($place in Get-ColorUse $pick.Content $Key (Get-BrushName ([System.Windows.Application]::Current.Resources))) {
+        # Within the element: its neighbor's outline stays apart, and the window's own isn't cut off.
+        if ($place.Width -gt 6 -and $place.Height -gt 6) { $place.Inflate(-2, -2) }
+        $places.Children.Add([System.Windows.Media.RectangleGeometry]::new($place, 3, 3))
+    }
+    foreach ($path in $pick.Marks.Children) { $path.Data = $places }
+}
+
+function Clear-ColorUse {
+    if ($script:ColorPick.Marks) { foreach ($path in $script:ColorPick.Marks.Children) { $path.Data = $null } }
+}
+
+function Update-ColorPick {
+    # The layer is there while the Couleurs window is open and its button on.
+    $on = $script:ColorPanel.Window.IsVisible -and $script:ColorPanel.Root.FindName('color_pick').IsChecked
+    if ($on -and -not $script:ColorPick.Layer) { Add-ColorPickLayer }
+    if (-not $script:ColorPick.Layer) { return }
+    $script:ColorPick.Layer.Margin = [System.Windows.Thickness]::new(0, $script:win.Content.FindName('title_bar').ActualHeight, 0, 0)
+    $script:ColorPick.Layer.Visibility = ConvertTo-Visibility $on
+    Clear-ColorPart
+    Clear-ColorUse
+}
+
+function Clear-ColorPart {
+    $script:ColorPick.Element = $null
+    $script:ColorPick.Outline.Visibility = 'Collapsed'
+}
+
+function Show-ColorPart($Point) {
+    # Outlines the part at that point of the page.
+    $pick = $script:ColorPick
+    $hit = [System.Windows.Media.VisualTreeHelper]::HitTest($pick.Content, $Point)
+    $part = if ($hit) { Find-ColorPart $hit.VisualHit (Get-BrushName ([System.Windows.Application]::Current.Resources)) }
+    if (-not $part) { Clear-ColorPart; return }
+    if ([object]::ReferenceEquals($part, $pick.Element)) { return }
+    $pick.Element = $part
+    $place = $part.TransformToVisual($pick.Layer).TransformBounds([System.Windows.Rect]::new(0, 0, $part.ActualWidth, $part.ActualHeight))
+    [System.Windows.Controls.Canvas]::SetLeft($pick.Outline, $place.X)
+    [System.Windows.Controls.Canvas]::SetTop($pick.Outline, $place.Y)
+    $pick.Outline.Width = $place.Width
+    $pick.Outline.Height = $place.Height
+    $pick.Outline.Visibility = 'Visible'
+}
+
+function Select-ColorPart {
+    # The colors of the part outlined, in the Couleurs window.
+    if (-not $script:ColorPick.Element) { return }
+    $keys = @(Get-PartColor $script:ColorPick.Element (Get-BrushName ([System.Windows.Application]::Current.Resources)))
+    if (-not $keys.Count) { return }
+    $script:ColorPanel.Part = $keys
+    $script:ColorPanel.Root.FindName('color_part').Text = Tr 'Couleurs de la partie cliquée'
+    Update-ColorRow
+}
+
+#endregion
+
+function Get-PlaceBeside([System.Windows.Rect]$Main, [System.Windows.Rect]$Area, [double]$Width) {
+    # Where a window of that width goes: right of the main one, or left of it, where the screen has room. Otherwise over
+    # it, top right, below its title bar.
+    if ($Main.Right + 4 + $Width -le $Area.Right) { return [System.Windows.Point]::new($Main.Right + 4, $Main.Top) }
+    if ($Main.Left - 4 - $Width -ge $Area.Left) { return [System.Windows.Point]::new($Main.Left - 4 - $Width, $Main.Top) }
+    [System.Windows.Point]::new($Main.Right - $Width - 24, $Main.Top + 60)
+}
+
+function Show-ColorPanel([switch]$Direct) {
+    # Beside the main window, or over it (Get-PlaceBeside), Paramètres hidden so that Repère is in view. Its own colors stay those of the theme
+    # chosen: a color that makes the rest unreadable can still be changed back.
+    # -Direct: from the list of themes, where Annuler goes back.
+    $panel = $script:ColorPanel
+    $panel.Direct = [bool]$Direct
+    if (-not $panel.Window) {
+        $window = [System.Windows.Window]::new()
+        $panel.Window = $window
+        $window.Title = Tr 'Couleurs du thème'
+        $window.Icon = $script:windowIcon
+        $window.Owner = $script:win
+        $window.Width = 360
+        $window.MinWidth = 360
+        $window.SizeToContent = 'Height'
+        $window.ResizeMode = 'NoResize'
+        $window.ShowInTaskbar = $false
+        $window.WindowStartupLocation = 'Manual'
+        $window.SetResourceReference([System.Windows.Window]::BackgroundProperty, 'R.Bg')
+        $window.Content = $panel.Root
+        Set-WindowChrome $window
+        Register-WindowHeightCap $window
+        # Its X and Échap are Annuler, as in the other dialogs.
+        $window.Add_Closing({
+            $e = $args[1]
+            if ($script:Settings.Exiting) { return }
+            $e.Cancel = $true
+            Hide-ColorPanel -Cancel
+        })
+        $window.Add_KeyDown({
+            $e = $args[1]
+            if ($e.Key -eq 'Escape') { Hide-ColorPanel -Cancel; $e.Handled = $true }
+            elseif ($e.Key -eq 'Return') { Complete-ColorPanel; $e.Handled = $true }
+        })
+        $window.Add_IsVisibleChanged({ $script:ThemeTrial.Timer.Start() })
+    }
+    $window = $panel.Window
+    Set-BrushResource $window.Resources (Get-ShownBrush (Get-ThemeVariant -Chosen) (Get-SchemeSpec $script:Appearance.Scheme))
+    $panel.Root.FindName('color_error').Visibility = 'Collapsed'
+    $panel.Start = @{ Light = $script:Editor.Colors.Light.Clone(); Dark = $script:Editor.Colors.Dark.Clone() }
+    $panel.Root.FindName('color_pick').IsChecked = $true
+    Show-ColorGroup $panel.Group
+    Update-ColorUndo
+    $main = $script:win
+    $toUnits = [System.Windows.PresentationSource]::FromVisual($main).CompositionTarget.TransformFromDevice
+    $corners = foreach ($point in [System.Windows.Point]::new(0, 0), [System.Windows.Point]::new($main.ActualWidth, $main.ActualHeight)) { $toUnits.Transform($main.PointToScreen($point)) }
+    $place = [System.Windows.Rect]::new($corners[0], $corners[1])
+    $spot = Get-PlaceBeside $place (Get-ScreenWorkArea $place) ($window.Width * $script:UiScale.ScaleX)
+    $window.Left = $spot.X
+    $window.Top = $spot.Y
+    # Shown before Paramètres hides, and hidden after it shows: the theme edited stays on the windows in between.
+    $window.Show()
+    Set-WindowInWorkArea $window
+    $script:Settings.Window.Hide()
+    Update-ColorPick
+    $null = $window.Activate()
+    $null = $panel.Root.FindName("color_group_$($panel.Group)").Focus()
+}
+
+function Get-InvalidColorBox {
+    # What was typed in a box and isn't a color: its box, its color's key and its mode.
+    foreach ($variant in 'Light', 'Dark') {
+        foreach ($key in $script:ThemeColors.Keys) {
+            $box = $script:ColorPanel.Root.FindName("editor_color_${key}_$($variant.ToLowerInvariant())")
+            if ($box.Text -and -not (ConvertTo-HexInput $box.Text)) { [pscustomobject]@{ Box = $box; Key = $key; Variant = $variant } }
+        }
+    }
+}
+
+function Complete-ColorPanel {
+    # Not on a box that isn't a color: it's shown, and named.
+    $invalid = Get-InvalidColorBox | Select-Object -First 1
+    if (-not $invalid) { Hide-ColorPanel; return }
+    $script:Editor.PreviewVariant = $invalid.Variant
+    $script:ColorPanel.Group = [array]::IndexOf(@($script:ThemeColorGroups.Values | ForEach-Object { $_ -contains $invalid.Key }), $true)
+    $script:ColorPanel.Part = $null
+    Update-EditorPreview
+    $errorText = $script:ColorPanel.Root.FindName('color_error')
+    $name = (Tr '« {0} » ({1})') -f $script:ThemeColors[$invalid.Key], $(if ($invalid.Variant -eq 'Light') { Tr 'clair' } else { Tr 'sombre' })
+    $errorText.Text = (Tr 'Couleur invalide pour {0}. Exemple : #1E1E1E, ou vide pour la couleur automatique.') -f $name
+    $errorText.Visibility = 'Visible'
+    $null = $invalid.Box.Focus()
+}
+
+function Reset-InvalidColor {
+    # A box that isn't a color goes back to the last one it held, which is the one Repère shows.
+    $script:Editor.Updating = $true
+    try { foreach ($invalid in @(Get-InvalidColorBox)) { $invalid.Box.Text = ConvertTo-HexDigit $script:Editor.Colors[$invalid.Variant][$invalid.Key] } }
+    finally { $script:Editor.Updating = $false }
+}
+
+function Hide-ColorPanel([switch]$Cancel) {
+    # Back to the editor, the colors kept: only Enregistrer saves them. -Cancel: as they were when the window opened, and
+    # back to the list of themes if it was opened from there.
+    $window = $script:ColorPanel.Window
+    if (-not $window -or -not $window.IsVisible) { return }
+    if ($Cancel) {
+        $script:Editor.Colors = $script:ColorPanel.Start
+        Update-ColorBox
+        Update-EditorPreview
+    }
+    else { Reset-InvalidColor }
+    $script:ColorPanel.Root.FindName('color_popup').IsOpen = $false
+    $toGallery = $Cancel -and $script:ColorPanel.Direct
+    if ($toGallery) { Show-ThemeGallery }
+    $script:Settings.Window.Show()
+    $null = $script:Settings.Window.Activate()
+    $window.Hide()
+    Update-ColorPick
+    $null = $script:AppearanceRoot.FindName($(if ($toGallery) { 'customize_colors' } else { 'editor_colors_toggle' })).Focus()
+}
+
+function Get-ReadableColor([string]$Color, [string[]]$Against, [double]$Minimum) {
+    # Moved toward white or black, whichever gets there first, just enough for that contrast with each of $Against. The
+    # best there is when nothing does.
+    $best = $Color
+    $bestRatio = 0
+    for ($step = 0; $step -le 50; $step++) {
+        foreach ($end in '#FFFFFF', '#000000') {
+            $shade = Merge-Color $Color $end ($step / 50)
+            $ratio = ($Against | ForEach-Object { Get-Contrast $shade $_ } | Measure-Object -Minimum).Minimum
+            if ($ratio -ge $Minimum) { return $shade }
+            if ($ratio -gt $bestRatio) { $best = $shade; $bestRatio = $ratio }
+        }
+    }
+    $best
+}
+
+function Get-ColorConflict($Brushes, [string]$Variant) {
+    # What reads badly in a mode, by its colors: the text that reads worst, under 4.5:1 on what it's drawn on; the accent,
+    # under 3:1 on the background (as Get-ThemeAccent measures it); the text on the accent, under 4.5:1; the active tab's
+    # text, under 3:1 (the least a theme left as it is gives is 3.2:1).
+    $c = $Brushes
+    $pairs = foreach ($pair in @(@('Text', 'Surface'), @('Text', 'Bg'), @('Text', 'Control'), @('Text', 'Selection'), @('Muted', 'Surface'), @('Muted', 'Bg'))) {
+        [pscustomobject]@{ Kind = 'Text'; Text = $pair[0]; On = $pair[1]; Ratio = Get-Contrast $c["R.$($pair[0])"] $c["R.$($pair[1])"] }
+    }
+    $pairs | Sort-Object Ratio | Select-Object -First 1 | Where-Object Ratio -LT 4.5
+    $against = if ($Variant -eq 'Dark') { 'Bg' } else { 'Surface' }
+    foreach ($pair in @(@('Accent', 'Accent', $against, 3), @('OnAccent', 'OnAccent', 'Accent', 4.5), @('Tab', 'AccentText', 'Selection', 3))) {
+        $ratio = Get-Contrast $c["R.$($pair[1])"] $c["R.$($pair[2])"]
+        if ($ratio -lt $pair[3]) { [pscustomobject]@{ Kind = $pair[0]; Text = $pair[1]; On = $pair[2]; Ratio = $ratio } }
+    }
+}
+
+function Get-ColorFix($Spec, [string]$Variant) {
+    # The colors to change for a mode to read well, by key: as little as needed, and the one that shows in the fewest
+    # places. '' for one to leave to the accent.
+    $trial = @{ Accent = $Spec.Accent; Tint = $Spec.Tint; Exact = $true; Colors = @{ Light = @{}; Dark = @{} } }
+    foreach ($key in $Spec.Colors[$Variant].Keys) { $trial.Colors[$Variant][$key] = $Spec.Colors[$Variant][$key] }
+    $fixes = [ordered]@{}
+    # One change can uncover another. A few rounds: colors too far apart for any text to read on all of them stay so.
+    for ($round = 0; $round -lt 8; $round++) {
+        $c = Get-ThemeBrush $Variant $trial
+        $changed = $false
+        foreach ($conflict in Get-ColorConflict $c $Variant) {
+            $key, $color = switch ($conflict.Kind) {
+                'Text' {
+                    # A button or a selected row gives way to the text, which is everywhere. The lists and the window don't.
+                    if ($conflict.On -in 'Control', 'Selection') { $conflict.On, (Get-ReadableColor $c["R.$($conflict.On)"] $c['R.Text'] 4.5) }
+                    else { $conflict.Text, (Get-ReadableColor $c["R.$($conflict.Text)"] $c['R.Surface'], $c['R.Bg'] 4.5) }
+                }
+                'Accent' { 'Accent', (Get-ReadableColor $c['R.Accent'] $c["R.$($conflict.On)"] 3) }
+                'OnAccent' { 'OnAccent', '' }
+                'Tab' { 'AccentText', (Get-ReadableColor $c['R.AccentText'] $c['R.Surface'], $c['R.Selection'] 4.5) }
+            }
+            if ($color -eq $c["R.$key"]) { continue }
+            $fixes[$key] = $color
+            if ($color) { $trial.Colors[$Variant][$key] = $color } else { $trial.Colors[$Variant].Remove($key) }
+            $changed = $true
+            break
+        }
+        if (-not $changed) { break }
+    }
+    $fixes
+}
+
+function Repair-ColorContrast {
+    # Corriger: through the boxes, as if typed, so that each arrow offers the color it had. Then they're the colors shown.
+    $root = $script:ColorPanel.Root
+    $fixed = @{}
+    foreach ($variant in 'Light', 'Dark') {
+        $fixes = Get-ColorFix (Get-EditorSpec) $variant
+        if ($fixes.Count) { $fixed[$variant] = @($fixes.Keys) }
+        foreach ($key in $fixes.Keys) { $root.FindName("editor_color_${key}_$($variant.ToLowerInvariant())").Text = ConvertTo-HexDigit $fixes[$key] }
+    }
+    if ($fixed.Count) {
+        if (-not $fixed.Contains($script:Editor.PreviewVariant)) { $script:Editor.PreviewVariant = @($fixed.Keys)[0] }
+        $script:ColorPanel.Part = $fixed[$script:Editor.PreviewVariant]
+        $root.FindName('color_part').Text = Tr 'Couleurs corrigées'
+        Update-EditorPreview
+    }
+    # The button goes with the warning.
+    if (-not $root.FindName('color_fix').IsVisible) { $null = $root.FindName('color_done').Focus() }
+}
+
 function Get-ThemeAdvice($Spec, $Brushes) {
     # Per mode, from each mode's colors ($Brushes, by variant). Notes: how the quick accent shows, when not as typed.
-    # Warnings: the text that reads worst, under 4.5:1 on what it's drawn on; the accent, under 3:1 on the background
-    # (as Get-ThemeAccent measures it); the text on the accent, under 4.5:1.
+    # Warnings: what Get-ColorConflict finds.
     $culture = Get-TextCulture
     $notes = [System.Collections.Generic.List[string]]::new()
     $warnings = [System.Collections.Generic.List[string]]::new()
@@ -2843,28 +3500,25 @@ function Get-ThemeAdvice($Spec, $Brushes) {
         $c = $Brushes[$variant]
         $mode = if ($variant -eq 'Light') { Tr 'Clair' } else { Tr 'Sombre' }
         $accent = $c['R.Accent'].ToUpperInvariant()
-        if ((Get-ThemeColor $Spec $variant).Contains('Accent')) {
+        $own = Get-ThemeColor $Spec $variant
+        if ($own.Contains('Accent') -and $Spec['Copied'] -and $own.Accent -eq $Spec.Copied[$variant]['Accent']) {
+            $notes.Add(((Tr '{0} : {1}, comme le thème de départ. Une couleur choisie ici le remplace.') -f $mode, $accent))
+        }
+        elseif ($own.Contains('Accent')) {
             $notes.Add(((Tr '{0} : son propre accent, {1}, défini dans les couleurs personnalisées. Une couleur choisie ici le remplace.') -f $mode, $accent))
         }
         elseif ($accent -ne $Spec.Accent.ToUpperInvariant()) {
             $format = if ($variant -eq 'Dark') { Tr '{0} : éclairci en {1} pour rester visible.' } else { Tr '{0} : assombri en {1} pour rester visible.' }
             $notes.Add(($format -f $mode, $accent))
         }
-        $pairs = foreach ($pair in @(@('Text', 'Surface'), @('Text', 'Bg'), @('Text', 'Control'), @('Text', 'Selection'), @('Muted', 'Surface'), @('Muted', 'Bg'))) {
-            [pscustomobject]@{ Text = $pair[0]; On = $pair[1]; Ratio = Get-Contrast $c["R.$($pair[0])"] $c["R.$($pair[1])"] }
-        }
-        $worst = $pairs | Sort-Object Ratio | Select-Object -First 1
-        if ($worst.Ratio -lt 4.5) {
-            $warnings.Add([string]::Format($culture, (Tr '{0} : « {1} » se lit mal sur « {2} » ({3:N1}:1, 4,5:1 conseillé).'), $mode, $script:ThemeColors[$worst.Text], $script:ThemeColors[$worst.On], $worst.Ratio))
-        }
-        $against = if ($variant -eq 'Dark') { 'Bg' } else { 'Surface' }
-        $ratio = Get-Contrast $c['R.Accent'] $c["R.$against"]
-        if ($ratio -lt 3) {
-            $warnings.Add([string]::Format($culture, (Tr '{0} : l''accent ressort peu ({1:N1}:1, 3:1 conseillé) ; la sélection et le focus se verront mal.'), $mode, $ratio))
-        }
-        $ratio = Get-Contrast $c['R.Accent'] $c['R.OnAccent']
-        if ($ratio -lt 4.5) {
-            $warnings.Add([string]::Format($culture, (Tr '{0} : le texte des boutons d''accent se lit mal ({1:N1}:1, 4,5:1 conseillé).'), $mode, $ratio))
+        foreach ($conflict in Get-ColorConflict $c $variant) {
+            $format = switch ($conflict.Kind) {
+                'Text' { Tr '{0} : « {1} » se lit mal sur « {2} » ({3:N1}:1, 4,5:1 conseillé).' }
+                'Tab' { Tr '{0} : « {1} » se lit mal sur « {2} » ({3:N1}:1, 3:1 conseillé).' }
+                'Accent' { Tr '{0} : l''accent ressort peu ({3:N1}:1, 3:1 conseillé) ; la sélection et le focus se verront mal.' }
+                'OnAccent' { Tr '{0} : le texte des boutons d''accent se lit mal ({3:N1}:1, 4,5:1 conseillé).' }
+            }
+            $warnings.Add([string]::Format($culture, $format, $mode, $script:ThemeColors[$conflict.Text], $script:ThemeColors[$conflict.On], $conflict.Ratio))
         }
     }
     @{ Notes = @($notes); Warnings = @($warnings) }
@@ -2873,39 +3527,75 @@ function Get-ThemeAdvice($Spec, $Brushes) {
 function Update-EditorColor($Spec, $Brushes) {
     # An empty box shows the automatic color, in grey.
     $root = $script:AppearanceRoot
+    $panel = $script:ColorPanel.Root
     foreach ($variant in 'Light', 'Dark') {
         $v = $variant.ToLowerInvariant()
         $c = $Brushes[$variant]
         foreach ($key in $script:ThemeColors.Keys) {
-            $root.FindName("editor_swatch_${key}_$v").Background = [System.Windows.Media.SolidColorBrush]::new((New-Color $c["R.$key"]))
-            $root.FindName("editor_color_${key}_$v").Tag = ConvertTo-HexDigit $c["R.$key"]
+            $panel.FindName("editor_swatch_${key}_$v").Background = [System.Windows.Media.SolidColorBrush]::new((New-Color $c["R.$key"]))
+            $panel.FindName("editor_color_${key}_$v").Tag = ConvertTo-HexDigit $c["R.$key"]
         }
     }
     $advice = Get-ThemeAdvice $Spec $Brushes
-    $root.FindName('editor_contrast').Text = $advice.Warnings -join "`n"
-    $root.FindName('editor_contrast_panel').Visibility = ConvertTo-Visibility ([bool]$advice.Warnings.Count)
+    # A line never ends or starts on a lone guillemet.
+    $warnings = ($advice.Warnings -join "`n") -replace '(?<=\xAB) | (?=\xBB)', "`u{A0}"
+    foreach ($place in @{ Root = $root; Prefix = 'editor' }, @{ Root = $panel; Prefix = 'color' }) {
+        $place.Root.FindName("$($place.Prefix)_contrast").Text = $warnings
+        $place.Root.FindName("$($place.Prefix)_contrast_panel").Visibility = ConvertTo-Visibility ([bool]$advice.Warnings.Count)
+        $place.Root.FindName("$($place.Prefix)_system").Visibility = ConvertTo-Visibility ([System.Windows.SystemParameters]::HighContrast)
+    }
+    $c = $Brushes[$script:Editor.PreviewVariant]
+    foreach ($state in 'Success', 'Warn', 'Danger') {
+        $sample = $panel.FindName("color_sample_$state")
+        $sample.Background = [System.Windows.Media.SolidColorBrush]::new((New-Color $c["R.${state}Bg"]))
+        $sample.BorderBrush = [System.Windows.Media.SolidColorBrush]::new((New-Color $c["R.${state}Border"]))
+        $panel.FindName("color_sample_text_$state").Foreground = [System.Windows.Media.SolidColorBrush]::new((New-Color $c["R.${state}Text"]))
+    }
+    foreach ($variant in 'Light', 'Dark') {
+        $v = $variant.ToLowerInvariant()
+        $c = $Brushes[$variant]
+        foreach ($part in @(@('', 'Background', 'Bg'), @('icon_', 'Foreground', 'Text'), @('name_', 'Foreground', 'Text'), @('state_', 'Foreground', 'Muted'),
+                             @('accent_', 'Background', 'Accent'), @('on_', 'Foreground', 'OnAccent'))) {
+            $root.FindName("editor_mode_$($part[0])$v").($part[1]) = [System.Windows.Media.SolidColorBrush]::new((New-Color $c["R.$($part[2])"]))
+        }
+        $root.FindName("editor_mode_state_$v").Text = if ($script:Editor.PreviewVariant -eq $variant) { Tr 'Montré en ce moment' } else { Tr 'Cliquez pour le voir' }
+    }
+    $root.FindName('editor_high_contrast').IsChecked = $Spec.HighContrast
+    # Contraste élevé has its own backgrounds.
+    foreach ($name in 'editor_tint_neutre', 'editor_tint_teinte', 'editor_tint_intense') {
+        $root.FindName($name).IsEnabled = -not $Spec.HighContrast
+        $root.FindName($name).Opacity = if ($Spec.HighContrast) { 0.5 } else { 1 }
+    }
+    # The quick color in use, by a ring and for a screen reader.
+    foreach ($key in $script:Presets.Keys) {
+        $used = $script:Presets[$key].Accent -eq $Spec.Accent
+        $ring = $root.FindName("editor_ring_$key")
+        if ($used) { $ring.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'R.Text') } else { $ring.BorderBrush = $null }
+        [System.Windows.Automation.AutomationProperties]::SetItemStatus($root.FindName("editor_pick_$key"), $(if ($used) { Tr 'Couleur choisie' } else { '' }))
+    }
+    # Colors of one's own over the window and the lists hide the Fond, save those of a copy, which give way to it.
+    $variant = $script:Editor.PreviewVariant
+    $copied = if ($script:Editor.Copied) { $script:Editor.Copied[$variant] } else { @{} }
+    $hiding = @('Bg', 'Surface' | Where-Object { $Spec.Colors[$variant].Contains($_) -and $Spec.Colors[$variant][$_] -ne $copied[$_] })
+    $root.FindName('editor_tint_note').Text = if ($Spec.HighContrast) { Tr 'Sans effet en contraste élevé' } elseif ($hiding.Count -eq 2) { Tr 'Se voit peu : des couleurs personnalisées le remplacent.' } else { '' }
     $note = $root.FindName('editor_accent_note')
     $note.Text = $advice.Notes -join "`n"
     $note.Visibility = ConvertTo-Visibility ([bool]$advice.Notes.Count)
-    $count = $Spec.Colors.Light.Count + $Spec.Colors.Dark.Count
-    $root.FindName('editor_colors_toggle_text').Text = if ($root.FindName('editor_colors').Visibility -eq 'Visible') { Tr 'Masquer les couleurs' }
-                                                       elseif ($count -eq 1) { Tr '1 couleur personnalisée' }
-                                                       elseif ($count) { (Tr '{0} couleurs personnalisées') -f $count }
-                                                       else { Tr 'Personnaliser les couleurs' }
+    # Those the user set, not those that came with the theme it started from.
+    $count = 0
+    foreach ($variant in 'Light', 'Dark') {
+        $copied = if ($Spec.Copied) { $Spec.Copied[$variant] } else { @{} }
+        foreach ($key in $Spec.Colors[$variant].Keys) { if ($Spec.Colors[$variant][$key] -ne $copied[$key]) { $count++ } }
+    }
+    $custom = if ($count -eq 1) { Tr '1 couleur personnalisée' } elseif ($count) { (Tr '{0} couleurs personnalisées') -f $count }
+    $root.FindName('editor_colors_note').Text = @(@((Tr 'Cliquez une partie de Repère pour changer ses couleurs'), $custom) | Where-Object { $_ }) -join "`n"
 }
 
 function Save-ThemeEditor {
     $root = $script:AppearanceRoot
     $errorText = $root.FindName('editor_error')
     $hex = ConvertTo-HexInput $root.FindName('editor_accent').Text
-    $invalid = foreach ($variant in @(@('light', (Tr 'clair')), @('dark', (Tr 'sombre')))) {
-        foreach ($key in $script:ThemeColors.Keys) {
-            $text = "$($root.FindName("editor_color_${key}_$($variant[0])").Text)".Trim()
-            if ($text -and -not (ConvertTo-HexInput $text)) { (Tr '« {0} » ({1})') -f $script:ThemeColors[$key], $variant[1] }
-        }
-    }
     $message = if (-not $hex) { Tr 'Couleur invalide. Exemple : #7553FF' }
-               elseif (@($invalid).Count) { (Tr 'Couleur invalide pour {0}. Exemple : #1E1E1E, ou vide pour la couleur automatique.') -f @($invalid)[0] }
                elseif (-not $script:Editor.Id -and $script:Appearance.CustomThemes.Count -ge $script:MaxCustomThemes) { (Tr '{0} thèmes au plus : supprimez-en un pour en créer un autre.') -f $script:MaxCustomThemes }
     if ($message) {
         $errorText.Text = $message
@@ -2930,6 +3620,9 @@ function Save-ThemeEditor {
     else {
         $id = Add-CustomTheme $name $hex $script:Editor.Tint $colors -Exact
     }
+    $theme = Get-SchemeSpec $id
+    if ($script:Editor.HighContrast) { $theme.HighContrast = $true } else { $theme.Remove('HighContrast') }
+    if ($script:Editor.Base) { $theme.Base = $script:Editor.Base } else { $theme.Remove('Base') }
     $script:Appearance.Scheme = $id
     Update-ThemeList
     Show-ThemeGallery

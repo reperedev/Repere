@@ -1079,7 +1079,7 @@ function Show-NextNameDialog($Owner, $Icon, $Blocks, [string]$PageDomain, [strin
         $script:NextNameReturn = @{ Owner = $Owner; Icon = $Icon; Blocks = @(foreach ($block in $state.Blocks) { $block.Clone() }) }
         if (-not $script:NextNameReturnHooked) {
             $script:NextNameReturnHooked = $true
-            $script:Settings.Window.Add_IsVisibleChanged({ param($window, $e) if (-not $e.NewValue) { Resume-NextNameDialog } })
+            $script:Settings.Window.Add_IsVisibleChanged({ param($window, $e) if (-not $e.NewValue -and -not (Test-ThemeEditing)) { Resume-NextNameDialog } })
         }
     }
 }
