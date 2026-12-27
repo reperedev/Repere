@@ -437,6 +437,8 @@ function Initialize-SettingsWindow {
 
 function Show-SettingsWindow([string]$Section) {
     if (-not $script:Settings.Window) { Initialize-SettingsWindow }
+    # Hidden for the theme's Couleurs window: back to the editor first, its colors kept.
+    Hide-ColorPanel
     $window = $script:Settings.Window
     if (-not $window.Owner) { $window.Owner = $script:win; $window.Icon = $script:windowIcon }
     # What couldn't be saved was left on closing: the sections show what's saved, before another is chosen (which

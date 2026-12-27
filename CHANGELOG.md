@@ -17,6 +17,13 @@
 ### Utilisateurs
 - **Les fiches des utilisateurs supprimés sont effacées après un an** : elles contiennent des données personnelles. Repère fait ce ménage chaque fois que vous supprimez des utilisateurs.
 
+### Paramètres
+- **Repère montre votre thème pendant que vous le créez** : ses fenêtres prennent les couleurs à mesure que vous les changez, et rien n'est gardé avant **Enregistrer**. **Clair** et **Sombre**, en haut de la page, montrent chacun le thème dans leur mode. **Personnaliser les couleurs**, maintenant sous la liste des thèmes, ouvre une petite fenêtre à côté de Repère : cliquez une partie de Repère pour changer ses couleurs, ou pointez une couleur pour voir où elle sert. Quand un texte se lit mal, **Corriger** ajuste les couleurs en cause.
+- **Partez du thème de votre choix** : dans l'éditeur, **Partir de** reprend les couleurs d'un thème de Repère ou d'un des vôtres. **Contraste élevé** met votre thème en noir et blanc, avec votre accent.
+- **Les thèmes de Repère sont refaits**, et il y en a deux de plus. **Minuit** est presque noir, **Fjord** est un bleu-gris plus doux. En mode sombre, les couleurs sont plus nettes et les lignes sélectionnées moins ternes ; en mode clair, la barre de titre prend la teinte du thème. Le thème **Repère** ne change pas.
+- La **Couleur d'accent** se choisit en cliquant le carré ou en tapant son code : les barres de teinte, de saturation et de luminosité sont retirées.
+- Sur la copie d'un thème de Repère, le **Fond** choisi change maintenant les couleurs. Il ne faisait rien.
+
 ### Ordinateurs, Utilisateurs et Groupes
 - **Repère demande avant de se fermer pendant une modification de l'AD**.
 - **Activer plusieurs comptes demande une confirmation**. Au-delà de 25, activer, désactiver ou retirer des membres d'un groupe demande d'en taper le nombre.

@@ -19,6 +19,13 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ### Users
 - **The records of deleted users are erased after a year**: they hold personal data. Repère does this cleanup each time you delete users.
 
+### Settings
+- **Repère shows your theme as you make it**: its windows take the colors as you change them, and nothing is kept until you **Save**. **Light** and **Dark**, at the top of the page, each show the theme in their mode. **Customize colors**, now under the list of themes, opens a small window beside Repère: click a part of Repère to change its colors, or point at a color to see where it's used. When text is hard to read, **Fix** adjusts the colors at fault.
+- **Start from the theme you want**: in the editor, **Start from** takes the colors of one of Repère's themes or one of yours. **High contrast** makes your theme black and white, with your accent.
+- **Repère's themes are redone**, with two more. **Midnight** is almost black, **Fjord** is a softer blue-gray. In dark mode, colors are cleaner and selected rows less dull; in light mode, the title bar takes the theme's tint. The **Repère** theme doesn't change.
+- The **Accent color** is chosen by clicking the square or typing its code: the hue, saturation and lightness sliders are gone.
+- On a copy of one of Repère's themes, the **Background** chosen now changes the colors. It did nothing.
+
 ### Computers, Users and Groups
 - **Repère asks before closing during a change in AD**.
 - **Enabling several accounts asks for confirmation**. Above 25, enabling, disabling or removing members from a group asks you to type how many.
