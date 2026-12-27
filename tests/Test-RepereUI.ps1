@@ -9442,7 +9442,7 @@ function Test-ChangelogFit {
     }
 }
 
-function Test-Changelog([string]$Current, [string[]]$Sections, [int]$Points) {
+function Test-Changelog([string]$Current, [string[]]$Sections, [int]$Points, [int]$Subtitles) {
     # #9: started after an update (the session gives the version seen before), Nouveautés opens with this version's
     # headlines only, this version saved as seen in parametres.json, and its X closes it. It has no box to stop it.
     # Paramètres' « Nouveautés » opens it again, one window however often it's clicked.
@@ -9505,9 +9505,9 @@ function Test-Changelog([string]$Current, [string[]]$Sections, [int]$Points) {
             if ($scroll.Current.VerticallyScrollable -and $scroll.Current.VerticalScrollPercent -lt 99) { $problems.Add("the last section scrolled to $($scroll.Current.VerticalScrollPercent) %") }
             if ($ScreenshotDirectory) { Save-Screenshot 'nouveautes-section' $dialog }
         }
-        # Every point, not the first few: a text per point and per section's name, and as many as the column counts.
+        # Every point, not the first few: a text per point, per section's name and per subtitle, and as many as the column counts.
         $list = @(Get-ChangelogText (Get-DialogPart $dialog 'changelog_scroll'))
-        if ($list.Count -ne $Points + $Sections.Count) { $problems.Add("the list has $($list.Count) texts for $Points points in $($Sections.Count) sections") }
+        if ($list.Count -ne $Points + $Sections.Count + $Subtitles) { $problems.Add("the list has $($list.Count) texts for $Points points and $Subtitles subtitles in $($Sections.Count) sections") }
         $counted = ($items | ForEach-Object { if ($_.Current.Name -match '\((\d+)\)$') { [int]$Matches[1] } } | Measure-Object -Sum).Sum
         if ($Sections.Count -ge 2 -and $counted -ne $Points) { $problems.Add("the column counts $counted points for $Points") }
         Invoke-Element (Get-DialogPart $dialog 'dialog_cancel')
@@ -11604,9 +11604,10 @@ try {
         $changelogEntry = $changelogLines[$changelogStarts[$changelogAt]..$changelogStarts[$changelogAt + 1]]
         $changelogSections = @($changelogEntry | Where-Object { $_ -match '^### ' } | ForEach-Object { $_.Substring(4).Trim() -replace '^Ordinateurs, Utilisateurs et Groupes$', 'Général' })
         $changelogPoints = @($changelogEntry | Where-Object { $_ -match '^[-*]\s' }).Count
+        $changelogSubtitles = @($changelogEntry | Where-Object { $_ -match '^#### ' }).Count
         $env:REPERE_CHANGELOG_SEEN = $changelogVersions[$changelogAt + 1]
         Start-App
-        Test-Changelog $changelogCurrent $changelogSections $changelogPoints
+        Test-Changelog $changelogCurrent $changelogSections $changelogPoints $changelogSubtitles
         Test-ChangelogFit
         Stop-App
         Remove-Item $appearanceFile -ErrorAction SilentlyContinue

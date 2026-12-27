@@ -3,8 +3,13 @@
 ## 0.17.0 — à venir
 
 ### DHCP
-- **Une nouvelle page DHCP (Ctrl+4)** : voyez quel appareil a une adresse IP et si une étendue est presque pleine, et trouvez une adresse libre. Les **Propriétés** d'un ordinateur peuvent aussi montrer son bail.
-  - Il faut les outils RSAT du serveur DHCP et être membre du groupe Utilisateurs DHCP de chaque serveur. Repère ne modifie rien dans le DHCP.
+![La page DHCP : les étendues à gauche, dont une pleine à 98 %, et la carte des adresses de l'étendue choisie](src/changelog/dhcp.fr.png)
+
+- **Une nouvelle page DHCP (Ctrl+4)** montre les étendues de vos serveurs et si elles sont presque pleines. Repère ne modifie rien dans le DHCP.
+  - Il faut les outils RSAT du serveur DHCP et être membre du groupe Utilisateurs DHCP de chaque serveur.
+- **Tapez une adresse IP pour voir quel appareil l'a** : son nom, son adresse MAC et la fin de son bail.
+- **Une carte montre les adresses libres d'une étendue** : un carré par adresse, et un bouton mène à la première adresse libre.
+- **Les Propriétés d'un ordinateur peuvent montrer son bail** : cliquez **Lire le bail**.
 
 ### Ordinateurs
 - **Utilisateurs connectés… montre un tableau qui se remplit au fil des réponses** : une ligne par utilisateur, pour tous les ordinateurs sélectionnés. Un ordinateur éteint ne retarde plus les autres.
@@ -18,6 +23,9 @@
 - **Les fiches des utilisateurs supprimés sont effacées après un an** : elles contiennent des données personnelles. Repère fait ce ménage chaque fois que vous supprimez des utilisateurs.
 
 ### Paramètres
+#### Apparence
+![Les couleurs d'un thème, choisies en cliquant une partie de Repère, et dix thèmes en clair et en sombre](src/changelog/theme.fr.png)
+
 - **Repère montre votre thème pendant que vous le créez** : ses fenêtres prennent les couleurs à mesure que vous les changez, et rien n'est gardé avant **Enregistrer**. **Clair** et **Sombre**, en haut de la page, montrent chacun le thème dans leur mode. **Personnaliser les couleurs**, maintenant sous la liste des thèmes, ouvre une petite fenêtre à côté de Repère : cliquez une partie de Repère pour changer ses couleurs, ou pointez une couleur pour voir où elle sert. Quand un texte se lit mal, **Corriger** ajuste les couleurs en cause.
 - **Partez du thème de votre choix** : dans l'éditeur, **Partir de** reprend les couleurs d'un thème de Repère ou d'un des vôtres. **Contraste élevé** met votre thème en noir et blanc, avec votre accent.
 - **Les thèmes de Repère sont refaits**, et il y en a deux de plus. **Minuit** est presque noir, **Fjord** est un bleu-gris plus doux. En mode sombre, les couleurs sont plus nettes et les lignes sélectionnées moins ternes ; en mode clair, la barre de titre prend la teinte du thème. Le thème **Repère** ne change pas.
