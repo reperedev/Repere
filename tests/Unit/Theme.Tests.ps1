@@ -621,6 +621,7 @@ Describe 'A tab of the main window, with the Couleurs window open' {
         $main = Get-RepereScriptAst $script:RepereMainScript
         $xaml = $main.Find({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($node.Left)" -eq '$windowXaml' }, $true).Right.Expression.Value
         $holder = '<ContentControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ContentControl.Resources>{0}</ContentControl.Resources>{1}</ContentControl>'
+        $script:HolderXaml = $holder
         $script:Holder = [System.Windows.Markup.XamlReader]::Parse($holder.Replace('{0}', $script:SharedResources).Replace('{1}', (Expand-Icon $xaml)))
         Set-BrushResource $script:Holder.Resources (Get-ThemeBrush 'Dark' $script:Presets.Repere)
         $script:TabNames = Get-BrushName $script:Holder.Resources
@@ -661,6 +662,39 @@ Describe 'A tab of the main window, with the Couleurs window open' {
         Invoke-TabEvent 'Click'
         $script:ColorPanel.Part | Should -Contain 'Selection'
         $script:ColorPanel.Part | Should -Contain 'AccentText'
+    }
+
+    It 'Is not the only button without a background to be a part: a choice not made is one, with what shows through it' {
+        $page = [System.Windows.Markup.XamlReader]::Parse($script:HolderXaml.Replace('{0}', $script:SharedResources).Replace('{1}', @"
+<Border xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="behind" Background="{DynamicResource R.Bg}"><StackPanel Orientation="Horizontal">
+  <RadioButton x:Name="chosen" Style="{StaticResource Toggle.Seg}" IsChecked="True" Content="a"/><RadioButton x:Name="other" Style="{StaticResource Toggle.Seg}" Content="b"/>
+</StackPanel></Border>
+"@))
+        Set-BrushResource $page.Resources (Get-ThemeBrush 'Dark' $script:Presets.Repere)
+        $names = [System.Collections.Generic.Dictionary[object, string]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+        foreach ($key in $script:ThemeColors.Keys) { $names[$page.Resources["R.$key"]] = $key }
+        $page.Measure([System.Windows.Size]::new(400, 100))
+        $page.Arrange([System.Windows.Rect]::new(0, 0, 400, 100))
+        $page.UpdateLayout()
+        foreach ($case in @(@('chosen', 'Accent', 'OnAccent'), @('other', 'Bg', 'Text'))) {
+            $button = $page.FindName($case[0])
+            $spot = $button.TranslatePoint([System.Windows.Point]::new($button.ActualWidth / 2, $button.ActualHeight / 2), $page)
+            $part = Find-ColorPart (Find-ElementAt $page $spot) $names
+            $part.TemplatedParent | Should -Be $button
+            $colors = Get-PartColor $part $names
+            $colors | Should -Contain $case[1]
+            $colors | Should -Contain $case[2]
+        }
+    }
+
+    It 'Leaves the whole window its outline, all of it below the title bar' {
+        $bar = $script:Holder.FindName('title_bar').ActualHeight
+        $script:ColorPick.Layer.Margin = [System.Windows.Thickness]::new(0, $bar, 0, 0)
+        $script:Holder.UpdateLayout()
+        Set-ColorPart $script:win.Content
+        [System.Windows.Controls.Canvas]::GetTop($script:ColorPick.Outline) | Should -Be 0
+        $script:ColorPick.Outline.Height | Should -Be (800 - $bar)
+        $script:ColorPick.Outline.Width | Should -Be 1200
     }
 
     It 'Is only a tab when choosing by clicking is off' {

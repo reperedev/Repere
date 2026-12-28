@@ -3155,10 +3155,13 @@ function Get-ElementColor($Element, $Names, [switch]$Fill) {
 }
 
 function Find-ColorPart($Element, $Names) {
-    # The part an element belongs to: the nearest one, itself or around it, with a background of the theme's.
+    # The part an element belongs to: the nearest one, itself or around it, with a background of the theme's, or that a
+    # button draws, even without one (the choices not made of a group). Not a scroll bar's own buttons, which can't be seen.
     while ($Element) {
         if (Get-ElementColor $Element $Names -Fill) { return $Element }
-        $Element = [System.Windows.Media.VisualTreeHelper]::GetParent($Element)
+        $parent = [System.Windows.Media.VisualTreeHelper]::GetParent($Element)
+        if ($parent -is [System.Windows.Controls.Primitives.ButtonBase] -and $parent -isnot [System.Windows.Controls.Primitives.RepeatButton]) { return $Element }
+        $Element = $parent
     }
 }
 
@@ -3183,8 +3186,13 @@ function Find-ElementAt($Root, $Point) {
 
 function Get-PartColor($Part, $Names) {
     # The part's colors, in the list's order: its own, those of what's in it up to the parts it holds, and the ones that
-    # go with them. Not past a few hundred elements: a page's text is all one color.
+    # go with them. Without a background, also the one seen through it. Not past a few hundred elements: a page's text is
+    # all one color.
     $found = [System.Collections.Generic.HashSet[string]]::new()
+    for ($behind = $Part; $behind; $behind = [System.Windows.Media.VisualTreeHelper]::GetParent($behind)) {
+        $fill = Get-ElementColor $behind $Names -Fill
+        if ($fill) { $null = $found.Add($fill); break }
+    }
     $queue = [System.Collections.Generic.Queue[object]]::new()
     $queue.Enqueue($Part)
     for ($seen = 0; $queue.Count -and $seen -lt 300; $seen++) {
@@ -3304,11 +3312,13 @@ function Show-ColorPart($Point) {
 }
 
 function Set-ColorPart($Part, [switch]$Tab) {
-    # The part outlined, which a click chooses. -Tab: above the layer, where a part of the page is cut off.
+    # The part outlined, which a click chooses. -Tab: above the layer. A part of the page is outlined within
+    # it: the window's own background goes on under the title bar, which would hide the top of its outline.
     $pick = $script:ColorPick
     $pick.Element = $Part
     $pick.Layer.ClipToBounds = -not $Tab
     $place = $Part.TransformToVisual($pick.Layer).TransformBounds([System.Windows.Rect]::new(0, 0, $Part.ActualWidth, $Part.ActualHeight))
+    if (-not $Tab) { $place.Intersect([System.Windows.Rect]::new($pick.Layer.RenderSize)) }
     [System.Windows.Controls.Canvas]::SetLeft($pick.Outline, $place.X)
     [System.Windows.Controls.Canvas]::SetTop($pick.Outline, $place.Y)
     $pick.Outline.Width = $place.Width
