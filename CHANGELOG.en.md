@@ -2,7 +2,7 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.17.0 — coming soon
+## 0.17.0 — 2026-12-28
 
 ### DHCP
 ![The DHCP page: the scopes on the left, one of them 98% full, and the map of the chosen scope's addresses](src/changelog/dhcp.en.png)
@@ -12,6 +12,17 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Type an IP address to see which device has it**: its name, its MAC address and when its lease ends.
 - **A map shows the free addresses of a scope**: one square per address, and a button goes to the first free address.
 - **A computer's Properties can show its lease**: click **Read the lease**.
+
+### Settings
+#### Theme editor
+![Repère's window painted in the colors of several themes, the one where colors are changed, and ten themes in light and dark](src/changelog/theme.en.png)
+
+- **The theme editor is redone**: Repère takes your colors as you change them, and nothing is kept until you **Save**. **Light** and **Dark**, at the top of the page, show the theme in each mode.
+- **Click a part of Repère to change its colors**: **Customize colors** opens a small window beside Repère. Point at a color to see where it's used.
+- **Fix adjusts the colors of text that's hard to read**, just enough for it to read well.
+- **Start from the theme you want**: **Start from** takes the colors of one of Repère's themes or one of yours. **High contrast** makes your theme black and white, with your accent.
+- **Repère's themes are redone, and two are new**: **Midnight**, almost black, and **Fjord**, a softer blue-gray. Only the **Repère** theme doesn't change.
+- **The accent color is chosen by clicking the square or typing its code**: the hue, saturation and lightness sliders are gone.
 
 ### Computers
 - **Signed-in users… shows a table that fills in as the computers answer**: one row per user, for every selected computer. A computer that's switched off no longer delays the others.
@@ -23,16 +34,6 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Users
 - **The records of deleted users are erased after a year**: they hold personal data. Repère does this cleanup each time you delete users.
-
-### Settings
-#### Appearance
-![A theme's colors, chosen by clicking a part of Repère, and ten themes in light and dark](src/changelog/theme.en.png)
-
-- **Repère shows your theme as you make it**: its windows take the colors as you change them, and nothing is kept until you **Save**. **Light** and **Dark**, at the top of the page, each show the theme in their mode. **Customize colors**, now under the list of themes, opens a small window beside Repère: click a part of Repère to change its colors, or point at a color to see where it's used. When text is hard to read, **Fix** adjusts the colors at fault.
-- **Start from the theme you want**: in the editor, **Start from** takes the colors of one of Repère's themes or one of yours. **High contrast** makes your theme black and white, with your accent.
-- **Repère's themes are redone**, with two more. **Midnight** is almost black, **Fjord** is a softer blue-gray. In dark mode, colors are cleaner and selected rows less dull; in light mode, the title bar takes the theme's tint. The **Repère** theme doesn't change.
-- The **Accent color** is chosen by clicking the square or typing its code: the hue, saturation and lightness sliders are gone.
-- On a copy of one of Repère's themes, the **Background** chosen now changes the colors. It did nothing.
 
 ### Computers, Users and Groups
 - **Repère asks before closing during a change in AD**.
@@ -58,6 +59,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Copies and exports are better protected** against values Excel would take for a formula.
 - **Repère only starts Windows' own programs** for Remote Desktop, Restart… or Signed-in users…: a program of the same name in the current folder could come first.
 - **Cancelling a read no longer closes Repère**: it was very rare.
+- **The Background chosen changes the colors of a copy of one of Repère's themes**: it did nothing.
+- **The guide says what Force policy update covers**, and that it works without WinRM: it said the opposite.
+- **The guide explains what was missing**: what Repère leaves on the computer while WinRM is on, privileged groups, and what to check when the domain controller didn't answer in time.
 
 ### Documentation
 - **The guide is rewritten around what you want to do**: a page per subject, numbered pictures, tips, and troubleshooting by message.

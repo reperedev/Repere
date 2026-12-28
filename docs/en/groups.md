@@ -28,10 +28,12 @@ Double-click the group. Its **Properties** list its members, from the whole fore
 
 - **Add**: **Add members…**, type the start of a name or logon name, then check. The same button is in the page's action bar.
 - **Remove**: check direct members, then **Remove…**
-- **Look for a member**: type the start of their name above the list.
+- **Look for a member**: type the start of their name above the list. The list shows 200 members at most: search to find the others.
 - **Open a member**: double-click it.
 
 A change takes effect when the person next signs in, or when the computer next restarts.
+
+Adding to a privileged group, such as Domain Admins, asks for a second confirmation: see [Manage groups](users.md#manage-groups).
 
 ## Groups within groups
 

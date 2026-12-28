@@ -415,6 +415,20 @@ $script:Captures = [ordered]@{
         Save-Screenshot 'prendre-la-main' $dialog
         Close-Dialog $dialog 'dialog_cancel'
     }
+    'utilisateurs-connectes' = {
+        # Utilisateurs connectés… on four computers: two with sessions, one with nobody, one that refuses.
+        Select-ResultRow 'ORD-01'
+        foreach ($name in 'ORD-04', 'ORD-06', 'ORD-08') { Add-ResultRow $name }
+        Invoke-ResultMenuItem (T 'Utilisateurs connectés…')
+        $dialog = Wait-Dialog (T 'Utilisateurs connectés')
+        if (-not (Wait-Until { (Get-DialogText $dialog) -notlike "*$(T 'en attente de sa réponse…')*" } 15 250)) { throw "The computers didn't all answer." }
+        Start-Sleep -Milliseconds 600
+        Save-Screenshot 'utilisateurs-connectes' $dialog
+        Close-Dialog $dialog 'dialog_cancel'
+        # ORD-01 alone can't be selected while it's one of several: another row first.
+        Select-ResultRow 'ORD-09'
+        Select-ResultRow 'ORD-01'
+    }
     'apparence'        = {
         # Paramètres › Apparence: the mode and the list of themes.
         $null = Find-PopupControl 'theme_list' 'settings'
@@ -431,6 +445,18 @@ $script:Captures = [ordered]@{
         Save-Screenshot 'editeur-theme' $settings
         Invoke-PopupControl 'editor_cancel'
         Close-Window $settings
+    }
+    'couleurs-theme'   = {
+        # Personnaliser les couleurs, once the tab Ordinateurs was clicked: the colors of that part.
+        Open-Editor 'create_theme'
+        Open-ColorPanel
+        Invoke-Element (Find-Control 'tab_computers')
+        Start-Sleep -Milliseconds 800
+        Save-Screenshot 'couleurs-theme' (Wait-Dialog (T 'Couleurs du thème'))
+        Invoke-Element (Wait-ShownPopupControl 'color_cancel')
+        if (-not (Wait-ShownPopupControl 'editor_cancel')) { throw "Annuler didn't go back to the editor." }
+        Invoke-PopupControl 'editor_cancel'
+        Close-Window (Wait-Dialog (T 'Paramètres'))
     }
     'mots-de-passe'    = {
         $settings = Open-SettingsSection 'passwords'

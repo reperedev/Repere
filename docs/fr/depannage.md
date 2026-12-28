@@ -34,6 +34,12 @@ Chaque titre est le message exact, ou ce que vous voyez. Cherchez-le dans la pag
 - [Laissés de côté](#laissés-de-côté)
 - [Vérification SCCM impossible](#vérification-sccm-impossible)
 
+**[Modifications dans l'AD](#modifications-dans-lad)**
+
+- [la modification a peut-être été faite, vérifiez](#la-modification-a-peut-être-été-faite-vérifiez)
+- [le mot de passe a peut-être été réinitialisé](#le-mot-de-passe-a-peut-être-été-réinitialisé)
+- [Quitter Repère maintenant ?](#quitter-repère-maintenant-)
+
 **[DHCP](#dhcp)**
 
 - [Module DhcpServer introuvable : installez les outils RSAT du serveur DHCP.](#module-dhcpserver-introuvable--installez-les-outils-rsat-du-serveur-dhcp)
@@ -149,6 +155,8 @@ L'ordinateur est éteint, hors du réseau, ou un pare-feu bloque. **Vérifier en
 
 Cliquez **Activer WinRM** : Repère l'active le temps de l'opération, puis le remet comme avant. Pour les Caractéristiques, **Lire par DCOM** s'en passe, plus lentement.
 
+Ce que cela laisse sur l'ordinateur entre-temps : [Administration](administration.md#winrm).
+
 ### Accès refusé
 
 Votre compte n'a pas ce droit sur cet ordinateur ou dans cette OU. Demandez-le à l'administrateur du domaine : voir [Droits](administration.md#droits).
@@ -180,6 +188,20 @@ Repère ne touche pas à ces ordinateurs ou à ces comptes :
 ### Vérification SCCM impossible
 
 La raison suit. Le plus souvent : le site n'est pas réglé, la console Configuration Manager manque sur cet ordinateur, ou votre compte ne peut pas lire SCCM. **Tester**, dans **Paramètres › SCCM**, aide à trouver. Les noms proposés viennent alors de l'AD seul.
+
+## Modifications dans l'AD
+
+### la modification a peut-être été faite, vérifiez
+
+Le contrôleur de domaine n'a pas répondu à temps : Repère ne sait pas s'il a fait la modification. Relisez le compte avant de recommencer : F5 dans ses **Propriétés**, ou une nouvelle recherche.
+
+### le mot de passe a peut-être été réinitialisé
+
+Le contrôleur de domaine n'a pas répondu à temps. **Gardez le mot de passe affiché** : si la réinitialisation a été faite, c'est le bon, et Repère ne le garde nulle part. Ouvrez les **Propriétés** de la personne et faites F5 : la date du dernier changement de mot de passe vous le dira. Si elle n'a pas changé, recommencez.
+
+### Quitter Repère maintenant ?
+
+Des modifications sont encore en cours dans l'AD. **Annuler** les laisse finir. Avec **Quitter quand même**, elles peuvent s'arrêter en route, sans compte rendu : vérifiez-les ensuite dans l'AD.
 
 ## DHCP
 

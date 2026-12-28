@@ -64,6 +64,8 @@
 - If the account's password never expires, only **Other** is available.
 - If the account is locked out, **Also unlock the account** is already checked.
 - Repère warns you if the account has expired or is disabled: a new password won't be enough.
+- If the account must sign in with a smart card, **Reset** waits until you check **Reset this smart card account's password anyway**. Whoever knows the password can reach the network with it, without the card.
+- Once copied, the password stays out of the Windows clipboard history, and is cleared from the clipboard after a minute.
 - The number of words, or a password that's always the same, is set in [Settings](settings.md#passwords).
 
 ## Properties
@@ -90,6 +92,8 @@ Double-click a person.
 
 A change takes effect at the next logon.
 
+**Privileged groups**, such as Domain Admins, can give rights over the whole domain. Repère asks for a second confirmation before it adds anyone to one. It also warns you when you remove your own account from one: you may not be able to undo it.
+
 ### Compare two people's groups
 
 Handy when someone needs "the same access as" a colleague.
@@ -100,6 +104,8 @@ Handy when someone needs "the same access as" a colleague.
 ![The groups of Julie Bertrand and Jean Bertrand, in three lists](images/comparer.png)
 
 The window shows one person's groups, the other's, and the ones they share. Double-click a group to open it. **Compare with…**, in a person's **Properties**, does the same.
+
+**Export** saves the comparison as CSV, for Excel. **Copy** takes the three lists as text.
 
 ## Find a person's computer
 

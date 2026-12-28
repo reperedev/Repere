@@ -40,7 +40,11 @@ Repère prend les couleurs pendant que vous les changez : en haut, **Clair** et 
 
 ![L'éditeur de thème : les modes clair et sombre, le nom, le thème de départ, la couleur d'accent et le fond](images/editeur-theme.png)
 
-Repère prévient quand un texte devient difficile à lire, sans empêcher d'enregistrer. Dans la fenêtre des couleurs, **Corriger** change juste assez les couleurs en cause. Vous pouvez avoir 8 thèmes, à **Modifier** ou à **Supprimer** quand vous voulez.
+Repère prévient quand un texte devient difficile à lire, sans empêcher d'enregistrer. Dans la fenêtre des couleurs, **Corriger** change juste assez les couleurs en cause.
+
+![La fenêtre Couleurs du thème : les couleurs de la partie de Repère cliquée](images/couleurs-theme.png)
+
+Vous pouvez avoir 8 thèmes, à **Modifier** ou à **Supprimer** quand vous voulez.
 
 ## Déplacer vers
 

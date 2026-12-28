@@ -106,6 +106,9 @@ Double-click a computer (or press Alt+Enter). Its **Properties** show what AD kn
 - **Fold a card**: click its title. **Collapse all** and **Expand all** work on every card.
 - **Read again**: F5.
 - **See its DHCP lease**: **Read the lease**, in the [Network (DHCP)](dhcp.md#from-a-computers-properties) card.
+- **An orange account password date**: never changed, or not for 60 days or more. Hover over it to see why. The computer normally changes it every 30 days, so it probably hasn't contacted the domain lately, or never joined it.
+
+Up to 10 **Properties** windows can be open at once, for computers, users and groups together.
 
 ## Help from a distance
 
@@ -117,12 +120,23 @@ The arrow to the right of **Remote Desktop** opens the other tools.
 |---|---|
 | see the person's screen and help them | **Take control…** |
 | open a session of your own | **Remote Desktop**. The person at the computer loses their screen. |
-| find out who's signed in, without disturbing them | **Signed-in users…** |
+| find out who's signed in, without disturbing them | [**Signed-in users…**](#see-whos-signed-in) |
 | open the computer's files | **Open C$** |
 | apply policies right away | **Force policy update (gpupdate)** |
 | open a console | **Computer Management**, **Services**, **Event Viewer** or **Remote PowerShell** |
 
 You need to be an administrator of the computer.
+
+### See who's signed in
+
+1. Select one or more computers.
+2. Right-click › **Remote tools** › **Signed-in users…**
+
+The table fills in as the computers answer, with a row per user. A name opens the person's **Properties**, and a link lets you take control.
+
+![Who's signed in to four computers](images/utilisateurs-connectes.png)
+
+With several computers selected, use the right-click menu: the arrow beside **Remote Desktop** only works for one.
 
 ### Take control
 
@@ -132,8 +146,6 @@ You need to be an administrator of the computer.
 4. Click **Take control**. The person has to accept.
 
 ![Taking control of a computer with two open sessions](images/prendre-la-main.png)
-
-In **Signed-in users…**, a name opens the person's **Properties**, and a link lets you take control.
 
 If it doesn't work, the domain is probably missing a setting: see [Administration](administration.md#take-control).
 
@@ -166,6 +178,7 @@ Select the computer, then **BitLocker keys…**. Each disk's newest key comes fi
 ![The BitLocker keys of a computer with two disks, one of them old](images/bitlocker.png)
 
 - You can copy a key without showing it. The eye shows it.
+- A copied key stays out of the Windows clipboard history, and is cleared from the clipboard after a minute.
 - **Select old keys** checks the keys left behind by a reinstall or a replaced disk. Del deletes them, once you confirm.
 
 **Is the person stuck on the blue recovery screen?** Ask them for the ID it shows, then search for it with the **BitLocker key ID** type. The first 8 characters are enough.
@@ -178,6 +191,8 @@ Select one or more computers, then **LAPS password…**. Repère reads both Wind
 
 The password stays hidden until you click the eye, and can be copied without being shown. Repère neither saves nor logs it.
 
+Once copied, it stays out of the Windows clipboard history, and is cleared from the clipboard after a minute.
+
 ## Restart
 
 1. Select the computer, then right-click › **Restart** › **Restart…**
@@ -186,6 +201,7 @@ The password stays hidden until you click the eye, and can be copied without bei
 
 ![Restarting ORD-01: the delay, the message and its preview](images/redemarrer.png)
 
+- The delay is 7 days at most.
 - **Cancel restart** calls it off as long as the delay is running.
 - **Save as defaults** keeps this delay and message for next time.
 - Repère warns you when it's a domain controller, a server or your own computer.
@@ -200,6 +216,8 @@ The password stays hidden until you click the eye, and can be copied without bei
 | delete from AD | Del. The BitLocker keys go with the computer: copy them first if needed. |
 
 Repère asks you to confirm before it disables or deletes, or enables several computers. Above 25 computers, you have to type how many there are. Repère never disables, moves or deletes a domain controller, or the computer it's running on.
+
+Before you delete, the confirmation says whether the AD Recycle Bin is on. If it is, a domain admin can restore the computer's account for a certain number of days, with its groups and attributes. If not, it comes back without its groups or most of its attributes.
 
 ### Move to another OU
 

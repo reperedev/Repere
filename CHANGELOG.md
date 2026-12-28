@@ -1,6 +1,6 @@
 ﻿# Journal des versions
 
-## 0.17.0 — à venir
+## 0.17.0 — 2026-12-28
 
 ### DHCP
 ![La page DHCP : les étendues à gauche, dont une pleine à 98 %, et la carte des adresses de l'étendue choisie](src/changelog/dhcp.fr.png)
@@ -10,6 +10,17 @@
 - **Tapez une adresse IP pour voir quel appareil l'a** : son nom, son adresse MAC et la fin de son bail.
 - **Une carte montre les adresses libres d'une étendue** : un carré par adresse, et un bouton mène à la première adresse libre.
 - **Les Propriétés d'un ordinateur peuvent montrer son bail** : cliquez **Lire le bail**.
+
+### Paramètres
+#### Éditeur de thème
+![La fenêtre de Repère peinte aux couleurs de plusieurs thèmes, celle où l'on change les couleurs, et dix thèmes en clair et en sombre](src/changelog/theme.fr.png)
+
+- **L'éditeur de thème est refait** : Repère prend vos couleurs pendant que vous les changez, et rien n'est gardé avant **Enregistrer**. **Clair** et **Sombre**, en haut de la page, montrent le thème dans chaque mode.
+- **Cliquez une partie de Repère pour changer ses couleurs** : **Personnaliser les couleurs** ouvre une petite fenêtre à côté de Repère. Pointez une couleur pour voir où elle sert.
+- **Corriger ajuste les couleurs d'un texte qui se lit mal**, juste assez pour qu'il se lise bien.
+- **Partez du thème de votre choix** : **Partir de** reprend les couleurs d'un thème de Repère ou d'un des vôtres. **Contraste élevé** met votre thème en noir et blanc, avec votre accent.
+- **Les thèmes de Repère sont refaits, et deux sont nouveaux** : **Minuit**, presque noir, et **Fjord**, un bleu-gris plus doux. Seul le thème **Repère** ne change pas.
+- **La couleur d'accent se choisit en cliquant le carré ou en tapant son code** : les barres de teinte, de saturation et de luminosité sont retirées.
 
 ### Ordinateurs
 - **Utilisateurs connectés… montre un tableau qui se remplit au fil des réponses** : une ligne par utilisateur, pour tous les ordinateurs sélectionnés. Un ordinateur éteint ne retarde plus les autres.
@@ -21,16 +32,6 @@
 
 ### Utilisateurs
 - **Les fiches des utilisateurs supprimés sont effacées après un an** : elles contiennent des données personnelles. Repère fait ce ménage chaque fois que vous supprimez des utilisateurs.
-
-### Paramètres
-#### Apparence
-![Les couleurs d'un thème, choisies en cliquant une partie de Repère, et dix thèmes en clair et en sombre](src/changelog/theme.fr.png)
-
-- **Repère montre votre thème pendant que vous le créez** : ses fenêtres prennent les couleurs à mesure que vous les changez, et rien n'est gardé avant **Enregistrer**. **Clair** et **Sombre**, en haut de la page, montrent chacun le thème dans leur mode. **Personnaliser les couleurs**, maintenant sous la liste des thèmes, ouvre une petite fenêtre à côté de Repère : cliquez une partie de Repère pour changer ses couleurs, ou pointez une couleur pour voir où elle sert. Quand un texte se lit mal, **Corriger** ajuste les couleurs en cause.
-- **Partez du thème de votre choix** : dans l'éditeur, **Partir de** reprend les couleurs d'un thème de Repère ou d'un des vôtres. **Contraste élevé** met votre thème en noir et blanc, avec votre accent.
-- **Les thèmes de Repère sont refaits**, et il y en a deux de plus. **Minuit** est presque noir, **Fjord** est un bleu-gris plus doux. En mode sombre, les couleurs sont plus nettes et les lignes sélectionnées moins ternes ; en mode clair, la barre de titre prend la teinte du thème. Le thème **Repère** ne change pas.
-- La **Couleur d'accent** se choisit en cliquant le carré ou en tapant son code : les barres de teinte, de saturation et de luminosité sont retirées.
-- Sur la copie d'un thème de Repère, le **Fond** choisi change maintenant les couleurs. Il ne faisait rien.
 
 ### Ordinateurs, Utilisateurs et Groupes
 - **Repère demande avant de se fermer pendant une modification de l'AD**.
@@ -56,6 +57,9 @@
 - **Les copies et les exports sont mieux protégés** contre les valeurs qu'Excel prendrait pour une formule.
 - **Repère ne lance que les programmes de Windows** pour Bureau à distance, Redémarrer… ou Utilisateurs connectés… : un programme du même nom dans le dossier courant pouvait passer avant.
 - **Annuler une lecture ne ferme plus Repère** : c'était très rare.
+- **Le Fond choisi change les couleurs d'une copie d'un thème de Repère** : il ne faisait rien.
+- **Le guide dit ce que Forcer les stratégies met à jour**, et que l'action fonctionne sans WinRM : il disait le contraire.
+- **Le guide explique ce qui manquait** : ce que Repère laisse sur l'ordinateur tant que WinRM est activé, les groupes privilégiés, et quoi vérifier quand le contrôleur de domaine n'a pas répondu à temps.
 
 ### Documentation
 - **Le guide est réécrit autour de ce que vous voulez faire** : une page par sujet, des images numérotées, des astuces et le dépannage par message.

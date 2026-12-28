@@ -106,6 +106,9 @@ Double-cliquez un ordinateur (ou Alt+Entrée). Ses **Propriétés** montrent ce 
 - **Replier une carte** : cliquez son titre. **Tout réduire** et **Tout développer** agissent sur toutes.
 - **Relire** : F5.
 - **Voir son bail DHCP** : **Lire le bail**, dans la carte [Réseau (DHCP)](dhcp.md#depuis-les-propriétés-dun-ordinateur).
+- **Une date du mot de passe du compte en orange** : il n'a jamais changé, ou pas depuis 60 jours ou plus. Survolez-la pour savoir pourquoi. L'ordinateur le change normalement tous les 30 jours : il n'a sans doute pas contacté le domaine récemment, ou ne l'a jamais joint.
+
+Jusqu'à 10 fenêtres **Propriétés** peuvent être ouvertes à la fois, ordinateurs, utilisateurs et groupes confondus.
 
 ## Dépanner à distance
 
@@ -117,12 +120,23 @@ La flèche à droite de **Bureau à distance** ouvre les autres outils.
 |---|---|
 | voir l'écran de la personne et l'aider | **Prendre la main…** |
 | ouvrir votre propre session | **Bureau à distance**. La personne devant l'ordinateur perd son écran. |
-| savoir qui est connecté, sans déranger | **Utilisateurs connectés…** |
+| savoir qui est connecté, sans déranger | [**Utilisateurs connectés…**](#voir-qui-est-connecté) |
 | ouvrir les fichiers de l'ordinateur | **Ouvrir C$** |
 | appliquer les stratégies tout de suite | **Forcer les stratégies (gpupdate)** |
 | ouvrir une console | **Gestion de l'ordinateur**, **Services**, **Observateur d'événements** ou **PowerShell à distance** |
 
 Il faut être administrateur de l'ordinateur.
+
+### Voir qui est connecté
+
+1. Sélectionnez un ou plusieurs ordinateurs.
+2. Clic droit › **Outils à distance** › **Utilisateurs connectés…**
+
+Le tableau se remplit au fil des réponses, avec une ligne par utilisateur. Un nom ouvre les **Propriétés** de la personne, et un lien permet de prendre la main.
+
+![Qui est connecté à quatre ordinateurs](images/utilisateurs-connectes.png)
+
+Avec plusieurs ordinateurs sélectionnés, passez par le clic droit : la flèche à côté de **Bureau à distance** ne sert que pour un seul.
 
 ### Prendre la main
 
@@ -132,8 +146,6 @@ Il faut être administrateur de l'ordinateur.
 4. Cliquez **Prendre la main**. La personne doit accepter.
 
 ![Prendre la main sur un ordinateur où deux sessions sont ouvertes](images/prendre-la-main.png)
-
-Dans **Utilisateurs connectés…**, un nom ouvre les **Propriétés** de la personne, et un lien permet de prendre la main.
 
 Si cela ne fonctionne pas, il manque sans doute un réglage dans le domaine : voir [Administration](administration.md#prendre-la-main).
 
@@ -166,6 +178,7 @@ Sélectionnez l'ordinateur, puis **Clés BitLocker…**. La clé la plus récent
 ![Les clés BitLocker d'un ordinateur à deux disques, dont une ancienne](images/bitlocker.png)
 
 - Une clé se copie sans être affichée. L'œil la montre.
+- Une clé copiée n'entre pas dans l'historique du Presse-papiers de Windows, et elle est effacée du Presse-papiers après une minute.
 - **Sélectionner les anciennes** coche les clés laissées par une réinstallation ou un disque remplacé. Suppr les supprime, après confirmation.
 
 **La personne est devant l'écran bleu de récupération ?** Demandez-lui l'ID affiché, puis cherchez-le avec le type **ID de clé BitLocker**. Les 8 premiers caractères suffisent.
@@ -178,6 +191,8 @@ Sélectionnez un ou plusieurs ordinateurs, puis **Mot de passe LAPS…**. Repèr
 
 Le mot de passe reste masqué jusqu'au clic sur l'œil, et se copie sans être affiché. Repère ne l'enregistre ni ne le journalise.
 
+Une fois copié, il n'entre pas dans l'historique du Presse-papiers de Windows, et il est effacé du Presse-papiers après une minute.
+
 ## Redémarrer
 
 1. Sélectionnez l'ordinateur, puis faites un clic droit › **Redémarrage** › **Redémarrer…**
@@ -186,6 +201,7 @@ Le mot de passe reste masqué jusqu'au clic sur l'œil, et se copie sans être a
 
 ![Redémarrer ORD-01 : le délai, le message et son aperçu](images/redemarrer.png)
 
+- Le délai est de 7 jours au plus.
 - **Annuler le redémarrage** l'annule tant que le délai court.
 - **Enregistrer comme valeurs par défaut** garde ce délai et ce message pour la prochaine fois.
 - Repère prévient quand c'est un contrôleur de domaine, un serveur ou votre propre ordinateur.
@@ -200,6 +216,8 @@ Le mot de passe reste masqué jusqu'au clic sur l'œil, et se copie sans être a
 | supprimer de l'AD | Suppr. Les clés BitLocker partent avec l'ordinateur : copiez-les avant, au besoin. |
 
 Avant de désactiver ou de supprimer, ou d'activer plusieurs ordinateurs, Repère demande confirmation. Au-delà de 25 ordinateurs, il faut taper leur nombre. Repère ne désactive, ne déplace et ne supprime jamais un contrôleur de domaine, ni l'ordinateur où il est ouvert.
+
+Avant une suppression, la confirmation dit si la corbeille AD est activée. Si oui, un administrateur du domaine peut récupérer le compte de l'ordinateur pendant un certain nombre de jours, avec ses groupes et ses attributs. Sinon, le compte revient sans ses groupes ni la plupart de ses attributs.
 
 ### Déplacer vers une autre OU
 
