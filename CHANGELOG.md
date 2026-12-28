@@ -3,7 +3,7 @@
 ## 0.17.0 — 2026-12-28
 
 ### DHCP
-![La page DHCP : les étendues à gauche, dont une pleine à 98 %, et la carte des adresses de l'étendue choisie](src/changelog/dhcp.fr.png)
+![La page DHCP : les étendues à gauche, dont une pleine à 98 %, et les baux de l'étendue choisie](src/changelog/dhcp.fr.png)
 
 - **Une nouvelle page DHCP (Ctrl+4)** montre les étendues de vos serveurs et si elles sont presque pleines. Repère ne modifie rien dans le DHCP.
   - Il faut les outils RSAT du serveur DHCP et être membre du groupe Utilisateurs DHCP de chaque serveur.

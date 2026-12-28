@@ -5,7 +5,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ## 0.17.0 — 2026-12-28
 
 ### DHCP
-![The DHCP page: the scopes on the left, one of them 98% full, and the map of the chosen scope's addresses](src/changelog/dhcp.en.png)
+![The DHCP page: the scopes on the left, one of them 98% full, and the leases of the chosen scope](src/changelog/dhcp.en.png)
 
 - **A new DHCP page (Ctrl+4)** shows your servers' scopes and whether they are nearly full. Repère changes nothing in DHCP.
   - You need the RSAT DHCP Server tools, and to be a member of the DHCP Users group on each server.
