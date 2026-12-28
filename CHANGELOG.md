@@ -3,7 +3,7 @@
 ## 0.17.0 — 2026-12-28
 
 ### DHCP
-![La page DHCP : les étendues à gauche, dont une pleine à 98 %, et la carte des adresses de l'étendue choisie](src/changelog/dhcp.fr.png)
+![La page DHCP : les étendues à gauche, dont une pleine à 98 %, et les baux de l'étendue choisie](src/changelog/dhcp.fr.png)
 
 - **Une nouvelle page DHCP (Ctrl+4)** montre les étendues de vos serveurs et si elles sont presque pleines. Repère ne modifie rien dans le DHCP.
   - Il faut les outils RSAT du serveur DHCP et être membre du groupe Utilisateurs DHCP de chaque serveur.
@@ -13,7 +13,7 @@
 
 ### Paramètres
 #### Éditeur de thème
-![La fenêtre de Repère peinte aux couleurs de plusieurs thèmes, celle où l'on change les couleurs, et dix thèmes en clair et en sombre](src/changelog/theme.fr.png)
+![La fenêtre Couleurs du thème à côté de Repère, avec les couleurs de la ligne cliquée, entourée en jaune](src/changelog/theme.fr.png)
 
 - **L'éditeur de thème est refait** : Repère prend vos couleurs pendant que vous les changez, et rien n'est gardé avant **Enregistrer**. **Clair** et **Sombre**, en haut de la page, montrent le thème dans chaque mode.
 - **Cliquez une partie de Repère pour changer ses couleurs** : **Personnaliser les couleurs** ouvre une petite fenêtre à côté de Repère. Pointez une couleur pour voir où elle sert.

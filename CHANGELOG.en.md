@@ -5,7 +5,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 ## 0.17.0 — 2026-12-28
 
 ### DHCP
-![The DHCP page: the scopes on the left, one of them 98% full, and the map of the chosen scope's addresses](src/changelog/dhcp.en.png)
+![The DHCP page: the scopes on the left, one of them 98% full, and the leases of the chosen scope](src/changelog/dhcp.en.png)
 
 - **A new DHCP page (Ctrl+4)** shows your servers' scopes and whether they are nearly full. Repère changes nothing in DHCP.
   - You need the RSAT DHCP Server tools, and to be a member of the DHCP Users group on each server.
@@ -15,7 +15,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Settings
 #### Theme editor
-![Repère's window painted in the colors of several themes, the one where colors are changed, and ten themes in light and dark](src/changelog/theme.en.png)
+![The Theme colors window beside Repère, with the colors of the row clicked, outlined in yellow](src/changelog/theme.en.png)
 
 - **The theme editor is redone**: Repère takes your colors as you change them, and nothing is kept until you **Save**. **Light** and **Dark**, at the top of the page, show the theme in each mode.
 - **Click a part of Repère to change its colors**: **Customize colors** opens a small window beside Repère. Point at a color to see where it's used.
