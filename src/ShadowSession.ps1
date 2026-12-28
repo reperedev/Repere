@@ -198,9 +198,9 @@ function Start-ShadowSession($Computer, [string]$FakeModule) {
 
 # Utilisateurs connectés…: quser on up to 32 computers at a time. Each answer is queued in $Answers as it comes, by the
 # computer's Id, so one that is switched off holds up nobody. Each has $Timeout seconds of its own. One script watches
-# them all: a runspace per computer cost 2 s for 16. $Control.Stop: the window was closed.
+# them all: a runspace per computer cost 2 s for 16. $Control.Stop: the window was closed. Its runspace has Stop-Shell.
 $script:ConnectedUserScript = {
-    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout, $Answers, $Control, [string]$StopShell,
+    param($Computers, [string]$Query, [string]$FakeModule, [int]$Timeout, $Answers, $Control,
           [string]$Program = [System.IO.Path]::Combine([Environment]::SystemDirectory, 'quser.exe'))
     $encoding = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
     $waiting = [System.Collections.Generic.Queue[object]]::new([object[]]@($Computers))
@@ -210,7 +210,7 @@ $script:ConnectedUserScript = {
         param($Job)
         if ($Job.Shell) {
             # The fake AD's quser isn't a process to stop: left to end on its own.
-            & ([scriptblock]::Create($StopShell)) $Job.Shell
+            Stop-Shell $Job.Shell
             return
         }
         try { $Job.Process.Kill() } catch { Write-Verbose "quser already ended: $_" }
@@ -566,9 +566,8 @@ function Show-ConnectedUser($Computers, [string]$FakeModule) {
     $view.Timer.Add_Tick({ param($timer) Update-ConnectedUserView $timer.Tag })
     # Each computer has its own time: the whole lasts at most that, per 32, and a little more.
     $timeout = ((Get-SessionQueryTimeout) + 10) * [math]::Ceiling($Computers.Count / 32)
-    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout); Answers = $view.Answers; Control = $view.Control
-                     StopShell = ${function:Stop-Shell}.ToString() }
-    Start-BackgroundAction $script:ConnectedUserScript $parameters $timeout {
+    $parameters = @{ Computers = @($inputs); Query = $script:SessionQueryScript; FakeModule = $FakeModule; Timeout = (Get-SessionQueryTimeout); Answers = $view.Answers; Control = $view.Control }
+    Start-BackgroundAction $script:ConnectedUserScript $parameters $timeout -Functions 'Stop-Shell' -State $view -OnDone {
         param($output, $failure, $view)
         if ($view.Closed) { return }
         # Those the script never answered for, as it failed: none is left waiting.
@@ -577,6 +576,6 @@ function Show-ConnectedUser($Computers, [string]$FakeModule) {
             if ($view.Entries[$i].Kind -eq 'Waiting') { $view.Answers.Enqueue([pscustomobject]@{ Id = $i; Text = ''; TimedOut = $false; Failure = "$failure" }) }
         }
         if ($view.Answers.Count) { Update-ConnectedUserView $view }
-    } $view
+    }
     $view.Timer.Start()
 }

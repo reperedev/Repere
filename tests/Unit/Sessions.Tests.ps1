@@ -224,7 +224,7 @@ Describe 'Utilisateurs connectés…: the window''s list' {
         # The query and the window stand in; the dispatcher runs the timer.
         $script:Query = $null
         $script:Seen = [System.Collections.Generic.List[string]]::new()
-        function Start-BackgroundAction($Script, $Parameters, $TimeoutSeconds, $OnDone, $State) { $script:Query = @{ Parameters = $Parameters; State = $State } }
+        function Start-BackgroundAction($Script, $Parameters, $TimeoutSeconds, $OnDone, $State, $Functions) { $script:Query = @{ Parameters = $Parameters; State = $State; Functions = $Functions } }
         function Wait-TestDispatcher([scriptblock]$Until) {
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             while (-not (& $Until) -and $watch.Elapsed.TotalSeconds -lt 10) {
@@ -242,6 +242,7 @@ Describe 'Utilisateurs connectés…: the window''s list' {
         $script:Query.Parameters.Answers.Enqueue((New-TestAnswer 0 ($script:French -join "`n")))
         Wait-TestDispatcher { $script:Query.State.Closed }
         $script:Seen | Should -Be 'Réponses reçues : 1 sur 2…', 'Sessions ouvertes sur 1 des 2 ordinateurs.'
+        $script:Query.Functions | Should -Be 'Stop-Shell'
         $script:Query.Parameters.Control.Stop | Should -BeTrue
         $script:Query.State.Timer.IsEnabled | Should -BeFalse
     }
@@ -265,6 +266,35 @@ Describe 'ConnectedUserScript: quser on several computers' {
             $run.Handle = $run.Shell.BeginInvoke()
             $run
         }
+        # ComputerActions.ps1 loads only with the window: this function alone, from its source.
+        $source = Get-RepereScriptAst (Join-Path $script:RepereSource 'ComputerActions.ps1')
+        . ([scriptblock]::Create($source.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-BackgroundAction' }, $true).Extent.Text))
+        $script:backgroundActions = [System.Collections.Generic.List[object]]::new()
+        $script:backgroundTimer = [System.Windows.Threading.DispatcherTimer]::new()
+    }
+
+    It 'Stops the fake AD''s query that <Case>, in the runspace Start-BackgroundAction gives it' -ForEach @(
+        @{ Case = 'is out of time'; Timeout = 1; Close = $false; TimedOut = 1 }
+        @{ Case = 'still runs once the window is closed'; Timeout = 60; Close = $true; TimedOut = 0 }
+    ) {
+        # The query stands in: the box it's given as its computer's name says when it starts, and when it's stopped.
+        $box = [hashtable]::Synchronized(@{ Started = $false; Stopped = $false })
+        $answers = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+        $control = [hashtable]::Synchronized(@{ Stop = $false })
+        $query = 'param($Box) try { $Box.Started = $true; Start-Sleep -Seconds 60 } finally { $Box.Stopped = $true }'
+        $parameters = @{ Computers = @([pscustomobject]@{ Id = 0; HostName = $box }); Query = $query; FakeModule = 'fake'; Timeout = $Timeout; Answers = $answers; Control = $control }
+        Start-BackgroundAction $script:ConnectedUserScript $parameters 60 {} -Functions 'Stop-Shell'
+        $script:backgroundTimer.Stop()
+        $action = $script:backgroundActions[-1]
+        for ($i = 0; $i -lt 100 -and -not $box.Started; $i++) { Start-Sleep -Milliseconds 50 }
+        if ($Close) { $control.Stop = $true }
+        $action.Handle.AsyncWaitHandle.WaitOne(10000) | Should -BeTrue
+        $null = $action.Shell.EndInvoke($action.Handle)
+        $action.Shell.Streams.Error | Should -BeNullOrEmpty
+        $action.Shell.Dispose()
+        for ($i = 0; $i -lt 100 -and -not $box.Stopped; $i++) { Start-Sleep -Milliseconds 50 }
+        $box.Stopped | Should -BeTrue
+        @($answers | Where-Object TimedOut) | Should -HaveCount $TimedOut
     }
 
     It 'Queues each computer''s answer, and gives up only the one that doesn''t answer in time' {

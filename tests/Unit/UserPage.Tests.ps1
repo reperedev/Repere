@@ -325,6 +325,58 @@ Describe 'Get-UserPrimaryAction: Déverrouiller is the accent button for one loc
     }
 }
 
+Describe 'Start-UserRowRead: a user opened from elsewhere' {
+    BeforeAll {
+        Import-RepereFakeAD
+        $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+        $state.ImportPSModule((Join-Path $script:RepereSource 'FakeAD\FakeAD.psm1'))
+        $script:rowBuilderScript = $script:LanguageScript + [Environment]::NewLine + [string](Get-RepereRowBuilder)
+        $script:searchPool = [runspacefactory]::CreateRunspacePool(1, 2, $state, $Host)
+        $script:searchPool.Open()
+        # The window's dispatcher would hand the row over once the timer's tick is done: the test does it.
+        $script:win = [pscustomobject]@{ Dispatcher = [pscustomobject]@{} }
+        $script:win.Dispatcher | Add-Member ScriptMethod BeginInvoke { }
+
+        function Read-TestRow([string]$Login, [string[]]$Domains) {
+            $script:Given = $null
+            Start-UserRowRead "(sAMAccountName=$Login)" $Domains -Context 'mine' -OnDone { param($context, $row, $problem) $script:Given = @{ Context = $context; Row = $row; Problem = $problem } }
+            for ($i = 0; $i -lt 200 -and -not $script:UserRowReads.Count; $i++) { Start-Sleep -Milliseconds 50; Complete-BackgroundRead }
+            Complete-UserRowRead
+            $script:Given
+        }
+    }
+    AfterAll {
+        $script:searchPool.Dispose()
+        $script:searchPool = $script:win = $null
+    }
+
+    It 'Gives the same row as the page''s search, from the domain that has it' {
+        $given = Read-TestRow 'mdurand' 'nord.demo.local', 'demo.local'
+        $given.Problem | Should -BeNullOrEmpty
+        $given.Context | Should -BeExactly 'mine'
+        $given.Row.Login | Should -BeExactly 'mdurand'
+        $given.Row.Domain | Should -BeExactly 'demo.local'
+        $shell = [powershell]::Create()
+        $shell.RunspacePool = $script:searchPool
+        try {
+            $null = $shell.AddScript($script:UserPage.Script).AddParameters(@{ Domain = 'demo.local'; LdapFilter = '(sAMAccountName=mdurand)'; LockedOnly = $false; RowBuilder = $script:rowBuilderScript; Today = (Get-Date).Date })
+            $answer = @($shell.Invoke())[0]
+        }
+        finally { $shell.Dispose() }
+        $answer.Error | Should -BeNullOrEmpty
+        $given.Row | ConvertTo-Json | Should -BeExactly (@($answer.Rows)[0] | ConvertTo-Json)
+    }
+
+    It 'Gives no row for a user nobody has, and why when a domain can''t be read' {
+        $given = Read-TestRow 'inconnu' 'demo.local'
+        $given.Row | Should -BeNullOrEmpty
+        $given.Problem | Should -BeNullOrEmpty
+        $given = Read-TestRow 'mdurand' 'absent.local'
+        $given.Row | Should -BeNullOrEmpty
+        $given.Problem | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'Utilisateurs: a search that finds one account selects it' {
     It 'Is asked for by the page, Groupes and Ordinateurs not' {
         $script:UserPage['SelectSingle'] | Should -BeTrue

@@ -605,9 +605,10 @@ $backgroundActions = [System.Collections.Generic.List[object]]::new()
 $backgroundTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $backgroundTimer.Interval = [timespan]::FromMilliseconds(50)
 
-function Start-BackgroundAction([string]$Script, [hashtable]$Parameters, [int]$TimeoutSeconds, [scriptblock]$OnDone, $State) {
-    # It follows the process's execution policy.
+function Start-BackgroundAction([string]$Script, [hashtable]$Parameters, [int]$TimeoutSeconds, [scriptblock]$OnDone, $State, [string[]]$Functions = @()) {
+    # It follows the process's execution policy. $Functions: those of Repère that $Script calls, by their names.
     $sessionState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+    foreach ($name in $Functions) { $sessionState.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($name, (Get-Item "function:$name").Definition)) }
     $shell = [powershell]::Create($sessionState)
     $null = $shell.AddScript($Script).AddParameters($Parameters)
     $script:backgroundActions.Add(@{ Shell = $shell; Handle = $shell.BeginInvoke(); Watch = [System.Diagnostics.Stopwatch]::StartNew()

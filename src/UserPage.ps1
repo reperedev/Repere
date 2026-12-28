@@ -197,9 +197,11 @@ function Test-UserExpired($Expires, [datetime]$Now) {
     [bool]$Expires -and [datetime]$Expires -le $Now
 }
 
-# In a search runspace: the users of one domain, as rows. Format-Age and Get-OUPath come from $rowBuilderScript; the
-# password's and the state's functions are written into it, as the window has them too.
-$script:UserSearchScript = {
+# What Search-DomainUser calls of this file: written into the page's search, sent along with Find-UserRow.
+$script:UserSearchFunctions = 'Get-UserPasswordText', 'Get-UserPasswordState', 'Get-UserStateText', 'Get-UserState', 'Test-UserExpired'
+
+function Search-DomainUser {
+    # In a search runspace: the users of one domain, as rows. Format-Age and Get-OUPath come from $rowBuilderScript.
     param([string]$Domain, [string]$LdapFilter, [bool]$LockedOnly, [string]$RowBuilder, [datetime]$Today, [int]$Limit, [string[]]$Entries, $Clock)
     # {{password functions}}
     try {
@@ -282,7 +284,10 @@ $script:UserSearchScript = {
     catch {
         [pscustomobject]@{ Domain = $Domain; Rows = @(); Error = $_.Exception.Message; Truncated = $false; Matched = @(); Timing = $null }
     }
-}.ToString().Replace('# {{password functions}}', (@(foreach ($name in 'Get-UserPasswordText', 'Get-UserPasswordState', 'Get-UserStateText', 'Get-UserState', 'Test-UserExpired') {
+}
+
+# The page's search is that function's own code, as the script of a shell.
+$script:UserSearchScript = (Get-Item function:Search-DomainUser).Definition.Replace('# {{password functions}}', (@(foreach ($name in $script:UserSearchFunctions) {
     "function $name {$([Environment]::NewLine)$((Get-Item "function:$name").Definition)$([Environment]::NewLine)}"
 }) -join [Environment]::NewLine))
 
@@ -657,12 +662,12 @@ function Sync-UserPageRow($Row) {
     Update-UserRow
 }
 
-function Find-UserRow([string]$LdapFilter, [string[]]$Domains, [string]$SearchScript, [string]$RowBuilder, [datetime]$Today) {
+function Find-UserRow([string]$LdapFilter, [string[]]$Domains, [datetime]$Today) {
     # In a search runspace: the first user the filter finds in these domains, as the page's search makes its rows.
-    # Problem: the last domain's.
+    # Problem: the last domain's. Start-BackgroundRead has already loaded the row builder there.
     $problem = $null
     foreach ($domain in $Domains) {
-        $answer = & ([scriptblock]::Create($SearchScript)) -Domain $domain -LdapFilter $LdapFilter -LockedOnly $false -RowBuilder $RowBuilder -Today $Today
+        $answer = Search-DomainUser -Domain $domain -LdapFilter $LdapFilter -LockedOnly $false -Today $Today
         if ($answer.Error) { $problem = $answer.Error; continue }
         if (@($answer.Rows).Count) { return @{ Row = @($answer.Rows)[0]; Problem = $null } }
     }
@@ -672,8 +677,8 @@ function Find-UserRow([string]$LdapFilter, [string[]]$Domains, [string]$SearchSc
 function Start-UserRowRead([string]$LdapFilter, [string[]]$Domains, [scriptblock]$OnDone, $Context) {
     # For one opened from elsewhere (a group's members, Utilisateurs connectés…). & $OnDone $Context $Row $Problem: $Row
     # is $null when it wasn't found, $Problem why it couldn't be read.
-    Start-BackgroundRead -Command 'Find-UserRow' -Arguments @($LdapFilter, $Domains, $script:UserSearchScript, $script:rowBuilderScript, (Get-Date).Date) `
-        -Context @{ OnDone = $OnDone; Context = $Context } -OnDone {
+    Start-BackgroundRead -Command 'Find-UserRow' -Arguments @($LdapFilter, $Domains, (Get-Date).Date) `
+        -Functions (@('Search-DomainUser') + $script:UserSearchFunctions) -Context @{ OnDone = $OnDone; Context = $Context } -OnDone {
             param($read, $result, $problem)
             $row = if ($result) { $result.Row }
             if (-not $problem -and $result) { $problem = $result.Problem }
