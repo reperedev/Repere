@@ -63,7 +63,11 @@ Repère agit avec les droits de la personne qui l'ouvre. Une action réussit si 
 
 ## WinRM
 
-**Caractéristiques**, **PowerShell à distance** et **Forcer les stratégies** passent par WinRM. S'il n'est pas actif sur l'ordinateur, Repère propose de l'activer le temps de l'opération, puis le remet comme il était. **Lire par DCOM** s'en passe, pour les Caractéristiques.
+**Caractéristiques** et **PowerShell à distance** passent par WinRM. S'il n'est pas actif sur l'ordinateur, Repère propose de l'activer le temps de l'opération, puis le remet comme il était. **Lire par DCOM** s'en passe, pour les Caractéristiques.
+
+**Tant que WinRM est activé**, l'ordinateur a une règle de pare-feu et une tâche planifiée, toutes deux nommées `Repere-WinRM-<utilisateur>`. La règle ne laisse entrer que le poste du technicien. Quand la dernière fenêtre ou le dernier terminal qui s'en sert se ferme, Repère lance la tâche : elle supprime la règle, remet WinRM comme avant, puis se supprime elle-même. Si Repère ne peut pas le faire, la tâche s'exécute d'elle-même après quelques heures, ou au prochain démarrage de l'ordinateur. Si un autre technicien s'en sert encore, WinRM reste activé jusqu'à ce qu'il ait fini.
+
+**Forcer les stratégies (gpupdate)** fonctionne sans WinRM. Avec les outils de gestion des stratégies de groupe (GPMC) sur le poste du technicien, l'ordinateur et chaque session ouverte sont mis à jour. Sans eux, ou en cas d'échec, seul l'ordinateur l'est, par une tâche planifiée temporaire (par WinRM, sinon par DCOM).
 
 ## Prendre la main
 

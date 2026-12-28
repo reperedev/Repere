@@ -34,6 +34,12 @@ Each heading is the exact message, or what you see. Look for it on the page with
 - [Left out](#left-out)
 - [Couldn't check SCCM](#couldnt-check-sccm)
 
+**[Changes in AD](#changes-in-ad)**
+
+- [the change may have been made, check](#the-change-may-have-been-made-check)
+- [the password may have been reset](#the-password-may-have-been-reset)
+- [Quit Repère now?](#quit-repère-now)
+
 **[DHCP](#dhcp)**
 
 - [DhcpServer module not found: install the RSAT DHCP Server tools.](#dhcpserver-module-not-found-install-the-rsat-dhcp-server-tools)
@@ -149,6 +155,8 @@ The computer is off, off the network, or blocked by a firewall. **Check online**
 
 Click **Enable WinRM**: Repère turns it on for the operation, then puts it back as it was. For Specifications, **Read over DCOM** does without it, more slowly.
 
+What this leaves on the computer in the meantime: [Administration](administration.md#winrm).
+
 ### Access denied
 
 Your account doesn't have this right on this computer or in this OU. Ask your domain administrator: see [Rights](administration.md#rights).
@@ -180,6 +188,20 @@ Repère doesn't touch these computers or accounts:
 ### Couldn't check SCCM
 
 The reason follows. Most often: the site isn't set, the Configuration Manager console is missing on this computer, or your account can't read SCCM. **Test**, in **Settings › SCCM**, helps find which. The names offered then come from AD alone.
+
+## Changes in AD
+
+### the change may have been made, check
+
+The domain controller didn't answer in time, so Repère can't tell whether it made the change. Read the account again before you start over: F5 in its **Properties**, or a new search.
+
+### the password may have been reset
+
+The domain controller didn't answer in time. **Keep the password shown**: if the reset went through, it's the right one, and Repère doesn't keep it anywhere. Open the person's **Properties** and press F5: the date the password was last changed tells you. If it hasn't changed, start again.
+
+### Quit Repère now?
+
+Changes are still being made in AD. **Cancel** lets them finish. With **Quit anyway**, they may stop partway, with no report: check them in AD afterwards.
 
 ## DHCP
 

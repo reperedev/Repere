@@ -28,10 +28,12 @@ Double-cliquez le groupe. Ses **Propriétés** listent ses membres, de toute la 
 
 - **Ajouter** : **Ajouter des membres…**, tapez le début d'un nom ou d'un identifiant, puis cochez. Le même bouton est dans la barre d'actions de la page.
 - **Retirer** : cochez des membres directs, puis **Retirer…**
-- **Chercher un membre** : tapez le début de son nom au-dessus de la liste.
+- **Chercher un membre** : tapez le début de son nom au-dessus de la liste. Elle montre 200 membres au plus : cherchez pour trouver les autres.
 - **Ouvrir un membre** : double-cliquez-le.
 
 Un changement prend effet à la prochaine ouverture de session de la personne, ou au prochain redémarrage de l'ordinateur.
+
+Un ajout à un groupe privilégié, comme Admins du domaine, demande une deuxième confirmation : voir [Gérer les groupes](utilisateurs.md#gérer-les-groupes).
 
 ## Les groupes dans des groupes
 

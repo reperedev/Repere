@@ -40,7 +40,11 @@ Repère takes the colors as you change them: at the top, **Light** and **Dark** 
 
 ![The theme editor: the light and dark modes, the name, the theme to start from, the accent color and the background](images/editeur-theme.png)
 
-Repère warns you when text becomes hard to read, but still lets you save. In the colors window, **Fix** changes the colors at fault just enough. You can have 8 themes, to **Edit** or **Delete** whenever you like.
+Repère warns you when text becomes hard to read, but still lets you save. In the colors window, **Fix** changes the colors at fault just enough.
+
+![The Theme colors window: the colors of the part of Repère clicked](images/couleurs-theme.png)
+
+You can have 8 themes, to **Edit** or **Delete** whenever you like.
 
 ## Move to
 

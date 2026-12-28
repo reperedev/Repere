@@ -64,6 +64,8 @@
 - Si le mot de passe du compte n'expire jamais, seul **Autre** est offert.
 - Si le compte est verrouillé, **Déverrouiller aussi le compte** est déjà coché.
 - Repère prévient si le compte est expiré ou désactivé : un nouveau mot de passe ne suffira pas.
+- Si le compte doit ouvrir sa session avec une carte à puce, **Réinitialiser** attend que vous cochiez **Réinitialiser quand même le mot de passe de ce compte à carte à puce**. Qui connaît le mot de passe a accès au réseau, sans la carte.
+- Une fois copié, le mot de passe n'entre pas dans l'historique du Presse-papiers de Windows, et il est effacé du Presse-papiers après une minute.
 - Le nombre de mots, ou un mot de passe toujours identique, se choisit dans les [Paramètres](parametres.md#mots-de-passe).
 
 ## Propriétés
@@ -90,6 +92,8 @@ Double-cliquez une personne.
 
 Un changement prend effet à la prochaine ouverture de session.
 
+**Les groupes privilégiés**, comme Admins du domaine, peuvent donner des droits sur tout le domaine. Repère demande une deuxième confirmation avant d'y ajouter quelqu'un. Il prévient aussi quand vous en retirez votre propre compte : vous pourriez ne pas pouvoir revenir en arrière.
+
 ### Comparer les groupes de deux personnes
 
 Pratique quand quelqu'un doit avoir « les mêmes accès que » son collègue.
@@ -100,6 +104,8 @@ Pratique quand quelqu'un doit avoir « les mêmes accès que » son collègue.
 ![Les groupes de Julie Bertrand et de Jean Bertrand, en trois listes](images/comparer.png)
 
 La fenêtre montre les groupes de l'une, ceux de l'autre et ceux qu'elles ont en commun. Double-cliquez un groupe pour l'ouvrir. **Comparer avec…**, dans les **Propriétés** d'une personne, fait de même.
+
+**Exporter** enregistre la comparaison en CSV, pour Excel. **Copier** prend les trois listes en texte.
 
 ## Trouver l'ordinateur d'une personne
 

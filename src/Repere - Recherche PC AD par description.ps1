@@ -28,7 +28,7 @@ param(
 )
 
 # tools\New-RepereRelease.ps1 names the release after it.
-$script:RepereVersion = '0.16.1'
+$script:RepereVersion = '0.17.0'
 
 # For the UI tests' -Strict. Read directly, not through Get-TestHook, so it works on a real domain too: it changes no
 # result and no file.

@@ -63,7 +63,11 @@ Repère acts with the rights of whoever opens it. An action works if their accou
 
 ## WinRM
 
-**Specifications**, **Remote PowerShell** and **Force policy update** go through WinRM. If it isn't on, Repère offers to turn it on for the operation, then puts it back as it was. **Read over DCOM** does without it, for Specifications.
+**Specifications** and **Remote PowerShell** go through WinRM. If it isn't on, Repère offers to turn it on for the operation, then puts it back as it was. **Read over DCOM** does without it, for Specifications.
+
+**While WinRM is on**, the computer has a firewall rule and a scheduled task, both named `Repere-WinRM-<user>`. The rule only lets in the technician's computer. When the last window or terminal that uses WinRM closes, Repère runs the task: it removes the rule, puts WinRM back as it was, then deletes itself. If Repère can't, the task runs by itself after a few hours, or at the computer's next startup. If another technician is still using WinRM there, it stays on until they're done.
+
+**Force policy update (gpupdate)** works without WinRM. With the Group Policy Management tools (GPMC) on the technician's computer, it covers the computer and each open session. Without them, or if that fails, it updates the computer only, through a temporary scheduled task (over WinRM, or else DCOM).
 
 ## Take control
 
