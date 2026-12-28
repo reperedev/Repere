@@ -589,7 +589,119 @@ Describe 'The colors of a part of Repère' {
         Get-ColorUse $script:Page 'WarnBg' $script:Names | Should -BeNullOrEmpty
     }
 
+    It 'Are those of the page shown, not of a collapsed one over it' {
+        $pages = [System.Windows.Markup.XamlReader]::Parse(@"
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid x:Name="first"><Border x:Name="first_card" Background="White"/></Grid>
+  <Grid x:Name="second"><Border x:Name="second_card" Background="White"/></Grid>
+</Grid>
+"@)
+        $size = [System.Windows.Size]::new(200, 200)
+        $middle = [System.Windows.Point]::new(100, 100)
+        $pages.Measure($size)
+        $pages.Arrange([System.Windows.Rect]::new($size))
+        (Find-ElementAt $pages $middle).Name | Should -BeExactly 'second_card'
+        $pages.FindName('second').Visibility = 'Collapsed'
+        $pages.Measure($size)
+        $pages.Arrange([System.Windows.Rect]::new($size))
+        # What the plain hit test finds, and why it isn't used.
+        [System.Windows.Media.VisualTreeHelper]::HitTest($pages, $middle).VisualHit.Name | Should -BeExactly 'second_card'
+        (Find-ElementAt $pages $middle).Name | Should -BeExactly 'first_card'
+        Find-ElementAt $pages ([System.Windows.Point]::new(500, 500)) | Should -BeNullOrEmpty
+    }
+
     It 'Are none outside of any background of the theme''s' {
         Find-ColorPart $script:Page $script:Names | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'A tab of the main window, with the Couleurs window open' {
+    BeforeAll {
+        # The main window's own content and its page functions, from the main script's source. No window is shown.
+        $main = Get-RepereScriptAst $script:RepereMainScript
+        $xaml = $main.Find({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($node.Left)" -eq '$windowXaml' }, $true).Right.Expression.Value
+        $holder = '<ContentControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ContentControl.Resources>{0}</ContentControl.Resources>{1}</ContentControl>'
+        $script:HolderXaml = $holder
+        $script:Holder = [System.Windows.Markup.XamlReader]::Parse($holder.Replace('{0}', $script:SharedResources).Replace('{1}', (Expand-Icon $xaml)))
+        Set-BrushResource $script:Holder.Resources (Get-ThemeBrush 'Dark' $script:Presets.Repere)
+        $script:TabNames = Get-BrushName $script:Holder.Resources
+        $script:Holder.Measure([System.Windows.Size]::new(1200, 800))
+        $script:Holder.Arrange([System.Windows.Rect]::new(0, 0, 1200, 800))
+        $script:Holder.UpdateLayout()
+        $script:win = [pscustomobject]@{ Content = $script:Holder.Content }
+        $script:ColorPanel.Root = [System.Windows.Markup.XamlReader]::Parse($holder.Replace('{0}', $script:SharedResources).Replace('{1}', (Get-ColorPanelXaml)))
+        function ConvertTo-Visibility([bool]$Visible) { if ($Visible) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed } }
+        Mock Get-BrushName { , $script:TabNames }
+        Add-ColorPickLayer
+        $script:Tab = $script:Holder.FindName('tab_computers')
+        function Invoke-TabEvent([string]$Name) {
+            $routed = if ($Name -eq 'Click') { [System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent) }
+                      else { $move = [System.Windows.Input.MouseEventArgs]::new([System.Windows.Input.Mouse]::PrimaryDevice, 0); $move.RoutedEvent = [System.Windows.Input.Mouse]::"${Name}Event"; $move }
+            $script:Tab.RaiseEvent($routed)
+        }
+    }
+    BeforeEach { $script:ColorPanel.Part = $null; $script:ColorPick.Layer.Visibility = 'Visible'; Clear-ColorPart }
+    AfterAll {
+        Remove-Variable win -Scope Script
+        $script:ColorPanel.Root = $null
+        $script:ColorPanel.Part = $null
+        foreach ($key in @($script:ColorPick.Keys)) { $script:ColorPick[$key] = $null }
+    }
+
+    It 'Is outlined under the pointer, above the page' {
+        Invoke-TabEvent 'MouseEnter'
+        $script:ColorPick.Element.TemplatedParent | Should -Be $script:Tab
+        $script:ColorPick.Outline.Visibility | Should -Be 'Visible'
+        $script:ColorPick.Outline.Width | Should -Be $script:Tab.ActualWidth
+        $script:ColorPick.Layer.ClipToBounds | Should -BeFalse
+        Invoke-TabEvent 'MouseLeave'
+        $script:ColorPick.Outline.Visibility | Should -Be 'Collapsed'
+    }
+
+    It 'Brings its colors up once clicked' {
+        Invoke-TabEvent 'Click'
+        $script:ColorPanel.Part | Should -Contain 'Selection'
+        $script:ColorPanel.Part | Should -Contain 'AccentText'
+    }
+
+    It 'Is not the only button without a background to be a part: a choice not made is one, with what shows through it' {
+        $page = [System.Windows.Markup.XamlReader]::Parse($script:HolderXaml.Replace('{0}', $script:SharedResources).Replace('{1}', @"
+<Border xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="behind" Background="{DynamicResource R.Bg}"><StackPanel Orientation="Horizontal">
+  <RadioButton x:Name="chosen" Style="{StaticResource Toggle.Seg}" IsChecked="True" Content="a"/><RadioButton x:Name="other" Style="{StaticResource Toggle.Seg}" Content="b"/>
+</StackPanel></Border>
+"@))
+        Set-BrushResource $page.Resources (Get-ThemeBrush 'Dark' $script:Presets.Repere)
+        $names = [System.Collections.Generic.Dictionary[object, string]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+        foreach ($key in $script:ThemeColors.Keys) { $names[$page.Resources["R.$key"]] = $key }
+        $page.Measure([System.Windows.Size]::new(400, 100))
+        $page.Arrange([System.Windows.Rect]::new(0, 0, 400, 100))
+        $page.UpdateLayout()
+        foreach ($case in @(@('chosen', 'Accent', 'OnAccent'), @('other', 'Bg', 'Text'))) {
+            $button = $page.FindName($case[0])
+            $spot = $button.TranslatePoint([System.Windows.Point]::new($button.ActualWidth / 2, $button.ActualHeight / 2), $page)
+            $part = Find-ColorPart (Find-ElementAt $page $spot) $names
+            $part.TemplatedParent | Should -Be $button
+            $colors = Get-PartColor $part $names
+            $colors | Should -Contain $case[1]
+            $colors | Should -Contain $case[2]
+        }
+    }
+
+    It 'Leaves the whole window its outline, all of it below the title bar' {
+        $bar = $script:Holder.FindName('title_bar').ActualHeight
+        $script:ColorPick.Layer.Margin = [System.Windows.Thickness]::new(0, $bar, 0, 0)
+        $script:Holder.UpdateLayout()
+        Set-ColorPart $script:win.Content
+        [System.Windows.Controls.Canvas]::GetTop($script:ColorPick.Outline) | Should -Be 0
+        $script:ColorPick.Outline.Height | Should -Be (800 - $bar)
+        $script:ColorPick.Outline.Width | Should -Be 1200
+    }
+
+    It 'Is only a tab when choosing by clicking is off' {
+        $script:ColorPick.Layer.Visibility = 'Collapsed'
+        Invoke-TabEvent 'MouseEnter'
+        Invoke-TabEvent 'Click'
+        $script:ColorPick.Element | Should -BeNullOrEmpty
+        $script:ColorPanel.Part | Should -BeNullOrEmpty
     }
 }
