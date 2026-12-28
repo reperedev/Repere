@@ -15,7 +15,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 
 ### Settings
 #### Theme editor
-![Repère's window painted in the colors of several themes, the one where colors are changed, and ten themes in light and dark](src/changelog/theme.en.png)
+![The Theme colors window beside Repère, with the colors of the row clicked, outlined in yellow](src/changelog/theme.en.png)
 
 - **The theme editor is redone**: Repère takes your colors as you change them, and nothing is kept until you **Save**. **Light** and **Dark**, at the top of the page, show the theme in each mode.
 - **Click a part of Repère to change its colors**: **Customize colors** opens a small window beside Repère. Point at a color to see where it's used.
