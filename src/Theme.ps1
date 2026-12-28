@@ -1996,7 +1996,8 @@ $script:Editor = @{ Id = $null; Accent = '#6A48F2'; Tint = 'Teinté'; PreviewVar
 # Start: the theme's own colors by mode, as they were when the window opened, for Annuler. Direct: it was opened from the
 # list of themes, where Annuler goes back.
 $script:ColorPanel = @{ Root = $null; Window = $null; Group = 0; Part = $null; Direct = $false; Start = @{ Light = @{}; Dark = @{} } }
-# Clicking a part of the main window to bring its colors up. Layer: over the main window's page, it takes the clicks.
+# Clicking a part of the main window to bring its colors up. Layer: over the main window's page, it takes the clicks; the
+# tabs above it take their own.
 # Content: that page. Outline: around Element, the part under the pointer.
 # Marks: around every place that uses the color pointed at in the Couleurs window, over the whole window.
 $script:ColorPick = @{ Layer = $null; Content = $null; Outline = $null; Element = $null; Marks = $null }
@@ -3132,7 +3133,7 @@ function Update-ColorUndo {
 
 #region Choosing a color by clicking Repère
 
-function Get-BrushName($Resources) {
+function Get-BrushName($Resources = [System.Windows.Application]::Current.Resources) {
     # The theme's brushes to their colors' keys, told apart as objects: two colors can be the same.
     $names = [System.Collections.Generic.Dictionary[object, string]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
     foreach ($key in $script:ThemeColors.Keys) { if ($Resources["R.$key"]) { $names[$Resources["R.$key"]] = $key } }
@@ -3161,6 +3162,25 @@ function Find-ColorPart($Element, $Names) {
     }
 }
 
+function Find-ElementAt($Root, $Point) {
+    # The element drawn at that point of $Root. The hit test alone also finds what's in a collapsed page: Repère's four
+    # are one over the other.
+    $found = @{ Element = $null }
+    [System.Windows.Media.VisualTreeHelper]::HitTest($Root,
+        [System.Windows.Media.HitTestFilterCallback]{
+            param($element)
+            if ($element -is [System.Windows.UIElement] -and $element.Visibility -ne 'Visible') { [System.Windows.Media.HitTestFilterBehavior]::ContinueSkipSelfAndChildren }
+            else { [System.Windows.Media.HitTestFilterBehavior]::Continue }
+        },
+        [System.Windows.Media.HitTestResultCallback]{
+            param($result)
+            $found.Element = $result.VisualHit
+            [System.Windows.Media.HitTestResultBehavior]::Stop
+        },
+        [System.Windows.Media.PointHitTestParameters]::new($Point))
+    $found.Element
+}
+
 function Get-PartColor($Part, $Names) {
     # The part's colors, in the list's order: its own, those of what's in it up to the parts it holds, and the ones that
     # go with them. Not past a few hundred elements: a page's text is all one color.
@@ -3180,7 +3200,8 @@ function Get-PartColor($Part, $Names) {
 }
 
 function Add-ColorPickLayer {
-    # Over the main window's page, below its title bar: the tabs still change the page and Paramètres still opens.
+    # Over the main window's page, below its title bar: the tabs still change the page and Paramètres still opens. A tab
+    # clicked brings its colors up too.
     $pick = $script:ColorPick
     $grid = $script:win.Content.Child
     $pick.Content = $grid.Children[0]
@@ -3201,6 +3222,19 @@ function Add-ColorPickLayer {
     })
     $pick.Layer = $layer
     $null = $grid.Children.Add($layer)
+    # The part is what the tab's template draws, its text within: the tab itself has the same background around it.
+    foreach ($name in 'tab_computers', 'tab_users', 'tab_groups', 'tab_dhcp') {
+        $tab = $script:win.Content.FindName($name)
+        $tab.Add_MouseEnter({ param($control) if ($script:ColorPick.Layer.Visibility -eq 'Visible') { Set-ColorPart ([System.Windows.Media.VisualTreeHelper]::GetChild($control, 0)) -Tab } })
+        $tab.Add_MouseLeave({ Clear-ColorPart })
+        # After its page shows (Register-PageTab), which clears the outline: its colors are then the active tab's.
+        $tab.Add_Click({
+            param($control)
+            if ($script:ColorPick.Layer.Visibility -ne 'Visible') { return }
+            Set-ColorPart ([System.Windows.Media.VisualTreeHelper]::GetChild($control, 0)) -Tab
+            Select-ColorPart
+        })
+    }
     # Its title bar too, where the active tab is. Never in the way of the pointer.
     $pick.Marks = [System.Windows.Markup.XamlReader]::Parse('<Canvas xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" IsHitTestVisible="False" ClipToBounds="True"><Path Stroke="Black" StrokeThickness="4"/><Path Stroke="#FFC83D" StrokeThickness="2"/></Canvas>')
     $null = $grid.Children.Add($pick.Marks)
@@ -3231,7 +3265,7 @@ function Show-ColorUse([string]$Key) {
     if (-not $pick.Marks) { return }
     $places = [System.Windows.Media.GeometryGroup]::new()
     $places.FillRule = 'Nonzero'
-    foreach ($place in Get-ColorUse $pick.Content $Key (Get-BrushName ([System.Windows.Application]::Current.Resources))) {
+    foreach ($place in Get-ColorUse $pick.Content $Key (Get-BrushName)) {
         # Within the element: its neighbor's outline stays apart, and the window's own isn't cut off.
         if ($place.Width -gt 6 -and $place.Height -gt 6) { $place.Inflate(-2, -2) }
         $places.Children.Add([System.Windows.Media.RectangleGeometry]::new($place, 3, 3))
@@ -3255,6 +3289,7 @@ function Update-ColorPick {
 }
 
 function Clear-ColorPart {
+    if (-not $script:ColorPick.Layer) { return }
     $script:ColorPick.Element = $null
     $script:ColorPick.Outline.Visibility = 'Collapsed'
 }
@@ -3262,12 +3297,18 @@ function Clear-ColorPart {
 function Show-ColorPart($Point) {
     # Outlines the part at that point of the page.
     $pick = $script:ColorPick
-    $hit = [System.Windows.Media.VisualTreeHelper]::HitTest($pick.Content, $Point)
-    $part = if ($hit) { Find-ColorPart $hit.VisualHit (Get-BrushName ([System.Windows.Application]::Current.Resources)) }
+    $part = Find-ColorPart (Find-ElementAt $pick.Content $Point) (Get-BrushName)
     if (-not $part) { Clear-ColorPart; return }
     if ([object]::ReferenceEquals($part, $pick.Element)) { return }
-    $pick.Element = $part
-    $place = $part.TransformToVisual($pick.Layer).TransformBounds([System.Windows.Rect]::new(0, 0, $part.ActualWidth, $part.ActualHeight))
+    Set-ColorPart $part
+}
+
+function Set-ColorPart($Part, [switch]$Tab) {
+    # The part outlined, which a click chooses. -Tab: above the layer, where a part of the page is cut off.
+    $pick = $script:ColorPick
+    $pick.Element = $Part
+    $pick.Layer.ClipToBounds = -not $Tab
+    $place = $Part.TransformToVisual($pick.Layer).TransformBounds([System.Windows.Rect]::new(0, 0, $Part.ActualWidth, $Part.ActualHeight))
     [System.Windows.Controls.Canvas]::SetLeft($pick.Outline, $place.X)
     [System.Windows.Controls.Canvas]::SetTop($pick.Outline, $place.Y)
     $pick.Outline.Width = $place.Width
@@ -3278,7 +3319,7 @@ function Show-ColorPart($Point) {
 function Select-ColorPart {
     # The colors of the part outlined, in the Couleurs window.
     if (-not $script:ColorPick.Element) { return }
-    $keys = @(Get-PartColor $script:ColorPick.Element (Get-BrushName ([System.Windows.Application]::Current.Resources)))
+    $keys = @(Get-PartColor $script:ColorPick.Element (Get-BrushName))
     if (-not $keys.Count) { return }
     $script:ColorPanel.Part = $keys
     $script:ColorPanel.Root.FindName('color_part').Text = Tr 'Couleurs de la partie cliquée'

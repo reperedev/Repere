@@ -1046,6 +1046,8 @@ function Show-Page([string]$Name) {
     }
     finally { $script:pageChanging = $false }
     $script:searchButton.IsDefault = $computers
+    # Changed from the keyboard, the page would keep the outline of the last one's part (Couleurs window).
+    Clear-ColorPart
     $focus = if ($users) { $script:UserPage.Root.FindName('user_query') } elseif ($groups) { $script:GroupPage.Root.FindName('group_query') }
              elseif ($dhcp) { $script:DhcpPage.Root.FindName('dhcp_query') } else { $script:textBoxPrefix }
     # Reads its servers the first time it shows.
