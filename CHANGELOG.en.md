@@ -2,17 +2,6 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.17.1 — coming soon
-
-### Computers
-- **Specifications no longer goes through a script that an antivirus blocked**: Repère asks directly for what it reads. The SCCM and signed-in users reads are simplified the same way.
-- **Specifications says when the antivirus on your computer blocked a reading**, instead of a technical error.
-- **Specifications reads faster on a computer without WinRM**.
-
-### Settings
-- **The window's background can be picked anywhere by clicking Repère**, in the theme editor: between the buttons and around the lists, it often wasn't outlined.
-- **Pointing at a color shows better where it's used**: **Window background** outlines the window, **Text** includes the input fields, and **Borders** no longer outlines what has none.
-
 ## 0.17.0 — 2026-12-28
 
 ### DHCP
@@ -42,6 +31,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Next name… answers faster** when thousands of names are taken.
 - **The list of programs is bigger**: it follows the height of the Specifications window.
 - **Delete from AD… says whether the AD Recycle Bin is on**, before you confirm.
+- **Specifications no longer goes through a script that an antivirus blocked**: Repère asks directly for what it reads. The SCCM and signed-in users reads are simplified the same way.
+- **Specifications says when the antivirus on your computer blocked a reading**, instead of a technical error.
+- **Specifications reads faster on a computer without WinRM**.
 
 ### Users
 - **The records of deleted users are erased after a year**: they hold personal data. Repère does this cleanup each time you delete users.
