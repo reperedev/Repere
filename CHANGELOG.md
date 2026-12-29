@@ -48,6 +48,7 @@
 - **Une même modification ne peut plus être lancée deux fois en même temps**.
 - **Le compte rendu d'une modification montre toutes les lignes**, avec un bouton **Copier** : il s'arrêtait à 15.
 - **Les changements de groupe ne figent plus la fenêtre**. Si Repère ne peut pas vérifier qu'un groupe est privilégié, il demande quand même confirmation.
+- **Changer de thème ne fige plus la fenêtre un instant** : les couleurs changent environ cinq fois plus vite.
 - **Groupes… montre tout de suite un groupe que vous venez d'ajouter**.
 - **Les Propriétés d'un ordinateur recomptent ses clés BitLocker après une suppression** : l'ancien nombre restait affiché.
 - **Supprimer un membre de DnsAdmins ou des groupes de contrôleurs de domaine vous avertit** que le compte est privilégié.

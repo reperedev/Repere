@@ -50,6 +50,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The same change can't be started twice at once**.
 - **The report of a change shows every line**, with a **Copy** button: it stopped at 15.
 - **Group changes no longer freeze the window**. If Repère can't check whether a group is privileged, it asks for confirmation all the same.
+- **Changing the theme no longer freezes the window for a moment**: the colors change about five times faster.
 - **Groups… shows a group you just added right away**.
 - **A computer's Properties count its BitLocker keys again after a deletion**: the old count stayed on screen.
 - **Deleting a member of DnsAdmins or of the domain controllers' groups warns you** that the account is privileged.

@@ -338,6 +338,41 @@ Describe 'Get-PlaceBeside: where the Couleurs window opens' {
     }
 }
 
+Describe 'Set-ThemeDictionary: a theme''s brushes, put in the resources at once' {
+    BeforeEach {
+        $script:KeptDictionary = $script:ThemeDictionary
+        $script:ThemeDictionary = $null
+        $script:Shared = [System.Windows.ResourceDictionary]::new()
+        # Fluent's, which the theme's brushes win over.
+        $fluent = [System.Windows.ResourceDictionary]::new()
+        $fluent['CheckBoxFill'] = [System.Windows.Media.Brushes]::Red
+        $script:Shared.MergedDictionaries.Add($fluent)
+    }
+    AfterEach { $script:ThemeDictionary = $script:KeptDictionary }
+
+    It 'Replaces the theme before in a single change, and leaves none of its brushes' {
+        Set-ThemeDictionary $script:Shared ([ordered]@{ 'R.Bg' = '#111111'; CheckBoxFill = '#222222' })
+        $changes = [System.Collections.Generic.List[string]]::new()
+        $script:Shared.MergedDictionaries.add_CollectionChanged({ $changes.Add("$($args[1].Action)") }.GetNewClosure())
+        Set-ThemeDictionary $script:Shared ([ordered]@{ 'R.Bg' = '#333333' })
+        $changes | Should -Be 'Replace'
+        "$($script:Shared['R.Bg'])" | Should -BeExactly '#FF333333'
+        "$($script:Shared['CheckBoxFill'])" | Should -BeExactly "$([System.Windows.Media.Brushes]::Red)"
+        # Nothing set one by one.
+        $script:Shared.Keys.Count | Should -Be 0
+    }
+
+    It 'Stays after a dictionary added since, so that its brushes win' {
+        Set-ThemeDictionary $script:Shared ([ordered]@{ CheckBoxFill = '#222222' })
+        $later = [System.Windows.ResourceDictionary]::new()
+        $later['CheckBoxFill'] = [System.Windows.Media.Brushes]::Blue
+        $script:Shared.MergedDictionaries.Add($later)
+        Set-ThemeDictionary $script:Shared ([ordered]@{ CheckBoxFill = '#444444' })
+        $script:Shared.MergedDictionaries.Count | Should -Be 3
+        "$($script:Shared['CheckBoxFill'])" | Should -BeExactly '#FF444444'
+    }
+}
+
 Describe 'The theme being edited, shown by Repère itself' {
     BeforeEach {
         $script:KeptAppearance = $script:Appearance.Theme, $script:Appearance.Scheme

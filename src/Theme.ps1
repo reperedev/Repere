@@ -578,29 +578,46 @@ function Update-ThemeResource([string]$Scheme) {
     $spec = if ($Scheme) { Get-SchemeSpec $Scheme } elseif ($script:ThemeTrial.Spec) { $script:ThemeTrial.Spec } else { Get-SchemeSpec $script:Appearance.Scheme }
     $brushes = Get-ShownBrush $variant $spec
     $app = [System.Windows.Application]::Current
-    Set-BrushResource $app.Resources $brushes
     $mode = if ($variant -eq 'Dark') { [System.Windows.ThemeMode]::Dark } else { [System.Windows.ThemeMode]::Light }
     if ($app.ThemeMode -ne $mode) { $app.ThemeMode = $mode }
-    Set-FluentAccent $brushes $variant
+    $fluent = Get-FluentAccent $brushes
+    foreach ($key in $fluent.Keys) { $brushes[$key] = $fluent[$key] }
+    Set-ThemeDictionary $app.Resources $brushes
     $script:CurrentVariant = $variant
 }
 
-# The Fluent brushes replaced by Set-FluentAccent, removed before the next theme's.
-$script:FluentAccentKeys = [System.Collections.Generic.List[object]]::new()
+# The theme's brushes, a dictionary merged into the application's resources.
+$script:ThemeDictionary = $null
 
-function Set-FluentAccent($Brushes, [string]$Variant) {
+function Set-ThemeDictionary($Resources, $Brushes) {
+    # All the brushes at once: WPF goes through every element of every window at each change of the application's
+    # resources, so setting them one by one froze Repère for as many passes. Last, so that they win over Fluent's.
+    $dictionary = [System.Windows.ResourceDictionary]::new()
+    Set-BrushResource $dictionary $Brushes
+    $merged = $Resources.MergedDictionaries
+    $index = if ($script:ThemeDictionary) { $merged.IndexOf($script:ThemeDictionary) } else { -1 }
+    if ($index -ge 0 -and $index -eq $merged.Count - 1) { $merged[$index] = $dictionary }
+    else {
+        if ($index -ge 0) { $merged.RemoveAt($index) }
+        $merged.Add($dictionary)
+    }
+    $script:ThemeDictionary = $dictionary
+}
+
+function Get-FluentAccent($Brushes) {
     # Fluent's own controls (check boxes, radio buttons, sliders, toggles, the focused text box's border, list
     # selections, links) take Windows' accent color, not the theme's: their brushes are replaced at the application's
-    # level, each by the theme's color for its role. They're found by their color in Fluent's dictionary, which the
-    # replacements don't change: Windows' accent itself, or one of its shades.
+    # level, each by the theme's color for its role: brush => hex. They're found by their color in Fluent's dictionary,
+    # which the replacements don't change: Windows' accent itself, or one of its shades.
     $app = [System.Windows.Application]::Current
-    foreach ($key in $script:FluentAccentKeys) { $app.Resources.Remove($key) }
-    $script:FluentAccentKeys.Clear()
+    $replacements = [ordered]@{}
     $sc = [System.Windows.SystemColors]
     $shades = @($sc::AccentColor, $sc::AccentColorLight1, $sc::AccentColorLight2, $sc::AccentColorLight3, $sc::AccentColorDark1, $sc::AccentColorDark2, $sc::AccentColorDark3)
     # What's drawn on the accent: the tick of a check box, the dot of a radio button, a toggle's knob, an accent button's text.
     $onAccent = '^(CheckBoxCheckGlyphForeground(Pressed)?|RadioButtonCheckGlyphFill|ToggleSwitchKnobFillOn(PointerOver|Pressed)?|TextOnAccentFillColorPrimaryBrush|AccentButtonForeground(PointerOver|Pressed)?)$'
-    $dictionaries = foreach ($dictionary in $app.Resources.MergedDictionaries) { $dictionary; $dictionary.MergedDictionaries }
+    $dictionaries = foreach ($dictionary in $app.Resources.MergedDictionaries) {
+        if (-not [object]::ReferenceEquals($dictionary, $script:ThemeDictionary)) { $dictionary; $dictionary.MergedDictionaries }
+    }
     foreach ($dictionary in $dictionaries) {
         foreach ($key in @($dictionary.Keys)) {
             # Reading a resource builds it: only a named one can be one of these brushes, so the styles, templates and
@@ -614,12 +631,10 @@ function Set-FluentAccent($Brushes, [string]$Variant) {
                     elseif ($name -match 'ListBoxItem|DataGridRow') { 'R.Selection' }
                     elseif ($name -match '^AccentTextFill|Hyperlink') { 'R.AccentText' }
                     else { 'R.Accent' }
-            $replacement = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString($Brushes[$role]))
-            $replacement.Freeze()
-            $app.Resources[$key] = $replacement
-            $script:FluentAccentKeys.Add($key)
+            $replacements[$key] = $Brushes[$role]
         }
     }
+    $replacements
 }
 
 #endregion
