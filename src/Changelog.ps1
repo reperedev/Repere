@@ -323,6 +323,7 @@ function Get-ChangelogIcon([string]$Name) {
     if ($Name -match 'curit') { return 'lock' }
     if ($Name -match '^(Correction|Fix)') { return 'check' }
     if ($Name -match 'contr.leurs|controllers') { return 'server' }
+    if ($Name -match '^Documentation$') { return 'file' }
     'list'
 }
 

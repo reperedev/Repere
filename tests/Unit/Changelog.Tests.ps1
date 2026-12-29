@@ -145,7 +145,7 @@ Describe "Get-ChangelogSectionName and Get-ChangelogIcon: a section's name and i
         @{ Name = 'Paramètres'; Shown = 'Paramètres'; Icon = 'settings' }
         @{ Name = 'Fenêtre et Paramètres'; Shown = 'Fenêtre et Paramètres'; Icon = 'settings' }
         @{ Name = 'Fiabilité et sécurité'; Shown = 'Fiabilité et sécurité'; Icon = 'lock' }
-        @{ Name = 'Documentation'; Shown = 'Documentation'; Icon = 'list' }
+        @{ Name = 'Documentation'; Shown = 'Documentation'; Icon = 'file' }
         @{ Name = 'DHCP'; Shown = 'DHCP'; Icon = 'network' }
     ) {
         Get-ChangelogSectionName $Name | Should -BeExactly $Shown

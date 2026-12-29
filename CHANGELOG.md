@@ -1,13 +1,6 @@
 ﻿# Journal des versions
 
-## 0.17.1 — à venir
-
-### Ordinateurs
-- **Caractéristiques ne passe plus par un script qu'un antivirus a bloqué** : Repère demande directement ce qu'il lit. Les lectures de SCCM et des utilisateurs connectés sont simplifiées de la même façon.
-- **Caractéristiques dit quand l'antivirus de votre ordinateur a bloqué une lecture**, au lieu d'une erreur technique.
-- **Caractéristiques se lit plus vite sur un ordinateur sans WinRM**.
-
-## 0.17.0 — 2026-12-28
+## 0.17.0 — 2026-12-29
 
 ### DHCP
 ![La page DHCP : les étendues à gauche, dont une pleine à 98 %, et les baux de l'étendue choisie](src/changelog/dhcp.fr.png)
@@ -26,8 +19,12 @@
 - **Cliquez une partie de Repère pour changer ses couleurs** : **Personnaliser les couleurs** ouvre une petite fenêtre à côté de Repère. Pointez une couleur pour voir où elle sert.
 - **Corriger ajuste les couleurs d'un texte qui se lit mal**, juste assez pour qu'il se lise bien.
 - **Partez du thème de votre choix** : **Partir de** reprend les couleurs d'un thème de Repère ou d'un des vôtres. **Contraste élevé** met votre thème en noir et blanc, avec votre accent.
-- **Les thèmes de Repère sont refaits, et deux sont nouveaux** : **Minuit**, presque noir, et **Fjord**, un bleu-gris plus doux. Seul le thème **Repère** ne change pas.
 - **La couleur d'accent se choisit en cliquant le carré ou en tapant son code** : les barres de teinte, de saturation et de luminosité sont retirées.
+
+#### Thèmes
+![Repère dans dix de ses thèmes, chacun en clair et en sombre : Orque et Fjord en premier, puis Graphite, Marine, Lagon, Mousse, Sable, Terracotta, Framboise et Contraste élevé](src/changelog/themes.fr.png)
+
+- **Les thèmes de Repère sont refaits, et deux sont nouveaux** : **Orque**, noir ou blanc avec un bleu océan, et **Fjord**, un bleu-gris plus doux. Seul le thème **Repère** ne change pas.
 
 ### Ordinateurs
 - **Utilisateurs connectés… montre un tableau qui se remplit au fil des réponses** : une ligne par utilisateur, pour tous les ordinateurs sélectionnés. Un ordinateur éteint ne retarde plus les autres.
@@ -36,6 +33,9 @@
 - **Prochain nom… répond plus vite** quand des milliers de noms sont pris.
 - **La liste des logiciels est plus grande** : elle suit la hauteur de la fenêtre Caractéristiques.
 - **Supprimer de l'AD… dit si la corbeille AD est activée**, avant que vous confirmiez.
+- **Caractéristiques ne passe plus par un script qu'un antivirus a bloqué** : Repère demande directement ce qu'il lit. Les lectures de SCCM et des utilisateurs connectés sont simplifiées de la même façon.
+- **Caractéristiques dit quand l'antivirus de votre ordinateur a bloqué une lecture**, au lieu d'une erreur technique.
+- **Caractéristiques se lit plus vite sur un ordinateur sans WinRM**.
 
 ### Utilisateurs
 - **Les fiches des utilisateurs supprimés sont effacées après un an** : elles contiennent des données personnelles. Repère fait ce ménage chaque fois que vous supprimez des utilisateurs.
@@ -52,6 +52,7 @@
 - **Une même modification ne peut plus être lancée deux fois en même temps**.
 - **Le compte rendu d'une modification montre toutes les lignes**, avec un bouton **Copier** : il s'arrêtait à 15.
 - **Les changements de groupe ne figent plus la fenêtre**. Si Repère ne peut pas vérifier qu'un groupe est privilégié, il demande quand même confirmation.
+- **Changer de thème ne fige plus la fenêtre un instant** : les couleurs changent environ cinq fois plus vite.
 - **Groupes… montre tout de suite un groupe que vous venez d'ajouter**.
 - **Les Propriétés d'un ordinateur recomptent ses clés BitLocker après une suppression** : l'ancien nombre restait affiché.
 - **Supprimer un membre de DnsAdmins ou des groupes de contrôleurs de domaine vous avertit** que le compte est privilégié.
@@ -64,12 +65,12 @@
 - **Les copies et les exports sont mieux protégés** contre les valeurs qu'Excel prendrait pour une formule.
 - **Repère ne lance que les programmes de Windows** pour Bureau à distance, Redémarrer… ou Utilisateurs connectés… : un programme du même nom dans le dossier courant pouvait passer avant.
 - **Annuler une lecture ne ferme plus Repère** : c'était très rare.
-- **Le Fond choisi change les couleurs d'une copie d'un thème de Repère** : il ne faisait rien.
-- **Le guide dit ce que Forcer les stratégies met à jour**, et que l'action fonctionne sans WinRM : il disait le contraire.
-- **Le guide explique ce qui manquait** : ce que Repère laisse sur l'ordinateur tant que WinRM est activé, les groupes privilégiés, et quoi vérifier quand le contrôleur de domaine n'a pas répondu à temps.
+- **Dans l'éditeur, changer le Fond d'un thème copié fonctionne** : sur la copie d'un thème fourni avec Repère, choisir Neutre, Teinté ou Intense ne changeait rien.
 
 ### Documentation
 - **Le guide est réécrit autour de ce que vous voulez faire** : une page par sujet, des images numérotées, des astuces et le dépannage par message.
+- **Le guide couvre trois sujets de plus** : ce que Repère laisse sur l'ordinateur tant que WinRM est activé, les groupes privilégiés, et quoi vérifier quand le contrôleur de domaine n'a pas répondu à temps.
+- **Le guide dit ce que Forcer les stratégies met à jour**, et que l'action fonctionne sans WinRM : il disait le contraire.
 
 ## 0.16.1 — 2026-12-07
 

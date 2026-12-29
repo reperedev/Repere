@@ -77,6 +77,8 @@
         'src/changelog/dhcp.en.png'                        = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'src/changelog/theme.fr.png'                       = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'src/changelog/theme.en.png'                       = @{ Unit = 'Changelog'; UI = 'Changelog' }
+        'src/changelog/themes.fr.png'                      = @{ Unit = 'Changelog'; UI = 'Changelog' }
+        'src/changelog/themes.en.png'                      = @{ Unit = 'Changelog'; UI = 'Changelog' }
         'tools/Test-SccmInventory.ps1'                     = @{ Unit = 'SccmProbe'; UI = @() }
         'tools/Test-DhcpRead.ps1'                          = @{ Unit = 'DhcpProbe', 'DhcpReadOnly'; UI = @() }
         'tests/Unit/LoadRepere.ps1'                        = @{ Unit = '*'; UI = @() }

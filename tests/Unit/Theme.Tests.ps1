@@ -338,6 +338,41 @@ Describe 'Get-PlaceBeside: where the Couleurs window opens' {
     }
 }
 
+Describe 'Set-ThemeDictionary: a theme''s brushes, put in the resources at once' {
+    BeforeEach {
+        $script:KeptDictionary = $script:ThemeDictionary
+        $script:ThemeDictionary = $null
+        $script:Shared = [System.Windows.ResourceDictionary]::new()
+        # Fluent's, which the theme's brushes win over.
+        $fluent = [System.Windows.ResourceDictionary]::new()
+        $fluent['CheckBoxFill'] = [System.Windows.Media.Brushes]::Red
+        $script:Shared.MergedDictionaries.Add($fluent)
+    }
+    AfterEach { $script:ThemeDictionary = $script:KeptDictionary }
+
+    It 'Replaces the theme before in a single change, and leaves none of its brushes' {
+        Set-ThemeDictionary $script:Shared ([ordered]@{ 'R.Bg' = '#111111'; CheckBoxFill = '#222222' })
+        $changes = [System.Collections.Generic.List[string]]::new()
+        $script:Shared.MergedDictionaries.add_CollectionChanged({ $changes.Add("$($args[1].Action)") }.GetNewClosure())
+        Set-ThemeDictionary $script:Shared ([ordered]@{ 'R.Bg' = '#333333' })
+        $changes | Should -Be 'Replace'
+        "$($script:Shared['R.Bg'])" | Should -BeExactly '#FF333333'
+        "$($script:Shared['CheckBoxFill'])" | Should -BeExactly "$([System.Windows.Media.Brushes]::Red)"
+        # Nothing set one by one.
+        $script:Shared.Keys.Count | Should -Be 0
+    }
+
+    It 'Stays after a dictionary added since, so that its brushes win' {
+        Set-ThemeDictionary $script:Shared ([ordered]@{ CheckBoxFill = '#222222' })
+        $later = [System.Windows.ResourceDictionary]::new()
+        $later['CheckBoxFill'] = [System.Windows.Media.Brushes]::Blue
+        $script:Shared.MergedDictionaries.Add($later)
+        Set-ThemeDictionary $script:Shared ([ordered]@{ CheckBoxFill = '#444444' })
+        $script:Shared.MergedDictionaries.Count | Should -Be 3
+        "$($script:Shared['CheckBoxFill'])" | Should -BeExactly '#FF444444'
+    }
+}
+
 Describe 'The theme being edited, shown by Repère itself' {
     BeforeEach {
         $script:KeptAppearance = $script:Appearance.Theme, $script:Appearance.Scheme
@@ -499,12 +534,14 @@ Describe 'The theme a new one starts from' {
     }
     AfterEach { $script:Editor = $script:KeptEditor }
 
-    It 'Looks the same in the editor: <_>' -ForEach 'Repere', 'Graphite', 'Minuit', 'Fjord', 'Sable', 'Contraste' {
-        Set-EditorBase $script:Presets[$_]
-        foreach ($variant in 'Light', 'Dark') {
-            $made = Get-ThemeBrush $variant (Get-EditorSpec)
-            $expected = Get-ThemeBrush $variant $script:Presets[$_]
-            foreach ($key in $expected.Keys) { $made[$key] | Should -Be $expected[$key] -Because "$variant $key" }
+    It 'Looks the same in the editor, whichever preset it is' {
+        foreach ($preset in $script:Presets.Keys) {
+            Set-EditorBase $script:Presets[$preset]
+            foreach ($variant in 'Light', 'Dark') {
+                $made = Get-ThemeBrush $variant (Get-EditorSpec)
+                $expected = Get-ThemeBrush $variant $script:Presets[$preset]
+                foreach ($key in $expected.Keys) { $made[$key] | Should -Be $expected[$key] -Because "$preset $variant $key" }
+            }
         }
     }
 
@@ -695,6 +732,34 @@ Describe 'A tab of the main window, with the Couleurs window open' {
         [System.Windows.Controls.Canvas]::GetTop($script:ColorPick.Outline) | Should -Be 0
         $script:ColorPick.Outline.Height | Should -Be (800 - $bar)
         $script:ColorPick.Outline.Width | Should -Be 1200
+    }
+
+    It 'Leaves the window to be chosen between the controls, where the hit test finds nothing' {
+        $gap = [System.Windows.Point]::new(5, 400)
+        Find-ElementAt $script:ColorPick.Content $gap | Should -BeNullOrEmpty
+        Show-ColorPart $gap
+        [object]::ReferenceEquals($script:ColorPick.Element, $script:win.Content) | Should -BeTrue
+        $script:ColorPick.Outline.Visibility | Should -Be 'Visible'
+        Select-ColorPart
+        $script:ColorPanel.Part | Should -Contain 'Bg'
+    }
+
+    It 'Leaves the window''s background its marks, around the whole window' {
+        Show-ColorUse 'Bg'
+        try {
+            $places = $script:ColorPick.Marks.Children[0].Data.Children
+            $places.Count | Should -Be 1
+            $places[0].Rect.Width | Should -Be 1196
+            $places[0].Rect.Height | Should -Be 796
+        }
+        finally { Clear-ColorUse }
+    }
+
+    It 'Has no border''s color, its border having no width; a field has its text''s' {
+        Get-ElementColor $script:Tab $script:TabNames | Should -Not -Contain 'Border'
+        Get-ElementColor $script:Tab $script:TabNames | Should -Not -Contain 'Accent'
+        Get-ElementColor $script:Holder.FindName('search_field') $script:TabNames | Should -Contain 'Border'
+        Get-ElementColor $script:Holder.FindName('prefix') $script:TabNames | Should -Contain 'Text'
     }
 
     It 'Is only a tab when choosing by clicking is off' {

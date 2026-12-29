@@ -170,7 +170,7 @@
         # Theme.ps1
         @('Copié', 'Copied'),
         @('Copie impossible', 'Couldn''t copy'),
-        @('Minuit', 'Midnight'),
+        @('Orque', 'Orca'),
         @('Marine', 'Navy'),
         @('Lagon', 'Lagoon'),
         @('Mousse', 'Moss'),

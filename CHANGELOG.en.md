@@ -2,14 +2,7 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.17.1 — coming soon
-
-### Computers
-- **Specifications no longer goes through a script that an antivirus blocked**: Repère asks directly for what it reads. The SCCM and signed-in users reads are simplified the same way.
-- **Specifications says when the antivirus on your computer blocked a reading**, instead of a technical error.
-- **Specifications reads faster on a computer without WinRM**.
-
-## 0.17.0 — 2026-12-28
+## 0.17.0 — 2026-12-29
 
 ### DHCP
 ![The DHCP page: the scopes on the left, one of them 98% full, and the leases of the chosen scope](src/changelog/dhcp.en.png)
@@ -28,8 +21,12 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Click a part of Repère to change its colors**: **Customize colors** opens a small window beside Repère. Point at a color to see where it's used.
 - **Fix adjusts the colors of text that's hard to read**, just enough for it to read well.
 - **Start from the theme you want**: **Start from** takes the colors of one of Repère's themes or one of yours. **High contrast** makes your theme black and white, with your accent.
-- **Repère's themes are redone, and two are new**: **Midnight**, almost black, and **Fjord**, a softer blue-gray. Only the **Repère** theme doesn't change.
 - **The accent color is chosen by clicking the square or typing its code**: the hue, saturation and lightness sliders are gone.
+
+#### Themes
+![Repère in ten of its themes, each in light and dark: Orca and Fjord first, then Graphite, Navy, Lagoon, Moss, Sand, Terracotta, Raspberry and High contrast](src/changelog/themes.en.png)
+
+- **Repère's themes are redone, and two are new**: **Orca**, black or white with an ocean blue, and **Fjord**, a softer blue-gray. Only the **Repère** theme doesn't change.
 
 ### Computers
 - **Signed-in users… shows a table that fills in as the computers answer**: one row per user, for every selected computer. A computer that's switched off no longer delays the others.
@@ -38,6 +35,9 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Next name… answers faster** when thousands of names are taken.
 - **The list of programs is bigger**: it follows the height of the Specifications window.
 - **Delete from AD… says whether the AD Recycle Bin is on**, before you confirm.
+- **Specifications no longer goes through a script that an antivirus blocked**: Repère asks directly for what it reads. The SCCM and signed-in users reads are simplified the same way.
+- **Specifications says when the antivirus on your computer blocked a reading**, instead of a technical error.
+- **Specifications reads faster on a computer without WinRM**.
 
 ### Users
 - **The records of deleted users are erased after a year**: they hold personal data. Repère does this cleanup each time you delete users.
@@ -54,6 +54,7 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **The same change can't be started twice at once**.
 - **The report of a change shows every line**, with a **Copy** button: it stopped at 15.
 - **Group changes no longer freeze the window**. If Repère can't check whether a group is privileged, it asks for confirmation all the same.
+- **Changing the theme no longer freezes the window for a moment**: the colors change about five times faster.
 - **Groups… shows a group you just added right away**.
 - **A computer's Properties count its BitLocker keys again after a deletion**: the old count stayed on screen.
 - **Deleting a member of DnsAdmins or of the domain controllers' groups warns you** that the account is privileged.
@@ -66,12 +67,12 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Copies and exports are better protected** against values Excel would take for a formula.
 - **Repère only starts Windows' own programs** for Remote Desktop, Restart… or Signed-in users…: a program of the same name in the current folder could come first.
 - **Cancelling a read no longer closes Repère**: it was very rare.
-- **The Background chosen changes the colors of a copy of one of Repère's themes**: it did nothing.
-- **The guide says what Force policy update covers**, and that it works without WinRM: it said the opposite.
-- **The guide explains what was missing**: what Repère leaves on the computer while WinRM is on, privileged groups, and what to check when the domain controller didn't answer in time.
+- **In the editor, changing the Background of a copied theme works**: on a copy of a theme that comes with Repère, choosing Neutral, Tinted or Intense changed nothing.
 
 ### Documentation
 - **The guide is rewritten around what you want to do**: a page per subject, numbered pictures, tips, and troubleshooting by message.
+- **The guide covers three more topics**: what Repère leaves on the computer while WinRM is on, privileged groups, and what to check when the domain controller didn't answer in time.
+- **The guide says what Force policy update covers**, and that it works without WinRM: it said the opposite.
 
 ## 0.16.1 — 2026-12-07
 

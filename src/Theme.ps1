@@ -9,7 +9,7 @@
 
 # DarkGrey and LightGrey: neutral, for the themes of one's own. Every text color is at least 4.5:1 on Surface, Bg,
 # Control and a selected row, and the status colors on their own backgrounds too (Faint, for placeholders and hints, is
-# 3:1 or more). The presets' other palettes keep Repère's own steps from dark to light, each in its hue: Minuit a step
+# 3:1 or more). The presets' other palettes keep Repère's own steps from dark to light, each in its hue: Orque a step
 # darker, Fjord a step lighter. Hover, press, BorderStrong and RowHover are mixed from the others the way the neutral palettes' are.
 $script:Palettes = @{
     DarkGrey = [ordered]@{
@@ -66,7 +66,7 @@ $script:Palettes = @{
         DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
     }
-    MinuitDark = [ordered]@{
+    OrqueDark = [ordered]@{
         Bg = '#05080A'; Chrome = '#0A0E11'; Surface = '#0F1418'; Input = '#070B0E'
         Control = '#171E22'; ControlHover = '#1E252A'; ControlPressed = '#13191D'
         Border = '#21292E'; BorderStrong = '#394145'
@@ -75,7 +75,7 @@ $script:Palettes = @{
         DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
         WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
     }
-    MinuitLight = [ordered]@{
+    OrqueLight = [ordered]@{
         Bg = '#FFFFFF'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
         Control = '#FFFFFF'; ControlHover = '#E2E5E7'; ControlPressed = '#D0D5D9'
         Border = '#B7BFC4'; BorderStrong = '#A0A7AC'
@@ -246,7 +246,7 @@ $script:Tints = [ordered]@{ Neutre = 0; 'Teinté' = 1; Intense = 1.8 }
 $script:Presets = [ordered]@{
     Repere     = @{ Name = 'Repère'; Accent = '#6A48F2'; Tint = 'Teinté'; Accents = @{ Light = '#6A48F2'; Dark = '#7553FF' }; Palettes = @{ Light = 'RepereLight'; Dark = 'RepereDark' } }
     Graphite   = @{ Name = 'Graphite'; Accent = '#2C2E33'; Tint = 'Neutre'; Accents = @{ Light = '#2C2E33'; Dark = '#E4E5E9' }; Palettes = @{ Light = 'GraphiteLight'; Dark = 'GraphiteDark' }; Selections = @{ Light = '#DADBDD'; Dark = '#38393C' } }
-    Minuit     = @{ Name = (Tr 'Minuit'); Accent = '#0A6A96'; Tint = 'Neutre'; Accents = @{ Light = '#0A6A96'; Dark = '#0E78A8' }; Palettes = @{ Light = 'MinuitLight'; Dark = 'MinuitDark' }; Selections = @{ Light = '#CBE8F5' } }
+    Orque      = @{ Name = (Tr 'Orque'); Accent = '#0A6A96'; Tint = 'Neutre'; Accents = @{ Light = '#0A6A96'; Dark = '#0E78A8' }; Palettes = @{ Light = 'OrqueLight'; Dark = 'OrqueDark' }; Selections = @{ Light = '#CBE8F5' } }
     Marine     = @{ Name = (Tr 'Marine'); Accent = '#1F5CCC'; Tint = 'Intense'; Accents = @{ Light = '#1F5CCC'; Dark = '#2F6BE8' }; Palettes = @{ Light = 'MarineLight'; Dark = 'MarineDark' }; Selections = @{ Light = '#CFDFFB' } }
     Fjord      = @{ Name = 'Fjord'; Accent = '#3F6592'; Tint = 'Teinté'; Accents = @{ Light = '#3F6592'; Dark = '#4E79AD' }; Palettes = @{ Light = 'FjordLight'; Dark = 'FjordDark' }; Selections = @{ Light = '#C4D6EB' } }
     Lagon      = @{ Name = (Tr 'Lagon'); Accent = '#0B7A68'; Tint = 'Teinté'; Accents = @{ Light = '#0B7A68'; Dark = '#0C8272' }; Palettes = @{ Light = 'LagonLight'; Dark = 'LagonDark' }; Selections = @{ Light = '#C8E8E0' } }
@@ -304,6 +304,7 @@ $script:Icons = @{
     userplus = 'M5,7 A4,4 0 1 1 13,7 A4,4 0 1 1 5,7 Z M2,21 V19 A4,4 0 0 1 6,15 H12 A4,4 0 0 1 16,19 V21 M19,8 V14 M22,11 H16'
     userminus = 'M5,7 A4,4 0 1 1 13,7 A4,4 0 1 1 5,7 Z M2,21 V19 A4,4 0 0 1 6,15 H12 A4,4 0 0 1 16,19 V21 M22,11 H16'
     folder = 'M3,7 A2,2 0 0 1 5,5 H9 L11,7 H19 A2,2 0 0 1 21,9 V17 A2,2 0 0 1 19,19 H5 A2,2 0 0 1 3,17 Z'
+    file = 'M14,3 V7 A1,1 0 0 0 15,8 H19 M17,21 H7 A2,2 0 0 1 5,19 V5 A2,2 0 0 1 7,3 H14 L19,8 V19 A2,2 0 0 1 17,21 Z M9,13 H15 M9,17 H15'
     sliders = 'M4,6 H13 M17,6 H20 M15,4 V8 M4,12 H7 M11,12 H20 M9,10 V14 M4,18 H11 M15,18 H20 M13,16 V20'
     sun = 'M8,12 A4,4 0 1 1 16,12 A4,4 0 1 1 8,12 Z M12,2.5 V4.5 M12,19.5 V21.5 M2.5,12 H4.5 M19.5,12 H21.5 M5.3,5.3 L6.7,6.7 M17.3,17.3 L18.7,18.7 M5.3,18.7 L6.7,17.3 M17.3,6.7 L18.7,5.3'
     contrast = 'M3,12 A9,9 0 1 1 21,12 A9,9 0 1 1 3,12 Z M12,3 V21 M12,7.5 H19.5 M12,12 H21 M12,16.5 H19.5'
@@ -578,29 +579,46 @@ function Update-ThemeResource([string]$Scheme) {
     $spec = if ($Scheme) { Get-SchemeSpec $Scheme } elseif ($script:ThemeTrial.Spec) { $script:ThemeTrial.Spec } else { Get-SchemeSpec $script:Appearance.Scheme }
     $brushes = Get-ShownBrush $variant $spec
     $app = [System.Windows.Application]::Current
-    Set-BrushResource $app.Resources $brushes
     $mode = if ($variant -eq 'Dark') { [System.Windows.ThemeMode]::Dark } else { [System.Windows.ThemeMode]::Light }
     if ($app.ThemeMode -ne $mode) { $app.ThemeMode = $mode }
-    Set-FluentAccent $brushes $variant
+    $fluent = Get-FluentAccent $brushes
+    foreach ($key in $fluent.Keys) { $brushes[$key] = $fluent[$key] }
+    Set-ThemeDictionary $app.Resources $brushes
     $script:CurrentVariant = $variant
 }
 
-# The Fluent brushes replaced by Set-FluentAccent, removed before the next theme's.
-$script:FluentAccentKeys = [System.Collections.Generic.List[object]]::new()
+# The theme's brushes, a dictionary merged into the application's resources.
+$script:ThemeDictionary = $null
 
-function Set-FluentAccent($Brushes, [string]$Variant) {
+function Set-ThemeDictionary($Resources, $Brushes) {
+    # All the brushes at once: WPF goes through every element of every window at each change of the application's
+    # resources, so setting them one by one froze Repère for as many passes. Last, so that they win over Fluent's.
+    $dictionary = [System.Windows.ResourceDictionary]::new()
+    Set-BrushResource $dictionary $Brushes
+    $merged = $Resources.MergedDictionaries
+    $index = if ($script:ThemeDictionary) { $merged.IndexOf($script:ThemeDictionary) } else { -1 }
+    if ($index -ge 0 -and $index -eq $merged.Count - 1) { $merged[$index] = $dictionary }
+    else {
+        if ($index -ge 0) { $merged.RemoveAt($index) }
+        $merged.Add($dictionary)
+    }
+    $script:ThemeDictionary = $dictionary
+}
+
+function Get-FluentAccent($Brushes) {
     # Fluent's own controls (check boxes, radio buttons, sliders, toggles, the focused text box's border, list
     # selections, links) take Windows' accent color, not the theme's: their brushes are replaced at the application's
-    # level, each by the theme's color for its role. They're found by their color in Fluent's dictionary, which the
-    # replacements don't change: Windows' accent itself, or one of its shades.
+    # level, each by the theme's color for its role: brush => hex. They're found by their color in Fluent's dictionary,
+    # which the replacements don't change: Windows' accent itself, or one of its shades.
     $app = [System.Windows.Application]::Current
-    foreach ($key in $script:FluentAccentKeys) { $app.Resources.Remove($key) }
-    $script:FluentAccentKeys.Clear()
+    $replacements = [ordered]@{}
     $sc = [System.Windows.SystemColors]
     $shades = @($sc::AccentColor, $sc::AccentColorLight1, $sc::AccentColorLight2, $sc::AccentColorLight3, $sc::AccentColorDark1, $sc::AccentColorDark2, $sc::AccentColorDark3)
     # What's drawn on the accent: the tick of a check box, the dot of a radio button, a toggle's knob, an accent button's text.
     $onAccent = '^(CheckBoxCheckGlyphForeground(Pressed)?|RadioButtonCheckGlyphFill|ToggleSwitchKnobFillOn(PointerOver|Pressed)?|TextOnAccentFillColorPrimaryBrush|AccentButtonForeground(PointerOver|Pressed)?)$'
-    $dictionaries = foreach ($dictionary in $app.Resources.MergedDictionaries) { $dictionary; $dictionary.MergedDictionaries }
+    $dictionaries = foreach ($dictionary in $app.Resources.MergedDictionaries) {
+        if (-not [object]::ReferenceEquals($dictionary, $script:ThemeDictionary)) { $dictionary; $dictionary.MergedDictionaries }
+    }
     foreach ($dictionary in $dictionaries) {
         foreach ($key in @($dictionary.Keys)) {
             # Reading a resource builds it: only a named one can be one of these brushes, so the styles, templates and
@@ -614,12 +632,10 @@ function Set-FluentAccent($Brushes, [string]$Variant) {
                     elseif ($name -match 'ListBoxItem|DataGridRow') { 'R.Selection' }
                     elseif ($name -match '^AccentTextFill|Hyperlink') { 'R.AccentText' }
                     else { 'R.Accent' }
-            $replacement = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.ColorConverter]::ConvertFromString($Brushes[$role]))
-            $replacement.Freeze()
-            $app.Resources[$key] = $replacement
-            $script:FluentAccentKeys.Add($key)
+            $replacements[$key] = $Brushes[$role]
         }
     }
+    $replacements
 }
 
 #endregion
@@ -3142,12 +3158,17 @@ function Get-BrushName($Resources = [System.Windows.Application]::Current.Resour
 }
 
 function Get-ElementColor($Element, $Names, [switch]$Fill) {
-    # The keys of the theme's colors an element draws with. -Fill: only its background's.
+    # The keys of the theme's colors an element draws with: a field's text too, but not a border without a width.
+    # -Fill: only its background's.
     $class = $Element.GetType()
     $properties = if ($Fill) { @('Background') }
                   elseif ($Element -is [System.Windows.Controls.TextBlock]) { 'Background', 'Foreground' }
                   elseif ($Element -is [System.Windows.Shapes.Shape]) { 'Fill', 'Stroke' }
-                  else { 'Background', 'BorderBrush' }
+                  else {
+                      'Background'
+                      if ($class.GetProperty('BorderThickness') -and $Element.BorderThickness -ne [System.Windows.Thickness]::new(0)) { 'BorderBrush' }
+                      if ($Element -is [System.Windows.Controls.Primitives.TextBoxBase] -or $Element -is [System.Windows.Controls.PasswordBox]) { 'Foreground' }
+                  }
     foreach ($property in $properties) {
         $brush = if ($class.GetProperty($property)) { $Element.$property }
         if ($brush -and $Names.ContainsKey($brush)) { $Names[$brush] }
@@ -3268,12 +3289,13 @@ function Get-ColorUse($Root, [string]$Key, $Names) {
 }
 
 function Show-ColorUse([string]$Key) {
-    # Outlines every place of the main window that uses it, while its row is pointed at.
+    # Outlines every place of the main window that uses it, while its row is pointed at. From the window's content, not
+    # the page: its background is the window's.
     $pick = $script:ColorPick
     if (-not $pick.Marks) { return }
     $places = [System.Windows.Media.GeometryGroup]::new()
     $places.FillRule = 'Nonzero'
-    foreach ($place in Get-ColorUse $pick.Content $Key (Get-BrushName)) {
+    foreach ($place in Get-ColorUse $script:win.Content $Key (Get-BrushName)) {
         # Within the element: its neighbor's outline stays apart, and the window's own isn't cut off.
         if ($place.Width -gt 6 -and $place.Height -gt 6) { $place.Inflate(-2, -2) }
         $places.Children.Add([System.Windows.Media.RectangleGeometry]::new($place, 3, 3))
@@ -3303,9 +3325,12 @@ function Clear-ColorPart {
 }
 
 function Show-ColorPart($Point) {
-    # Outlines the part at that point of the page.
+    # Outlines the part at that point of the page. Between the controls, the hit test finds nothing: the window's
+    # background is around the page, which has none of its own.
     $pick = $script:ColorPick
-    $part = Find-ColorPart (Find-ElementAt $pick.Content $Point) (Get-BrushName)
+    $element = Find-ElementAt $pick.Content $Point
+    if (-not $element) { $element = $pick.Content }
+    $part = Find-ColorPart $element (Get-BrushName)
     if (-not $part) { Clear-ColorPart; return }
     if ([object]::ReferenceEquals($part, $pick.Element)) { return }
     Set-ColorPart $part
