@@ -880,11 +880,18 @@ function Add-ResultRow([string]$Name) {
 
 function Get-AppWindow {
     # The windows the main window owns: its dialogs, Paramètres, and the popups of its menus.
-    # UI Automation lists them under the main window rather than at the top level.
+    # UI Automation lists them under the main window, but some versions of Windows list a popup opened from a dialog
+    # (the color picker, from Paramètres) at the top level: Repère's other windows there count too.
     # None when Repère's window isn't there (a check that failed as it restarted Repère).
     if (-not $window) { return @() }
     $isWindow = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
-    @(try { $window.FindAll([System.Windows.Automation.TreeScope]::Children, $isWindow) } catch { Write-Verbose "Fenêtre fermée : $_" })
+    @(try {
+        $window.FindAll([System.Windows.Automation.TreeScope]::Children, $isWindow)
+        $isRepere = [System.Windows.Automation.AndCondition]::new($isWindow,
+            [System.Windows.Automation.PropertyCondition]::new($AE::ProcessIdProperty, $window.Current.ProcessId))
+        $main = $window.Current.NativeWindowHandle
+        $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $isRepere) | Where-Object { $_.Current.NativeWindowHandle -ne $main }
+    } catch { Write-Verbose "Fenêtre fermée : $_" })
 }
 
 function Get-OpenMenuItem {
@@ -10266,12 +10273,52 @@ function Test-GalleryKept {
     Test-GalleryShown
 }
 
+function Get-ThemePick {
+    # The themes the Apparence checks use, read from src\Theme.ps1 and picked by what a check needs of them rather than
+    # by name: renaming, adding or reordering a preset doesn't break the checks. Each has its Key, its Name (in French, as
+    # this run), its Accent without its #, its Tint, and its windows' background by mode (LightBg, DarkBg).
+    $path = Join-Path (Split-Path $appScript) 'Theme.ps1'
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+    $read = @{}
+    # The presets' names are French texts given to Tr.
+    function Tr([string]$Text) { $Text }
+    foreach ($name in '$script:Palettes', '$script:Presets', '$script:RenamedPresets', '$presetOf') {
+        $table = $tree.Find({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq $name }, $true)
+        if (-not $table) { throw "$name not found in src\Theme.ps1." }
+        $read[$name] = & ([scriptblock]::Create($table.Right.Extent.Text))
+    }
+    $all = @(foreach ($key in $read['$script:Presets'].Keys) {
+        $preset = $read['$script:Presets'][$key]
+        [pscustomobject]@{
+            Key = $key; Name = $preset.Name; Accent = $preset.Accent.TrimStart('#'); Tint = $preset.Tint
+            LightBg = $read['$script:Palettes'][$preset.Palettes.Light].Bg; DarkBg = $read['$script:Palettes'][$preset.Palettes.Dark].Bg
+        }
+    })
+    # The first is Repère's own, which the checks name.
+    $others = @($all | Select-Object -Skip 1)
+    $tinted = @($others | Where-Object Tint -EQ 'Teinté')
+    $picks = @{
+        All     = $all
+        Intense = $others | Where-Object Tint -EQ 'Intense' | Select-Object -First 1
+        Neutral = $others | Where-Object Tint -EQ 'Neutre' | Select-Object -First 1
+        Tinted  = $tinted | Select-Object -First 1
+        # Tried in the open list while Tinted is the one chosen: their light backgrounds must differ to tell them apart.
+        Tried   = $tinted | Select-Object -Skip 1 | Where-Object LightBg -NE $tinted[0].LightBg | Select-Object -First 1
+        # What settings saved by older versions open on: an accent named Sarcelle, and a preset that was named Océan.
+        OldAccent  = $all | Where-Object Key -EQ $read['$presetOf'].Sarcelle
+        OldRenamed = $all | Where-Object Key -EQ $read['$script:RenamedPresets'].Ocean
+    }
+    $missing = @($picks.Keys | Where-Object { -not $picks[$_] })
+    if ($missing) { throw "No theme in src\Theme.ps1 for: $($missing -join ', ')." }
+    $picks
+}
+
 function Test-Appearance {
     # Restarts the app, so it runs last. The settings go to the test's own APPDATA ($appearanceFile), still empty here:
     # nothing has been saved yet. The checks follow each other: a theme of one's own is created, kept over a restart,
     # renamed, then deleted, and themes and modes are picked. Then Repère is started with settings from older versions,
     # and with as many themes of one's own as it allows.
-    $presetNames = 'Repère', 'Graphite', 'Orque', 'Marine', 'Fjord', 'Lagon', 'Mousse', 'Sable', 'Terracotta', 'Framboise', 'Contraste élevé'
+    $picks = Get-ThemePick
     Invoke-Check 'Apparence: at first start the mode follows Windows and nothing is saved' {
         param($problems)
         $mode = (Get-ChosenMode) -join ', '
@@ -10282,7 +10329,7 @@ function Test-Appearance {
     Invoke-Check "Apparence: the list holds the presets, Repère chosen, and no theme of one's own yet" {
         param($problems)
         $rows = @(Get-ThemeRow) -join ', '
-        if ($rows -ne ($presetNames -join ', ')) { $problems.Add("the list holds: $rows") }
+        if ($rows -ne ($picks.All.Name -join ', ')) { $problems.Add("the list holds: $rows") }
         foreach ($removed in 'scheme_Repere', 'scheme_Repere_light', 'scheme_Repere_dark', 'copy_Repere', 'theme_edit', 'theme_delete', 'custom_empty') {
             if (Find-ShownPopupControl $removed) { $problems.Add("$removed is shown") }
         }
@@ -10374,9 +10421,9 @@ function Test-Appearance {
         $accent = Get-PopupText 'editor_accent'
         if ($accent -ne 'FFE600') { $problems.Add("after #FFE600 in the picker, the color reads '$accent'") }
         Close-ColorPicker
-        Invoke-PopupControl 'editor_pick_Lagon'
+        Invoke-PopupControl "editor_pick_$($picks.Tinted.Key)"
         $accent = Get-PopupText 'editor_accent'
-        if ($accent -ne '0B7A68') { $problems.Add("after the Lagon quick color, the color reads '$accent', expected 0B7A68") }
+        if ($accent -ne $picks.Tinted.Accent) { $problems.Add("after the $($picks.Tinted.Name) quick color, the color reads '$accent', expected $($picks.Tinted.Accent)") }
         Invoke-PopupControl 'editor_back'
         if (-not (Test-GalleryShown)) { $problems.Add("the back button didn't go back to the gallery") }
         if (Test-Path $appearanceFile) { $problems.Add("apparence.json was written: $(Get-Content $appearanceFile -Raw)") }
@@ -10388,20 +10435,20 @@ function Test-Appearance {
         $list = Find-PopupControl 'editor_base' 'settings'
         $expand = $list.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $expand.Expand()
-        $row = Wait-Until { $list.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, 'Marine')) } 5 250
-        if ($row) { $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { $problems.Add("Marine isn't in Partir de") }
+        $row = Wait-Until { $list.FindFirst($Descendants, [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $picks.Intense.Name)) } 5 250
+        if ($row) { $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } else { $problems.Add("$($picks.Intense.Name) isn't in Partir de") }
         $expand.Collapse()
         $state = Get-EditorState
-        $expected = 'Nouveau thème | Marine (copie) | 1F5CCC | Intense | sans Supprimer'
-        if ($state -ne $expected) { $problems.Add("after Marine, the editor shows '$state', expected '$expected'") }
+        $expected = "Nouveau thème | $($picks.Intense.Name) (copie) | $($picks.Intense.Accent) | Intense | sans Supprimer"
+        if ($state -ne $expected) { $problems.Add("after $($picks.Intense.Name), the editor shows '$state', expected '$expected'") }
         $settingsWindow = Wait-Dialog 'Paramètres'
         Invoke-PopupControl 'editor_preview_dark'
         Invoke-PopupControl 'editor_high_contrast'
         $drawn = Wait-WindowBackground $settingsWindow '#000000'
         if ($drawn -ne '#000000') { $problems.Add("with Contraste élevé, the window's background is $drawn, expected #000000") }
         Invoke-PopupControl 'editor_high_contrast'
-        $drawn = Wait-WindowBackground $settingsWindow '#0D1421'
-        if ($drawn -ne '#0D1421') { $problems.Add("without it again, the window's background is $drawn, expected Marine's #0D1421") }
+        $drawn = Wait-WindowBackground $settingsWindow $picks.Intense.DarkBg
+        if ($drawn -ne $picks.Intense.DarkBg) { $problems.Add("without it again, the window's background is $drawn, expected $($picks.Intense.Name)'s $($picks.Intense.DarkBg)") }
         Invoke-PopupControl 'editor_cancel'
         if (Test-Path $appearanceFile) { $problems.Add("apparence.json was written: $(Get-Content $appearanceFile -Raw)") }
     }
@@ -10430,11 +10477,11 @@ function Test-Appearance {
         if ($note -notlike 'Clair : son propre accent, #FFE600, défini dans les couleurs personnalisées. Une couleur choisie ici le remplace.*') { $problems.Add("with the light one set, the note reads '$note'") }
         if ($ScreenshotDirectory) { Save-Screenshot 'apparence-accents' (Wait-Dialog 'Paramètres') }
         # A quick accent chosen again empties the light one's box too, and its warning goes.
-        Invoke-PopupControl 'editor_pick_Lagon'
+        Invoke-PopupControl "editor_pick_$($picks.Tinted.Key)"
         Open-ColorPanel
         $light = Get-EditorColorText 'editor_color_Accent_light'
         Close-ColorPanel
-        if ($light) { $problems.Add("after the Lagon quick color, the light accent box holds '$light'") }
+        if ($light) { $problems.Add("after the $($picks.Tinted.Name) quick color, the light accent box holds '$light'") }
         Start-Sleep -Milliseconds 300
         if (Find-PopupElement 'editor_contrast') { $problems.Add("the warning stays once the quick accent is chosen: '$((Find-PopupElement 'editor_contrast').Current.Name)'") }
         Invoke-PopupControl 'editor_cancel'
@@ -10443,10 +10490,10 @@ function Test-Appearance {
 
     Invoke-Check 'Apparence: a new theme, pale and Intense, is saved, chosen and added to the list' {
         param($problems)
-        # A new theme starts from the current one: from Marine, it's Intense. Picking a theme leaves the mode as it is.
-        Select-Theme 'Marine'
-        $saved = Wait-SavedAppearance { param($s) $s.Scheme -eq 'Marine' }
-        if ($saved.Theme -ne 'Système' -or $saved.Scheme -ne 'Marine') { $problems.Add("after Marine was picked, apparence.json holds: $($saved | ConvertTo-Json -Compress -Depth 4)") }
+        # A new theme starts from the current one: from an Intense one, it's Intense. Picking a theme leaves the mode as it is.
+        Select-Theme $picks.Intense.Name
+        $saved = Wait-SavedAppearance { param($s) $s.Scheme -eq $picks.Intense.Key }
+        if ($saved.Theme -ne 'Système' -or $saved.Scheme -ne $picks.Intense.Key) { $problems.Add("after $($picks.Intense.Name) was picked, apparence.json holds: $($saved | ConvertTo-Json -Compress -Depth 4)") }
         Open-Editor 'create_theme'
         Set-PopupText 'editor_name' 'Soleil'
         # Too pale to stand out on the light mode: Repère adjusts it per mode rather than refusing it.
@@ -10497,27 +10544,27 @@ function Test-Appearance {
     Invoke-Check 'Apparence: Clair saves the mode and keeps the theme, and the page stays open' {
         param($problems)
         # From Windows' mode: when it's dark, the mode changes, Fluent rebuilds the window, which stays open.
-        Select-Theme 'Marine'
+        Select-Theme $picks.Intense.Name
         Invoke-PopupControl 'theme_light'
-        $saved = Wait-SavedAppearance { param($s) $s.Theme -eq 'Clair' -and $s.Scheme -eq 'Marine' }
-        if ($saved.Theme -ne 'Clair' -or $saved.Scheme -ne 'Marine' -or (Format-SavedTheme $saved) -ne 'c1 Soleil #FFE600 Intense') {
+        $saved = Wait-SavedAppearance { param($s) $s.Theme -eq 'Clair' -and $s.Scheme -eq $picks.Intense.Key }
+        if ($saved.Theme -ne 'Clair' -or $saved.Scheme -ne $picks.Intense.Key -or (Format-SavedTheme $saved) -ne 'c1 Soleil #FFE600 Intense') {
             $problems.Add("apparence.json holds: $($saved | ConvertTo-Json -Compress -Depth 4)")
         }
         if (-not (Test-GalleryKept)) { $problems.Add('the Apparence page closed') }
         $chosen = Get-ChosenScheme
-        if ($chosen -ne 'Marine') { $problems.Add("chosen: '$chosen', expected Marine") }
+        if ($chosen -ne $picks.Intense.Name) { $problems.Add("chosen: '$chosen', expected $($picks.Intense.Name)") }
         $mode = (Get-ChosenMode) -join ', '
         if ($mode -ne 'theme_light') { $problems.Add("mode: '$mode', expected theme_light") }
     }
 
     Invoke-Check 'Apparence: a theme picked keeps the mode chosen' {
         param($problems)
-        Select-Theme 'Lagon'
-        $saved = Wait-SavedAppearance { param($s) $s.Scheme -eq 'Lagon' }
-        if ($saved.Theme -ne 'Clair' -or $saved.Scheme -ne 'Lagon') { $problems.Add("apparence.json holds: $($saved | ConvertTo-Json -Compress -Depth 4)") }
+        Select-Theme $picks.Tinted.Name
+        $saved = Wait-SavedAppearance { param($s) $s.Scheme -eq $picks.Tinted.Key }
+        if ($saved.Theme -ne 'Clair' -or $saved.Scheme -ne $picks.Tinted.Key) { $problems.Add("apparence.json holds: $($saved | ConvertTo-Json -Compress -Depth 4)") }
         if (-not (Test-GalleryShown)) { $problems.Add('the Apparence page closed') }
         $chosen = Get-ChosenScheme
-        if ($chosen -ne 'Lagon') { $problems.Add("chosen: '$chosen', expected Lagon") }
+        if ($chosen -ne $picks.Tinted.Name) { $problems.Add("chosen: '$chosen', expected $($picks.Tinted.Name)") }
         $mode = (Get-ChosenMode) -join ', '
         if ($mode -ne 'theme_light') { $problems.Add("mode: '$mode', expected theme_light") }
     }
@@ -10530,43 +10577,43 @@ function Test-Appearance {
         $expand = $list.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $expand.Expand()
         # The mouse and the arrows both move the focus to the row, which is all the list goes by. The window itself is
-        # what's looked at: Framboise's light background, then Lagon's again.
-        (Find-ThemeRow $list 'Framboise').SetFocus()
-        for ($i = 0; $i -lt 20 -and $list.Current.ItemStatus -ne 'Aperçu : Framboise'; $i++) { Start-Sleep -Milliseconds 100 }
-        if ($list.Current.ItemStatus -ne 'Aperçu : Framboise') { $problems.Add("trying Framboise, the list says '$($list.Current.ItemStatus)'") }
-        $drawn = Wait-WindowBackground $settingsWindow '#F9F3F6'
-        if ($drawn -ne '#F9F3F6') { $problems.Add("trying Framboise, the window's background is $drawn, expected #F9F3F6") }
+        # what's looked at: the light background of the theme tried, then the chosen one's again.
+        (Find-ThemeRow $list $picks.Tried.Name).SetFocus()
+        for ($i = 0; $i -lt 20 -and $list.Current.ItemStatus -ne "Aperçu : $($picks.Tried.Name)"; $i++) { Start-Sleep -Milliseconds 100 }
+        if ($list.Current.ItemStatus -ne "Aperçu : $($picks.Tried.Name)") { $problems.Add("trying $($picks.Tried.Name), the list says '$($list.Current.ItemStatus)'") }
+        $drawn = Wait-WindowBackground $settingsWindow $picks.Tried.LightBg
+        if ($drawn -ne $picks.Tried.LightBg) { $problems.Add("trying $($picks.Tried.Name), the window's background is $drawn, expected $($picks.Tried.LightBg)") }
         if ($ScreenshotDirectory) { Save-Screenshot 'apparence-essai' $settingsWindow }
         $expand.Collapse()
         for ($i = 0; $i -lt 20 -and $list.Current.ItemStatus; $i++) { Start-Sleep -Milliseconds 100 }
         if ($list.Current.ItemStatus) { $problems.Add("closed, the list still says '$($list.Current.ItemStatus)'") }
-        $drawn = Wait-WindowBackground $settingsWindow '#F0F8F7'
-        if ($drawn -ne '#F0F8F7') { $problems.Add("closed, the window's background is $drawn, expected Lagon's #F0F8F7") }
+        $drawn = Wait-WindowBackground $settingsWindow $picks.Tinted.LightBg
+        if ($drawn -ne $picks.Tinted.LightBg) { $problems.Add("closed, the window's background is $drawn, expected $($picks.Tinted.Name)'s $($picks.Tinted.LightBg)") }
         $chosen = Get-ChosenScheme
-        if ($chosen -ne 'Lagon') { $problems.Add("chosen: '$chosen', expected Lagon") }
+        if ($chosen -ne $picks.Tinted.Name) { $problems.Add("chosen: '$chosen', expected $($picks.Tinted.Name)") }
         $after = Get-Content $appearanceFile -Raw
         if ($after -ne $before) { $problems.Add("apparence.json changed: $after") }
     }
 
-    Invoke-Check "Apparence: Sombre and Graphite are saved, and used at the next start with the theme of one's own" {
+    Invoke-Check "Apparence: Sombre and a neutral theme are saved, and used at the next start with the theme of one's own" {
         param($problems)
         # From light: the mode changes, and the page must stay open.
-        Select-Theme 'Graphite'
+        Select-Theme $picks.Neutral.Name
         Invoke-PopupControl 'theme_dark'
-        $saved = Wait-SavedAppearance { param($s) $s.Theme -eq 'Sombre' -and $s.Scheme -eq 'Graphite' }
-        if ($saved.Theme -ne 'Sombre' -or $saved.Scheme -ne 'Graphite' -or (Format-SavedTheme $saved) -ne 'c1 Soleil #FFE600 Intense') {
+        $saved = Wait-SavedAppearance { param($s) $s.Theme -eq 'Sombre' -and $s.Scheme -eq $picks.Neutral.Key }
+        if ($saved.Theme -ne 'Sombre' -or $saved.Scheme -ne $picks.Neutral.Key -or (Format-SavedTheme $saved) -ne 'c1 Soleil #FFE600 Intense') {
             $problems.Add("apparence.json holds: $($saved | ConvertTo-Json -Compress -Depth 4)")
         }
         if (-not (Test-GalleryKept)) { $problems.Add('the Apparence page closed when the mode changed') }
         $chosen = Get-ChosenScheme
-        if ($chosen -ne 'Graphite') { $problems.Add("chosen: '$chosen', expected Graphite") }
+        if ($chosen -ne $picks.Neutral.Name) { $problems.Add("chosen: '$chosen', expected $($picks.Neutral.Name)") }
         $mode = (Get-ChosenMode) -join ', '
         if ($mode -ne 'theme_dark') { $problems.Add("mode: '$mode', expected theme_dark") }
-        if ($ScreenshotDirectory) { Save-Screenshot 'apparence-3-sombre-graphite' (Wait-Dialog 'Paramètres') }
+        if ($ScreenshotDirectory) { Save-Screenshot 'apparence-3-sombre-neutre' (Wait-Dialog 'Paramètres') }
 
         Restart-App
         $chosen = Get-ChosenScheme
-        if ($chosen -ne 'Graphite') { $problems.Add("after a restart, chosen: '$chosen', expected Graphite") }
+        if ($chosen -ne $picks.Neutral.Name) { $problems.Add("after a restart, chosen: '$chosen', expected $($picks.Neutral.Name)") }
         $mode = (Get-ChosenMode) -join ', '
         if ($mode -ne 'theme_dark') { $problems.Add("after a restart, mode: '$mode', expected theme_dark") }
         $cards = (Get-CustomThemeCard) -join ', '
@@ -10777,17 +10824,17 @@ function Test-Appearance {
     $oldSettings = @(
         @{ Name = 'Apparence: old settings with a named accent open on the matching preset'
            Settings = '{ "Theme": "Sombre", "DarkStyle": "Violet", "Accent": "Sarcelle" }'
-           Mode = 'theme_dark'; Chosen = 'Lagon'; Cards = '' }
+           Mode = 'theme_dark'; Chosen = $picks.OldAccent.Name; Cards = '' }
         @{ Name = "Apparence: old settings with the Gris dark style become a theme of one's own, « Gris », neutral"
            Settings = '{ "DarkStyle": "Gris", "Accent": "Violet" }'
            Mode = 'theme_system'; Chosen = 'Gris'; Cards = 'Gris'; Editor = 'Modifier le thème | Gris | 6A48F2 | Neutre | Supprimer' }
         @{ Name = "Apparence: old settings with a color of one's own become a theme, « Personnalisé », tinted"
            Settings = '{ "Theme": "Clair", "DarkStyle": "Violet", "Accent": "#2e7d32" }'
            Mode = 'theme_light'; Chosen = 'Personnalisé'; Cards = 'Personnalisé'; Editor = 'Modifier le thème | Personnalisé | 2E7D32 | Teinté | Supprimer' }
-        # Presets renamed or removed since: Océan is now Marine, and Iris, gone, gives way to Repère.
+        # Presets renamed or removed since (RenamedPresets): Océan opens on its new name, and Iris, gone, gives way to Repère.
         @{ Name = 'Apparence: a saved preset that was renamed opens on its new name'
            Settings = '{ "Theme": "Sombre", "Scheme": "Ocean" }'
-           Mode = 'theme_dark'; Chosen = 'Marine'; Cards = '' }
+           Mode = 'theme_dark'; Chosen = $picks.OldRenamed.Name; Cards = '' }
         @{ Name = 'Apparence: a saved preset that was removed opens on Repère'
            Settings = '{ "Theme": "Clair", "Scheme": "Iris" }'
            Mode = 'theme_light'; Chosen = 'Repère'; Cards = '' }

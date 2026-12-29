@@ -534,12 +534,14 @@ Describe 'The theme a new one starts from' {
     }
     AfterEach { $script:Editor = $script:KeptEditor }
 
-    It 'Looks the same in the editor: <_>' -ForEach 'Repere', 'Graphite', 'Orque', 'Fjord', 'Sable', 'Contraste' {
-        Set-EditorBase $script:Presets[$_]
-        foreach ($variant in 'Light', 'Dark') {
-            $made = Get-ThemeBrush $variant (Get-EditorSpec)
-            $expected = Get-ThemeBrush $variant $script:Presets[$_]
-            foreach ($key in $expected.Keys) { $made[$key] | Should -Be $expected[$key] -Because "$variant $key" }
+    It 'Looks the same in the editor, whichever preset it is' {
+        foreach ($preset in $script:Presets.Keys) {
+            Set-EditorBase $script:Presets[$preset]
+            foreach ($variant in 'Light', 'Dark') {
+                $made = Get-ThemeBrush $variant (Get-EditorSpec)
+                $expected = Get-ThemeBrush $variant $script:Presets[$preset]
+                foreach ($key in $expected.Keys) { $made[$key] | Should -Be $expected[$key] -Because "$preset $variant $key" }
+            }
         }
     }
 
