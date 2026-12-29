@@ -65,12 +65,12 @@
 - **Les copies et les exports sont mieux protégés** contre les valeurs qu'Excel prendrait pour une formule.
 - **Repère ne lance que les programmes de Windows** pour Bureau à distance, Redémarrer… ou Utilisateurs connectés… : un programme du même nom dans le dossier courant pouvait passer avant.
 - **Annuler une lecture ne ferme plus Repère** : c'était très rare.
-- **Le Fond choisi change les couleurs d'une copie d'un thème de Repère** : il ne faisait rien.
-- **Le guide dit ce que Forcer les stratégies met à jour**, et que l'action fonctionne sans WinRM : il disait le contraire.
-- **Le guide explique ce qui manquait** : ce que Repère laisse sur l'ordinateur tant que WinRM est activé, les groupes privilégiés, et quoi vérifier quand le contrôleur de domaine n'a pas répondu à temps.
+- **Dans l'éditeur, changer le Fond d'un thème copié fonctionne** : sur la copie d'un thème fourni avec Repère, choisir Neutre, Teinté ou Intense ne changeait rien.
 
 ### Documentation
 - **Le guide est réécrit autour de ce que vous voulez faire** : une page par sujet, des images numérotées, des astuces et le dépannage par message.
+- **Le guide couvre trois sujets de plus** : ce que Repère laisse sur l'ordinateur tant que WinRM est activé, les groupes privilégiés, et quoi vérifier quand le contrôleur de domaine n'a pas répondu à temps.
+- **Le guide dit ce que Forcer les stratégies met à jour**, et que l'action fonctionne sans WinRM : il disait le contraire.
 
 ## 0.16.1 — 2026-12-07
 

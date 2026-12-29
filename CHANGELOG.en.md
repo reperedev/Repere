@@ -67,12 +67,12 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Copies and exports are better protected** against values Excel would take for a formula.
 - **Repère only starts Windows' own programs** for Remote Desktop, Restart… or Signed-in users…: a program of the same name in the current folder could come first.
 - **Cancelling a read no longer closes Repère**: it was very rare.
-- **The Background chosen changes the colors of a copy of one of Repère's themes**: it did nothing.
-- **The guide says what Force policy update covers**, and that it works without WinRM: it said the opposite.
-- **The guide explains what was missing**: what Repère leaves on the computer while WinRM is on, privileged groups, and what to check when the domain controller didn't answer in time.
+- **In the editor, changing the Background of a copied theme works**: on a copy of a theme that comes with Repère, choosing Neutral, Tinted or Intense changed nothing.
 
 ### Documentation
 - **The guide is rewritten around what you want to do**: a page per subject, numbered pictures, tips, and troubleshooting by message.
+- **The guide covers three more topics**: what Repère leaves on the computer while WinRM is on, privileged groups, and what to check when the domain controller didn't answer in time.
+- **The guide says what Force policy update covers**, and that it works without WinRM: it said the opposite.
 
 ## 0.16.1 — 2026-12-07
 
