@@ -352,47 +352,49 @@ Describe 'Get-PCSpec: the DNS' {
     }
 }
 
-Describe 'The lanes, in runspaces of their own' {
+Describe 'Several reads under way at once' {
     BeforeAll {
-        # The fake AD's store is the process's: a lane that loads its module reads the same computers.
+        # The fake AD's store is the process's: a runspace that loads its module reads the same computers.
         $script:FakeModulePath = (Get-Module FakeAD).Path
-        $script:RealReaders = @{ Cim = $script:CimReader; Remote = $script:RemoteUninstallReader; Registry = $script:RegistryUninstallReader }
-        function Add-FakeModule([scriptblock]$Reader) {
-            [scriptblock]::Create("$($Reader.Ast.ParamBlock.Extent.Text)`nImport-Module '$script:FakeModulePath'`n& {$Reader} @PSBoundParameters")
-        }
     }
 
     BeforeEach {
         Mock Test-PCSpecsFaked { $false }
-        Mock Get-PCRegistryLaneCount { 4 }
-        $script:CimReader = Add-FakeModule $script:RealReaders.Cim
-        $script:RemoteUninstallReader = Add-FakeModule $script:RealReaders.Remote
-        $script:RegistryUninstallReader = Add-FakeModule $script:RealReaders.Registry
-        $script:RegistryShareSize = 2
+        Mock New-PCSpecsSessionState {
+            $state = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+            $state.ImportPSModule($script:FakeModulePath)
+            $state
+        }
+        # A fake session has no QueryInstances.
+        Mock Start-PCQuery { @{ Watch = [System.Diagnostics.Stopwatch]::StartNew(); Answers = $null; Failure = $null; Query = $Query } }
+        Mock Receive-PCQuery { $asked = $Started.Query; Get-CimInstance @asked }
     }
 
-    AfterEach {
-        $script:CimReader = $script:RealReaders.Cim
-        $script:RemoteUninstallReader = $script:RealReaders.Remote
-        $script:RegistryUninstallReader = $script:RealReaders.Registry
-        $script:RegistryShareSize = 10
-    }
-
-    It 'Read the same devices and programs as in turn: <HostName> <Protocol>' -ForEach @(
+    It 'Read the same as in turn, each query asked ahead being received: <HostName> <Protocol>' -ForEach @(
         @{ HostName = 'ord-01.demo.local'; Protocol = 'WinRM' }
         @{ HostName = 'ord-01.demo.local'; Protocol = 'DCOM' }
         @{ HostName = 'ord-04.demo.local'; Protocol = 'DCOM' }
     ) {
-        $lanes = Get-PCSpec $HostName -Protocol $Protocol
+        $script:Asked = [System.Collections.Generic.List[string]]::new()
+        $script:Received = [System.Collections.Generic.List[string]]::new()
+        Mock Start-PCQuery { $script:Asked.Add((Get-PCQueryKey $Query)); @{ Watch = [System.Diagnostics.Stopwatch]::StartNew(); Answers = $null; Failure = $null; Query = $Query } }
+        Mock Receive-PCQuery { $asked = $Started.Query; $script:Received.Add((Get-PCQueryKey $asked)); Get-CimInstance @asked }
+        $together = Get-PCSpec $HostName -Protocol $Protocol
         Mock Test-PCSpecsFaked { $true }
         $turn = Get-PCSpec $HostName -Protocol $Protocol
-        $lanes.Errors.Count | Should -Be 0
-        $lanes.SoftwareVia | Should -BeExactly $(if ($Protocol -eq 'WinRM') { 'WinRM' } else { 'Registry' })
-        ($lanes.Dock | ConvertTo-Json) | Should -BeExactly ($turn.Dock | ConvertTo-Json)
-        Get-ProgramLine $lanes | Should -Be (Get-ProgramLine $turn)
+        $script:Asked.Count | Should -BeGreaterThan 15
+        # The disks aren't received when the partitions couldn't be read: Win32_DiskDrive instead.
+        $left = @($script:Asked | Where-Object { $_ -notin $script:Received })
+        $left | Should -Be @(if ($HostName -like 'ord-04*') { 'root\Microsoft\Windows\Storage|MSFT_PhysicalDisk||' })
+        $together.Errors.Count | Should -Be 0
+        $together.SoftwareVia | Should -BeExactly $(if ($Protocol -eq 'WinRM') { 'WinRM' } else { 'Registry' })
+        foreach ($key in 'Network', 'Processor', 'Memory', 'Disk', 'Monitor', 'Battery', 'Dock') {
+            ($together.$key | ConvertTo-Json -Depth 5) | Should -BeExactly ($turn.$key | ConvertTo-Json -Depth 5) -Because $key
+        }
+        Get-ProgramLine $together | Should -Be (Get-ProgramLine $turn)
     }
 
-    It 'Fall back on the registry when the programs'' lane is refused' {
+    It 'Fall back on the registry when PowerShell''s remoting is refused' {
         $env:REPERE_FAKEAD_NO_REMOTING = '1'
         try { $specs = Get-PCSpec 'ord-01.demo.local' }
         finally { $env:REPERE_FAKEAD_NO_REMOTING = $null }
@@ -400,51 +402,77 @@ Describe 'The lanes, in runspaces of their own' {
         $specs.Software.Count | Should -BeExactly '7 logiciels'
     }
 
-    It 'Give their error as it was thrown, with its codes, and how long they took' {
-        $lane = Start-PCSpecsLane { param($Code) Start-Sleep -Milliseconds 300; throw [System.ComponentModel.Win32Exception]::new($Code, 'Parti') } @{ Code = 1722 }
-        try { $failure = try { Receive-PCSpecsLane $lane } catch { $_ } }
-        finally { Stop-PCSpecsLane $lane }
-        $failure.Exception | Should -BeOfType System.ComponentModel.Win32Exception
-        $failure.Exception.Message | Should -BeExactly 'Parti'
-        Get-PCErrorKind $failure | Should -Be 'RpcUnavailable'
-        $lane.Elapsed | Should -BeGreaterOrEqual 290
-    }
-
-    It 'Judge a lost connection by the lane''s own time, not by the section''s wait for it' {
-        Mock Start-PCSpecsLane { @{ Shell = $null; Elapsed = 0 } }
-        Mock Receive-PCSpecsLane { $Lane.Elapsed = 16000; throw 'timed out' }
+    It 'Judge a lost connection by how long the query was under way, not by its section''s wait for it' {
+        Mock Start-PCQuery { @{ Watch = [pscustomobject]@{ ElapsedMilliseconds = 16000 }; Answers = $null; Failure = $null; Query = $Query } }
+        Mock Receive-PCQuery { throw 'timed out' }
         Mock Test-PCConnectionLost { $true }
         $specs = Get-PCSpec 'ord-01.demo.local'
-        $specs.Errors.Dock | Should -BeExactly 'timed out'
-        $specs.Timings.Dock | Should -Be 16000
+        $specs.Errors.General | Should -BeExactly 'timed out'
         Should -Invoke Test-PCConnectionLost -Times 1 -Exactly -ParameterFilter { $ElapsedMilliseconds -eq 16000 }
         $specs.Errors.Software | Should -BeLike '*perdue*'
-        Should -Invoke Receive-PCSpecsLane -Times 1 -Exactly
     }
 
-    It 'Say a key that can''t be read in French, whichever share it is in' {
-        $script:RegistryUninstallReader = { param($Session, $TimeoutSeconds, $Keys) $null = $Session, $TimeoutSeconds; if ($Keys.Path -like '*VLC*') { [pscustomobject]@{ Method = 'EnumValues'; Code = [uint32]5 } } }
-        $script:RegistryShareSize = 1
-        (Get-PCSpec 'ord-04.demo.local').Errors.Software | Should -BeExactly 'registre illisible (EnumValues, code 5).'
+    It 'Ask a query again, alone, when it ran out of time with the others: <Case>' -ForEach @(
+        @{ Case = 'the computer still answers'; Lost = $false; Asked = 2 }
+        @{ Case = 'the computer is gone'; Lost = $true; Asked = 1 }
+    ) {
+        $script:TimedOut = [System.Exception]::new('out of time')
+        $script:TimedOut | Add-Member NoteProperty MessageId 'HRESULT 0x80338029'
+        $script:Asked = @{}
+        Mock Start-PCQuery {
+            $script:Asked[$Query.ClassName] = 1 + $script:Asked[$Query.ClassName]
+            @{ Watch = [System.Diagnostics.Stopwatch]::StartNew(); Answers = $null; Failure = $null; Query = $Query; Time = $script:Asked[$Query.ClassName] }
+        }
+        Mock Receive-PCQuery {
+            if ($Started.Query.ClassName -eq 'Win32_Processor' -and $Started.Time -eq 1) { throw $script:TimedOut }
+            $asked = $Started.Query
+            Get-CimInstance @asked
+        }
+        Mock Test-PCConnectionLost { $Lost }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $script:Asked['Win32_Processor'] | Should -Be $Asked
+        $script:Asked['Win32_PhysicalMemory'] | Should -Be 1
+        if ($Lost) { $specs.Errors.Processor | Should -BeExactly 'out of time'; $specs.Errors.Memory | Should -BeLike '*perdue*' }
+        else { $specs.Errors.Count | Should -Be 0; $specs.Processor | Should -Not -BeNullOrEmpty }
+    }
+
+    It 'Tell a query out of time by its code: <Id>' -ForEach @(
+        @{ Id = 'HRESULT 0x40004'; Expected = $true }
+        @{ Id = 'HRESULT 0x80041069'; Expected = $true }
+        @{ Id = 'HRESULT 0x80338029'; Expected = $true }
+        @{ Id = 'HRESULT 0x80041003'; Expected = $false }
+        @{ Id = ''; Expected = $false }
+    ) {
+        $failure = [System.Exception]::new('x')
+        if ($Id) { $failure | Add-Member NoteProperty MessageId $Id }
+        Test-PCQueryTimedOut ([System.Management.Automation.ErrorRecord]::new($failure, 'x', 'NotSpecified', $null)) | Should -Be $Expected
+    }
+
+    It 'Say a key that can''t be read in French' {
+        Mock Receive-PCCommand { [pscustomobject]@{ ReturnValue = [uint32]5 } }
+        (Get-PCSpec 'ord-04.demo.local').Errors.Software | Should -BeExactly 'registre illisible (EnumKey, code 5).'
     }
 
     It 'Do not keep a stopped reading waiting, and are stopped with it' {
         $shell = [powershell]::Create([System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2())
         $state = [hashtable]::Synchronized(@{ Started = $false; Stopped = $false })
-        [System.AppDomain]::CurrentDomain.SetData('Repere.LaneTest', $state)
+        [System.AppDomain]::CurrentDomain.SetData('Repere.CommandTest', $state)
         try {
             $null = $shell.AddScript({
                 param($Module, $Source)
                 Import-Module $Module
                 . "$Source\Language.ps1"
                 . "$Source\PCSpecs.ps1"
-                function Test-PCSpecsFaked { $false }
-                $script:CimReader = { param($Query) Get-CimInstance @Query }
-                $script:RemoteUninstallReader = {
-                    param($ComputerName, $Reader, $TimeoutSeconds)
-                    $null = $ComputerName, $Reader, $TimeoutSeconds
-                    $state = [System.AppDomain]::CurrentDomain.GetData('Repere.LaneTest')
-                    try { $state.Started = $true; Start-Sleep 60 } finally { $state.Stopped = $true }
+                function Test-PCSpecsFaked([string]$Name) { $Name -ne 'Invoke-Command' }
+                function New-PCSpecsSessionState {
+                    $made = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
+                    $made.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new('Invoke-Command', {
+                        param($ComputerName, $ScriptBlock, $SessionOption)
+                        $null = $ComputerName, $ScriptBlock, $SessionOption
+                        $state = [System.AppDomain]::CurrentDomain.GetData('Repere.CommandTest')
+                        try { $state.Started = $true; Start-Sleep 60 } finally { $state.Stopped = $true }
+                    }.ToString()))
+                    $made
                 }
                 Get-PCSpec 'ord-01.demo.local'
             }).AddArgument($script:FakeModulePath).AddArgument($script:RepereSource)
@@ -452,7 +480,7 @@ Describe 'The lanes, in runspaces of their own' {
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             while (-not $state.Started -and $watch.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 50 }
             $state.Started | Should -BeTrue
-            # Time for the sections to reach Logiciels, which waits for the lane.
+            # Time for the sections to reach Logiciels, which waits for it.
             Start-Sleep -Milliseconds 1500
             $watch.Restart()
             $shell.Stop()
@@ -461,39 +489,85 @@ Describe 'The lanes, in runspaces of their own' {
             $state.Stopped | Should -BeTrue
         }
         finally {
-            [System.AppDomain]::CurrentDomain.SetData('Repere.LaneTest', $null)
+            [System.AppDomain]::CurrentDomain.SetData('Repere.CommandTest', $null)
             $shell.Dispose()
         }
     }
 }
 
-Describe 'Split-PCRegistryKey' {
-    It 'Shares <Count> keys in <Shares>, in their order' -ForEach @(
-        @{ Count = 0; Shares = 1 }
-        @{ Count = 19; Shares = 1 }
-        @{ Count = 20; Shares = 2 }
-        @{ Count = 143; Shares = 4 }
-    ) {
-        $keys = @(if ($Count) { 1..$Count })
-        $split = @(Split-PCRegistryKey $keys)
-        $split | Should -HaveCount $Shares
-        @($split | ForEach-Object { $_ }) | Should -Be $keys
-        @(Split-PCRegistryKey $keys 1) | Should -HaveCount 1
+Describe 'What runs in the background, on this computer' {
+    BeforeAll {
+        $script:LocalSession = CimCmdlets\New-CimSession
+        $script:Never = [System.Threading.CancellationToken]::None
+        function Get-LocalQuery([string]$ClassName, [hashtable]$More = @{}) {
+            @{ CimSession = $script:LocalSession; ClassName = $ClassName; Namespace = 'root\cimv2'; OperationTimeoutSec = 15; ErrorAction = 'Stop' } + $More
+        }
+    }
+
+    AfterAll { if ($script:LocalSession) { $script:LocalSession.Dispose() } }
+
+    It 'Is never sent a script as a text, which an antivirus took for malware' {
+        $source = Get-Content (Join-Path $script:RepereSource 'PCSpecs.ps1') -Raw
+        $source | Should -Not -Match 'AddScript|\[scriptblock\]::Create'
+    }
+
+    It 'Asks a query now and receives it later, as Get-CimInstance gives it' {
+        $query = Get-LocalQuery 'Win32_LogicalDisk' @{ Filter = 'DriveType = 3'; Property = 'DeviceID', 'Size' }
+        $started = Start-PCQuery $query $script:Never
+        $answers = @(Read-PCInstance $query $started)
+        $answers.DeviceID | Should -Be @(CimCmdlets\Get-CimInstance @query).DeviceID
+        $answers[0].Size | Should -BeGreaterThan 0
+        $answers[0].VolumeName | Should -BeNullOrEmpty
+    }
+
+    It 'Asks for the whole class when Windows does not know a property' {
+        $query = Get-LocalQuery 'Win32_OperatingSystem' @{ Property = @('RepereNone') }
+        (Read-PCInstance $query (Start-PCQuery $query $script:Never)).BuildNumber | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Gives a query''s error, and a command''s, with their codes' {
+        $query = Get-LocalQuery 'Win32_BIOS'
+        $query.Namespace = 'root\RepereNone'
+        $failure = try { Receive-PCQuery (Start-PCQuery $query $script:Never) } catch { $_ }
+        $failure.Exception | Should -BeOfType Microsoft.Management.Infrastructure.CimException
+        Get-PCErrorKind $failure | Should -Be 'InvalidNamespace'
+        foreach ($action in 'Continue', 'Stop') {
+            $query.ErrorAction = $action
+            $command = Start-PCCommand 'Get-CimInstance' $query
+            try { $failure = try { Receive-PCCommand $command } catch { $_ } }
+            finally { Stop-PCCommand $command }
+            Get-PCErrorKind $failure | Should -Be 'InvalidNamespace' -Because $action
+            $failure.Exception | Should -BeOfType Microsoft.Management.Infrastructure.CimException -Because $action
+        }
+    }
+
+    It 'Ends the queries under way when the reading is cancelled' {
+        $cancel = [System.Threading.CancellationTokenSource]::new()
+        $cancel.Cancel()
+        { Receive-PCQuery (Start-PCQuery (Get-LocalQuery 'Win32_Processor') $cancel.Token) } | Should -Throw
     }
 }
 
-Describe 'Get-PCRegistryLaneCount' {
-    It 'Gives <Lanes> for <Keys> keys at <Call> ms a call' -ForEach @(
-        # A fast link, then a slow one, then too few programs for it to matter.
-        @{ Keys = 200; Call = 1; Lanes = 1 }
-        @{ Keys = 200; Call = 15; Lanes = 4 }
-        @{ Keys = 15; Call = 15; Lanes = 1 }
-        @{ Keys = 0; Call = 50; Lanes = 1 }
-    ) {
-        Get-PCRegistryLaneCount $Keys $Call | Should -Be $Lanes
+Describe 'An antivirus that blocks a reading' {
+    BeforeAll {
+        # PowerShell's own error id for it, on the kind of error it throws.
+        $script:Blocked = [System.Management.Automation.ErrorRecord]::new([System.Management.Automation.ParseException]::new('x'), 'ScriptContainedMaliciousContent', 'ParserError', $null)
+    }
+
+    It 'Is known by PowerShell''s error id, whatever is around it' {
+        Test-PCAntivirusBlock $script:Blocked | Should -BeTrue
+        $inside = [System.Management.Automation.CmdletInvocationException]::new('EndInvoke', [System.Management.Automation.ActionPreferenceStopException]::new('x'))
+        Test-PCAntivirusBlock $inside | Should -BeFalse
+        Test-PCAntivirusBlock ([System.Exception]::new('x')) | Should -BeFalse
+    }
+
+    It 'Is said in the section''s error, and the others are read' {
+        Mock ConvertTo-PCDock { throw $script:Blocked }
+        $specs = Get-PCSpec 'ord-01.demo.local'
+        $specs.Errors.Dock | Should -BeExactly "l'antivirus de votre ordinateur a bloqué cette lecture."
+        $specs.Errors.Count | Should -Be 1
     }
 }
-
 Describe 'The reading''s runspace (SpecsWindow.ps1''s $SpecsJobScript)' {
     It 'Reads over the protocol the window was given: <Protocol>' -ForEach @(
         @{ Protocol = 'DCOM'; Expected = 'DCOM' }

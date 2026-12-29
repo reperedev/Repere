@@ -2,6 +2,13 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
+## 0.17.1 — coming soon
+
+### Computers
+- **Specifications no longer goes through a script that an antivirus blocked**: Repère asks directly for what it reads. The SCCM and signed-in users reads are simplified the same way.
+- **Specifications says when the antivirus on your computer blocked a reading**, instead of a technical error.
+- **Specifications reads faster on a computer without WinRM**.
+
 ## 0.17.0 — 2026-12-28
 
 ### DHCP

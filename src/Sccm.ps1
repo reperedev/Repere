@@ -72,10 +72,10 @@ $script:SccmSpecTries = 3
 
 # What runs in the link's runspace. The first time, the console's own steps: its module (it adds it to PSModulePath since
 # version 2111; before that, SMS_ADMIN_UI_PATH says where it is; $FakeModule stands in for it with the fake AD), then the
-# site's drive. Then $Read, a script as a text, with $With as its parameters; and the server that answers, which may not
-# be the one asked for: the module mounts the site the console last used by itself.
+# site's drive. Then the one read there is: $Column of the rows of $Class that $Where keeps; and the server that answers,
+# which may not be the one asked for: the module mounts the site the console last used by itself.
 $script:SccmLinkScript = {
-    param([string]$Site, [string]$Server, [string]$FakeModule, [string]$Read, [hashtable]$With)
+    param([string]$Site, [string]$Server, [string]$FakeModule, [string]$Class, [string[]]$Column, [string]$Where)
     $ErrorActionPreference = 'Stop'
     if (-not $global:RepereSccmServer) {
         if ($FakeModule) { Import-Module $FakeModule }
@@ -109,7 +109,7 @@ $script:SccmLinkScript = {
             [pscustomobject]$values
         }
     }
-    @{ Server = $global:RepereSccmServer; Output = @(& ([scriptblock]::Create($Read)) @With) }
+    @{ Server = $global:RepereSccmServer; Output = @(Read-SccmRow $Class $Column $Where) }
 }
 
 function Get-SccmReadFunction {
@@ -138,13 +138,14 @@ function Get-SccmDeadline {
 }
 
 function Invoke-SccmRead {
-    # Runs $Read (a script, as a text) in the link's runspace: Checked is $true with its Output and the Server that
-    # answered, or $false with the Reason why SCCM couldn't be asked, and Lost when what follows would fail the same.
+    # Reads $Column of the rows of $Class that $Where keeps, in the link's runspace: Checked is $true with its Output and
+    # the Server that answered, or $false with the Reason why SCCM couldn't be asked, and Lost when what follows would
+    # fail the same.
     # $Until: the end of the question it's a part of. -Automatic: a read nobody clicked for, which leaves alone for a
     # while a site that didn't answer. -MayRefuse: a query the site may well refuse (a class it doesn't collect), not
     # counted among the refusals that make the link look dead. -Vital: a query that has to work, whose refusal means the
     # link is dead.
-    param($Sccm, [string]$Read, [hashtable]$With = @{}, [int]$Seconds, [datetime]$Until = (Get-SccmDeadline), [switch]$Automatic, [switch]$MayRefuse, [switch]$Vital)
+    param($Sccm, [string]$Class, [string[]]$Column, [string]$Where, [int]$Seconds, [datetime]$Until = (Get-SccmDeadline), [switch]$Automatic, [switch]$MayRefuse, [switch]$Vital)
     $link = $script:SccmLink
     $result = @{ Checked = $false; Reason = ''; Output = @(); Server = ''; Lost = $false }
     $held, $shell, $handle, $runspace, $keep, $timedOut, $cut = $false, $null, $null, $null, $false, $false, $false
@@ -208,7 +209,7 @@ function Invoke-SccmRead {
             $runspace = $link.Runspace
             $shell = [powershell]::Create()
             $shell.Runspace = $runspace
-            $null = $shell.AddScript([string]$script:SccmLinkScript).AddArgument($Sccm.Site).AddArgument($Sccm.Server).AddArgument($script:FakeSccmModule).AddArgument($Read).AddArgument($With)
+            $null = $shell.AddScript([string]$script:SccmLinkScript).AddArgument($Sccm.Site).AddArgument($Sccm.Server).AddArgument($script:FakeSccmModule).AddArgument($Class).AddArgument($Column).AddArgument($Where)
             $limit = [datetime]::UtcNow.AddSeconds($Seconds)
             try { $handle = $shell.BeginInvoke() }
             catch { return & $fail $_ }
@@ -396,10 +397,7 @@ function Read-SccmBatch {
     $rows = [System.Collections.Generic.List[object]]::new()
     for ($i = 0; $i -lt $Value.Count; $i += $script:SccmBatchSize) {
         $part = @($Value | Select-Object -Skip $i -First $script:SccmBatchSize)
-        $read = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -With @{ Class = $Class; Where = "$Field IN ($($part -join ','))"; Column = $Column } -Read @'
-param([string]$Class, [string]$Where, [string[]]$Column)
-Read-SccmRow $Class $Column $Where
-'@
+        $read = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -Class $Class -Column $Column -Where "$Field IN ($($part -join ','))"
         if (-not $read.Checked) { $result.Checked = $false; $result.Reason = $read.Reason; return $result }
         $result.Server = $read.Server
         foreach ($row in $read.Output) { $rows.Add($row) }
@@ -421,10 +419,7 @@ function Find-SccmDevice {
         return $result
     }
     if ($Serial) {
-        $read = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -With @{ Where = "SerialNumber = '$(ConvertTo-SccmText $Serial)'" } -Read @'
-param([string]$Where)
-Read-SccmRow 'SMS_G_System_PC_BIOS' @('ResourceID') $Where
-'@
+        $read = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -Class 'SMS_G_System_PC_BIOS' -Column 'ResourceID' -Where "SerialNumber = '$(ConvertTo-SccmText $Serial)'"
         if (-not $read.Checked) { $result.Checked = $false; $result.Reason = $read.Reason; return $result }
         $result.Server = $read.Server
         if (@($read.Output | Where-Object { -not $_.ResourceID }).Count) { $result.Checked = $false; $result.Reason = Tr 'sa réponse n''est pas lisible'; return $result }
@@ -486,16 +481,10 @@ function Get-SccmInventory {
         # which it read before, tells which.
         if ($failed -ge 3) {
             $failed = 0
-            $alive = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -Vital -With @{ Id = $ResourceId } -Read @'
-param([int64]$Id)
-Read-SccmRow 'SMS_R_System' @('ResourceID') "ResourceID = $Id"
-'@
+            $alive = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -Vital -Class 'SMS_R_System' -Column 'ResourceID' -Where "ResourceID = $ResourceId"
             if (-not $alive.Checked) { $lost = $alive.Reason; $result[$name] = @{ Read = $false; Reason = $lost; Rows = @() }; continue }
         }
-        $read = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -MayRefuse -Read @'
-param([string]$Class, [string[]]$Column, [int64]$Id)
-Read-SccmRow $Class $Column "ResourceID = $Id"
-'@ -With @{ Class = $script:SccmSections[$name].Class; Column = $script:SccmSections[$name].Columns; Id = $ResourceId }
+        $read = Invoke-SccmRead $Sccm -Until $Until -Automatic:$Automatic -MayRefuse -Class $script:SccmSections[$name].Class -Column $script:SccmSections[$name].Columns -Where "ResourceID = $ResourceId"
         $result[$name] = @{ Read = $read.Checked; Reason = $read.Reason; Rows = @($read.Output) }
         if ($read.Lost) { $lost = $read.Reason }
         $failed = if ($read.Checked) { 0 } else { $failed + 1 }

@@ -151,7 +151,7 @@ Import-RepereCode -FunctionName 'Tr', 'Get-TextCulture', 'Format-TextDate', 'Con
         'GroupTypes', 'GroupScopes', 'DomainSidMap', 'DomainDown', 'MemberKinds', 'MemberListMax', 'MemberForeignMax', 'GlobalCatalog'
 # What Repère reads: a user found (UserPage.ps1's search), a user's Propriétés (UserDetails.ps1), a computer found
 # (ComputerPage.ps1's search).
-$searchProperties = Get-RepereList 'UserSearchScript' 'properties'
+$searchProperties = Get-RepereList 'Search-DomainUser' 'properties'
 $detailProperties = Get-RepereList 'Read-UserDetail' 'properties'
 $computerProperties = Get-RepereList 'domainSearchScript' 'properties'
 

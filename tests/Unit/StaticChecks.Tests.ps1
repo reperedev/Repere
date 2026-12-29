@@ -228,6 +228,18 @@ Describe "The repo's files: parameters" {
         @($calls | ForEach-Object { "line $($_.Extent.StartLineNumber)" }) | Should -BeNullOrEmpty
     }
 
+    # A script that receives another as a text and runs it looks like malware: an antivirus blocked one. A read or an
+    # action is a command, or its shell's own script; text only becomes code dot-sourced, for the functions it defines.
+    It '<Name> runs no text as code' -ForEach @($script:SourceFiles | Where-Object { $_.Path -like '*\src\*.ps1' }) {
+        $ast = (Get-ParsedScript $Path).Ast
+        $calls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Expression)" -eq '[scriptblock]' -and "$($node.Member)" -eq 'Create' }, $true) | Where-Object {
+            for ($parent = $_.Parent; $parent -and $parent -isnot [System.Management.Automation.Language.CommandAst]) { $parent = $parent.Parent }
+            -not $parent -or $parent.InvocationOperator -ne 'Dot'
+        })
+        $calls += @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and "$($node.GetCommandName())" -in 'Invoke-Expression', 'iex' }, $true))
+        @($calls | ForEach-Object { "line $($_.Extent.StartLineNumber)" }) | Should -BeNullOrEmpty
+    }
+
     # The UI tests' variables (Get-TestHook) count with the fake AD only: a file that read one itself would honour it on a
     # real domain. REPERE_STRICT (only makes Repère stricter) and the fake AD's own (REPERE_FAKEAD_*, in modules that load
     # only with it) are read directly.

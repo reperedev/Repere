@@ -1,5 +1,12 @@
 ﻿# Journal des versions
 
+## 0.17.1 — à venir
+
+### Ordinateurs
+- **Caractéristiques ne passe plus par un script qu'un antivirus a bloqué** : Repère demande directement ce qu'il lit. Les lectures de SCCM et des utilisateurs connectés sont simplifiées de la même façon.
+- **Caractéristiques dit quand l'antivirus de votre ordinateur a bloqué une lecture**, au lieu d'une erreur technique.
+- **Caractéristiques se lit plus vite sur un ordinateur sans WinRM**.
+
 ## 0.17.0 — 2026-12-28
 
 ### DHCP

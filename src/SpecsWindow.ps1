@@ -38,7 +38,8 @@ $script:SpecsStopping = [System.Collections.Generic.List[object]]::new()
 
 # In the reading's own runspace: the fake AD's module first, when it's used, so the collector reads its computers.
 $script:SpecsJobScript = {
-    param([string]$Collector, [string]$FakeModule, [string]$Target, $Queue, [string]$LanguageScript, [string]$Protocol, [hashtable]$Connection)
+    param([string]$Collector, [string]$FakeModule, [string]$Target, $Queue, [string]$LanguageScript, [string]$Protocol, [hashtable]$Connection,
+          [System.Threading.CancellationToken]$Cancel = [System.Threading.CancellationToken]::None)
     try {
         if ($Connection) { $Connection.Holder = 'Runspace' }
         if ($FakeModule) { Import-Module $FakeModule }
@@ -46,7 +47,7 @@ $script:SpecsJobScript = {
         # Its numbers (-f) in the language's conventions, not Windows's.
         [System.Threading.Thread]::CurrentThread.CurrentCulture = Get-TextCulture
         . $Collector
-        Get-PCSpec -ComputerName $Target -SectionQueue $Queue -Protocol $Protocol -Connection $Connection
+        Get-PCSpec -ComputerName $Target -SectionQueue $Queue -Protocol $Protocol -Connection $Connection -Cancel $Cancel
     }
     finally {
         # Get-PCSpec closes it, unless the reading stopped before it. Twice does no harm.
@@ -668,12 +669,13 @@ function Start-SpecsReading($State) {
     # The check's, for the first reading only.
     $connection = $State.Connection
     $State.Connection = $null
+    $cancel = [System.Threading.CancellationTokenSource]::new()
     $null = $shell.AddScript($script:SpecsJobScript).AddParameters(@{
         Collector = $script:SpecsCollectorPath; FakeModule = $State.FakeModule; Target = $State.Computer.HostName; Queue = $queue
         LanguageScript = $script:LanguageScript; Protocol = $State.Protocol
-        Connection = $connection
+        Connection = $connection; Cancel = $cancel.Token
     })
-    $State.Job = @{ Shell = $shell; Handle = $shell.BeginInvoke(); Queue = $queue; Watch = [System.Diagnostics.Stopwatch]::StartNew(); Read = 0; Connection = $connection }
+    $State.Job = @{ Shell = $shell; Handle = $shell.BeginInvoke(); Queue = $queue; Watch = [System.Diagnostics.Stopwatch]::StartNew(); Read = 0; Connection = $connection; Cancel = $cancel }
     Clear-SpecsReading $State ((Tr 'Connexion à {0}…') -f $State.Computer.HostName)
     $State.Timer.Start()
 }
@@ -844,7 +846,7 @@ function Complete-SpecsReading($State) {
         if (-not $specs -and $job.Shell.Streams.Error.Count) { $failure = $job.Shell.Streams.Error[0].Exception.Message }
     }
     catch {
-        $failure = $_.Exception.Message
+        $failure = if (Test-PCAntivirusBlock $_) { Tr "l'antivirus de votre ordinateur a bloqué cette lecture." } else { $_.Exception.Message }
     }
     finally {
         $job.Shell.Dispose()
@@ -897,6 +899,8 @@ function Stop-SpecsReading($State, [switch]$Closing) {
     $State.SccmRead = $null
     if ($job) {
         $State.Job = $null
+        # The queries under way, which the stop waits for. On another thread: ending them may wait for the computer.
+        $null = $job.Cancel.CancelAsync()
         Stop-Shell $job.Shell
         $script:SpecsStopping.Add($job)
         Close-SpecsConnection $job.Connection
