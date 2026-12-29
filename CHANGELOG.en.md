@@ -21,8 +21,12 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Click a part of Repère to change its colors**: **Customize colors** opens a small window beside Repère. Point at a color to see where it's used.
 - **Fix adjusts the colors of text that's hard to read**, just enough for it to read well.
 - **Start from the theme you want**: **Start from** takes the colors of one of Repère's themes or one of yours. **High contrast** makes your theme black and white, with your accent.
-- **Repère's themes are redone, and two are new**: **Midnight**, almost black, and **Fjord**, a softer blue-gray. Only the **Repère** theme doesn't change.
 - **The accent color is chosen by clicking the square or typing its code**: the hue, saturation and lightness sliders are gone.
+
+#### Themes
+![Repère in ten of its themes, each in light and dark: Orca and Fjord first, then Graphite, Navy, Lagoon, Moss, Sand, Terracotta, Raspberry and High contrast](src/changelog/themes.en.png)
+
+- **Repère's themes are redone, and two are new**: **Orca**, black or white with an ocean blue, and **Fjord**, a softer blue-gray. Only the **Repère** theme doesn't change.
 
 ### Computers
 - **Signed-in users… shows a table that fills in as the computers answer**: one row per user, for every selected computer. A computer that's switched off no longer delays the others.

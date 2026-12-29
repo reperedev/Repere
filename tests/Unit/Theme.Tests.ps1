@@ -534,7 +534,7 @@ Describe 'The theme a new one starts from' {
     }
     AfterEach { $script:Editor = $script:KeptEditor }
 
-    It 'Looks the same in the editor: <_>' -ForEach 'Repere', 'Graphite', 'Minuit', 'Fjord', 'Sable', 'Contraste' {
+    It 'Looks the same in the editor: <_>' -ForEach 'Repere', 'Graphite', 'Orque', 'Fjord', 'Sable', 'Contraste' {
         Set-EditorBase $script:Presets[$_]
         foreach ($variant in 'Light', 'Dark') {
             $made = Get-ThemeBrush $variant (Get-EditorSpec)

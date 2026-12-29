@@ -19,8 +19,12 @@
 - **Cliquez une partie de Repère pour changer ses couleurs** : **Personnaliser les couleurs** ouvre une petite fenêtre à côté de Repère. Pointez une couleur pour voir où elle sert.
 - **Corriger ajuste les couleurs d'un texte qui se lit mal**, juste assez pour qu'il se lise bien.
 - **Partez du thème de votre choix** : **Partir de** reprend les couleurs d'un thème de Repère ou d'un des vôtres. **Contraste élevé** met votre thème en noir et blanc, avec votre accent.
-- **Les thèmes de Repère sont refaits, et deux sont nouveaux** : **Minuit**, presque noir, et **Fjord**, un bleu-gris plus doux. Seul le thème **Repère** ne change pas.
 - **La couleur d'accent se choisit en cliquant le carré ou en tapant son code** : les barres de teinte, de saturation et de luminosité sont retirées.
+
+#### Thèmes
+![Repère dans dix de ses thèmes, chacun en clair et en sombre : Orque et Fjord en premier, puis Graphite, Marine, Lagon, Mousse, Sable, Terracotta, Framboise et Contraste élevé](src/changelog/themes.fr.png)
+
+- **Les thèmes de Repère sont refaits, et deux sont nouveaux** : **Orque**, noir ou blanc avec un bleu océan, et **Fjord**, un bleu-gris plus doux. Seul le thème **Repère** ne change pas.
 
 ### Ordinateurs
 - **Utilisateurs connectés… montre un tableau qui se remplit au fil des réponses** : une ligne par utilisateur, pour tous les ordinateurs sélectionnés. Un ordinateur éteint ne retarde plus les autres.

@@ -9,7 +9,7 @@
 
 # DarkGrey and LightGrey: neutral, for the themes of one's own. Every text color is at least 4.5:1 on Surface, Bg,
 # Control and a selected row, and the status colors on their own backgrounds too (Faint, for placeholders and hints, is
-# 3:1 or more). The presets' other palettes keep Repère's own steps from dark to light, each in its hue: Minuit a step
+# 3:1 or more). The presets' other palettes keep Repère's own steps from dark to light, each in its hue: Orque a step
 # darker, Fjord a step lighter. Hover, press, BorderStrong and RowHover are mixed from the others the way the neutral palettes' are.
 $script:Palettes = @{
     DarkGrey = [ordered]@{
@@ -66,7 +66,7 @@ $script:Palettes = @{
         DangerBg = '#FCE6E8'; DangerText = '#A3262E'; DangerBorder = '#F2BFC4'
         WarnBg = '#FFF1D6'; WarnText = '#9A5B00'; WarnBorder = '#F0D49A'
     }
-    MinuitDark = [ordered]@{
+    OrqueDark = [ordered]@{
         Bg = '#05080A'; Chrome = '#0A0E11'; Surface = '#0F1418'; Input = '#070B0E'
         Control = '#171E22'; ControlHover = '#1E252A'; ControlPressed = '#13191D'
         Border = '#21292E'; BorderStrong = '#394145'
@@ -75,7 +75,7 @@ $script:Palettes = @{
         DangerBg = '#3D1E22'; DangerText = '#F59A9A'; DangerBorder = '#6A2E36'
         WarnBg = '#33280F'; WarnText = '#F2C46B'; WarnBorder = '#634B1C'
     }
-    MinuitLight = [ordered]@{
+    OrqueLight = [ordered]@{
         Bg = '#FFFFFF'; Chrome = '#FFFFFF'; Surface = '#FFFFFF'; Input = '#FFFFFF'
         Control = '#FFFFFF'; ControlHover = '#E2E5E7'; ControlPressed = '#D0D5D9'
         Border = '#B7BFC4'; BorderStrong = '#A0A7AC'
@@ -246,7 +246,7 @@ $script:Tints = [ordered]@{ Neutre = 0; 'Teinté' = 1; Intense = 1.8 }
 $script:Presets = [ordered]@{
     Repere     = @{ Name = 'Repère'; Accent = '#6A48F2'; Tint = 'Teinté'; Accents = @{ Light = '#6A48F2'; Dark = '#7553FF' }; Palettes = @{ Light = 'RepereLight'; Dark = 'RepereDark' } }
     Graphite   = @{ Name = 'Graphite'; Accent = '#2C2E33'; Tint = 'Neutre'; Accents = @{ Light = '#2C2E33'; Dark = '#E4E5E9' }; Palettes = @{ Light = 'GraphiteLight'; Dark = 'GraphiteDark' }; Selections = @{ Light = '#DADBDD'; Dark = '#38393C' } }
-    Minuit     = @{ Name = (Tr 'Minuit'); Accent = '#0A6A96'; Tint = 'Neutre'; Accents = @{ Light = '#0A6A96'; Dark = '#0E78A8' }; Palettes = @{ Light = 'MinuitLight'; Dark = 'MinuitDark' }; Selections = @{ Light = '#CBE8F5' } }
+    Orque      = @{ Name = (Tr 'Orque'); Accent = '#0A6A96'; Tint = 'Neutre'; Accents = @{ Light = '#0A6A96'; Dark = '#0E78A8' }; Palettes = @{ Light = 'OrqueLight'; Dark = 'OrqueDark' }; Selections = @{ Light = '#CBE8F5' } }
     Marine     = @{ Name = (Tr 'Marine'); Accent = '#1F5CCC'; Tint = 'Intense'; Accents = @{ Light = '#1F5CCC'; Dark = '#2F6BE8' }; Palettes = @{ Light = 'MarineLight'; Dark = 'MarineDark' }; Selections = @{ Light = '#CFDFFB' } }
     Fjord      = @{ Name = 'Fjord'; Accent = '#3F6592'; Tint = 'Teinté'; Accents = @{ Light = '#3F6592'; Dark = '#4E79AD' }; Palettes = @{ Light = 'FjordLight'; Dark = 'FjordDark' }; Selections = @{ Light = '#C4D6EB' } }
     Lagon      = @{ Name = (Tr 'Lagon'); Accent = '#0B7A68'; Tint = 'Teinté'; Accents = @{ Light = '#0B7A68'; Dark = '#0C8272' }; Palettes = @{ Light = 'LagonLight'; Dark = 'LagonDark' }; Selections = @{ Light = '#C8E8E0' } }

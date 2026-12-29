@@ -10271,7 +10271,7 @@ function Test-Appearance {
     # nothing has been saved yet. The checks follow each other: a theme of one's own is created, kept over a restart,
     # renamed, then deleted, and themes and modes are picked. Then Repère is started with settings from older versions,
     # and with as many themes of one's own as it allows.
-    $presetNames = 'Repère', 'Graphite', 'Minuit', 'Marine', 'Fjord', 'Lagon', 'Mousse', 'Sable', 'Terracotta', 'Framboise', 'Contraste élevé'
+    $presetNames = 'Repère', 'Graphite', 'Orque', 'Marine', 'Fjord', 'Lagon', 'Mousse', 'Sable', 'Terracotta', 'Framboise', 'Contraste élevé'
     Invoke-Check 'Apparence: at first start the mode follows Windows and nothing is saved' {
         param($problems)
         $mode = (Get-ChosenMode) -join ', '
