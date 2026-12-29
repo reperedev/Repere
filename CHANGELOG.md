@@ -7,6 +7,10 @@
 - **Caractéristiques dit quand l'antivirus de votre ordinateur a bloqué une lecture**, au lieu d'une erreur technique.
 - **Caractéristiques se lit plus vite sur un ordinateur sans WinRM**.
 
+### Paramètres
+- **Le fond de la fenêtre se choisit partout en cliquant Repère**, dans l'éditeur de thème : entre les boutons et autour des listes, il n'était souvent pas entouré.
+- **Pointer une couleur montre mieux où elle sert** : **Fond de la fenêtre** entoure la fenêtre, **Texte** compte les champs de saisie, et **Bordures** n'entoure plus ce qui n'en a pas.
+
 ## 0.17.0 — 2026-12-28
 
 ### DHCP

@@ -697,6 +697,34 @@ Describe 'A tab of the main window, with the Couleurs window open' {
         $script:ColorPick.Outline.Width | Should -Be 1200
     }
 
+    It 'Leaves the window to be chosen between the controls, where the hit test finds nothing' {
+        $gap = [System.Windows.Point]::new(5, 400)
+        Find-ElementAt $script:ColorPick.Content $gap | Should -BeNullOrEmpty
+        Show-ColorPart $gap
+        [object]::ReferenceEquals($script:ColorPick.Element, $script:win.Content) | Should -BeTrue
+        $script:ColorPick.Outline.Visibility | Should -Be 'Visible'
+        Select-ColorPart
+        $script:ColorPanel.Part | Should -Contain 'Bg'
+    }
+
+    It 'Leaves the window''s background its marks, around the whole window' {
+        Show-ColorUse 'Bg'
+        try {
+            $places = $script:ColorPick.Marks.Children[0].Data.Children
+            $places.Count | Should -Be 1
+            $places[0].Rect.Width | Should -Be 1196
+            $places[0].Rect.Height | Should -Be 796
+        }
+        finally { Clear-ColorUse }
+    }
+
+    It 'Has no border''s color, its border having no width; a field has its text''s' {
+        Get-ElementColor $script:Tab $script:TabNames | Should -Not -Contain 'Border'
+        Get-ElementColor $script:Tab $script:TabNames | Should -Not -Contain 'Accent'
+        Get-ElementColor $script:Holder.FindName('search_field') $script:TabNames | Should -Contain 'Border'
+        Get-ElementColor $script:Holder.FindName('prefix') $script:TabNames | Should -Contain 'Text'
+    }
+
     It 'Is only a tab when choosing by clicking is off' {
         $script:ColorPick.Layer.Visibility = 'Collapsed'
         Invoke-TabEvent 'MouseEnter'

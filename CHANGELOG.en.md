@@ -9,6 +9,10 @@ Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG
 - **Specifications says when the antivirus on your computer blocked a reading**, instead of a technical error.
 - **Specifications reads faster on a computer without WinRM**.
 
+### Settings
+- **The window's background can be picked anywhere by clicking Repère**, in the theme editor: between the buttons and around the lists, it often wasn't outlined.
+- **Pointing at a color shows better where it's used**: **Window background** outlines the window, **Text** includes the input fields, and **Borders** no longer outlines what has none.
+
 ## 0.17.0 — 2026-12-28
 
 ### DHCP

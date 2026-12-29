@@ -3142,12 +3142,17 @@ function Get-BrushName($Resources = [System.Windows.Application]::Current.Resour
 }
 
 function Get-ElementColor($Element, $Names, [switch]$Fill) {
-    # The keys of the theme's colors an element draws with. -Fill: only its background's.
+    # The keys of the theme's colors an element draws with: a field's text too, but not a border without a width.
+    # -Fill: only its background's.
     $class = $Element.GetType()
     $properties = if ($Fill) { @('Background') }
                   elseif ($Element -is [System.Windows.Controls.TextBlock]) { 'Background', 'Foreground' }
                   elseif ($Element -is [System.Windows.Shapes.Shape]) { 'Fill', 'Stroke' }
-                  else { 'Background', 'BorderBrush' }
+                  else {
+                      'Background'
+                      if ($class.GetProperty('BorderThickness') -and $Element.BorderThickness -ne [System.Windows.Thickness]::new(0)) { 'BorderBrush' }
+                      if ($Element -is [System.Windows.Controls.Primitives.TextBoxBase] -or $Element -is [System.Windows.Controls.PasswordBox]) { 'Foreground' }
+                  }
     foreach ($property in $properties) {
         $brush = if ($class.GetProperty($property)) { $Element.$property }
         if ($brush -and $Names.ContainsKey($brush)) { $Names[$brush] }
@@ -3268,12 +3273,13 @@ function Get-ColorUse($Root, [string]$Key, $Names) {
 }
 
 function Show-ColorUse([string]$Key) {
-    # Outlines every place of the main window that uses it, while its row is pointed at.
+    # Outlines every place of the main window that uses it, while its row is pointed at. From the window's content, not
+    # the page: its background is the window's.
     $pick = $script:ColorPick
     if (-not $pick.Marks) { return }
     $places = [System.Windows.Media.GeometryGroup]::new()
     $places.FillRule = 'Nonzero'
-    foreach ($place in Get-ColorUse $pick.Content $Key (Get-BrushName)) {
+    foreach ($place in Get-ColorUse $script:win.Content $Key (Get-BrushName)) {
         # Within the element: its neighbor's outline stays apart, and the window's own isn't cut off.
         if ($place.Width -gt 6 -and $place.Height -gt 6) { $place.Inflate(-2, -2) }
         $places.Children.Add([System.Windows.Media.RectangleGeometry]::new($place, 3, 3))
@@ -3303,9 +3309,12 @@ function Clear-ColorPart {
 }
 
 function Show-ColorPart($Point) {
-    # Outlines the part at that point of the page.
+    # Outlines the part at that point of the page. Between the controls, the hit test finds nothing: the window's
+    # background is around the page, which has none of its own.
     $pick = $script:ColorPick
-    $part = Find-ColorPart (Find-ElementAt $pick.Content $Point) (Get-BrushName)
+    $element = Find-ElementAt $pick.Content $Point
+    if (-not $element) { $element = $pick.Content }
+    $part = Find-ColorPart $element (Get-BrushName)
     if (-not $part) { Clear-ColorPart; return }
     if ([object]::ReferenceEquals($part, $pick.Element)) { return }
     Set-ColorPart $part
