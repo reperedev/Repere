@@ -2,7 +2,7 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.17.0 — 2026-12-28
+## 0.17.0 — 2026-12-29
 
 ### DHCP
 ![The DHCP page: the scopes on the left, one of them 98% full, and the leases of the chosen scope](src/changelog/dhcp.en.png)
