@@ -246,15 +246,20 @@ function Read-SelectionDirectGroup($Members) {
             $groups[$dn].Members.Add($member)
         }
     }
-    # For the dialog's note when the technician's own account is among the members. One that can't be read isn't marked.
-    # 100 per search: one call per group could outlast the read's time limit.
-    foreach ($group in $groups.Values) { $group.Privileged = $false }
+    # For the dialog's list, and its note when the technician's own account is among the members. Unchecked: the search
+    # failed, or didn't return the group. 100 per search: one call per group could outlast the read's time limit.
+    foreach ($group in $groups.Values) { $group.Privileged = $false; $group.Unchecked = $true }
     foreach ($domain in @($groups.Values | Group-Object { $_.Domain })) {
         $all = @($domain.Group)
         for ($start = 0; $start -lt $all.Count; $start += 100) {
             $filter = Get-SelectionDnFilter @($all[$start..([Math]::Min($start + 99, $all.Count - 1))])
             $found = try { @(Get-ADGroup -Server $domain.Name -LDAPFilter $filter -Properties adminCount -ErrorAction Stop) } catch { @() }
-            foreach ($object in $found) { if ($groups.ContainsKey([string]$object.DistinguishedName)) { $groups[[string]$object.DistinguishedName].Privileged = Test-PrivilegedGroup $object } }
+            foreach ($object in $found) {
+                if (-not $groups.ContainsKey([string]$object.DistinguishedName)) { continue }
+                $group = $groups[[string]$object.DistinguishedName]
+                $group.Privileged = Test-PrivilegedGroup $object
+                $group.Unchecked = $false
+            }
         }
     }
     @{ Groups = @($groups.Values | Sort-Object { $_.Name }); Unread = $read.Unread }
@@ -467,7 +472,7 @@ function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
     $list = $content.FindName('group_remove_results')
     foreach ($group in $Groups) {
         $count = if ($Members.Count -gt 1) { (Tr 'membre direct : {0} sur {1}') -f $group.Members.Count, $Members.Count }
-        $mark = if ($group.Privileged) { Tr 'groupe privilégié' }
+        $mark = if ($group.Privileged) { Tr 'groupe privilégié' } elseif ($group.Unchecked) { Tr 'groupe privilégié : non vérifié' }
         $null = $list.Items.Add([pscustomobject]@{ Name = $group.Name; DistinguishedName = $group.DistinguishedName; Members = @($group.Members)
                                                    Details = (@($group.Domain, $count, $mark) | Where-Object { $_ }) -join ' · ' })
     }
@@ -479,7 +484,10 @@ function Show-SelectionGroupRemoveDialog($Members, $Groups, [string[]]$Unread) {
         default { Tr "Cochez les groupes d'où les retirer : ils perdent ce qu'ils donnent (accès, logiciels, stratégies) à leur prochaine ouverture de session." }
     }
     $own = @($Members | Where-Object { $_.Kind -eq 'User' -and (Test-OwnAccount $_.Row) })
-    if ($own.Count) { $message += "`n`n" + (Get-GroupRemovalNote $own[0].Label @($Groups | Where-Object { $_.Privileged } | ForEach-Object { $_.Name })) }
+    if ($own.Count) {
+        $unchecked = Get-UserRemovalSkipText @($Groups | Where-Object { $_.Unchecked } | ForEach-Object { $_.Name })
+        $message += "`n`n" + (Get-GroupRemovalNote $own[0].Label @($Groups | Where-Object { $_.Privileged } | ForEach-Object { $_.Name }) @($unchecked.Shown))
+    }
     $typed = if ($Members.Count -gt $script:TypeToConfirmAbove) { [string]$Members.Count }
     Show-Dialog -Title $title -Heading (Get-SelectionGroupHeading $Members -Remove) -Names $(if (-not $one) { @($Members | ForEach-Object { $_.Label }) }) `
         -Icon 'users' -Tone 'danger' -Message $message -Content $content -PickFrom $list -Details ($Unread -join "`n") -DetailsLabel (Tr 'Groupes non lus') -OkText (Tr 'Retirer') -CancelIsDefault -TypeToConfirm $typed -Owner $script:win `

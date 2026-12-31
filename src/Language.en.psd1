@@ -1108,6 +1108,7 @@
         @('Groupes privilégiés : {0}. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.', 'Privileged groups: {0}. You may lose the rights needed to undo this removal.'),
         @("Repère n'a pas pu vérifier si c'est un groupe privilégié : {0}.", 'Repère couldn''t check whether this is a privileged group: {0}.'),
         @('groupe privilégié', 'privileged group'),
+        @('groupe privilégié : non vérifié', 'privileged group: not checked'),
         @('Il perd les accès donnés par ce groupe à sa prochaine ouverture de session.', 'They lose the access this group grants at their next logon.'),
         @('Retirer {0} de {1} groupes ?', 'Remove {0} from {1} groups?'),
         @('Il perd les accès donnés par ces groupes à sa prochaine ouverture de session.', 'They lose the access these groups grant at their next logon.'),

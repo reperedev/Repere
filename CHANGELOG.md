@@ -5,6 +5,7 @@
 ### Ordinateurs, Utilisateurs et Groupes
 - **Repère demande maintenant PowerShell 7.6 ou plus récent** : Microsoft ne corrige plus PowerShell 7.5 depuis le 10 novembre 2026. S'il manque, Repère.cmd propose de l'installer.
 - **Supprimer un utilisateur vous dit quand Repère n'a pas pu vérifier s'il est membre de DnsAdmins**, au lieu de ne rien dire.
+- **Retirer d'un groupe… marque les groupes que Repère n'a pas pu vérifier** : « groupe privilégié : non vérifié », au lieu de les montrer comme des groupes ordinaires.
 
 ## 0.17.0 — 2026-12-29
 
