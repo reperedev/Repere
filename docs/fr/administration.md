@@ -87,6 +87,8 @@ Il faut être administrateur de l'ordinateur, et :
 
 **« Groupes protégés non vérifiés »**, dans la confirmation, n'est pas une erreur : un domaine durci peut refuser la lecture de `tokenGroups`.
 
+**« Appartenance à DnsAdmins non vérifiée »** : Repère n'a pas pu chercher ce groupe dans le domaine. Vérifiez vous-même que le compte n'en est pas membre avant de le supprimer.
+
 Ce que Repère lit et enregistre avant de supprimer : [Référence](reference.md#supprimer-un-utilisateur).
 
 ## SCCM

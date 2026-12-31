@@ -135,6 +135,16 @@ Describe 'Get-UserRemovalFact and Format-UserRemovalFact: what the confirmation 
         Format-UserRemovalFact $fact | Should -Match 'Groupes protégés non vérifiés'
     }
 
+    It 'Says it when DnsAdmins couldn''t be looked up, and nothing of it when the domain has no such group' {
+        $tokens = @('S-1-5-21-1111-2222-3333-513')
+        Format-UserRemovalFact (Get-UserRemovalFact (New-TestUser) $tokens @() $script:Now $null) | Should -Match '· Appartenance à DnsAdmins non vérifiée'
+        Format-UserRemovalFact (Get-UserRemovalFact (New-TestUser) $tokens @() $script:Now '') | Should -Not -Match 'DnsAdmins'
+        # With tokenGroups unread too, no group was checked: said once.
+        $text = Format-UserRemovalFact (Get-UserRemovalFact (New-TestUser) $null @() $script:Now $null)
+        $text | Should -Match 'Groupes protégés non vérifiés'
+        $text | Should -Not -Match 'DnsAdmins'
+    }
+
     It 'Says adminCount = 1 as it is when tokenGroups couldn''t be read: in a protected group or once in one, never the past' {
         $fact = Get-UserRemovalFact (New-TestUser -More @{ adminCount = 1 }) $null @() $script:Now
         $fact.WasPrivileged | Should -BeFalse
@@ -348,6 +358,17 @@ Describe 'Read-UserRemoval: the confirmation''s read, on the DC each account is 
         $read = Read-UserRemoval $rows
         @($read.Users | Where-Object Fact) | Should -HaveCount 3
         Should -Invoke Get-ADGroup -Times 2 -Exactly
+    }
+
+    It 'Says DnsAdmins couldn''t be checked in a domain that doesn''t answer the lookup, and nothing in one without that group' {
+        $rows = @((Get-TestRow 'lperrin'), (Get-TestRow 'jbertrand'), (Get-TestRow 'nmoreau' 'nord.demo.local'))
+        Mock Get-ADGroup { throw [System.Exception]::new('Access is denied') } -ParameterFilter { $Server -eq 'dc1.demo.local' }
+        Mock Get-ADGroup { } -ParameterFilter { $Server -eq 'dc1.nord.demo.local' }
+        $texts = @((Read-UserRemoval $rows).Users | ForEach-Object { Format-UserRemovalFact $_.Fact })
+        $texts | Should -HaveCount 3
+        $texts[0] | Should -Match '· Appartenance à DnsAdmins non vérifiée'
+        $texts[1] | Should -Match '· Appartenance à DnsAdmins non vérifiée'
+        $texts[2] | Should -Not -Match 'DnsAdmins'
     }
 
     It 'Skips an account it can''t read, saying why: no informed decision without its facts' {

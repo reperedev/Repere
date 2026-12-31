@@ -1180,6 +1180,7 @@
         @('A été dans un groupe protégé (adminCount = 1) : ses droits n''héritent plus de son OU, la suppression peut être refusée', 'Was in a protected group (adminCount = 1): its permissions no longer inherit from its OU, so the deletion may be refused'),
         @('Groupes protégés non vérifiés (tokenGroups refusé)', 'Protected groups not checked (tokenGroups refused)'),
         @('Groupes protégés non vérifiés (tokenGroups refusé), adminCount = 1', 'Protected groups not checked (tokenGroups refused), adminCount = 1'),
+        @('Appartenance à DnsAdmins non vérifiée (groupe non lu)', 'DnsAdmins membership not checked (group not read)'),
         @('Boîte aux lettres Exchange : la suppression la déconnecte', 'Exchange mailbox: the deletion disconnects it'),
         @('Boîte aux lettres dans Exchange Online', 'Mailbox in Exchange Online'),
         @('Synchronisé avec Entra ID : le compte cloud sera supprimé à la prochaine synchronisation', 'Synced with Entra ID: the cloud account will be deleted at the next sync'),

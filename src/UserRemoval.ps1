@@ -58,9 +58,10 @@ function Get-UserRemovalDNName([string]$DistinguishedName) {
     $first.Substring($first.IndexOf('=') + 1) -replace '\\([,+"\\<>;=#])', '$1'
 }
 
-function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now, [string]$DnsAdmins) {
-    # What the confirmation says of an account. $Tokens: its tokenGroups, $null when they couldn't be read. Flags: what
-    # the counts above several accounts count (Get-UserRemovalSummary).
+function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now, $DnsAdmins = '') {
+    # What the confirmation says of an account. $Tokens: its tokenGroups, $null when they couldn't be read. $DnsAdmins:
+    # that group's SID, '' when the domain has no such group, $null when it couldn't be looked up. Flags: what the counts
+    # above several accounts count (Get-UserRemovalSummary).
     $dn = [string](Get-ADEntryValue $User 'DistinguishedName')
     $name = [string](Get-ADEntryValue $User 'DisplayName')
     if (-not $name) { $name = [string](Get-ADEntryValue $User 'Name') }
@@ -88,6 +89,8 @@ function Get-UserRemovalFact($User, $Tokens, $Children, [datetime]$Now, [string]
         Enabled = $enabled; StateChanged = Get-UserRemovalChangeTime (Get-ADEntryValue $User 'msDS-ReplAttributeMetaData')
         LastLogon = Get-ADEntryValue $User 'LastLogonDate'; Expired = $(if ($expires -and [datetime]$expires -le $Now) { [datetime]$expires })
         Privileged = $privileged; PrivilegedUnknown = $null -eq $Tokens; WasPrivileged = $wasPrivileged; AdminCount = $adminCount
+        # Unread tokenGroups already say that no group was checked.
+        DnsAdminsUnknown = $null -ne $Tokens -and $null -eq $DnsAdmins
         Groups = @(Get-ADEntryValue $User 'MemberOf' | Where-Object { $_ }).Count; Mailbox = $mailbox; Synced = $synced; Reports = $reports
         Home = [string](Get-ADEntryValue $User 'HomeDirectory'); Profile = [string](Get-ADEntryValue $User 'ProfilePath')
         Children = @($Children | ForEach-Object { '{0} ({1})' -f $_.Name, @($_.ObjectClass)[-1] }); Flags = @($flags)
@@ -116,6 +119,7 @@ function Format-UserRemovalFact($Fact) {
     if ($Fact.WasPrivileged) { $lines.Add('  ⚠ ' + (Tr "A été dans un groupe protégé (adminCount = 1) : ses droits n'héritent plus de son OU, la suppression peut être refusée")) }
     elseif ($Fact.PrivilegedUnknown -and $Fact.AdminCount) { $lines.Add('  ⚠ ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé), adminCount = 1')) }
     elseif ($Fact.PrivilegedUnknown) { $lines.Add('  · ' + (Tr 'Groupes protégés non vérifiés (tokenGroups refusé)')) }
+    if ($Fact.DnsAdminsUnknown) { $lines.Add('  · ' + (Tr 'Appartenance à DnsAdmins non vérifiée (groupe non lu)')) }
     if ($Fact.Mailbox -eq 'Exchange') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres Exchange : la suppression la déconnecte')) }
     elseif ($Fact.Mailbox -eq 'Online') { $lines.Add('  ⚠ ' + (Tr 'Boîte aux lettres dans Exchange Online')) }
     if ($Fact.Synced) { $lines.Add('  ⚠ ' + (Tr 'Synchronisé avec Entra ID : le compte cloud sera supprimé à la prochaine synchronisation')) }
@@ -221,8 +225,12 @@ function Read-UserRemoval($Users) {
                 $domainForest[$domain] = $forest
             }
             if (-not $dnsAdmins.ContainsKey($domain)) {
-                # Without it, the rest is still said.
-                $dnsAdmins[$domain] = try { [string](Get-ADGroup -Server $server -LDAPFilter '(sAMAccountName=DnsAdmins)' -ErrorAction Stop | Select-Object -First 1).SID } catch { '' }
+                # A domain without that group has none to check; one that didn't say is said unchecked.
+                $dnsAdmins[$domain] = try {
+                    $group = Get-ADGroup -Server $server -LDAPFilter '(sAMAccountName=DnsAdmins)' -ErrorAction Stop | Select-Object -First 1
+                    if ($group) { [string]$group.SID } else { '' }
+                }
+                catch { $null }
             }
             @{ Index = $i; Skip = $null; Fact = Get-UserRemovalFact $read.User $tokens $children (Get-Date) $dnsAdmins[$domain] }
         }

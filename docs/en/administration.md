@@ -87,6 +87,8 @@ You need to be an administrator of the computer, and:
 
 **"Protected groups not checked"**, in the confirmation, isn't an error: a hardened domain may refuse the reading of `tokenGroups`.
 
+**"DnsAdmins membership not checked"**: Repère couldn't look this group up in the domain. Check yourself that the account isn't a member of it before you delete it.
+
 What Repère reads and saves before it deletes: [Reference](reference.md#delete-a-user).
 
 ## SCCM
