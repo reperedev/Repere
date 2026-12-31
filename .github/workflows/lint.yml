@@ -109,8 +109,9 @@ jobs:
           Import-Module Pester -RequiredVersion $env:PESTER_VERSION
           $files = @(& ./tests/Get-UnitShard.ps1 -Shard $env:SHARD)
           if (-not $files.Count) { throw "No unit test file for shard $env:SHARD." }
-          # -CI fails the build on a failed test.
-          Invoke-Pester -Path $files -CI
+          # -CI fails the build on a failed test or a file that can't be read, but not when the files hold no test.
+          $result = Invoke-Pester -Path $files -CI -PassThru
+          if (-not $result.PassedCount) { throw "No unit test ran in shard $env:SHARD." }
 
   unit-tests:
     # One check for branch protection, whatever the shards: passed when each one passed. Without the if, it would be
