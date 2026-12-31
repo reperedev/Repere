@@ -66,10 +66,11 @@ Describe 'The PowerShell the launcher accepts' {
             $path
         }
         function Invoke-Launch([string]$File, [string]$Arguments, [string]$Path) {
-            # No other PowerShell in sight, nor winget: only Windows's folders on the PATH, after $Path.
+            # No other PowerShell in sight, nor winget: only Windows's folders on the PATH, after $Path. ProgramW6432 too:
+            # Windows gives a new process its value as ProgramFiles.
             $windows = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
             $empty = Join-Path $script:Launch 'empty'
-            $environment = @{ APPDATA = $script:Launch; LOCALAPPDATA = $empty; ProgramFiles = $empty; PATH = $(if ($Path) { "$Path;$windows" } else { $windows }) }
+            $environment = @{ APPDATA = $script:Launch; LOCALAPPDATA = $empty; ProgramFiles = $empty; ProgramW6432 = $empty; PATH = $(if ($Path) { "$Path;$windows" } else { $windows }) }
             $saved = @{}
             foreach ($name in $environment.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); Set-Item -LiteralPath "Env:$name" -Value $environment[$name] }
             try { (cmd.exe /d /c "`"$(Join-Path $script:Launch $File)`" $Arguments < nul") -join '|' }
@@ -107,7 +108,8 @@ Describe 'The PowerShell the launcher accepts' {
         # Its path, date and size, as that launcher kept them.
         Set-Content -LiteralPath $script:Kept -Encoding ascii -Value (cmd.exe /d /c "for %f in (`"$stub`") do @echo %~ff*%~tf*%~zf")
         $here = (Get-Process -Id $PID).Path
-        Invoke-Launch 'find.cmd' -Path (Split-Path $here) | Should -BeExactly "[$here][7.5.13]"
+        # Not -BeExactly: this process's path may say pwsh.EXE.
+        Invoke-Launch 'find.cmd' -Path (Split-Path $here) | Should -Be "[$here][7.5.13]"
     }
 
     It 'Says which it needs and which is installed: <Language>' -ForEach @(
