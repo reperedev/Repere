@@ -7,7 +7,7 @@ Each heading is the exact message, or what you see. Look for it on the page with
 <!-- index -->
 **[At startup](#at-startup)**
 
-- [Repère requires PowerShell 7.5 or later](#repère-requires-powershell-75-or-later)
+- [Repère requires PowerShell 7.6 or later](#repère-requires-powershell-76-or-later)
 - [ActiveDirectory module not found](#activedirectory-module-not-found)
 - [This computer isn't joined to a domain](#this-computer-isnt-joined-to-a-domain)
 - [WMI isn't answering](#wmi-isnt-answering)
@@ -80,7 +80,7 @@ Each heading is the exact message, or what you see. Look for it on the page with
 
 ## At startup
 
-### Repère requires PowerShell 7.5 or later
+### Repère requires PowerShell 7.6 or later
 
 Repère.cmd offers to install it with winget: answer **Y**. Without winget, install it from the Microsoft Store, then start Repère.cmd again.
 

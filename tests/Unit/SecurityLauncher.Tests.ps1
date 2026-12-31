@@ -77,9 +77,9 @@ Describe 'Repère.cmd runs Windows''s own programs, not those of the current dir
     # Started from a console or a shortcut whose « Start in » is a folder someone else can write to, a program planted
     # there would run with the technician's rights.
     It '<Case>' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'))) -ForEach @(
-        @{ Case = 'conhost.exe, with PowerShell 7.5 found (every launch)'; Planted = @('conhost.exe'); Arguments = '-Domains a.local'; NoPwsh = $false }
-        @{ Case = 'powershell.exe, asking the language when PowerShell 7.5 is missing'; Planted = @('powershell.exe'); Arguments = ''; NoPwsh = $true }
-        @{ Case = 'choice and winget, offering to install PowerShell 7.5'; Planted = @('choice.exe', 'winget.exe'); Arguments = '-Language en'; NoPwsh = $true }
+        @{ Case = 'conhost.exe, with PowerShell 7.6 found (every launch)'; Planted = @('conhost.exe'); Arguments = '-Domains a.local'; NoPwsh = $false }
+        @{ Case = 'powershell.exe, asking the language when PowerShell 7.6 is missing'; Planted = @('powershell.exe'); Arguments = ''; NoPwsh = $true }
+        @{ Case = 'choice and winget, offering to install PowerShell 7.6'; Planted = @('choice.exe', 'winget.exe'); Arguments = '-Language en'; NoPwsh = $true }
     ) {
         $copy = New-LauncherCopy ($Planted[0] -replace '\W')
         foreach ($name in $Planted) { Copy-Item -LiteralPath $script:Marker -Destination (Join-Path $copy.Cwd $name) }

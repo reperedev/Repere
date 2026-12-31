@@ -3,7 +3,7 @@
 # (asks WinRM whether it answers), then a request over WinRM, then WinRM put back as it was. Each scheduled task
 # command is listed as it runs, and the one that fails says why.
 #
-# Run it in PowerShell 7.5 or later, as an administrator of the computer, on a computer where WinRM is off:
+# Run it in PowerShell 7.6 or later, as an administrator of the computer, on a computer where WinRM is off:
 #   pwsh -File tools\Test-WinRMEnable.ps1 -ComputerName ORD-05.domaine.local
 # Should it stop halfway, the task Repere-WinRM-<you> it leaves on the computer puts WinRM back after -Hours, or at
 # the computer's next start.

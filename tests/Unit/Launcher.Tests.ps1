@@ -1,5 +1,6 @@
-﻿# Repère.cmd's questions (PowerShell 7.5 missing): the language they're in, as Repère would choose its own, and the same
-# text in both. Its :findlanguage run by cmd in a script of its own, with settings of the test's own.
+﻿# Repère.cmd's questions (PowerShell 7.6 missing): the language they're in, as Repère would choose its own, and the same
+# text in both. Its :findlanguage run by cmd in a script of its own, with settings of the test's own. And the PowerShell
+# it accepts: its :findpwsh run the same way, on stubs that say a version.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
@@ -45,6 +46,77 @@ Describe 'The language of the launcher''s questions' {
         Get-LauncherLanguage '' | Should -BeExactly $windows
         Set-Saved '{"Language":""}'
         Get-LauncherLanguage '' | Should -BeExactly $windows
+    }
+}
+
+Describe 'The PowerShell the launcher accepts' {
+    BeforeAll {
+        $script:Launch = Join-Path $script:Folder 'launch'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:Launch 'empty'), (Join-Path $script:Launch 'Repere')
+        # Without the main script beside it: whatever the launcher finds, no Repère starts.
+        Copy-Item -LiteralPath (Join-Path $script:RepereRoot 'Repère.cmd') -Destination $script:Launch
+        $script:Kept = Join-Path $script:Launch 'Repere\pwsh.txt'
+        $part = $script:Launcher.Substring($script:Launcher.IndexOf("`r`n:findpwsh`r`n"))
+        Set-Content -LiteralPath (Join-Path $script:Launch 'find.cmd') -Encoding ascii -NoNewline -Value (
+            "@echo off`r`nsetlocal`r`nset `"PWSH_FOUND=`"`r`ncall :findpwsh`r`necho [%PWSH%][%PWSH_FOUND%]`r`nexit /b 0`r`n$part")
+
+        function New-PwshStub([string]$Version) {
+            $path = Join-Path $script:Launch "pwsh-$Version.cmd"
+            Set-Content -LiteralPath $path -Encoding ascii -Value "@echo PowerShell $Version"
+            $path
+        }
+        function Invoke-Launch([string]$File, [string]$Arguments, [string]$Path) {
+            # No other PowerShell in sight, nor winget: only Windows's folders on the PATH, after $Path.
+            $windows = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+            $empty = Join-Path $script:Launch 'empty'
+            $environment = @{ APPDATA = $script:Launch; LOCALAPPDATA = $empty; ProgramFiles = $empty; PATH = $(if ($Path) { "$Path;$windows" } else { $windows }) }
+            $saved = @{}
+            foreach ($name in $environment.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); Set-Item -LiteralPath "Env:$name" -Value $environment[$name] }
+            try { (cmd.exe /d /c "`"$(Join-Path $script:Launch $File)`" $Arguments < nul") -join '|' }
+            finally { foreach ($name in $saved.Keys) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] } }
+        }
+    }
+
+    It '<Version>: <Case>' -ForEach @(
+        @{ Version = '7.4.16'; Case = 'too old'; Accepted = $false }
+        @{ Version = '7.5.13'; Case = 'too old'; Accepted = $false }
+        @{ Version = '7.6.0'; Case = 'accepted'; Accepted = $true }
+        @{ Version = '7.6.10'; Case = 'accepted'; Accepted = $true }
+        @{ Version = '7.7.1'; Case = 'accepted'; Accepted = $true }
+        @{ Version = '7.10.0'; Case = 'accepted'; Accepted = $true }
+        @{ Version = '8.0.0'; Case = 'accepted'; Accepted = $true }
+    ) {
+        $stub = New-PwshStub $Version
+        Set-Content -LiteralPath $script:Kept -Encoding ascii -Value $stub
+        Invoke-Launch 'find.cmd' | Should -BeExactly $(if ($Accepted) { "[$stub][]" } else { "[][$Version]" })
+    }
+
+    It 'Remembers the one it accepted, and doesn''t ask its version again' {
+        $stub = New-PwshStub '7.6.10'
+        Set-Content -LiteralPath $script:Kept -Encoding ascii -Value $stub
+        Invoke-Launch 'find.cmd' | Should -BeExactly "[$stub][]"
+        # The same size and date, another version: only asking it would tell.
+        $date = (Get-Item -LiteralPath $stub).LastWriteTime
+        Set-Content -LiteralPath $stub -Encoding ascii -Value '@echo PowerShell 7.1.10'
+        (Get-Item -LiteralPath $stub).LastWriteTime = $date
+        Invoke-Launch 'find.cmd' | Should -BeExactly "[$stub][]"
+    }
+
+    It 'Asks again the version of one remembered by a launcher that accepted 7.5, and takes the next one' {
+        $stub = New-PwshStub '7.5.13'
+        # Its path, date and size, as that launcher kept them.
+        Set-Content -LiteralPath $script:Kept -Encoding ascii -Value (cmd.exe /d /c "for %f in (`"$stub`") do @echo %~ff*%~tf*%~zf")
+        $here = (Get-Process -Id $PID).Path
+        Invoke-Launch 'find.cmd' -Path (Split-Path $here) | Should -BeExactly "[$here][7.5.13]"
+    }
+
+    It 'Says which it needs and which is installed: <Language>' -ForEach @(
+        @{ Language = 'fr'; Expected = '*Repere demande PowerShell 7.6 ou plus recent (installe : 7.5.13).*Installez PowerShell 7.6 ou plus recent, puis relancez Repere :*' }
+        @{ Language = 'en'; Expected = '*Repere requires PowerShell 7.6 or later (installed: 7.5.13).*Install PowerShell 7.6 or later, then start Repere again:*' }
+    ) {
+        Set-Content -LiteralPath $script:Kept -Encoding ascii -Value (New-PwshStub '7.5.13')
+        Invoke-Launch 'Repère.cmd' "-Language $Language" | Should -BeLike $Expected
+        $LASTEXITCODE | Should -Be 1
     }
 }
 

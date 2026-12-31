@@ -1,6 +1,6 @@
 # Repère: notes for coding agents
 
-Repère is a PowerShell 7.5+ and WPF app that helps support technicians work with Active Directory. French interface, English translation, English code. [CONTRIBUTING.md](CONTRIBUTING.md) has the architecture, the translations, the screenshots and the releases.
+Repère is a PowerShell 7.6+ and WPF app that helps support technicians work with Active Directory. French interface, English translation, English code. [CONTRIBUTING.md](CONTRIBUTING.md) has the architecture, the translations, the screenshots and the releases.
 
 ## Commands
 

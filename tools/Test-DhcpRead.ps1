@@ -19,7 +19,7 @@
 #
 # It ends with a time limit for each of Dhcp.ps1's four reads (the list of servers, a server, a scope, an address): three times
 # what it measured, up to a multiple of 10 seconds, and never under the limit Dhcp.ps1 has today.
-#Requires -Version 7.2
+#Requires -Version 7.6
 [CmdletBinding()]
 param(
     # Checked below, with a message that doesn't repeat what was typed, as a parameter's own check does.

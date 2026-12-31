@@ -2,6 +2,11 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
+## Coming soon
+
+### Computers, Users and Groups
+- **Repère now requires PowerShell 7.6 or later**: Microsoft stopped fixing PowerShell 7.5 on November 10, 2026. If it's missing, Repère.cmd offers to install it.
+
 ## 0.17.0 — 2026-12-29
 
 ### DHCP

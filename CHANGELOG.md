@@ -1,5 +1,10 @@
 ﻿# Journal des versions
 
+## À venir
+
+### Ordinateurs, Utilisateurs et Groupes
+- **Repère demande maintenant PowerShell 7.6 ou plus récent** : Microsoft ne corrige plus PowerShell 7.5 depuis le 10 novembre 2026. S'il manque, Repère.cmd propose de l'installer.
+
 ## 0.17.0 — 2026-12-29
 
 ### DHCP

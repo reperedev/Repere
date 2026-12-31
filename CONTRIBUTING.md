@@ -12,7 +12,7 @@ This page is for people who want to change Repère's code or documentation. Usin
 
 ## Run it without a domain
 
-You need Windows and PowerShell 7.5 or later. Repère has no build step.
+You need Windows and PowerShell 7.6 or later. Repère has no build step.
 
 ```powershell
 git clone https://github.com/reperedev/Repere.git

@@ -24,7 +24,7 @@ To install Repère for a team, set it up, and know what it asks of the domain.
 
 > **Anyone who can change Repère's files acts with the rights of every technician who opens it**: LAPS passwords, BitLocker keys, password resets. Give write access only to whoever publishes Repère.
 
-Repère.cmd finds PowerShell 7.5 or later, offers to install it with winget if it's missing, unblocks the files and starts Repère without a console window. It can't unblock them in a read-only folder, hence step 1. Repère still starts without that step.
+Repère.cmd finds PowerShell 7.6 or later, offers to install it with winget if it's missing, unblocks the files and starts Repère without a console window. It can't unblock them in a read-only folder, hence step 1. Repère still starts without that step.
 
 Nothing to install on the domain controllers, and no service account. Each person keeps [their own settings](#where-repère-keeps-its-settings).
 
@@ -144,7 +144,7 @@ In `%APPDATA%\Repere`, one file per topic:
 | `fenetre.json` | the window's size, maximized or not, and the page shown |
 | `domaines.json` | the forest's domains, to start without waiting for the domain controller |
 | `version.json` | GitHub's last answer about new versions, asked again after a day |
-| `pwsh.txt` | the PowerShell 7 that `Repère.cmd` found: its path, date and size |
+| `pwsh.txt` | the PowerShell 7 that `Repère.cmd` found: its path, date and size, and the oldest version accepted |
 
 - **To put one part back to the defaults**, close Repère and delete its file.
 - A file that can't be read isn't lost: Repère sets it aside as `.illisible` at the next save.

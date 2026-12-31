@@ -7,30 +7,31 @@ rem PATH, unless this is set: a shortcut's "Start in", or a console opened in a 
 rem run what was put there with the technician's rights instead of Windows's own.
 set "NoDefaultCurrentDirectoryInExePath=1"
 set "REPERE_DIR=%~dp0"
-rem Repere needs PowerShell 7.5 or later (WPF's Fluent theme): missing and too old are asked about here, in this
-rem console, while it's still seen. Once started headless below, nothing Repere's script writes would be.
+rem Repere needs PowerShell 7.6 or later (7.5 brought WPF's Fluent theme, but its support ended on 2026-11-10): missing
+rem and too old are asked about here, in this console, while it's still seen. Once started headless below, nothing
+rem Repere's script writes would be.
 set "PWSH_FOUND="
 call :findpwsh
 if defined PWSH goto run
 
 call :findlanguage %*
 if "%REPERE_LANG%"=="en" goto english
-set "TEXT_NEEDS=Repere demande PowerShell 7.5 ou plus recent (installe :"
+set "TEXT_NEEDS=Repere demande PowerShell 7.6 ou plus recent (installe :"
 set "TEXT_NONE=introuvable"
 set "TEXT_KEYS=ON"
 set "TEXT_ASK=L'installer maintenant avec winget ? (O/N) "
-set "TEXT_STILL=PowerShell 7.5 ou plus recent reste introuvable apres winget (code"
-set "TEXT_MANUAL=Installez PowerShell 7.5 ou plus recent, puis relancez Repere :"
+set "TEXT_STILL=PowerShell 7.6 ou plus recent reste introuvable apres winget (code"
+set "TEXT_MANUAL=Installez PowerShell 7.6 ou plus recent, puis relancez Repere :"
 set "TEXT_OR=ou telechargez-le ici :"
 set "TEXT_PAUSE=Appuyez sur une touche pour continuer..."
 goto ask
 :english
-set "TEXT_NEEDS=Repere requires PowerShell 7.5 or later (installed:"
+set "TEXT_NEEDS=Repere requires PowerShell 7.6 or later (installed:"
 set "TEXT_NONE=none"
 set "TEXT_KEYS=YN"
 set "TEXT_ASK=Install it now with winget? (Y/N) "
-set "TEXT_STILL=PowerShell 7.5 or later still not found after winget (code"
-set "TEXT_MANUAL=Install PowerShell 7.5 or later, then start Repere again:"
+set "TEXT_STILL=PowerShell 7.6 or later still not found after winget (code"
+set "TEXT_MANUAL=Install PowerShell 7.6 or later, then start Repere again:"
 set "TEXT_OR=or download it here:"
 set "TEXT_PAUSE=Press any key to continue..."
 :ask
@@ -71,7 +72,7 @@ start "" conhost.exe --headless "%PWSH%" -NoProfile -ExecutionPolicy Bypass -Fil
 exit /b 0
 
 :findpwsh
-rem PWSH: the first PowerShell 7.5 or later of the one on the PATH, the Microsoft Store's (its alias, where winget
+rem PWSH: the first PowerShell 7.6 or later of the one on the PATH, the Microsoft Store's (its alias, where winget
 rem installs it now) and the MSI's. A console opened before an installation doesn't have it on its PATH yet, and an
 rem older PowerShell can come first on it. PWSH_FOUND: the version of an older one found, for the message.
 set "PWSH="
@@ -88,12 +89,13 @@ exit /b 0
 if not exist "%~1" exit /b 0
 rem Asking its version starts PowerShell once more (a quarter of a second): not for the pwsh.exe already found recent
 rem enough, known by its path, date and size (an update changes its date), kept in %APPDATA%\Repere\pwsh.txt between
-rem asterisks, which no path has.
-set "PWSH_STAMP=%~f1*%~t1*%~z1"
+rem asterisks, which no path has. The oldest version accepted ends it: one kept by a Repere that accepted an older
+rem PowerShell is asked its version again.
+set "PWSH_STAMP=%~f1*%~t1*%~z1*7.6"
 set "PWSH_CHECKED="
 if exist "%APPDATA%\Repere\pwsh.txt" set /p PWSH_CHECKED=<"%APPDATA%\Repere\pwsh.txt"
 if "%PWSH_CHECKED%"=="%PWSH_STAMP%" goto pwshok
-rem Its version as pwsh -v says it ("PowerShell 7.5.4"): quicker than starting PowerShell to ask it. The path is
+rem Its version as pwsh -v says it ("PowerShell 7.6.4"): quicker than starting PowerShell to ask it. The path is
 rem expanded by the command's own cmd, and call keeps that cmd from taking the path's quotes for its own, so a space,
 rem a comma or a parenthesis in it does no harm.
 set "PWSH_TRY=%~1"
@@ -106,7 +108,7 @@ for /f "tokens=1,2 delims=.-" %%a in ("%PWSH_VERSION%") do (
     set /a "PWSH_MINOR=%%b" 2>nul
 )
 if %PWSH_MAJOR% gtr 7 goto pwshnew
-if %PWSH_MAJOR% equ 7 if %PWSH_MINOR% geq 5 goto pwshnew
+if %PWSH_MAJOR% equ 7 if %PWSH_MINOR% geq 6 goto pwshnew
 if defined PWSH_VERSION set "PWSH_FOUND=%PWSH_VERSION%"
 exit /b 0
 :pwshnew

@@ -24,7 +24,7 @@ Pour installer Repère pour une équipe, le régler et savoir ce qu'il demande a
 
 > **Quiconque peut modifier les fichiers de Repère agit avec les droits de chaque technicien qui l'ouvre** : mots de passe LAPS, clés BitLocker, réinitialisations. Ne donnez l'écriture qu'à la personne qui publie Repère.
 
-Repère.cmd trouve PowerShell 7.5 ou plus récent, propose de l'installer avec winget s'il manque, débloque les fichiers et lance Repère sans fenêtre de console. Il ne peut pas les débloquer dans un dossier en lecture seule, d'où l'étape 1. Repère démarre quand même sans elle.
+Repère.cmd trouve PowerShell 7.6 ou plus récent, propose de l'installer avec winget s'il manque, débloque les fichiers et lance Repère sans fenêtre de console. Il ne peut pas les débloquer dans un dossier en lecture seule, d'où l'étape 1. Repère démarre quand même sans elle.
 
 Rien à installer sur les contrôleurs de domaine, et aucun compte de service. Chaque personne garde [ses propres paramètres](#où-repère-garde-ses-paramètres).
 
@@ -144,7 +144,7 @@ Dans `%APPDATA%\Repere`, un fichier par sujet :
 | `fenetre.json` | la taille de la fenêtre, agrandie ou non, et la page affichée |
 | `domaines.json` | les domaines de la forêt, pour démarrer sans attendre le contrôleur de domaine |
 | `version.json` | la dernière réponse de GitHub sur les nouvelles versions, redemandée après un jour |
-| `pwsh.txt` | le PowerShell 7 trouvé par `Repère.cmd` : son chemin, sa date et sa taille |
+| `pwsh.txt` | le PowerShell 7 trouvé par `Repère.cmd` : son chemin, sa date et sa taille, et la version minimale demandée |
 
 - **Pour remettre une partie par défaut**, fermez Repère et supprimez son fichier.
 - Un fichier illisible n'est pas perdu : Repère le met de côté sous `.illisible` au prochain enregistrement.
