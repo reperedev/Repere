@@ -164,6 +164,19 @@ Describe 'Read-SelectionDirectGroup and Remove-SelectionGroupMember, with the fa
         @(Read-FakeADLog | Where-Object Command -eq 'Get-ADGroup') | Should -HaveCount @($groups.Domain | Select-Object -Unique).Count
     }
 
+    It 'Says which groups it couldn''t check: the search failed, or left one out' {
+        $members = Get-TestUserMember 'jbertrand'
+        $fakeGroup = Get-Command Get-ADGroup -Module FakeAD
+        $show = { "$($_.Name): privileged $($_.Privileged), unchecked $($_.Unchecked)" }
+        @((Read-SelectionDirectGroup $members).Groups | ForEach-Object $show) | Should -Be @('GG-Accueil: privileged False, unchecked False', 'GG-VPN: privileged False, unchecked False')
+
+        Mock Get-ADGroup { & $fakeGroup @PesterBoundParameters | Where-Object Name -ne 'GG-VPN' }
+        @((Read-SelectionDirectGroup $members).Groups | ForEach-Object $show) | Should -Be @('GG-Accueil: privileged False, unchecked False', 'GG-VPN: privileged False, unchecked True')
+
+        Mock Get-ADGroup { throw [System.Exception]::new('Access is denied') }
+        @((Read-SelectionDirectGroup $members).Groups | ForEach-Object $show) | Should -Be @('GG-Accueil: privileged False, unchecked True', 'GG-VPN: privileged False, unchecked True')
+    }
+
     It 'Takes those of the selection in a group out of it with one call, the others left in' {
         $members = Get-TestUserMember 'jbertrand', 'jebertrand'
         $read = Read-SelectionDirectGroup $members
@@ -284,6 +297,8 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         $members = Get-TestUserMember 'jbertrand', 'pbertrand'
         # Called on the window's thread, it throws; the runspace has its own.
         $script:ServerText = Get-BackgroundText 'Get-UserServer'
+        $script:RealBackgroundText = ${function:Get-BackgroundText}
+        Mock Get-BackgroundText { & $script:RealBackgroundText @PesterBoundParameters }
         Mock Get-BackgroundText { $script:ServerText } -ParameterFilter { $Name -eq 'Get-UserServer' }
         Mock Get-UserServer { throw 'On the window''s thread' }
         Start-SelectionGroupChange @(Get-TestGroupItem 'GG-VPN') @($members[0]) 'Ajouter à un groupe'
@@ -340,18 +355,53 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
     }
 }
 
-Describe 'Show-SelectionGroupRemoveDialog: the members whose groups couldn''t be read' {
-    It 'Puts them in the box that scrolls, not in the message' {
-        function Show-Dialog { param($Title, $Heading, $Names, $Icon, $Tone, $Message, $Content, $PickFrom, $Details, $DetailsLabel, $OkText, [switch]$CancelIsDefault, $TypeToConfirm, $Owner, $State, $OnOk) $script:Dialog = @{ Message = $Message; Details = $Details } }
+Describe 'Show-SelectionGroupRemoveDialog: the members and the groups that couldn''t be read' {
+    BeforeAll {
+        function Show-Dialog { param($Title, $Heading, $Names, $Icon, $Tone, $Message, $Content, $PickFrom, $Details, $DetailsLabel, $OkText, [switch]$CancelIsDefault, $TypeToConfirm, $Owner, $State, $OnOk) $script:Dialog = @{ Message = $Message; Details = $Details; List = $PickFrom } }
         $script:TypeToConfirmAbove = 25
         $app = [System.Windows.Application]::Current
         if (-not $app) { $app = [System.Windows.Application]::new() }
         if (-not $app.Resources.Contains('Field')) { $app.Resources = [System.Windows.Markup.XamlReader]::Parse($script:SharedResources) }
+    }
+
+    It 'Puts the members in the box that scrolls, not in the message' {
         $members = @(@{ Label = 'ORD-01'; Name = 'ORD-01'; Kind = 'Computer'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-01' }, @{ Label = 'ORD-02'; Name = 'ORD-02'; Kind = 'Computer'; Domain = 'demo.local'; DistinguishedName = 'CN=ORD-02' })
-        $groups = @(@{ Name = 'GG'; DistinguishedName = 'CN=GG'; Domain = 'demo.local'; Privileged = $false; Members = @($members[0]) })
+        $groups = @(@{ Name = 'GG'; DistinguishedName = 'CN=GG'; Domain = 'demo.local'; Privileged = $false; Unchecked = $false; Members = @($members[0]) })
         Show-SelectionGroupRemoveDialog $members $groups @('✖ ORD-02 : groupes non lus (x)')
         $script:Dialog.Details | Should -BeExactly '✖ ORD-02 : groupes non lus (x)'
         $script:Dialog.Message | Should -Not -BeLike '*non lus*'
+    }
+
+    It 'Marks a group that couldn''t be checked, still offered, and names it when the technician''s own account would leave it' {
+        $member = @{ Label = 'jebertrand'; Name = 'Jean Bertrand'; Kind = 'User'; Domain = 'demo.local'; DistinguishedName = 'CN=Jean Bertrand'; Row = $null }
+        $groups = @(
+            @{ Name = 'Admins du domaine'; DistinguishedName = 'CN=Admins du domaine'; Domain = 'demo.local'; Privileged = $true; Unchecked = $false; Members = @($member) }
+            @{ Name = 'GG-Accueil'; DistinguishedName = 'CN=GG-Accueil'; Domain = 'demo.local'; Privileged = $false; Unchecked = $false; Members = @($member) }
+            @{ Name = 'GG-VPN'; DistinguishedName = 'CN=GG-VPN'; Domain = 'demo.local'; Privileged = $false; Unchecked = $true; Members = @($member) }
+        )
+        $script:Own = $true
+        Mock Test-OwnAccount { $script:Own }
+        Show-SelectionGroupRemoveDialog @($member) $groups @()
+        @($script:Dialog.List.Items | ForEach-Object { "$($_.Name): $($_.Details)" }) |
+            Should -Be @('Admins du domaine: demo.local · groupe privilégié', 'GG-Accueil: demo.local', 'GG-VPN: demo.local · groupe privilégié : non vérifié')
+        @($script:Dialog.Message -split "`n" | Select-Object -Last 2) | Should -Be @(
+            'Groupe privilégié : Admins du domaine. Vous pourriez perdre les droits nécessaires pour annuler ce retrait.'
+            "Repère n'a pas pu vérifier si c'est un groupe privilégié : GG-VPN.")
+
+        # Someone else's: the list says it, without the note.
+        $script:Own = $false
+        Show-SelectionGroupRemoveDialog @($member) $groups @()
+        $script:Dialog.List.Items[2].Details | Should -BeExactly 'demo.local · groupe privilégié : non vérifié'
+        $script:Dialog.Message | Should -Not -BeLike '*vérifier*'
+    }
+
+    It 'Names the first 15 groups that couldn''t be checked, so the note doesn''t push the buttons off the screen' {
+        $member = @{ Label = 'jebertrand'; Name = 'Jean Bertrand'; Kind = 'User'; Domain = 'demo.local'; DistinguishedName = 'CN=Jean Bertrand'; Row = $null }
+        $groups = @(1..40 | ForEach-Object { $name = 'GG-{0:00}' -f $_; @{ Name = $name; DistinguishedName = "CN=$name"; Domain = 'demo.local'; Privileged = $false; Unchecked = $true; Members = @($member) } })
+        Mock Test-OwnAccount { $true }
+        Show-SelectionGroupRemoveDialog @($member) $groups @()
+        $script:Dialog.List.Items | Should -HaveCount 40
+        $script:Dialog.Message | Should -BeLike "*Repère n'a pas pu vérifier si c'est un groupe privilégié : GG-01, *, GG-15 et 25 autres."
     }
 }
 

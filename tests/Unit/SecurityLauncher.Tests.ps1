@@ -77,18 +77,19 @@ Describe 'Repère.cmd runs Windows''s own programs, not those of the current dir
     # Started from a console or a shortcut whose « Start in » is a folder someone else can write to, a program planted
     # there would run with the technician's rights.
     It '<Case>' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'))) -ForEach @(
-        @{ Case = 'conhost.exe, with PowerShell 7.5 found (every launch)'; Planted = @('conhost.exe'); Arguments = '-Domains a.local'; NoPwsh = $false }
-        @{ Case = 'powershell.exe, asking the language when PowerShell 7.5 is missing'; Planted = @('powershell.exe'); Arguments = ''; NoPwsh = $true }
-        @{ Case = 'choice and winget, offering to install PowerShell 7.5'; Planted = @('choice.exe', 'winget.exe'); Arguments = '-Language en'; NoPwsh = $true }
+        @{ Case = 'conhost.exe, with PowerShell 7.6 found (every launch)'; Planted = @('conhost.exe'); Arguments = '-Domains a.local'; NoPwsh = $false }
+        @{ Case = 'powershell.exe, asking the language when PowerShell 7.6 is missing'; Planted = @('powershell.exe'); Arguments = ''; NoPwsh = $true }
+        @{ Case = 'choice and winget, offering to install PowerShell 7.6'; Planted = @('choice.exe', 'winget.exe'); Arguments = '-Language en'; NoPwsh = $true }
     ) {
         $copy = New-LauncherCopy ($Planted[0] -replace '\W')
         foreach ($name in $Planted) { Copy-Item -LiteralPath $script:Marker -Destination (Join-Path $copy.Cwd $name) }
         # Without PowerShell 7: only Windows's own folders on the PATH (no winget there), nothing where the MSI and the
-        # Store would put it.
+        # Store would put it. ProgramW6432 too: Windows gives a new process its value as ProgramFiles.
         $environment = if ($NoPwsh) {
-            @{ PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"; LOCALAPPDATA = $copy.Empty; ProgramFiles = $copy.Empty }
+            @{ PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"; LOCALAPPDATA = $copy.Empty; ProgramFiles = $copy.Empty; ProgramW6432 = $copy.Empty }
         } else { @{} }
-        $null = Invoke-Launcher $copy $Arguments $environment
+        $result = Invoke-Launcher $copy $Arguments $environment
+        if ($NoPwsh) { $result.Output | Should -BeLike '*PowerShell 7.6*' -Because 'the launcher must ask about the missing PowerShell: it runs those programs only then' }
         if (-not $NoPwsh) { Wait-File $copy.Planted, $copy.Stub }
         $ran = if (Test-Path -LiteralPath $copy.Planted) { (Get-Content -LiteralPath $copy.Planted) -join ' // ' }
         $ran | Should -BeNullOrEmpty -Because 'a program in the current directory must not run in place of Windows''s'

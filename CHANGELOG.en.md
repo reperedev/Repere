@@ -2,6 +2,13 @@
 
 Versions before 0.15.1 are described in French only, in [CHANGELOG.md](CHANGELOG.md).
 
+## Coming soon
+
+### Computers, Users and Groups
+- **Repère now requires PowerShell 7.6 or later**: Microsoft stopped fixing PowerShell 7.5 on November 10, 2026. If it's missing, Repère.cmd offers to install it.
+- **Deleting a user tells you when Repère couldn't check whether they are a member of DnsAdmins**, instead of saying nothing.
+- **Remove from a group… marks the groups Repère couldn't check**: "privileged group: not checked", instead of showing them as ordinary groups.
+
 ## 0.17.0 — 2026-12-29
 
 ### DHCP

@@ -94,6 +94,8 @@ A change takes effect at the next logon.
 
 **Privileged groups**, such as Domain Admins, can give rights over the whole domain. Repère asks for a second confirmation before it adds anyone to one. It also warns you when you remove your own account from one: you may not be able to undo it.
 
+In **Remove from a group…**, "privileged group: not checked" means that Repère couldn't read this group: it may be privileged. You can still remove someone from it.
+
 ### Compare two people's groups
 
 Handy when someone needs "the same access as" a colleague.

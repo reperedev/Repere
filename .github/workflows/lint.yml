@@ -20,7 +20,7 @@ env:
   PWSH_VERSION: '7.6.10'
   PWSH_ZIP_SHA256: '7d871531806eb1646264e4bbabd9f0c30c23355591bc756bb9909448c29ae166'
   PSSCRIPTANALYZER_VERSION: '1.25.0'
-  PESTER_VERSION: '5.7.1'
+  PESTER_VERSION: '6.3.0'
 
 jobs:
   psscriptanalyzer:
@@ -35,12 +35,18 @@ jobs:
               Install-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION -Scope CurrentUser -Force
           }
           Import-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION
-          # Parse errors and Error-severity rules fail the build; warnings are only reported.
+          # Parse errors and Error-severity rules fail the build, and in src and tools these two warnings; the others are
+          # only reported.
+          $blockingWarnings = 'PSUseDeclaredVarsMoreThanAssignments', 'PSAvoidUsingEmptyCatchBlock'
           $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
           $results | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap
-          $blocking = $results | Where-Object Severity -in 'Error', 'ParseError'
+          $blocking = @($results | Where-Object {
+              $_.Severity -in 'Error', 'ParseError' -or
+              ($_.RuleName -in $blockingWarnings -and [IO.Path]::GetRelativePath($PWD, $_.ScriptPath) -match '^(src|tools)\\')
+          })
           if ($blocking) {
-              Write-Error "$($blocking.Count) blocking issue(s) found."
+              $where = $blocking | ForEach-Object { "$($_.RuleName) ($($_.ScriptName):$($_.Line))" }
+              Write-Error "$($blocking.Count) blocking issue(s) found: $($where -join ', ')"
               exit 1
           }
 
@@ -103,8 +109,9 @@ jobs:
           Import-Module Pester -RequiredVersion $env:PESTER_VERSION
           $files = @(& ./tests/Get-UnitShard.ps1 -Shard $env:SHARD)
           if (-not $files.Count) { throw "No unit test file for shard $env:SHARD." }
-          # -CI fails the build on a failed test.
-          Invoke-Pester -Path $files -CI
+          # -CI fails the build on a failed test or a file that can't be read, but not when the files hold no test.
+          $result = Invoke-Pester -Path $files -CI -PassThru
+          if (-not $result.PassedCount) { throw "No unit test ran in shard $env:SHARD." }
 
   unit-tests:
     # One check for branch protection, whatever the shards: passed when each one passed. Without the if, it would be

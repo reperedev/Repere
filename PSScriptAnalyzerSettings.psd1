@@ -10,5 +10,8 @@
         'PSAvoidUsingPositionalParameters'
         # The fake AD's commands mimic the real ones; their comments say what they support.
         'PSProvideCommentHelp'
+        # Event handlers, callbacks and the tests' stand-ins take what they're given, used or not. The rule also reports a
+        # parameter that only a script block inside, a function called or the text of an AD filter reads.
+        'PSReviewUnusedParameter'
     )
 }

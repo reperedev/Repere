@@ -2467,6 +2467,7 @@ Describe 'The functions a background read calls are sent with it' {
 }
 
 Describe 'Loading the real DhcpServer module: natively first' {
+    BeforeAll { $script:RealImportModule = Get-Command Import-Module -CommandType Cmdlet }
     BeforeEach {
         Reset-Dhcp
         Remove-Module FakeDhcp -Force -ErrorAction Ignore
@@ -2475,8 +2476,8 @@ Describe 'Loading the real DhcpServer module: natively first' {
     }
     AfterEach {
         Reset-Dhcp
-        # The mocks below answer to the DhcpServer module and the fake module's own import, not to this one (-Force).
-        if (-not (Get-Module FakeDhcp)) { Import-Module $script:FakeDhcpModule -Force -Global }
+        # By the command itself: the mocks below, still there, answer to its name.
+        if (-not (Get-Module FakeDhcp)) { & $script:RealImportModule $script:FakeDhcpModule -Force -Global }
     }
 
     It 'Imports it with -SkipEditionCheck, once, and no more' {

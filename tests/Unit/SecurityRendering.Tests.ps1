@@ -92,6 +92,9 @@ Describe 'Export-SpecsReport: a Documents folder with brackets in its path' {
     # Set-Content -Path would read [FR] as a wildcard, and the export would fail (or write where the pattern matches).
     It 'Writes the .json and .txt under « Documents [FR] »' {
         $folder = Join-Path $TestDrive 'Documents [FR]\PCSpecs'
+        # The other paths are joined as usual: by the command itself, as Pester's mock answers to its name.
+        $script:JoinPath = Get-Command Join-Path -CommandType Cmdlet
+        Mock Join-Path { & $script:JoinPath @PesterBoundParameters }
         Mock Join-Path -ParameterFilter { $ChildPath -eq 'PCSpecs' } -MockWith { $folder }.GetNewClosure()
         Mock Format-PCSpecReport { 'rapport' }
         $state = @{

@@ -19,7 +19,7 @@ Il vous faut :
 
 - Windows, sur un ordinateur **joint au domaine** ;
 - les outils **RSAT pour Active Directory** (le module PowerShell ActiveDirectory) ;
-- **PowerShell 7.5** ou plus récent. S'il manque, Repère.cmd propose de l'installer.
+- **PowerShell 7.6** ou plus récent. S'il manque, Repère.cmd propose de l'installer.
 
 Puis :
 

@@ -5,6 +5,9 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     Import-RepereFakeAD
+    # The fake commands themselves, for the tasks a mock leaves to them: Pester's mock answers to their names.
+    $script:FakeStartTask = Get-Command Start-ScheduledTask -Module FakeAD
+    $script:FakeTaskInfo = Get-Command Get-ScheduledTaskInfo -Module FakeAD
     $env:REPERE_FAKEAD_LOG = Join-Path ([System.IO.Path]::GetTempPath()) "repere-remote-tests-$PID.log"
     # The technician, after whom the firewall rule and the task that puts WinRM back are named.
     $script:User = $env:USERNAME
@@ -233,6 +236,7 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
         $null = Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4
         # netsh failed: the rule stays, and so does the task (its schtasks /Delete runs only once the rule is gone).
         $script:KeepRule = $true
+        Mock Start-ScheduledTask { & $script:FakeStartTask @PesterBoundParameters }
         Mock Start-ScheduledTask { (Get-ScheduledTask -CimSession $CimSession -TaskName $TaskName).LastRunTime = Get-Date } -ParameterFilter { $script:KeepRule -and $TaskName -eq $script:Rule }
         Mock Start-Sleep {}
         { Restore-TemporaryWinRM 'ord-04.demo.local' } | Should -Throw "la règle de pare-feu $script:Rule n'a pas pu être supprimée"
@@ -280,6 +284,7 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
     }
 
     It 'Puts back what it changed when turning WinRM on fails' {
+        Mock Get-ScheduledTaskInfo { & $script:FakeTaskInfo @PesterBoundParameters }
         Mock Get-ScheduledTaskInfo { [pscustomobject]@{ LastTaskResult = [uint32]5 } } -ParameterFilter { $TaskName -like 'Repere-WinRM-on-*' }
         { Enable-TemporaryWinRM 'ord-04.demo.local' @('10.0.0.5') 4 } | Should -Throw "*WinRM n'a pas pu être activé (code 5)*"
         (Get-TaskCall)[-1] | Should -Be "Start-ScheduledTask $script:Rule"
@@ -298,6 +303,8 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
 
     It 'Stops the task that turns WinRM on when the connection is lost while it runs, then puts back what it may have changed' {
         # Its task never ran here: WinRM's port stays closed.
+        Mock Start-ScheduledTask { & $script:FakeStartTask @PesterBoundParameters }
+        Mock Get-ScheduledTaskInfo { & $script:FakeTaskInfo @PesterBoundParameters }
         Mock Start-ScheduledTask { } -ParameterFilter { $TaskName -like 'Repere-WinRM-on-*' }
         Mock Get-ScheduledTaskInfo { throw 'The RPC server is unavailable.' } -ParameterFilter { $TaskName -like 'Repere-WinRM-on-*' }
         Mock Start-Sleep {}
@@ -354,6 +361,8 @@ Describe 'Enable-TemporaryWinRM and Restore-TemporaryWinRM' {
 
     It 'Turns WinRM on after a try that failed and left its task' {
         $script:FailWinRM = $true
+        Mock Get-ScheduledTaskInfo { & $script:FakeTaskInfo @PesterBoundParameters }
+        Mock Start-ScheduledTask { & $script:FakeStartTask @PesterBoundParameters }
         Mock Get-ScheduledTaskInfo { [pscustomobject]@{ LastTaskResult = [uint32]5 } } -ParameterFilter { $script:FailWinRM -and $TaskName -like 'Repere-WinRM-on-*' }
         Mock Start-ScheduledTask { } -ParameterFilter { $script:FailWinRM -and $TaskName -eq $script:Rule }
         Mock Get-WinRMState { [pscustomobject]@{ StartMode = 'Manual'; Running = $false; Listener = $false } }

@@ -56,7 +56,7 @@ function Read-LapsComputer([string]$Identity, [string]$Server, [string]$Domain, 
     catch [System.ArgumentException] { if (-not $asked.Count) { throw } }
     # Asked for alone, it's the one.
     $known = @(if ($asked.Count -gt 1) {
-        foreach ($name in $asked) { try { $null = & $readWith $name; $name } catch [System.ArgumentException] { } }
+        foreach ($name in $asked) { try { $null = & $readWith $name; $name } catch [System.ArgumentException] { Write-Verbose "$name not in the schema of ${Domain}: $_" } }
     })
     $missing = @($asked | Where-Object { $known -notcontains $_ })
     # Kept before the last read: refused for another reason, it's asked again at once by who called.

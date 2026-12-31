@@ -7,7 +7,7 @@ Chaque titre est le message exact, ou ce que vous voyez. Cherchez-le dans la pag
 <!-- index -->
 **[Au lancement](#au-lancement)**
 
-- [Repère demande PowerShell 7.5 ou plus récent](#repère-demande-powershell-75-ou-plus-récent)
+- [Repère demande PowerShell 7.6 ou plus récent](#repère-demande-powershell-76-ou-plus-récent)
 - [Module ActiveDirectory introuvable](#module-activedirectory-introuvable)
 - [Cet ordinateur n'est pas joint à un domaine](#cet-ordinateur-nest-pas-joint-à-un-domaine)
 - [WMI ne répond pas](#wmi-ne-répond-pas)
@@ -80,7 +80,7 @@ Chaque titre est le message exact, ou ce que vous voyez. Cherchez-le dans la pag
 
 ## Au lancement
 
-### Repère demande PowerShell 7.5 ou plus récent
+### Repère demande PowerShell 7.6 ou plus récent
 
 Repère.cmd propose de l'installer avec winget : répondez **O**. Sans winget, installez-le depuis le Microsoft Store, puis relancez Repère.cmd.
 

@@ -561,6 +561,9 @@ Describe 'Ordinateurs › OU dont le nom commence par: the OUs each search looks
 
         It 'Counts the domain controller''s time from after the DNS lookups' {
             $script:StartedByDns = $null
+            # The computers' own names, which it looks up next, stay the fake AD's.
+            $script:FakeResolve = Get-Command Resolve-DnsName -Module FakeAD
+            Mock Resolve-DnsName { & $script:FakeResolve @PesterBoundParameters }
             Mock Resolve-DnsName { $script:StartedByDns = [bool]$script:DnsClock.Started; throw 'no answer' } -ParameterFilter { $Type -eq 'PTR' }
             $null = Search-SlowDns 60
             $script:StartedByDns | Should -BeFalse

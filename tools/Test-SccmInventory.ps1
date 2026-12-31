@@ -14,7 +14,7 @@
 # probe was given and this computer's and account's). Read the output once before you paste it. It's also in
 # %TEMP%\SccmProbe.txt, line by line, should the window close. -Detail adds the errors' own messages on screen, which
 # name servers: for you, not to paste.
-#Requires -Version 7.2
+#Requires -Version 7.6
 [CmdletBinding()]
 param(
     # Checked below, with a message that doesn't repeat what was typed, as a parameter's own check does.

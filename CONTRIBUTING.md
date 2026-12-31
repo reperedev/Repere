@@ -12,7 +12,7 @@ This page is for people who want to change Repère's code or documentation. Usin
 
 ## Run it without a domain
 
-You need Windows and PowerShell 7.5 or later. Repère has no build step.
+You need Windows and PowerShell 7.6 or later. Repère has no build step.
 
 ```powershell
 git clone https://github.com/reperedev/Repere.git
@@ -59,10 +59,10 @@ Repère is PowerShell 7 and WPF. The main script, `src\Repere - Recherche PC AD 
 | `Invoke-Pester -Path tests\Unit` | Every unit test. | 8 minutes |
 | `pwsh -File tests\Test-RepereUI.ps1 -Only UserDetail` | One session of UI tests. `-List` names them all. | varies |
 
-The unit tests need Pester 5.7.1:
+The unit tests need Pester 6.3.0:
 
 ```powershell
-Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+Install-Module Pester -RequiredVersion 6.3.0 -Scope CurrentUser -Force -SkipPublisherCheck
 ```
 
 **The UI tests take over the desktop**: they open Repère and press keys. Don't use the mouse or keyboard meanwhile.
@@ -73,7 +73,7 @@ Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPubl
 git config core.hooksPath .githooks
 ```
 
-CI runs PSScriptAnalyzer, the unit tests, and the UI sessions a pull request touches. To run the analyzer yourself (1.25.0; errors block, warnings don't):
+CI runs PSScriptAnalyzer, the unit tests, and the UI sessions a pull request touches. To run the analyzer yourself (1.25.0; errors block, and in `src` and `tools` two warnings too: a variable never used and an empty `catch`):
 
 ```powershell
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1

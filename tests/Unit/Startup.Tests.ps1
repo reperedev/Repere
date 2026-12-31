@@ -9,10 +9,13 @@ BeforeAll {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:AppData 'Repere')
     Set-Content -LiteralPath (Join-Path $script:AppData 'Repere\parametres.json') -Value '{"Language":"fr"}' -Encoding utf8
 
-    function Invoke-Repere([string]$Script = $script:RepereMainScript, [string[]]$Arguments) {
+    function Invoke-Repere([string]$Script = $script:RepereMainScript, [string[]]$Arguments, [string]$Version) {
         # The script's exit code and error output. Stopped after a minute: a start that doesn't stop opens its window.
+        # $Version: the PowerShell it takes this one for.
         $start = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
-        foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $Script) + $Arguments) { $start.ArgumentList.Add($argument) }
+        $run = if ($Version) { '-Command', "`$PSVersionTable.PSVersion = [semver]'$Version'; & '$($Script.Replace("'", "''"))' $Arguments" }
+               else { @('-File', $Script) + $Arguments }
+        foreach ($argument in @('-NoProfile', '-NonInteractive') + $run) { $start.ArgumentList.Add($argument) }
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $start.RedirectStandardError = $true
@@ -33,6 +36,30 @@ BeforeAll {
 }
 
 AfterAll { Remove-Item -LiteralPath $script:AppData -Recurse -Force -ErrorAction SilentlyContinue }
+
+Describe 'The PowerShell Repère needs' {
+    It 'Refuses <Version>, and says which it needs: <Language>' -ForEach @(
+        @{ Version = '7.5.13'; Language = 'fr'; Expected = '*demande PowerShell 7.6 ou plus r*cent (install* : 7.5.13). Installez-le avec winget install --id Microsoft.PowerShell --source winget*' }
+        @{ Version = '7.5.13'; Language = 'en'; Expected = '*requires PowerShell 7.6 or later (installed: 7.5.13). Install it with winget install --id Microsoft.PowerShell --source winget*' }
+        @{ Version = '7.4.16'; Language = 'fr'; Expected = '*demande PowerShell 7.6 ou plus r*cent (install* : 7.4.16)*' }
+    ) {
+        # An option it doesn't have either: were this PowerShell accepted, it would stop there, without its window.
+        $result = Invoke-Repere -Version $Version -Arguments '-FakeAD', '-Language', $Language, '-Domainz', 'a.local'
+        $result.ExitCode | Should -Be 1
+        $result.Errors | Should -BeLike $Expected
+    }
+
+    It 'Accepts <Version>: it goes on to its options' -ForEach @(
+        @{ Version = '7.6.0' }
+        @{ Version = '7.6.10' }
+        @{ Version = '7.7.1' }
+    ) {
+        $result = Invoke-Repere -Version $Version -Arguments '-FakeAD', '-Language', 'de'
+        $result.ExitCode | Should -Be 1
+        $result.Errors | Should -BeLike '*Langue inconnue pour -Language*de*'
+        $result.Errors | Should -Not -BeLike '*demande PowerShell*'
+    }
+}
 
 Describe 'A launch option Repère does not have' {
     It '<Case> says what is wrong, in the language chosen' -ForEach @(

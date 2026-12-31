@@ -146,7 +146,7 @@ foreach ($line in $uiWhy) { Write-Host "Test-RepereUI.ps1: $line" }
 $failed = 0
 if ($unitNames.Count) {
     Write-Host "Unit tests: $($unitNames -join ', ')"
-    Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
+    Import-Module Pester -RequiredVersion 6.3.0 -ErrorAction Stop
     $configuration = New-PesterConfiguration
     $configuration.Run.Path = @($unitNames | ForEach-Object { Join-Path $unitFolder "$_.Tests.ps1" })
     $configuration.Run.PassThru = $true

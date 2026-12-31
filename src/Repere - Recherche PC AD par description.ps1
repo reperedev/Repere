@@ -54,10 +54,10 @@ function Exit-Repere([string]$Message) {
 
 # An error before the window shows stops Repère and says why, rather than leaving a window half made or nothing at all.
 # A trap covers the whole script wherever it's written; once the window shows, it does nothing. With a PowerShell older
-# than 7.5, the version check below says what to do.
+# than 7.6, the version check below says what to do.
 $script:RepereStarting = $true
 trap {
-    if ($script:RepereStarting -and $PSVersionTable.PSVersion -ge [version]'7.5') {
+    if ($script:RepereStarting -and $PSVersionTable.PSVersion -ge [version]'7.6') {
         # A parse error's message already says where.
         $reason = $_.Exception.Message
         if ($_.Exception -isnot [System.Management.Automation.ParseException] -and $_.InvocationInfo) { $reason += "`n$($_.InvocationInfo.PositionMessage)" }
@@ -71,9 +71,9 @@ trap {
 . "$PSScriptRoot\Language.ps1"
 Initialize-Language $(if ($Language -in 'fr', 'en') { $Language } else { '' })
 
-# WPF's Fluent theme comes with PowerShell 7.5 (.NET 9).
-if ($PSVersionTable.PSVersion -lt [version]'7.5') {
-    Exit-Repere ((Tr 'Repère demande PowerShell 7.5 ou plus récent (installé : {0}). Installez-le avec winget install --id Microsoft.PowerShell --source winget, puis relancez Repère : pwsh -File "{1}"') -f $PSVersionTable.PSVersion, $PSCommandPath)
+# WPF's Fluent theme came with PowerShell 7.5 (.NET 9), whose support ended on 2026-11-10.
+if ($PSVersionTable.PSVersion -lt [version]'7.6') {
+    Exit-Repere ((Tr 'Repère demande PowerShell 7.6 ou plus récent (installé : {0}). Installez-le avec winget install --id Microsoft.PowerShell --source winget, puis relancez Repère : pwsh -File "{1}"') -f $PSVersionTable.PSVersion, $PSCommandPath)
 }
 
 if ($Language -and $Language -notin 'fr', 'en') {

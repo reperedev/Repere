@@ -1992,7 +1992,7 @@ function Initialize-Theme {
         param($Sender, $Event)
         if ($Event.PropertyName -ne 'HighContrast') { return }
         $null = [System.Windows.Application]::Current.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{
-            try { Update-ThemeResource; Update-AppearancePanel } catch { }
+            try { Update-ThemeResource; Update-AppearancePanel } catch { Write-Verbose "High contrast not followed: $_" }
         })
     })
 }

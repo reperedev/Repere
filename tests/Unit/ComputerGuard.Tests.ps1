@@ -5,6 +5,8 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     Import-RepereFakeAD
+    # The fake command itself, for what a mock leaves to it: Pester's mock answers to its name.
+    $script:FakeADObject = Get-Command Get-ADObject -Module FakeAD
     $env:REPERE_FAKEAD_LOG = Join-Path ([System.IO.Path]::GetTempPath()) "repere-guard-tests-$PID.log"
 
     # ComputerActions.ps1 loads only with the window, and Test-SelfAccount is the main script's: the functions alone,
@@ -83,6 +85,7 @@ Describe 'Get-ComputerGuard: the computer Repère runs on, whatever its CN' {
 
     It 'Still knows it by its name when AD can''t say which account is its own' {
         Set-Self 'ORD-02'
+        Mock Get-ADObject { & $script:FakeADObject @PesterBoundParameters }
         Mock Get-ADObject { throw 'The server is not operational' } -ParameterFilter { $LDAPFilter -like '*sAMAccountName=*' }
         Mock Write-Host { }
         $guard = Get-ComputerGuard @((New-GuardRow 'ORD-02'), (New-GuardRow 'ORD-10'))

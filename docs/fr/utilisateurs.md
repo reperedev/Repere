@@ -94,6 +94,8 @@ Un changement prend effet à la prochaine ouverture de session.
 
 **Les groupes privilégiés**, comme Admins du domaine, peuvent donner des droits sur tout le domaine. Repère demande une deuxième confirmation avant d'y ajouter quelqu'un. Il prévient aussi quand vous en retirez votre propre compte : vous pourriez ne pas pouvoir revenir en arrière.
 
+Dans **Retirer d'un groupe…**, « groupe privilégié : non vérifié » veut dire que Repère n'a pas pu lire ce groupe : il est peut-être privilégié. Vous pouvez quand même en retirer quelqu'un.
+
 ### Comparer les groupes de deux personnes
 
 Pratique quand quelqu'un doit avoir « les mêmes accès que » son collègue.
