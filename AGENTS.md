@@ -17,7 +17,7 @@ pwsh -File tests\Test-Changed.ps1
 # One unit test file
 Invoke-Pester -Path tests\Unit\Changelog.Tests.ps1
 
-# Analyzer: errors block CI
+# Analyzer: errors block CI, and in src and tools a variable never used or an empty catch
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
 ```
 

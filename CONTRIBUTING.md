@@ -73,7 +73,7 @@ Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPubl
 git config core.hooksPath .githooks
 ```
 
-CI runs PSScriptAnalyzer, the unit tests, and the UI sessions a pull request touches. To run the analyzer yourself (1.25.0; errors block, warnings don't):
+CI runs PSScriptAnalyzer, the unit tests, and the UI sessions a pull request touches. To run the analyzer yourself (1.25.0; errors block, and in `src` and `tools` two warnings too: a variable never used and an empty `catch`):
 
 ```powershell
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1

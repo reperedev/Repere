@@ -35,12 +35,18 @@ jobs:
               Install-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION -Scope CurrentUser -Force
           }
           Import-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION
-          # Parse errors and Error-severity rules fail the build; warnings are only reported.
+          # Parse errors and Error-severity rules fail the build, and in src and tools these two warnings; the others are
+          # only reported.
+          $blockingWarnings = 'PSUseDeclaredVarsMoreThanAssignments', 'PSAvoidUsingEmptyCatchBlock'
           $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
           $results | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap
-          $blocking = $results | Where-Object Severity -in 'Error', 'ParseError'
+          $blocking = @($results | Where-Object {
+              $_.Severity -in 'Error', 'ParseError' -or
+              ($_.RuleName -in $blockingWarnings -and [IO.Path]::GetRelativePath($PWD, $_.ScriptPath) -match '^(src|tools)\\')
+          })
           if ($blocking) {
-              Write-Error "$($blocking.Count) blocking issue(s) found."
+              $where = $blocking | ForEach-Object { "$($_.RuleName) ($($_.ScriptName):$($_.Line))" }
+              Write-Error "$($blocking.Count) blocking issue(s) found: $($where -join ', ')"
               exit 1
           }
 
