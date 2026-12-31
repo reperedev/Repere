@@ -40,6 +40,29 @@ Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
 - `docs\fr` and `docs\en` keep the same pages and sections. `CHANGELOG.md` and `CHANGELOG.en.md` keep the same versions, sections and points.
 - Docs images only come from `tests\Capture-Docs.ps1`.
 
+## Errors
+
+- Decide what an error means from its code, type or ID, with `Get-ErrorKind` first. Never from its message: Windows translates it.
+- Show it through `ConvertTo-FrenchError`. `Show-Dialog`, `Show-ActionNotice` and `Show-ActionReport` already do.
+- A change that timed out is neither done nor failed. Read it with `Get-WriteAnswer`: when it's `Unsure`, say it may have been made, with `Get-WriteUnsureText`.
+- Never report success before checking the result, even for a copy (`Set-ClipboardText` returns `$false`) or a saved setting (`Save-JsonSetting -PassThru`).
+- One server that doesn't answer must not hold up the others.
+- A `catch` that ignores an error says so with `Write-Verbose`. The analyzer refuses an empty one, even with a comment in it.
+
+## Security
+
+- Escape outside text: `Get-LdapText` in an LDAP filter, `Get-ADFilterText` in a `-like` of `-Filter`, `ConvertTo-XamlValue` for a whole XAML attribute.
+- Copy with `Set-ClipboardText`. For a secret, use `Set-SecretClipboard`, and `Register-SecretCopy` on its text box.
+- Start Windows' programs by their full path, from `Get-WindowsProgram`, never by name alone.
+- Never run text as code, with `Invoke-Expression` or `& ([scriptblock]::Create(...))`: an antivirus blocked it. Text may only be dot-sourced, for the functions it defines.
+
+## Tests and pull requests
+
+- Pester 5.7.1 only. Fix a bug by first writing a test that fails.
+- When a mistake could come back, add a `Find-` check to `tests\Unit\StaticAnalysis.ps1` and run it from `StaticChecks.Tests.ps1`, not only a line here.
+- In the pull request, say what you ran and what you didn't.
+- A script block sent to a remote computer (`Invoke-Command`) must run on Windows PowerShell 5.1.
+
 ## Traps
 
 - Names ignore case: assigning `$rows` in a function with a `$Rows` parameter overwrites it.
