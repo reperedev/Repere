@@ -9,6 +9,8 @@ BeforeDiscovery {
 }
 
 BeforeAll {
+    # XamlReader, which a test below reads its XAML with.
+    Add-Type -AssemblyName PresentationFramework
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
     . (Join-Path $PSScriptRoot 'StaticAnalysis.ps1')
     # Language.ps1 reads and saves its choice through Settings.ps1.
