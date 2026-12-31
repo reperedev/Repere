@@ -4396,6 +4396,8 @@ Describe 'The page end to end, on the fake servers' {
         It 'Drops the answer of an address asked before Tout actualiser, and asks it again' {
             $page = $script:DhcpPage
             $script:Hold = $true
+            $script:RealBackgroundRead = ${function:Start-BackgroundRead}
+            Mock Start-BackgroundRead { & $script:RealBackgroundRead @PesterBoundParameters }
             Mock Start-BackgroundRead {} -ParameterFilter { $Command -eq 'Find-DhcpLease' -and $script:Hold }
             Set-TestAnswer '10.0.8.20'
             $old = Get-TestRunning
@@ -6965,7 +6967,11 @@ Describe 'Actualiser and the queue, as the page keeps them' {
             if (-not $Last) { . $other }
             $null = Start-TestServer 'dhcp-01.demo.local' '10.0.1.0'
             if ($Last) { . $other }
-            if ($What -eq 'its answer can''t be handled') { Mock Set-DhcpServerCache { throw 'boom' } -ParameterFilter { $Read.Server -eq 'dhcp-02.demo.local' } }
+            if ($What -eq 'its answer can''t be handled') {
+                $script:RealServerCache = ${function:Set-DhcpServerCache}
+                Mock Set-DhcpServerCache { & $script:RealServerCache @PesterBoundParameters }
+                Mock Set-DhcpServerCache { throw 'boom' } -ParameterFilter { $Read.Server -eq 'dhcp-02.demo.local' }
+            }
             Wait-TestEnded
             $second = $script:BackgroundReadList | Where-Object { $_.Context.Target -eq 'dhcp-02.demo.local' }
             if ($What -in 'stopped', 'out of time') {

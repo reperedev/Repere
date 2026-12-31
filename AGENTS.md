@@ -61,7 +61,7 @@ Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
 
 ## Tests and pull requests
 
-- Pester 5.7.1 only.
+- Pester 6.3.0 only.
 - Fix a bug by first writing a test that fails. Run any new test once against the broken code, and see it fail for the right reason.
 - When a mistake could come back, add a `Find-` check to `tests\Unit\StaticAnalysis.ps1` and run it from `StaticChecks.Tests.ps1`, not only a line here.
 - In the pull request, say what you ran and what you didn't.

@@ -284,6 +284,8 @@ Describe 'Start-SelectionGroupChange, in the background: tracked as the other ch
         $members = Get-TestUserMember 'jbertrand', 'pbertrand'
         # Called on the window's thread, it throws; the runspace has its own.
         $script:ServerText = Get-BackgroundText 'Get-UserServer'
+        $script:RealBackgroundText = ${function:Get-BackgroundText}
+        Mock Get-BackgroundText { & $script:RealBackgroundText @PesterBoundParameters }
         Mock Get-BackgroundText { $script:ServerText } -ParameterFilter { $Name -eq 'Get-UserServer' }
         Mock Get-UserServer { throw 'On the window''s thread' }
         Start-SelectionGroupChange @(Get-TestGroupItem 'GG-VPN') @($members[0]) 'Ajouter à un groupe'

@@ -6,6 +6,9 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'LoadRepere.ps1')
     Import-RepereFakeAD
+    # The fake commands themselves, for what a mock leaves to them: Pester's mock answers to their names.
+    $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
+    $script:FakeCimSession = Get-Command New-CimSession -Module FakeAD
 
     function Get-ProgramLine($Specs) {
         @($Specs.Software.Programs | ForEach-Object { "$($_.Name) | $($_.Version) | $($_.Publisher) | $($_.InstallDate) | $($_.Scope)" })
@@ -142,9 +145,8 @@ Describe 'Get-PCSpec' {
     }
 
     It 'Reads Win32_ComputerSystem and Win32_OperatingSystem once a reading, for the sections that use them' {
-        # Counted, and still read from the fake computer: its command itself, as Pester's mock answers to its name.
-        $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
-        Mock Get-CimInstance -ParameterFilter { $ClassName -in 'Win32_ComputerSystem', 'Win32_OperatingSystem' } { & $script:FakeCim @PesterBoundParameters }
+        # Counted, and still read from the fake computer.
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
         $specs = Get-PCSpec 'ord-01.demo.local'
         $specs.General.Manufacturer | Should -Not -BeNullOrEmpty
         $specs.Network.FQDN | Should -BeLike 'ord-01*'
@@ -154,6 +156,7 @@ Describe 'Get-PCSpec' {
     }
 
     It 'Asks again in the next section a class whose read failed, which says its own error' {
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { throw [System.Exception]::new('Boom') }
         $specs = Get-PCSpec 'ord-04.demo.local'
         $specs.Errors.General | Should -BeExactly 'Boom'
@@ -163,6 +166,7 @@ Describe 'Get-PCSpec' {
 
     It 'Connects over DCOM alone when the check chose it: WinRM is neither asked nor tried, the software read by the registry' {
         Mock Test-PCSpecsPort { $true }
+        Mock New-CimSession { & $script:FakeCimSession @PesterBoundParameters }
         Mock New-CimSession -ParameterFilter { -not $SessionOption } { throw 'WinRM tried' }
         $specs = Get-PCSpec 'ord-01.demo.local' -Protocol DCOM
         $specs.Reachable | Should -BeTrue
@@ -186,6 +190,7 @@ Describe 'Get-PCSpec' {
     }
 
     It 'Falls back on DCOM when WinRM, chosen by the check, fails this time' {
+        Mock New-CimSession { & $script:FakeCimSession @PesterBoundParameters }
         Mock New-CimSession -ParameterFilter { -not $SessionOption } { throw 'WinRM refused' }
         $specs = Get-PCSpec 'ord-04.demo.local' -Protocol WinRM
         $specs.Protocol | Should -BeExactly 'DCOM'
@@ -214,7 +219,6 @@ Describe 'Get-PCSpec' {
 
 Describe 'Get-PCSpec: the properties asked' {
     BeforeAll {
-        $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
         # Windows' own error, from this computer: one can't be made with its NativeErrorCode.
         $script:InvalidQuery = try { CimCmdlets\Get-CimInstance Win32_Processor -Property RepereNone -ErrorAction Stop } catch { $_.Exception }
     }
@@ -232,12 +236,13 @@ Describe 'Get-PCSpec: the properties asked' {
     It 'Asks for the whole class when Windows does not know a property' {
         $script:InvalidQuery.NativeErrorCode | Should -Be 'InvalidQuery'
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_PnPEntity' -and $Property } { throw $script:InvalidQuery }
-        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_PnPEntity' -and -not $Property } { & $script:FakeCim @PesterBoundParameters }
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
         (Get-PCSpec 'ord-01.demo.local').Dock.Connected | Should -BeTrue
         Should -Invoke Get-CimInstance -Times 2 -Exactly -ParameterFilter { $ClassName -eq 'Win32_PnPEntity' }
     }
 
     It 'Asks once, and says the error, when the query fails for another reason' {
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Processor' } { throw [System.Exception]::new('Boom') }
         (Get-PCSpec 'ord-01.demo.local').Errors.Processor | Should -BeExactly 'Boom'
         Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter { $ClassName -eq 'Win32_Processor' }
@@ -259,7 +264,6 @@ Describe 'Get-PCSpec -Connection' {
     BeforeEach {
         $hostName = 'ord-01.demo.local'
         $script:CheckSession = New-CimSession -ComputerName $hostName
-        $script:FakeCim = Get-Command Get-CimInstance -Module FakeAD
         Mock New-CimSession { throw 'Connected again' }
         Mock Resolve-DnsName { throw 'Looked up' }
         Mock Test-PCSpecsPort { throw 'Port asked' }
@@ -1109,6 +1113,7 @@ Describe 'Get-PCSpec: the virtual adapters in Réseau' {
     }
 
     It 'Gives a Hyper-V host''s vEthernet, which has the gateway, as its address, MAC and DNS, on top: not its storage card''s' {
+        Mock Get-CimInstance { & $script:FakeCim @PesterBoundParameters }
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_NetworkAdapterConfiguration' } -MockWith {
             [pscustomobject]@{ IPEnabled = $true; IPAddress = @('10.10.0.11'); InterfaceIndex = 4; DefaultIPGateway = $null; IPConnectionMetric = 5; Description = 'Intel(R) Ethernet Controller X710'; MACAddress = '3C:FD:FE:00:00:04'; DNSServerSearchOrder = $null }
             [pscustomobject]@{ IPEnabled = $true; IPAddress = @('10.0.1.11'); InterfaceIndex = 9; DefaultIPGateway = @('10.0.1.1'); IPConnectionMetric = 15; Description = 'Hyper-V Virtual Ethernet Adapter'; MACAddress = '00:15:5D:01:22:09'; DNSServerSearchOrder = @('10.0.0.10') }

@@ -59,10 +59,10 @@ Repère is PowerShell 7 and WPF. The main script, `src\Repere - Recherche PC AD 
 | `Invoke-Pester -Path tests\Unit` | Every unit test. | 8 minutes |
 | `pwsh -File tests\Test-RepereUI.ps1 -Only UserDetail` | One session of UI tests. `-List` names them all. | varies |
 
-The unit tests need Pester 5.7.1:
+The unit tests need Pester 6.3.0:
 
 ```powershell
-Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+Install-Module Pester -RequiredVersion 6.3.0 -Scope CurrentUser -Force -SkipPublisherCheck
 ```
 
 **The UI tests take over the desktop**: they open Repère and press keys. Don't use the mouse or keyboard meanwhile.

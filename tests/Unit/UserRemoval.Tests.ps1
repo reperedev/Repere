@@ -417,6 +417,9 @@ Describe 'Remove-UserFromAD: read again, recorded, deleted, then looked for' {
                 throw $failure
             }
         }
+        # What the account holds, still read from the fake AD.
+        $script:FakeADObject = Get-Command Get-ADObject -Module FakeAD
+        Mock Get-ADObject { & $script:FakeADObject @PesterBoundParameters }
         Mock Get-ADObject { } -ParameterFilter { $Identity }
         (Remove-UserFromAD $dn 'dc1.demo.local' $script:Folder).Children | Should -Be 1
         Should -Invoke Remove-ADUser -Times 2 -Exactly
